@@ -28,6 +28,15 @@ repositories: []
 # with, pointing its tools at credentials that reach the test accounts only. No worker starts until each command
 # under probe_must_pass exits 0 (the test account answers) and each under probe_must_fail exits non-zero (a
 # production one does not), each run with those variables. A probe is one program and its plain arguments.
+# A worker writes no outward state. outward_tools: the team's own tools that write to the tracker or the chat; every
+# worker's start denies them, with every slot verb that writes, a push and the two programs below. publish: a program
+# under agents/ that shares a worker's commit (a push and a review request, or a published document) and prints the
+# review or the link. deploy: a program under agents/ that starts the commit on the test environment named by test_env;
+# only the controller or an agent's tick runs it, holding that environment's one lock, so its credential belongs in a
+# folder under credential_dirs. ports: a range FIRST-LAST each worker takes a block of ten ports from for its local
+# services, given to it in TRAMPO_PORTS; leave it out when workers run none. pool: how many workers the card agent and
+# the findings agents run at once, on every machine together; items: the most of them the card agents take, items
+# first (the whole pool when left out). Leave both out for each agent to keep to its own cap.
 # run:
 #   allowed_domains:
 #     - registry.example.test
@@ -41,10 +50,33 @@ repositories: []
 #     - cloud-cli whoami --profile test
 #   probe_must_fail:
 #     - cloud-cli whoami --profile production
+#   outward_tools:
+#     - mcp__tracker__add_comment
+#   publish: agents/publish.sh
+#   deploy: agents/deploy-test.sh
+#   test_env: staging
+#   ports: 20000-20999
+#   pool: 7
+#   items: 4
 
 # Off by default. `ask-first` makes a file change outside the workspace wait for an approver; setup turns it on when
 # the team's changes pass no review before they take effect.
 # outside: ask-first
+
+# The team's own severity labels, mapped once onto the one scale: critical, high, medium, low. A label mapped to no
+# rank ranks critical and a person is told once. The review mode ships BLOCKER, MAJOR, MINOR and NIT itself.
+# severity:
+#   P1: critical
+#   P2: high
+
+# Words that give a change the review agent's security pass, added to the shipped ones per area (sign-in and sessions,
+# access checks, money, personal data, input handling) or under an area of the team's own. A word marks a change where a
+# changed path or line holds it at a word's start; under dependency manifests an entry is a file name, globs allowed.
+# security_marks:
+#   money:
+#     - tally
+#   dependency manifests:
+#     - deps.edn
 
 # Size is a prompt, not a limit: over a cap the health check warns, and the team tunes the numbers.
 caps:

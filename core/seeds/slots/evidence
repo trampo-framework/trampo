@@ -1,6 +1,0 @@
-#!/bin/sh
-# Stub. The team replaces this file with its own program for the evidence slot.
-# The contract (verbs, what to print, exit status) is in protocols/slots.md of the trampo-core plugin.
-# Until it is filled, a production-derived file stays out of git and a person stores it.
-echo "the evidence slot is not filled in: the team writes slots/evidence" >&2
-exit 3

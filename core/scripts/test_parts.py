@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The parts a team can install without the core: each is listed in the marketplace at the core's version, declares no
 dependency, ships exactly the skills it names, reaches nothing outside its own folder, and ships only skills a mode
-calls as a step, directly or through another skill it ships."""
+calls as a step, directly or through another skill it ships. Every part, the core included, declares each slot verb it
+calls."""
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import slot  # noqa: E402
 
 ROOT = HERE.parent.parent
 PARTS = {'planning': ['estimate-story-points', 'write-acceptance-criteria', 'write-epic', 'write-task-description'],
@@ -26,6 +28,9 @@ MAC_ONLY = (r'\bdate\s+-[A-Za-z]*[vj]', r'\bstat\s+-f\b', r"\bsed\s+-i\s*''", r'
             r'\bosascript\b', r'\bpbcopy\b')
 MODES = sorted(d for d in (ROOT / 'modules').glob('mode-*') if d.is_dir())
 STEP = re.compile(r'/trampo-(' + '|'.join(PARTS) + r'):([\w-]+)')
+SLOT_CALL = re.compile(r'slot\.py\s+\S+\s+([\w-]+)\s+([\w-]+)')
+CORE_SCRIPT = re.compile(r'core/scripts/(\w+\.py)')
+ALL_PARTS = [ROOT / 'core'] + sorted(d for d in (ROOT / 'modules').iterdir() if d.is_dir())
 
 
 def files(part):
@@ -39,6 +44,34 @@ def mode_texts(mode):
 def other_skills(part):
     tops = [ROOT / 'core'] + [d for d in (ROOT / 'modules').iterdir() if d.is_dir() and d.name != part]
     return sorted({s.parent.name for top in tops for s in top.glob('skills/*/SKILL.md')} | set(NOT_SHIPPED))
+
+
+
+# ponytail: the call shapes below, read by pattern; a slot or a verb passed in a variable is not seen. Upgrade path: route
+# every call in code through one helper and read its arguments with ast.
+def code_calls(text):
+    found = set(re.findall(r"slot_rows\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
+    found |= {('tracker', verb) for verb in re.findall(r"\bwritten\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
+    found |= {('findings', verb) for verb in re.findall(r"\bfindings_answer\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
+    found |= set(re.findall(r"\banswered\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
+    return found | set(re.findall(r"'slots' / '([\w-]+)'(?:\n.*){0,8}?\[str\(prog\), '([\w-]+)'", text))
+
+
+def texts(top):
+    return {f: f.read_text() for f in sorted(top.rglob('*')) if f.is_file() and f.suffix in ('.md', '.sh', '.py')
+            and not f.name.startswith('test_')}
+
+
+def slot_calls(part, parts=ALL_PARTS):
+    """{(slot, verb): file} each slot verb a part calls: in its own files, and in the core scripts its files run. The
+    core's own are those in the rest of the core; the contract it is checked against calls nothing."""
+    owned = {s for p in parts if p.name != 'core' for text in texts(p).values() for s in CORE_SCRIPT.findall(text)}
+    files = texts(part)
+    if part.name == 'core':
+        files = {f: x for f, x in files.items() if f.name not in owned and f.relative_to(part).as_posix() != 'protocols/slots.md'}
+    else:
+        files.update({f: f.read_text() for f in (ROOT / 'core/scripts' / s for s in sorted(set(CORE_SCRIPT.findall(' '.join(files.values())))))})
+    return {call: f.name for f, text in files.items() for call in (code_calls(text) if f.suffix == '.py' else SLOT_CALL.findall(text))}
 
 
 class Listed(unittest.TestCase):
@@ -126,6 +159,49 @@ class Wired(unittest.TestCase):
             needs = json.loads((mode / '.claude-plugin/plugin.json').read_text()).get('dependencies', [])
             called = {f'trampo-{part}' for text in mode_texts(mode).values() for part, _ in STEP.findall(text)}
             self.assertEqual(sorted(called - set(needs)), [], f'{mode.name} calls a part it does not declare')
+
+
+
+class SlotsDeclared(unittest.TestCase):
+    def test_every_part_and_the_core_declare_each_slot_verb_they_call_in_their_manifest(self):
+        for part in ALL_PARTS:
+            declared = slot.declared((part / 'module.md').read_text())
+            undeclared = sorted(f'{s} {v} ({f})' for (s, v), f in slot_calls(part).items() if (s, v) not in declared)
+            self.assertEqual(undeclared, [], f'{part.name} calls slot verbs its module.md does not declare')
+            self.assertEqual(sorted({s for s, _ in declared} - set(slot.SLOTS)), [], f'{part.name} declares a slot the core does not have')
+        self.assertTrue(slot_calls(ROOT / 'modules/mode-agents'), 'the scan reads no call of the agents mode code')
+
+    def test_the_agents_part_reads_findings_and_works_without_them(self):
+        for verb in ('sources', 'list', 'at', 'settle'):
+            self.assertIn(('findings', verb), slot_calls(ROOT / 'modules/mode-agents'))
+            self.assertIs(slot.declared((ROOT / 'modules/mode-agents/module.md').read_text())[('findings', verb)], False)
+
+    def test_the_docs_say_a_workspace_uses_only_the_slots_its_parts_declare(self):
+        said = {'README.md': 'A workspace uses only the slots its parts declare',
+                'docs/parts.md': "Each part's `module.md` declares the slot verbs it calls",
+                'docs/writing-a-module.md': 'Its manifest declares every slot verb it calls',
+                'docs/wiki/Slots-and-adapters.md': 'Setup writes a stub for each slot in use',
+                'docs/wiki/The-parts.md': 'setup writes a stub only into the slots the chosen modes and the core use',
+                'docs/wiki/Adopting-it.md': 'the slots the chosen modes use: setup copies a stub into each',
+                'docs/wiki/Lite-setup.md': 'a stub under `slots/` for each slot the card mode and the core use'}
+        for rel, line in said.items():
+            text = ' '.join((ROOT / rel).read_text().split())
+            with self.subTest(rel):
+                self.assertIn(line, text)
+                self.assertNotRegex(text, r'(?i)\bfive (?:core )?slots\b|copies a stub (?:for|into) each slot\b')
+
+    def test_a_part_calling_a_verb_it_does_not_declare_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / 'mode-x'
+            (part / 'seeds/modes').mkdir(parents=True)
+            (part / 'module.md').write_text('---\nname: mode-x\nslots:\n  tracker: read\noptional_slots:\n  ask: notify\n---\n')
+            (part / 'seeds/modes/x.md').write_text('Read it with `slot.py . tracker read <id>`, then `slot.py . tracker\n  claim <id>`.\n')
+            self.assertEqual(sorted(slot_calls(part, [part])), [('tracker', 'claim'), ('tracker', 'read')])
+            self.assertEqual(slot.declared((part / 'module.md').read_text()), {('tracker', 'read'): True, ('ask', 'notify'): False})
+            self.assertNotIn(('tracker', 'claim'), slot.declared((part / 'module.md').read_text()))
+        scripts = ("rows = slot_rows(run.ws, 'tracker', 'read', item)\nwhy = written(ws, cfg, 'claim', item)[1]\n"
+                   "    prog = Path(ws) / 'slots' / 'code-host'\n    if x:\n        r = run([str(prog), 'deploys', item])\n")
+        self.assertEqual(sorted(code_calls(scripts)), [('code-host', 'deploys'), ('tracker', 'claim'), ('tracker', 'read')])
 
 
 class WatchChange(unittest.TestCase):

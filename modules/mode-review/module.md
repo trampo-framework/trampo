@@ -4,6 +4,8 @@ version: 0.6.2
 kind: review
 seeds:
   - seeds/modes/review.md
+slots:
+  code-host: findings comment
 ---
 
 # mode-review

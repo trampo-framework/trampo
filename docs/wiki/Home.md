@@ -72,7 +72,7 @@ flowchart TD
 | Approver | a person the team listed as able to say yes to a gated action |
 | Gate | a check that makes a listed action wait for an approver's yes |
 | Backstop | the control outside the hook that really stops a gated action |
-| Slot | a named place the team fills with its own program: tracker, ask, code-host, monitoring, evidence |
+| Slot | a named place the team fills with its own program: tracker, ask, code-host, monitoring, evidence, findings |
 | Adapter | the team's program in a slot |
 | The reference system | the working practice of the real team this product was built from |
 

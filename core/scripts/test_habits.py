@@ -18,6 +18,7 @@ import common  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import severity  # noqa: E402
 
 SEEDS = HERE.parent / 'seeds'
 
@@ -234,6 +235,20 @@ class Seeds(Case):
     def flat(self, rel):
         return ' '.join((HERE.parent / rel).read_text().split())
 
+    def test_the_verification_method_names_one_proof_for_each_kind_of_work_written_before_the_work(self):
+        method = (SEEDS / 'memory/shared/verification-method.md').read_text()
+        shapes = tuple(line[4:].split('**')[0] for line in method.splitlines() if line.startswith('- **'))
+        self.assertEqual(shapes, common.PROOF_SHAPES)
+        flat = self.flat('seeds/memory/shared/verification-method.md')
+        for words in ('Write the check before the work', '`Proof: <shape>`', 'failing test, see it fail',
+                      'reproduce it before proposing a fix'):
+            self.assertIn(words, flat)
+        self.assertNotIn('Code is written test first', flat)
+        rule = self.flat('constitution.md')
+        for words in ('write the check before the work', "code's test written first", 'names the shape'):
+            self.assertIn(words, rule)
+        self.assertNotIn('write code test first', rule)
+
     def test_the_comment_rule_is_a_seeded_review_standard(self):
         text = self.flat('seeds/memory/review/standards.md')
         for words in ('## std-01', 'no comment', 'why, never what', 'change narration', 'restate', 'falsif'):
@@ -307,9 +322,14 @@ class Seeds(Case):
 class Schema(unittest.TestCase):
     def test_the_published_lists_are_the_lists_the_code_checks(self):
         props = json.loads((HERE.parent / 'schemas' / 'event.schema.json').read_text())['properties']
-        for field, want in (('kind', event.KINDS), ('ev', (*event.EVS, *event.OWN_WRITER)), ('cause', event.CAUSES), ('ask', event.ASKS),
+        mode, declared = props['kind']['anyOf']
+        self.assertEqual(mode['enum'], list(event.KINDS))
+        import slot
+        self.assertEqual(declared['pattern'], f'^{slot.NAME.pattern}$')
+        for field, want in (('ev', (*event.EVS, *event.OWN_WRITER)), ('cause', event.CAUSES), ('ask', event.ASKS),
                             ('source', event.SOURCES), ('prior', event.PRIORS), ('outcome', event.OUTCOMES),
-                            ('prompt_origin', hooks.PROMPT_CLASSES), ('verdict', event.FINDING_VERDICTS)):
+                            ('prompt_origin', hooks.PROMPT_CLASSES), ('verdict', event.FINDING_VERDICTS),
+                            ('rank', severity.RANKS)):
             self.assertEqual(props[field]['enum'], list(want), field)
 
 
@@ -351,6 +371,7 @@ class Release(unittest.TestCase):
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
         self.assertEqual(testenv.VERSION, '0.6.2')
+        self.assertEqual(json.loads((self.ROOT / 'package.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())
 

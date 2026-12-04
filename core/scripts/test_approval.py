@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import approval  # noqa: E402
@@ -26,7 +27,8 @@ SEND = './deliver.sh sessions/refund-letter/reply.txt'
 
 
 def grant(**lines):
-    base = {'Gate': 'send to client', 'Scope': 'sessions', 'Holder': 'card', 'Approved-by': 'Robin Vale session c1'}
+    base = {'Gate': 'send to client', 'Scope': 'sessions', 'Holder': 'card', 'Target': 'sessions/refund-letter/reply.txt',
+            'Approved-by': 'Robin Vale session c1'}
     base.update(lines)
     return ('## Replies to clients go out without a yes each (2026-01-05)\n\n> "Send them, I read the weekly digest." Robin Vale\n'
             + ''.join(f'{k}: {v}\n' for k, v in base.items() if v) + '**How to apply:** only replies under sessions/.\n')
@@ -220,6 +222,12 @@ class ControlFolders(Case):
         self.assertIsNone(self.bash('cp x .claude/hooks/x.sh', ('human', 'Yes, change .claude/hooks/x.sh.')))
         self.assertEqual([e['key'] for e in common.session_events(self.ws, self.sid) if e.get('ev') == 'approve'],
                          ['agents/', 'slots/', '.claude/hooks/'])
+
+    def test_a_findings_setup_is_a_control_file_like_a_slot(self):
+        self.assertIn('needs a yes', self.write('findings/security.yaml', ('human', 'Go ahead, the findings look fine.')) or 'opened')
+        self.assertIn('control file', self.bash('echo "cap: 9" >> findings/security.yaml') or '')
+        self.assertIsNone(self.write('findings/security.yaml', ('human', 'Yes, change findings/security.yaml.')))
+        self.assertEqual(approval.control_label('findings/security.yaml'), 'findings/')
 
     def test_the_two_agents_folders_are_two_things(self):
         self.assertIn('needs a yes', self.write('agents/card.yaml', ('human', 'Yes, change .claude/agents/reviewer.md.')) or 'opened')
@@ -536,15 +544,24 @@ class Grants(Case):
 
     def test_a_strong_action_needs_an_exact_target_and_an_exact_holder(self):
         strong = dict(Gate='deploy to production', Scope='sessions')
-        self.assertTrue(any('Target' in p for p in self.grants(grant(**strong))[0]['problems']))
+        self.assertTrue(any('Target' in p for p in self.grants(grant(**strong, Target=''))[0]['problems']))
         self.assertTrue(any('any' in p for p in self.grants(grant(**strong, Target='docs-site', Holder='any'))[0]['problems']))
         self.grants(grant(**strong, Target='docs-site'))
         self.assertIsNone(self.bash('./deploy.sh docs-site sessions/refund-letter/build'))
         self.assertIsNotNone(self.bash('./deploy.sh billing sessions/refund-letter/build'))
 
+    def test_a_grant_on_sending_to_a_client_needs_an_exact_target_and_a_named_holder(self):
+        self.assertTrue(any('Target' in p for p in self.grants(grant(Gate='send to a client', Target=''))[0]['problems']))
+        self.assertTrue(any('any' in p for p in self.grants(grant(Gate='send to a client', Holder='any'))[0]['problems']))
+
+    def test_every_word_that_made_a_gate_strong_still_does(self):
+        for word in ('production', 'prod', 'merge', 'release', 'publish', 'create'):
+            g = self.grants(grant(Gate=f'{word} the weekly digest', Target=''))[0]
+            self.assertTrue(any('Target' in p for p in g['problems']), word)
+
     def test_an_agent_can_be_granted_item_creation_only_for_one_named_target_and_holder(self):
         make = dict(Gate='create a tracker item', Scope='sessions')
-        self.assertTrue(any('Target' in p for p in self.grants(grant(**make, Holder='Tin Agent'))[0]['problems']))
+        self.assertTrue(any('Target' in p for p in self.grants(grant(**make, Holder='Tin Agent', Target=''))[0]['problems']))
         self.assertTrue(any('any' in p for p in self.grants(grant(**make, Target='W-draft-1', Holder='any'))[0]['problems']))
         self.assertEqual(self.grants(grant(**make, Target='W-draft-1', Holder='Tin Agent'))[0]['problems'], [])
 
@@ -555,6 +572,107 @@ class Grants(Case):
         for extra in ({'Expires': '2099-01-01'}, {'Ceiling': '5 a day'}, {'Reviewed': date.today().isoformat()}):
             self.put('memory/shared/grants.md', grant(**extra).replace('(2026-01-05)', f'({old})'))
             self.assertFalse(any('has not been reviewed' in w for w in doctor.check(self.ws)[1]), extra)
+
+
+class StrongClasses(unittest.TestCase):
+    SAID = {'send outside the team': 'send to a client', 'publish': 'publish the quarterly report',
+            'change live data': 'update the live price list', 'delete data': 'purge old survey answers',
+            'release': 'merge to main', 'create a tracker item': 'create a tracker item'}
+
+    def test_each_strong_class_is_read_from_the_effect_a_gate_names(self):
+        self.assertEqual(list(approval.STRONG_CLASSES), list(self.SAID))
+        for cls, gate in self.SAID.items():
+            self.assertEqual(approval.strong_class(gate, {}), cls, gate)
+            self.assertEqual(approval.strong_class(cls, {}), cls, 'a gate named in the class\'s own words')
+        for gate in ('deploy to staging', 'run the nightly checks', 'save a draft outside the workspace'):
+            self.assertIsNone(approval.strong_class(gate, {}), gate)
+
+    def test_a_name_that_opens_with_its_class_is_of_that_class_whatever_words_follow(self):
+        self.assertEqual(approval.strong_class('publish: mailing post-issue', {}), 'publish')
+        self.assertEqual(approval.strong_class('publish the mailing', {}), 'send outside the team')
+
+    def test_a_gate_the_team_lists_under_strong_gates_is_strong_whatever_its_name(self):
+        self.assertIsNotNone(approval.strong_class('run the nightly checks', {'strong_gates': ['Run the nightly checks']}))
+
+
+class TeamSlotWrites(Case):
+    """A write verb of a slot the team declares is gated by the effect class its contract names: no yes, no write."""
+    who = 'Sam Okoro'
+    GATE = 'release: process mark-released'
+    WRITE = 'python3 core/scripts/slot.py . process mark-released R-1'
+
+    def setUp(self):
+        super().setUp()
+        self.put('slots/process.yaml', 'slot: process\nreads:\n  release: kind, name\nwrites:\n  mark-released: release\n')
+        self.put('slots/process', '#!/bin/sh\necho \'{"kind": "code", "name": "R-1"}\'\n').chmod(0o755)
+
+    def grants(self, text):
+        self.put('memory/shared/grants.md', '# Standing grants\n\n' + text)
+        return approval.grants(self.ws)
+
+    def run_slot(self, *call):
+        import slot
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'c1'}), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            return slot.main([str(self.ws), 'process', *call]), err.getvalue()
+
+    def test_its_write_waits_for_a_yes_under_its_declared_class_and_its_read_does_not(self):
+        self.assertEqual(approval.strong_class(self.GATE, {}), 'release')
+        self.assertIn(self.GATE, self.bash(self.WRITE) or '')
+        self.assertIsNone(self.bash('python3 core/scripts/slot.py . process release'))
+        code, said = self.run_slot('mark-released', 'R-1')
+        self.assertEqual(code, 2)
+        self.assertIn(self.GATE, said)
+        self.assertEqual(self.run_slot('release')[0], 0)
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': self.GATE, 'key': 'R-1', 'by': 'Robin Vale', 'via': 'typed'})
+        self.assertEqual(self.run_slot('mark-released', 'R-1')[0], 0)
+
+    def test_a_direct_run_of_a_slot_program_is_refused_however_the_verb_is_typed(self):
+        for cmd in ('./slots/process mark-released R-1', './slots/process "mark-released" R-1',
+                    'slots/process  mark-released R-1', 'cd slots && ./process mark-released R-1',
+                    '"$PWD"/slots/process mark-released R-1', 'sh slots/process mark-released R-1',
+                    'env X=1 bash -c "./slots/process \'mark-released\' R-1"', './slots/process release',
+                    './slots/tracker "create" drafts/one.md', f'{self.ws}/slots/process mark-released R-1'):
+            self.assertIn('through the slot runner', self.bash(cmd, cwd=self.ws) or '', cmd)
+        self.assertIsNone(self.bash('python3 core/scripts/slot.py . process release'))
+        self.assertIsNone(self.bash('cat slots/process'))
+        for doc in ('core/protocols/slots.md', 'docs/wiki/Slots-and-adapters.md'):
+            text = ' '.join((ROOT / doc).read_text().split())
+            self.assertIn('A session that runs a program in `slots/` itself is refused', text, doc)
+
+    def test_its_gates_stand_when_the_contract_the_team_agreed_is_gone_from_this_copy(self):
+        origin = Path(self.tmp.name) / 'origin.git'
+        testenv.sh(self.tmp.name, 'git', 'init', '-q', '--bare', '-b', 'main', str(origin))
+        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml', 'slots')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'workspace')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'origin', str(origin))
+        testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'main')
+        contract = self.ws / 'slots/process.yaml'
+        text = contract.read_text()
+        read = 'python3 core/scripts/slot.py . process release'
+        for undo in (contract.unlink, lambda: contract.rename(self.ws / 'slots/other.yaml'), lambda: contract.chmod(0)):
+            undo()
+            with self.subTest(undo):
+                self.assertIn('process', self.bash(self.WRITE) or '')
+                self.assertIn('process', self.bash(read) or '')
+                self.assertNotEqual(self.run_slot('release')[0], 0)
+            for f in self.ws.glob('slots/*.yaml'):
+                f.chmod(0o644)
+                f.unlink()
+            contract.write_text(text)
+        self.assertIsNone(self.bash(read))
+        text = ' '.join((ROOT / 'core/protocols/slots.md').read_text().split())
+        self.assertIn('A contract the team agreed that is missing, unreadable or refused here gates every call', text)
+
+    def test_a_grant_on_it_needs_an_exact_target_and_a_named_holder(self):
+        base = dict(Gate=self.GATE, Scope=str(self.ws), Holder='card', Target='R-1')
+        for change, word in (({'Target': ''}, 'Target'), ({'Holder': 'any'}, 'any')):
+            g = self.grants(grant(**{**base, **change}))[0]
+            self.assertTrue(any(word in p for p in g['problems']), (change, g['problems']))
+            self.assertIsNotNone(self.bash(self.WRITE), change)
+        self.assertEqual(self.grants(grant(**base))[0]['problems'], [])
+        self.assertIsNone(self.bash(self.WRITE))
+        self.assertIsNotNone(self.bash(self.WRITE.replace('R-1', 'R-2')))
 
 
 class ControlFiles(Case):

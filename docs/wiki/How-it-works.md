@@ -47,7 +47,7 @@ The same steps in words:
    question. An unanswered ask is a no.
 7. **Close.** A session ends `done` only with how the goal was checked. A card session also needs a QA verdict:
    the close reads the last `Verdict:` line of `sessions/<card>/qa-report.md` and refuses a done close unless it
-   is `Verdict: PASS`, or a recorded skip (`Verdict: SKIPPED: <reason>`, no local path to test) that an approver
+   is `Verdict: PASS`, or a recorded skip (`Verdict: SKIPPED: <reason>`, no way to check it now) that an approver
    said yes to closing, naming the card. That is a read of one line in a file the assistant can write. It reminds a session that
    skipped QA; it cannot tell whether QA really ran or whether the helper that ran it was independent. Each prompt from a person that changed
    the work gets a cause, and each cause yields a memory change or a stated "no durable lesson". A card session

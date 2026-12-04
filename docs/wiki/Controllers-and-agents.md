@@ -19,7 +19,8 @@ flowchart TD
   person --> w2["Worker, item 2<br/>own worktree and branch"]
   w1 -->|"writes"| report["Worker reports<br/>one report file per item"]
   w2 -->|"writes"| report
-  report -->|"read by run.py confirm"| controller
+  report -->|"read by run.py publish and confirm"| controller
+  controller -->|"shares, deploys under the lock, posts"| outward["publish and deploy programs, tracker and ask slots"]
   controller -->|"writes through run.py"| records["Run records<br/>ledger, phase log, blocker register"]
   controller -->|"moves items"| tracker["tracker slot"]
   records --> branch["Team branch"]
@@ -42,7 +43,8 @@ Setting it up:
 6. For each free item: make a worktree and branch, write the brief from `templates/brief.md`, then
    `run.py dispatch <item> --brief <file> --worktree <dir>`. Type the command it prints. Record the move with
    `run.py write`.
-7. Each tick: `run.py state`, read reports, `run.py confirm <item>` when a worker reports, `run.py follow` to move
+7. Each tick: `run.py state`, read reports, `run.py publish <item>` for each worker that handed something over,
+   `run.py confirm <item>` when a worker reports, `run.py follow` to move
    the tracker, share with `sync.py`.
 
 Before the first worker, each person does the four one-time steps in [Adopting it](Adopting-it.md).
@@ -65,7 +67,10 @@ flowchart TD
   loop --> tick["Card agent tick<br/>agent.py, deterministic code"]
   tick -->|"claims an assigned item"| tracker["tracker slot"]
   tick -->|"runs the launch program"| worker["Worker<br/>runs the card mode"]
-  worker -->|"asks a person and waits"| ask["ask slot"]
+  worker -->|"leaves commit, proof, question as files"| record["sessions/item/"]
+  record -->|"handover"| tick
+  tick -->|"asks a person, the item waits"| ask["ask slot"]
+  tick -->|"shares, deploys under the test environment's lock"| programs["publish and deploy programs"]
   approver["Approver"] -->|"reply ends the wait"| ask
   tick --> state["Shared agent state<br/>sessions/agents, one file per agent"]
   state --> branch["Team branch"]
@@ -76,6 +81,7 @@ flowchart TD
   reviewer["Review agent tick"] -->|"lists changes, comments"| codehost["code-host slot"]
   reviewer -->|"accepted, rejected"| ledger["Ledger"]
   reviewer -->|"a person's correction"| lessons["Candidate lesson<br/>memory/review/lessons.md"]
+  reviewer -->|"findings at base and head<br/>of a dependency change"| findings["findings slot"]
 ```
 
 The agents:
@@ -84,9 +90,10 @@ The agents:
 | --- | --- | --- |
 | Card agent | works `open` and `in progress` items assigned to it, with the card mode's rules | merge, approve, release, create an item, or move an item to `done`. It stops at `ready for release` |
 | Agents monitor | checks each watched agent is alive, moving, tidy and unpaused. Posts one finding per tick, the highest it has not posted in the last day. Each finding is posted at most once a day | edit an agent's definition on its own |
-| Review agent | reviews each open change request with the review mode's rules and the team's accepted standards, one worker per change. Says "not reviewed" on a change it could not review. Writes each finding and each person's accept or reject to the ledger, and keeps a rejection as a candidate lesson. A security finding is never downgraded or dropped to save time | approve, merge, push to a change, resolve a finding, accept a lesson, or stay silent about a change it did not review |
+| Review agent | reviews each open change request with the review mode's rules and the team's accepted standards, one worker per change. Says "not reviewed" on a change it could not review. Writes each finding and each person's accept or reject to the ledger, and keeps a rejection as a candidate lesson. A security finding is never downgraded or dropped to save time. A change touching sign-in, access checks, money, personal data, input handling or a dependency manifest gets a security pass, decided on the code host's diff and never the worker's: a critical or high finding at head that base does not have blocks it, and a pass that could not run is "not a pass" | approve, merge, push to a change, resolve a finding, accept a lesson, or stay silent about a change it did not review |
 | Release monitor | after an item is done, from its production deploy when the code host reports it, reads the checks of the listed systems and records a verdict; a FAIL names the last good build. No checks reported counts as failing | post anything but a failing verdict |
 | Card triage | drafts small items, each with its readiness checks and questions, and shows the drafts | create an item without a recorded approval |
+| Findings agent | reads the team's findings through the findings slot, as the setup the team agreed says: classes each by its source, settles first what an agreed rule settles, takes up at most the setup's cap of the rest at its ranks, starts one read worker per finding from the pool it shares with the card agent, items first, and asks a person about those it could not start. Keeps a snapshot of what it read, gives every finding it acts on a disposition each tick (a rule, an ask, a hold of at most three days, or its worker's proof or candidate while the finding is listed), and says "not a pass" while any has none. One ledger a day | create, claim or work an item, or touch a finding from an `out` source |
 
 Setting up the card agent:
 
@@ -115,8 +122,9 @@ Every agent is built on one foundation, so a new one starts from it rather than 
 - one way to tell a person, at most once per subject, and "not a pass" said whenever it could not do its job
 - the ledger and candidate lessons through the write rules; a person accepts a lesson, never the agent
 - security, then quality, then velocity
-- a new kind: a module with `tick` and `FIELDS`, named in `KINDS`, and a skill for its worker. The review agent is the
-  first one built this way
+- a new kind: a module with `tick` and `FIELDS`, declared by the part that ships it under `agent_kinds:` in its
+  `module.md`, and a skill for its worker. The review agent is the first one built this way, and the findings agent is
+  the first a part declares
 
 What a person still does with unattended agents:
 
@@ -133,6 +141,14 @@ What a person still does with unattended agents:
   `phase-log.md` and `blockers.md`, beside `readiness.md`.
 - **A worker's report.** The worker writes `sessions/<item>/report.md`. `run.py confirm` reads it. The controller,
   not the worker, writes the run records, through `run.py`.
+- **What a worker hands over.** A worker writes no outward state. It leaves a `Commit:` line in its report, its proof
+  in `sessions/<item>/proof.md` and a question in `sessions/<item>/ask.md`; the controller (`run.py publish`) or the
+  agent's tick shares, deploys to the test environment while holding its one lock, posts and asks, and writes what it
+  did to `sessions/<item>/outward.md`. Its work area, in `sessions/<item>/area.md`, is claimed before it edits.
+- **Claims.** A worker's work area, its port block and the test environment's lock are files in
+  `sessions/agents/claims/`, shared like the other records: the one shared first holds, so two machines never hold one.
+  The lock also has a file per environment on the machine, taken first, so two workspaces on one machine never deploy
+  to one environment at once.
 - **Agent state.** Each tick writes the agent's pool, waits, pause and last beat to `sessions/agents/<name>.json`
   and shares it: one commit when something changed, none when nothing did. An idle agent shares its beat once an
   hour. The gate hook refuses a session's edit of these files, so they change through `agent.py`. That refusal is a

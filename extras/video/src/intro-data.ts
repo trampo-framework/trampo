@@ -22,7 +22,7 @@ export const VOICE: Record<Scene, number[]> = voice;
 
 export const TEXT = {
   name: NAME,
-  tagline: 'Working rules for Claude Code, with people in charge',
+  tagline: 'Working rules for AI coding agents, with people in charge',
   endLine: 'Open source',
   problem: {
     lines: ['Most AI tools give you pieces: a component, a plugin, a bot.', 'None is a way of working your team builds. And what the AI learns gets lost: in one chat, on one laptop.'],

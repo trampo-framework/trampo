@@ -26,9 +26,23 @@ Intake, Coding, Local checks, Review request, Waiting build, Reading build, Wait
 
 One register row per missing thing, not per item: what is missing, the items waiting, the owner, the observable resume condition and the ask class. Park an item only for something irreversible or only a person can give. A blocker owned by a person goes to them through the ask slot once, with the exact thing needed.
 
+## Outward acts
+
+A worker writes no outward state, so every outward act of a run is yours, done from the files the worker left: a line
+`Commit: <id>` in `sessions/<item>/report.md`, its proof in `sessions/<item>/proof.md` and its question in
+`sessions/<item>/ask.md`. `run.py publish <item>` does them all in one step: it shares the commit through the team's
+`publish` program (a push and a review request, or a published document), deploys it to the test environment through
+the `deploy` program while holding that environment's one lock, posts the proof on the item and puts the question to a
+person. A deploy that finds the lock held by another item waits: run it again once that item is ready, parked or taken
+over, each of which `run.py write` releases. A proof goes out only while its item holds the lock with its commit
+deployed: after a release, `publish` deploys the commit again and sends the worker back to its checks. A work area the
+worker left in `sessions/<item>/area.md` is claimed first: send the worker on once `publish` claims it, and one held by
+another item waits like the lock. It writes what it did to `sessions/<item>/outward.md` for the worker.
+
 ## A tick
 
-List the sessions. Read the phase log. Read each worker's report. Read the items from the tracker. Sweep the open review requests in a helper that returns a digest. Update the register and dispatch what is now free. When nothing is free and nothing changed, the tick is over: do not poll by hand.
+List the sessions. Read the phase log. Read each worker's report, and `run.py publish` each one that handed something
+over. Read the items from the tracker. Sweep the open review requests in a helper that returns a digest. Update the register and dispatch what is now free. When nothing is free and nothing changed, the tick is over: do not poll by hand.
 
 ## Close-out of an item
 
@@ -36,7 +50,8 @@ List the sessions. Read the phase log. Read each worker's report. Read the items
 
 ## Production reads and shared test environments
 
-Production reads (rule in `AGENTS.md`) run only in this session or its read-only helper through the redacting monitoring slot, never inside a worker's sandbox. A change to a test environment that more than one worker reads is announced to every worker that reads it, with its window, before it is made, and restored afterwards.
+Production reads (rule in `AGENTS.md`) run only in this session or its read-only helper through the redacting monitoring slot, never inside a worker's sandbox. Only `run.py publish` deploys to a test environment, under its lock. A change to a test environment that more than
+one worker reads is announced to every worker that reads it, with its window, before it is made, and restored afterwards.
 
 ## Rails said again
 

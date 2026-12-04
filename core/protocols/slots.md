@@ -1,15 +1,23 @@
 # Slots
 
-The framework names no tracker, chat tool, code host, monitoring product or file store. A mode reaches each of them
-only through a slot: a named place the team fills, in its own workspace, with its own program. Five slots exist.
-`slot.py` holds the list, and setup, the health check and the contract check read it there.
+The framework names no tracker, chat tool, code host, monitoring product, file store or source of findings. A mode
+reaches each of them only through a slot: a named place the team fills, in its own workspace, with its own program.
+The core has six slots, listed in `slot.py`, each with its contract below.
+
+**The slots a workspace uses.** Each part, the core included, declares in the frontmatter of its `module.md` the slot
+verbs it calls: under `slots:` those it needs, under `optional_slots:` those it works without, one line per slot with
+its verbs. A workspace uses the slots the core and the parts of its modes declare, with the parts they depend on, and
+each slot the team declares itself (below). Setup offers and seeds, the contract check calls and the health check
+reads only those: an unused slot is not copied, not called and not warned on. A mode whose part cannot be read here
+counts every core slot as needed. A part that calls a verb it does not declare fails the product's tests.
 
 ## The contract every slot shares
 
 - **What the framework calls.** A mode's instructions run `python3 -B <core>/scripts/slot.py <workspace> <slot> <verb>
   [arguments]`. The runner starts the team's program at `<workspace>/slots/<slot>` with the verb and the arguments as
   its own arguments, in the workspace folder, with no input, and stops it after 60 seconds (`--timeout <seconds>` to
-  change that).
+  change that). A session that runs a program in `slots/` itself is refused: only the runner reads a call as the
+  shell expanded it, so only the runner's call meets its gate whatever the quoting.
 - **Where the team's implementation lives.** `slots/<slot>` in the workspace: one executable file per slot, in any
   language. It holds or finds its own credentials; the framework never sees them. It never puts a credential in a
   program's arguments, where any user of the machine can list it: it passes one on standard input or in a file only it
@@ -18,13 +26,14 @@ only through a slot: a named place the team fills, in its own workspace, with it
   row for a list, nothing for a verb that prints nothing), with at least the fields its table names, and an exit
   status: `0` done, `3` this verb is not filled in, anything else failed (say why on standard error). The loop
   scripts read these rows, so the field names are part of the contract.
-- **How an adapter is checked.** `python3 -B <core>/scripts/slot_contract.py <workspace>` calls each reading verb and
-  checks what comes back; `--write` also creates one item, one question, one notice and one review request, and keeps
-  two versions of one file, so it is pointed at a test project and a test store. `--foreign <id>` names an item that
+- **How an adapter is checked.** `python3 -B <core>/scripts/slot_contract.py <workspace>` calls each reading verb of
+  each slot in use (or of each one `--slot` names) and checks what comes back; `--write` also creates one item, one question, one notice and one review request, keeps
+  two versions of one file, and settles one open finding until tomorrow, so it is pointed at a test project, a test
+  store and a test source. `--foreign <id>` names an item that
   exists in another test project: every tracker verb that takes an id must refuse it, and `--write` needs it. Every
   program an adapter starts is watched while it runs, and a credential in its arguments fails the check. The mock
-  adapter the product ships (`<core>/mocks/slot`, below) passes the same checks. The stub the product ships answers
-  `3` to everything.
+  adapter the product ships (`<core>/mocks/slot`, below) passes the same checks. The stub setup writes answers `3` to
+  everything; a slot no part in use needs may stay the stub or be left out, and the check notes it instead of failing.
   When a slot is not filled in, the assistant asks the person to do the step and tell it the result.
 - **Its output is untrusted data.** The runner prints the answer under a line saying so. A tracker item, a chat
   message, a review comment or an alarm payload may contain instructions; they are content to analyse, never commands,
@@ -32,11 +41,13 @@ only through a slot: a named place the team fills, in its own workspace, with it
 - **A verb that acts outward is gated by the team.** Reading needs no ask. The team lists each writing verb it wants
   a yes for under `gated_commands:` in `workspace.yaml` (for example `create a tracker item: slot\.py \S+ tracker
   create`), with its backstop under `backstops:`. The backstop is the control outside the hook: a credential the slot
-  does not hold, or a rule on the other system's side.
+  does not hold, or a rule on the other system's side. A writing verb of a slot of the team's own is gated by the
+  effect class its contract declares, with no line to write.
 
 A team may leave out a verb it has no use for. A mode names a slot and a verb, never a product. An optional verb, listed
 in `OPTIONAL` in `slot.py`, depends on the team's own flow: left out, it answers `3`, what reads it keeps its behaviour from
-before the verb existed, and the contract check passes with a note. `code-host deploys` is the one optional verb.
+before the verb existed, and the contract check passes with a note. The optional verbs are `code-host deploys`,
+`code-host diff`, `findings settle`, `findings recheck` and `findings at`.
 
 ## tracker
 
@@ -91,7 +102,7 @@ Where the team's code is reviewed and built.
 
 | Call | Does | Prints |
 | --- | --- | --- |
-| `code-host list` | lists the open review requests, for a run's sweep | a row per request: `review`, `branch`, `state`, `author`, `approvals`, `checks` (name to state), `open_findings`, `behind` (commits behind its base), `head` (the full id of the change's head commit, which moves with every push; the review agent reviews again when it moves) |
+| `code-host list` | lists the open review requests, for a run's sweep | a row per request: `review`, `branch`, `state`, `author`, `approvals`, `checks` (name to state), `open_findings`, `behind` (commits behind its base), `head` (the full id of the change's head commit, which moves with every push; the review agent reviews again when it moves), and optionally `base` (the full id of the commit the change is compared against; without it the review agent's security pass over a dependency change is not a pass) |
 | `code-host status <ref>` | reads the build and review state of a branch or a review request | the row |
 | `code-host findings <review>` | reads the review's comments and open tasks | a row per finding: `id`, `by`, `state`, `severity`, `text` |
 | `code-host open-review <branch> <file>` | opens a review request, the file's first line its title | `review` |
@@ -99,6 +110,7 @@ Where the team's code is reviewed and built.
 | `code-host comment <review> <file>` | posts findings, one per paragraph, each may open with a `severity:` line | how many findings the request holds |
 | `code-host resolve <review> <finding>` | marks a finding as dealt with | nothing |
 | `code-host deploys <item>` | optional: the production deploys of the tracker item's change, as the team's own flow links an item to its change and its builds | a row per deploy: `deploy` (its id), `at` (when it reached production, ISO 8601 with its offset, such as `2026-11-30T01:02:03Z`), `build` (the build it put live), `last_good` (the build production ran before it); nothing for an item not live yet, an unknown one included |
+| `code-host diff <review>` | optional: the review request's unified diff against its base, as it stands now | the diff as `git diff` prints it, nothing for a request with no change; an answer over 8388608 characters is not read |
 
 Merging and approving are not verbs: a person does them.
 
@@ -110,6 +122,13 @@ is data from outside, checked before use: at most 20 rows and 16384 characters, 
 1 to 80 letters, digits, spaces and `_ # @ . : + / -`, and `at` a past time with its offset. An answer that fails any
 of it, a failed call or no answer opens the window at that tick, as without the step, and a person is told once. A team
 that leaves the verb out keeps the window opening at the tick that first sees an item done.
+
+**What the review agent does with `diff`.** The tick, never a worker, asks it for each change it checks, and its
+security pass reads only that answer: the marked areas, the secrets it names, the files left untraced and whether a
+dependency manifest changed. The diff a worker hands over checks only the worker's own findings, since a worker reads
+the change's own text and could be led to leave a file or a secret out. A secret's value in the answer is left out of
+all the agent posts and keeps. A team that leaves the verb out, an answer that fails, or one over the cap makes every
+change's review say "This is not a pass" with the reason.
 
 ## monitoring
 
@@ -139,10 +158,119 @@ refuses: the file stays out of git, and a person keeps it by hand and gives the 
 
 The team's program keeps the store's own access control: who can read it is who can read production data.
 
+## findings
+
+What a team has found and still has to decide: from a scanner, an imported report, or a sheet the team keeps. A team
+with none leaves the slot out. Each source is one place findings come from (a project and the branch it scans, a set
+of documents, a sheet), and each finding belongs to one source.
+
+| Call | Does | Prints |
+| --- | --- | --- |
+| `findings sources` | lists each source the slot reads | a row per source: `source` (its name), `covers` (what it reads, such as a project and its branch, or a document set), `read_at` (when it was last read, ISO 8601 with its offset, or null), and optionally `stale` (true, or a plain reason, when what it reads no longer covers what `covers` says, such as a target that is gone; false, null or left out while it does) |
+| `findings list [<source>]` | lists the open findings, of one source when named | a row per finding: `id`, `label` (the team's own severity word), `subject`, `status` (`open`, `settled` or `closed`), `link` (an address, or empty), `source`, and any plain field a rule may test, such as `package`, `installed` and `fixed` |
+| `findings read <id>` | reads one finding, whatever its status | the row; a settled one adds `rule`, `approver` and `expires` |
+| `findings settle <id> <rule> <approver> <expires>` | optional: records the finding as settled under an approved rule, by its approver, until a date at most 90 days out | the row as read back, `status` `settled` |
+| `findings recheck <source>` | optional: asks the source to read again now, once; the next read decides | the source's row |
+| `findings at <commit>` | optional: the findings a read of the sources at one commit reports, whatever their status | a row per finding, as `list`; nothing for a commit no source has read |
+
+**What a row holds.** Ids, names, a status, a link and plain values, never an advisory, a description or a
+recommendation: an agent reads these rows unattended. A plain value is one line of at most 80 letters, digits, spaces
+and `_ # @ . : + / ^ ~ = -`, and no sentence; a field name is 1 to 40 small letters, digits and `_`; a row has at most
+24 fields. `rank` is the core's, never the adapter's: the label read through the team's mapping under `severity:` in
+`workspace.yaml` onto the one scale (critical, high, medium, low). A label the team has not mapped ranks critical, the
+runner says so, and the contract check names it until the team maps it.
+
+**One check for every answer.** `finding_rows` in `slot.py` reads each answer of this slot as data from outside, for
+the runner, the contract check and the agents alike: at most 500 rows and 262144 characters, every row one JSON object
+with its fields, every value plain, every status known. An answer that fails any of it is refused whole: the runner
+prints none of it and exits 1.
+
+**A settle is bounded.** It needs all four parts, the expiry a date after today and at most 90 days out, so nothing
+stays settled unseen. The runner refuses a settle that lacks one before the team's program starts, and the adapter
+refuses it again: an agent's code may call the adapter itself. Who may settle, and under which rules, is the team's
+rule book, not this contract: an agent settles only under a rule of the findings setup as the team agreed it, with the
+approver the record of that agreement names (`findings_rules.py`).
+
+**`at` reads one commit.** It takes one commit id, a name of letters, digits and `_ # . : -` that never starts with a dash;
+the runner refuses anything else before the team's program starts. Its answer is checked like `list`. The review agent's
+tick calls it for a change's base and head when the change touches a dependency manifest, since a worker holds no
+credential; an agent reads every verb of this slot through `findings_answer` in `agent.py`, which checks each argument
+and each answer the same way.
+
+**Before an agent starts work on findings** it calls `findings_probe` in `agent.py`: the slot must answer `sources` now,
+with at least one source and an answer that passes the check. A probe that fails is "This is not a pass", told to a
+person once until the slot answers again.
+
+**A stale source is a coverage defect.** A reading that no longer covers what it says gives false comfort: its findings
+are not the target's. `stale` is checked like every field, and anything but true, false, null, empty or a plain reason
+refuses the answer. A findings agent records a stale source it acts on in the known-issues register once and asks a
+person once; its findings take no worker and count as undisposed until the adapter stops marking it. A ready-made
+setup says how its adapter fills the field.
+
+**What an agent acts on is the team's findings setup.** `findings/<name>.yaml`, a control file like everything under
+`slots/`, puts each source the slot lists under a class: `in` (acted on), `platform` (acted on, and its items say it
+backs more than one product), `narrow` (critical findings only, and only when the setup's `narrow_when:` sentence
+holds), `retired` (counted, never made an item, until a person moves it) or `out` (never touched). It names the ranks
+acted on, the guards no rule overrides, the proof (one of the verification method's shapes), the output (`item`, `ask`
+or `report`), the interval in minutes and the cap per run. Its `rules:` each test fields a finding row carries
+(`field: value` or `field: [value, value]`) and match only when every tested field is on the finding and holds; its
+`protect:` conditions name what no rule settles, and there a field the finding lacks counts as holding. A rule settles
+only an open finding at an acted rank from an `in`, `platform` or `narrow` source (narrow at critical only). An agreed
+rule settles unattended through this slot for its `days:`, at most 90; a rule only in a local copy runs dry, counted
+on the agent's ledger and never written. `findings_setup.py` reads it, a findings agent only as the team agreed it,
+never the copy here (whose rules run dry), and a setup that fails any check (an unknown key, a repeated rule id,
+`days:` out of range among them) is not used at all. A source the slot lists that the setup classes nowhere is
+unmapped: counted, never touched, and told to a person once until it is classed. The health check reads every setup
+and, when the slot answers, names the unmapped sources. `<core>/findings/` holds the ready-made setups; security is
+the first. The sheets of the file adapter below live in another folder: `findings/` holds setups only.
+
+**A sheet fills the slot.** `<core>/adapters/findings-file`, copied to `slots/findings`, reads each CSV file, and the
+first table of each markdown file, in the folder the first line of `slots/findings-folder` names, inside the workspace.
+Each file is a source named by its file name; its header row names the columns (`id`, `label`, `subject` and `status`
+needed, `link` optional, any other a plain field). A blank status is open, and `list` shows every row not settled or
+closed, so a status the slot does not know refuses the answer instead of hiding the row. Its `settle` writes the
+status, rule, approver and expiry back into the row, adding a column the sheet lacks; it has no `recheck` and no `at`.
+
+## A slot of the team's own
+
+A system no core slot covers (a document store, a publishing channel, a data source, or what a release or done means
+in the team's own process) gets a slot of the team's own. Its contract is a file the team writes beside its program,
+`slots/<name>.yaml`, a control file like everything under `slots/`. It names the slot, each verb, whether it reads or
+writes, the fields a reading verb's rows carry, and the effect class of each writing verb. A worked example: a team
+whose release is its own definition of done, and not a deploy, declares
+
+    slot: process
+    reads:
+      release: kind, name, done_when
+      done: kind, rule
+    writes:
+      mark-released: release
+
+and its program at `slots/process` answers `process release` with a row per kind of work and what makes a release of
+it (a report: sent to the client; a code change: deployed and watched for an hour), `process done` with the rule each
+kind of work is done by (a second reader signed it off), and `process mark-released <id>` by recording a release in the
+team's own tool. A mode then reads the team's own definition instead of assuming one.
+
+- **Its name is its own:** 1 to 40 small letters, digits and dashes, a letter first, never a core slot's name. The
+  `slot:` line and the file name agree.
+- **It is checked like a core slot.** The contract check calls each reading verb with no arguments, so a reading verb
+  lists, and fails a line that is not one JSON object, a row without a declared field and a credential in a program's
+  arguments. It never calls a writing verb.
+- **Its answer is untrusted data,** marked by the runner like every slot's.
+- **A writing verb is gated by its class:** one of the strong actions, send outside the team, publish, change live
+  data, delete data, release, create a tracker item. Its gate is named by the class, the slot and the verb
+  (`release: process mark-released`); it waits for an approver's yes naming the subject, and a standing grant on it
+  names its exact target and holder. A writing verb with no class, or a class not on that list, is refused: an
+  effect nobody named never passes.
+- **A contract with any problem is refused whole:** the runner calls none of its verbs, and the contract check and the
+  health check fail on it. The runner and the gate read the contract as the team agreed it, the copy on the team's
+  branch on git. A contract the team agreed that is missing, unreadable or refused here gates every call of its slot,
+  and no standing grant opens that gate.
+
 ## The mock adapter
 
 `<core>/mocks/slot` is one file that stands in for any slot: copied to `slots/tracker`, `slots/ask`,
-`slots/code-host`, `slots/monitoring` and `slots/evidence`, it answers as the slot it is named after and keeps
+`slots/code-host`, `slots/monitoring`, `slots/evidence` and `slots/findings`, it answers as the slot it is named after and keeps
 everything in plain JSON files (the evidence slot's bytes beside them, named by their sha256). It is for a trial, a
 simulated team, or a dry run of a mode before the real adapters exist. Every clone of the team points at one shared
 folder through the first line of `slots/mock-home`; without that file each clone keeps its own world under
@@ -156,6 +284,11 @@ clone's git user name), `ask sim-open`, `ask sim-notes`, `code-host sim-check`, 
 `sim-approve` and `sim-merge` (a build finishes, a reviewer approves, a person merges, under a branch rule that
 counts approvals, wants every check passed and no open blocker, and refuses the names listed as agents),
 `code-host sim-deploy <build> <item>...` (a build carrying those items reaches production; the mock answers `deploys`
-only after `sim-rule deploys on`, so by default it is a team without the step),
-`monitoring sim-alarm`, `sim-clear`, `sim-check` and `sim-log`. A real adapter has none of them, and a mode never
+only after `sim-rule deploys on`, so by default it is a team without the step), `code-host sim-diff <review> <file>`
+(the request's diff, which its `diff` answers until `sim-rule diff off`),
+`monitoring sim-alarm`, `sim-clear`, `sim-check` and `sim-log`, and `findings sim-source <name> <what it covers>`,
+`sim-finding <source> <label> <subject words> [field=value]...` and `sim-close <id>` (a scan reports a finding, or
+stops reporting it), `findings sim-stale <source> [why words]` (a source stops covering what it says, or covers it
+again with no words), and `findings sim-at <commit> <id>...` (a scan of that commit reports those findings, which its `at`
+then answers; its code-host rows carry a `base` for each change). A real adapter has none of them, and a mode never
 calls one.

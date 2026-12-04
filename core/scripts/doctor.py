@@ -9,11 +9,12 @@ is checked against, and --rebuild puts back what is missing. Size and routing on
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import common
 from common import config, listed, load_events, path_problem
-from slot import SLOTS
+from slot import team_names, team_slot, used
 from untrusted import shown, suggest
 
 SYNC_ROOT_MARKERS = ('/dropbox', '/onedrive', '/library/cloudstorage/', '/mobile documents/', '/google drive', '/icloud')
@@ -27,7 +28,7 @@ SECRET_PATTERNS = [
 # ponytail: regex guesses, not detection. English street words and common phone shapes only, and a
 # person's name is never caught. Upgrade path: a per-team pattern list in workspace.yaml, or a PII library.
 PERSONAL_PATTERNS = [
-    ('an email address', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')),
+    ('an email address', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b')),
     ('a phone number', re.compile(r'(?<![\w.+-])(?:\+\d[\d ()-]{7,}\d|\(?0\d[\d ()-]{6,}\d|\d{3}[ .-]\d{3}[ .-]\d{4})(?![\w-])')),
     ('a street address', re.compile(r'\b\d{1,5}[A-Za-z]? (?:[A-Z][a-z]+ ){1,3}'
                                     r'(?:Street|St|Road|Rd|Lane|Ln|Court|Ct|Avenue|Ave|Drive|Dr|Close|Place|Pl|Way)\b')),
@@ -177,6 +178,7 @@ def extra_checks(ws, cfg, events, files):
     fails, warns = approval.grant_findings(ws, cfg)
     gated = cfg.get('gated_commands') if isinstance(cfg.get('gated_commands'), dict) else {}
     backstops = cfg.get('backstops') if isinstance(cfg.get('backstops'), dict) else {}
+    slots = used(ws)
     for g, pattern in gated.items():
         try:
             blank = not isinstance(pattern, str) or not pattern.strip() or not re.compile(pattern)
@@ -186,7 +188,7 @@ def extra_checks(ws, cfg, events, files):
             fails.append(f'gated_commands: "{shown(g, 80)}" has no pattern the hook can read, so it gates nothing: a person writes '
                          'the pattern over the words of the command that performs the action, or removes the line')
             continue
-        for slot in SLOTS:
+        for slot in slots:
             f = Path(ws) / 'slots' / slot
             if 'slot' in pattern and slot in pattern and (not f.is_file() or 'is not filled in' in f.read_text(encoding='utf-8', errors='ignore')):
                 warns.append(f'the gated action "{shown(g, 80)}" is written over the {slot} slot, and the {slot} slot is not filled in: '
@@ -200,7 +202,26 @@ def extra_checks(ws, cfg, events, files):
               'honest answer and not a backstop. Until an approver names what stops the action outside the hook, a reworded '
               'command is stopped by nothing'
               for g in gated if NO_BACKSTOP.fullmatch(str(backstops.get(g) or '').strip())]
+    fails += [f'slots/{name}.yaml: {why}. The {name} slot is refused until a person fixes its contract'
+              for name in team_names(ws) for why in team_slot(ws, name)[1]]
     return fails + approval.unapproved_control_writes(ws, events), warns
+
+
+def check_findings(ws):
+    """(fails, warns) of the team's findings setups: each that fails a check is not used, and for each that is, the sources
+    the findings slot lists and it classes nowhere are named once."""
+    import agent
+    import findings_setup
+    read = {n: findings_setup.read(ws, n) for n in findings_setup.names(ws)}
+    fails = [f'findings/{n}.yaml: {why}. The setup is not used until a person fixes it' for n, (_, whys) in read.items() for why in whys]
+    used = {n: s for n, (s, _) in read.items() if s}
+    if not used:
+        return fails, []
+    rows, why = agent.findings_sources(ws, time.time())
+    if why:
+        return fails, [f'the findings slot did not answer its sources ({why}), so no unmapped source was counted']
+    unmapped = {n: findings_setup.unmapped(s, [r['source'] for r in rows]) for n, s in used.items()}
+    return fails, [findings_setup.unmapped_line(n, u) for n, u in unmapped.items() if u]
 
 
 def part_checks(ws):
@@ -300,7 +321,11 @@ def check(ws, rebuild=False):
     import run
     fails += run.team_problems(cfg.get('run') if isinstance(cfg.get('run'), dict) else {})
     f2, w2 = extra_checks(ws, cfg, events, files)
+    f4, w4 = check_findings(ws)
+    f2, w2 = f2 + f4, w2 + w4
     f3, w3, parts = part_checks(ws)
+    import agent
+    f3 += [f'agent kind {kind}: {why}. No agent of that kind runs until the parts are fixed' for kind, why in agent.declared()[1].items()]
     if (ws / 'runbooks').is_dir() and 'trampo-runbooks' not in parts:
         w3.append('runbooks/ exists and the runbooks part is not installed beside this core at its version, so no runbook was '
                   'checked. Install or update it, or run its own scripts/health.py on this folder')

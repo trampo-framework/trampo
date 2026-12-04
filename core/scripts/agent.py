@@ -9,13 +9,15 @@
   agent.py --ws W not-reviewed NAME REVIEW WHY   a review worker's last word (review_agent.py)
   agent.py --ws W monitor|release NAME --dry-run
                                   a trial tick: prints what it would tell; posts, shares and remembers nothing
+  agent.py --ws W handover NAME ITEM  a card worker's last word: its commit, proof or question are files in sessions/ITEM/,
+                                  and the next tick does every outward act from them (outward.py)
   agent.py --ws W wait NAME ITEM KEY   a worker's own word that ITEM waits on the answer to the question it asked as KEY
   agent.py --ws W pause NAME      stop NAME's ticks until `resume`; a person's switch
   agent.py --ws W resume NAME
   agent.py --ws W last NAME       the one word the last tick left
 
 agents/NAME.yaml:
-  kind: card | monitor | release | review
+  kind: card | monitor | release | review, or a kind an installed part declares (`declared`), such as findings
   assignee: the tracker name the agent's items are assigned to, and for a review agent the name the code host shows on its
             comments (default NAME)
   cap: most units worked at once (default 1)
@@ -24,22 +26,28 @@ agents/NAME.yaml:
   review_minutes / intake_hours / max_comments: (review) see review_agent.py
   watches: (monitor) one agent name per line
   stuck_hours / dirty_hours: (monitor) limits, default 8 and 1
+  claim_hours: (monitor) a claim taken this many hours before its holder's last tick is told to a person once (default 8)
   systems / window_hours: (release) the systems whose checks are read, and how long an item is watched after it is done (default 24)
   undeployed_days: (release) how long a done item waits for the production deploy the code host reports before it is left
                    unwatched and a person told (default 14); only with the code host's deploys step
 
 The foundation every agent goes through: `begin` (definition, beat, pause), `start` (one worker under the cap), `tell`
-(a person told at most once per subject per window), `ledger`, `candidate` (a memory entry a person accepts or
-declines), `share` and `finish`. A kind is a tick function, here or in a module of its own named in KINDS, with the
-fields its definition takes. The contract is in docs/agents.md.
+(a person told at most once per subject per window), `ledger`, `diary` (the agent's one ledger a day), `candidate` (a
+memory entry a person accepts or declines), `share` and `finish`. A kind is a tick function, here or in a core module
+named in KINDS, or a module a part declares under agent_kinds: in its module.md, with the fields its definition takes.
+Workers of the card agent and the findings agents share one pool when the team sets run: pool, items first (`start`,
+`room`). The contract is in docs/agents.md.
 
 The card agent picks up items assigned to it, claims an open one, starts a worker through `launch` while under the cap, and
-records its tick. It never merges, approves, moves an item to done, reads production or creates an item: this script has no code path
-that does, and the slots' own rules refuse the rest. A tick with nothing to do writes one word to
+records its tick. Its worker writes no outward state: the tick shares the commit the worker hands over, deploys it to the test
+environment under that environment's lock, posts the proof and the question, and moves the item to ready for release. It never
+merges, approves, moves an item to done, reads production or creates an item: this script has no code path that does, and the
+slots' own rules refuse the rest. A tick with nothing to do writes one word to
 .trampo/agents/agent-NAME.last and prints nothing else.
 """
 import argparse
 import importlib
+import importlib.util
 import json
 import os
 import re
@@ -47,21 +55,24 @@ import stat
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
+import claims
 import common
 import event
-from run import ITEM_ID, collides, credential_env, credentials_unproven, slot_rows, worker_config
-from slot import NOT_FILLED, deploy_rows
+import outward
+import severity
+from run import ITEM_ID, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
+from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
-# the order every agent keeps when goals pull apart
-PRIORITY = ('security', 'quality', 'velocity')
 NOT_A_PASS = 'This is not a pass'
 
-WORDS = ('idle', 'paused', 'launched', 'waiting', 'capped', 'ready-for-release', 'no-tracker', 'no-code-host')
+WORDS = ('idle', 'paused', 'launched', 'proved', 'settled', 'waiting', 'capped', 'ready-for-release', 'no-tracker', 'no-code-host')
+READY = 'ready for release'
 OUR_LIMIT_STATES = ('open', 'in progress')
 # where an agent may still write to its item: from pickup until its last act, the move to ready for release
 AGENT_STATES = (*OUR_LIMIT_STATES, 'in review')
@@ -145,7 +156,7 @@ def moved_once(ws):
 
 
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
-STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched')
+STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions')
 
 
 class Damaged(SystemExit):
@@ -194,7 +205,9 @@ def level(ws):
 
 def share(ws, name, now, also=()):
     """Write the agent's state into the tracked file and send it: one commit for a tick that changed something, none
-    for one that did not. The beat alone is shared once an hour."""
+    for one that did not. The beat alone is shared once an hour. Every claim the agent holds for a unit that left its
+    pool is released first: at ready, at a park and at a takeover alike."""
+    outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')))
     f, old = shared(ws, name)
     state = {'pool': load(ws, name, 'pool'), 'waits': load(ws, name, 'waits'), 'paused': mark(ws, name, 'pause').exists()}
     if {k: old.get(k) for k in state} != state or now - when(old.get('beat')) >= BEAT_SHARED:
@@ -240,8 +253,15 @@ def program(ws, cfg, field, item, env=None):
     return False, (r.stderr or r.stdout).strip()[:200]
 
 
-def launch(ws, cfg, item):
-    return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0]})
+def launch(ws, cfg, item, ports=(), brief=None):
+    """Run the definition's launch program for one unit. With a brief, its worker is a read worker (reader.py): the program
+    gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds."""
+    if brief is None:
+        return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports)})
+    import reader
+    scoped = credential_env(worker_config(ws))[0]
+    env = {k: v for k, v in os.environ.items() if k not in scoped}
+    return program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
 
 
 def acting(ws):
@@ -303,16 +323,70 @@ def begin(ws, name, now, dry=False):
     return cfg, 'damaged'
 
 
-def start(ws, cfg, pool, unit, now):
-    """One worker for one unit through the definition's launch program; the unit holds a place under the cap. Nothing
-    starts while the worker credentials are not proven."""
+def start(ws, cfg, pool, unit, now, lane=None, brief=None):
+    """One worker for one unit through the definition's launch program; the unit holds a place under the cap, and in the
+    one worker pool when the agent's workers share it (`lane`). With a brief it is a read worker, which needs no port.
+    Nothing starts while the worker credentials are not proven."""
     unproven = credentials_unproven(ws)
     if unproven:
         return False, '; '.join(unproven)[:200]
-    ok, said = launch(ws, cfg, unit)
+    why = place(ws, cfg, unit, lane)
+    if why:
+        return False, why
+    ports = claims.ports(ws, unit, f"agent {cfg['name']}") if brief is None and claims.port_range(worker_config(ws)) else ()
+    if ports is None:
+        return False, 'no block of ports under run: ports is free and shared for its worker yet'
+    ok, said = launch(ws, cfg, unit, ports, brief)
     if ok:
         pool[unit] = stamp(now)
     return ok, said
+
+
+def pool_sizes(ws):
+    """(the one worker pool's size, the most of it items take) as the team agreed them under run: in workspace.yaml, or
+    (None, None) when it sets no pool. Items may take the whole pool unless `items` says less."""
+    cfg = worker_config(ws)
+    size, items = cfg.get('pool'), cfg.get('items')
+    if not (isinstance(size, int) and size > 0):
+        return None, None
+    return size, items if isinstance(items, int) and 0 <= items <= size else size
+
+
+def places(ws):
+    """{lane: places held} in the one worker pool now, every copy's, as the shared claims say."""
+    return Counter(str(r.get('key')).partition(':')[0] for _, r in claims.shared(ws) if r.get('kind') == 'worker')
+
+
+def items_room(ws):
+    """Whether an item may take one more place in the pool: always while the team sets no pool."""
+    size, items = pool_sizes(ws)
+    return size is None or places(ws)['item'] < items
+
+
+def room(ws, cfg, pool):
+    """How many more workers an agent whose units are not items may start now: items first, so the pool's size less
+    every place held; with no pool set, its own cap less its workers."""
+    size = pool_sizes(ws)[0]
+    return int(cfg['cap']) - len(pool) if size is None else size - sum(places(ws).values())
+
+
+def place(ws, cfg, unit, lane):
+    """None when the unit's worker holds a place in the one pool now, or there is no pool or lane; else why it holds none.
+    An item's place is its own; the other lanes take numbered places, so two copies never fill one."""
+    size = pool_sizes(ws)[0]
+    if size is None or lane is None:
+        return None
+    key = f'item:{unit}'
+    if lane != 'item':
+        taken = {str(r.get('key')) for _, r in claims.shared(ws) if r.get('kind') == 'worker'}
+        key = next((f'{lane}:{n}' for n in range(1, size + 1) if f'{lane}:{n}' not in taken), None)
+        if key is None:
+            return 'no place in the worker pool is free'
+    over = claims.take(ws, 'worker', key, unit, f"agent {cfg['name']}")
+    if over is None:
+        return None
+    return 'its place in the worker pool is not shared yet' if over is claims.UNSHARED else \
+        f'its place in the worker pool is held by {claims.who(over)}'
 
 
 UNPROVEN = 'credentials-unproven'
@@ -321,13 +395,71 @@ UNPROVEN = 'credentials-unproven'
 def proven_or_told(ws, name, now):
     """Why the worker credentials are not proven, told to a person once until the probes hold again; empty when they hold."""
     unproven = credentials_unproven(ws)
-    told = load(ws, name, 'told')
-    if unproven:
-        tell(ws, name, [UNPROVEN], f'{name} claims and starts nothing until the worker credentials are proven: ' + '; '.join(unproven),
-             now, every=float('inf'))
-    elif UNPROVEN in told:
-        mark(ws, name, 'told', json.dumps({k: v for k, v in told.items() if k != UNPROVEN}))
+    told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven: '
+               + '; '.join(unproven), now)
     return unproven
+
+
+def told_until(ws, name, key, text, now):
+    """Tell a person once while `text` says what is wrong, and again only after a call with no text says it holds."""
+    if text:
+        tell(ws, name, [key], text, now, every=float('inf'))
+        return
+    told = load(ws, name, 'told')
+    if key in told:
+        mark(ws, name, 'told', json.dumps({k: v for k, v in told.items() if k != key}))
+
+
+UNANSWERED = 'findings-unanswered'
+
+
+def answered(ws, slot, verb, *args):
+    """(what the slot printed, '') to one read verb now, or (None, why) when it gave no answer. Every argument is a plain
+    id, since it comes from another system."""
+    prog = Path(ws) / 'slots' / slot
+    if not prog.is_file():
+        return None, 'it is not filled in'
+    if not all(FINDING_ID.fullmatch(str(a)) for a in args):
+        return None, f'{verb} was given an id that is not a plain name, so it was not called'
+    try:
+        r = subprocess.run([str(prog), verb, *args], cwd=ws, capture_output=True, text=True, errors='replace', timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f'it did not answer ({type(e).__name__})'
+    if r.returncode == NOT_FILLED:
+        return None, f'it has no {verb}'
+    if r.returncode:
+        return None, f'it failed with exit {r.returncode}'
+    return r.stdout, ''
+
+
+def findings_answer(ws, now, verb, *args, unranked=None):
+    """(rows, '', what it printed) of the findings slot's answer to one read verb now, each row checked as data and ranked by
+    the team's mapping, an unmapped label added to unranked; or (None, why, '') when it gave no answer that is read. The
+    agents' one way to read the slot."""
+    text, why = answered(ws, 'findings', verb, *args)
+    if text is None:
+        # a slot that has no sources is one the team has not filled in, as the stub answers
+        return None, 'it is not filled in' if why == 'it has no sources' else why, ''
+    rows, why = finding_rows(verb, text, now, severity.table(ws), set() if unranked is None else unranked)
+    return (rows, '', text) if why is None else (None, why, '')
+
+
+def findings_sources(ws, now):
+    """(rows, '') of the sources the findings slot answered now, checked as data, or (None, why) when it did not answer
+    with one it reads."""
+    rows, why, _ = findings_answer(ws, now, 'sources')
+    return (rows, '') if rows else (None, why or 'it names no source it reads')
+
+
+def findings_probe(ws, name, now):
+    """(the sources the findings slot answered now, ''), or (None, why it did not), told to a person once as not a pass
+    until it answers again. An agent that reads findings calls it before it starts any work."""
+    rows, why = findings_sources(ws, now)
+    # the verdict comes first, so the notice's length cap never cuts it
+    told_until(ws, name, UNANSWERED, why and f'{NOT_A_PASS}: {name} reads no finding, as the findings slot did not answer its '
+               f'sources: {why}', now)
+    return rows, why
 
 
 def words(ws, name, unit):
@@ -408,6 +540,12 @@ def tell(ws, name, keys, text, now, every=DAY):
     return True
 
 
+def unranked(ws, name, labels, now):
+    """Tell a person once of each severity label that ranked critical because it maps to no rank."""
+    for label in sorted(labels):
+        tell(ws, name, [f'unranked:{shown(label, 40)}'], severity.unmapped(label), now, every=float('inf'))
+
+
 def notify(ws, name, text):
     """The one way anything here tells the team, as one line naming the sender. A notice says which thing, its state and one
     line of why: it reaches a channel more people read than the item, so no body, comment, reply or payload goes in, and the
@@ -436,17 +574,63 @@ def ledger(ws, sid, kind, ev, **fields):
     return Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
 
 
-def candidate(ws, sid, rel, seed, entry):
-    """Append a candidate entry to a memory file through the write rules: the journal on a shared folder, a file the
-    tick commits on git. A candidate is never a standard: a person accepts or declines it."""
+def day_ledger(ws, name, kind, now):
+    """The sid of the agent's ledger of the day, opened with its start line when the caller has a line to write."""
+    sid = f'{name}-{datetime.fromtimestamp(now, timezone.utc):%Y%m%d}'
+    if not any(e.get('ev') == 'start' for e in common.session_events(ws, sid)):
+        ledger(ws, sid, kind, 'start', subject=name)
+    return sid
+
+
+def diary(ws, name, kind, now, ev, **fields):
+    """One line in the agent's ledger of the day, which the day's first line opens, so a tick that writes none opens none.
+    Its workers keep no ledger of their own: their start, end and usage go here. The path, so the tick shares it."""
+    return ledger(ws, day_ledger(ws, name, kind, now), kind, ev, **fields)
+
+
+def remembered(ws, sid, rel, text):
+    """Write a memory file through the write rules: the journal on a shared folder, a file the tick commits on git."""
     f = Path(ws) / rel
-    text = (f.read_text(encoding='utf-8') if f.is_file() else Path(seed).read_text(encoding='utf-8')) + entry
     if common.storage_of(ws) == 'files':
         event.journal_write(ws, sid, rel, text)
     else:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding='utf-8')
     return f
+
+
+def memory_text(ws, rel, seed):
+    f = Path(ws) / rel
+    return f.read_text(encoding='utf-8') if f.is_file() else Path(seed).read_text(encoding='utf-8')
+
+
+def candidate(ws, sid, rel, seed, entry):
+    """Append a candidate entry to a memory file. A candidate is never a standard: a person accepts or declines it."""
+    return remembered(ws, sid, rel, memory_text(ws, rel, seed) + entry)
+
+
+KNOWN = 'memory/shared/known-issues.md'
+ISSUE = re.compile(r'^## issue-(\d+):', re.M)
+
+
+def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply):
+    """A new entry in the known-issues register under the agent's ledger of the day, as the register's write rules say,
+    and its line at the top of For review: the path, or None when an entry carries the fingerprint already. The entry
+    claims live state, so it carries its stamp."""
+    text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
+    if f'\nFingerprint: {fingerprint}\n' in text:
+        return None
+    sid, day = day_ledger(ws, name, kind, now), f'{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}'
+    n = max(map(int, ISSUE.findall(text)), default=0) + 1
+    entry = (f'## issue-{n}: {failure} ({day}, {sid})\nFingerprint: {fingerprint}\nStatus: for review\n'
+             f'As of {day} ({sid}); re-check: {recheck}\nEvidence: {evidence}\n**How to apply:** {apply}\n\n')
+    top, head, review = text.partition('## For review\n')
+    if not head:
+        return remembered(ws, sid, KNOWN, text.rstrip('\n') + '\n\n' + entry)
+    review = re.sub(r'^- none yet\n', '', review, count=1, flags=re.M)
+    first = re.search(r'^- ', review, re.M)
+    at = first.start() if first else len(review)
+    return remembered(ws, sid, KNOWN, top + entry + head + review[:at] + f'- issue-{n}: {failure}\n' + review[at:])
 
 
 def tick(ws, name, now=None):
@@ -463,6 +647,9 @@ def tick(ws, name, now=None):
         if said.get('verb') == 'wait' and item in pool and key in asked(ws):
             waits[item] = key
             del pool[item]
+        elif said.get('verb') == 'handover' and item in pool:
+            if not handed_over(ws, name, cfg, item, pool, waits, notes, now):
+                continue
         else:
             notes.append(f'{item}: a word that is not a wait on a question asked from here was set aside')
         mark(ws, name, 'pool', json.dumps(pool))
@@ -509,7 +696,7 @@ def tick(ws, name, now=None):
         if item in waits:
             word = 'waiting' if word in ('idle', 'capped') else word
             continue
-        if len(pool) + len(waits) >= int(cfg['cap']):
+        if len(pool) + len(waits) >= int(cfg['cap']) or not items_room(ws):
             word = 'capped' if word == 'idle' else word
             continue
         why = collides(ws, item, agent=name)
@@ -525,7 +712,7 @@ def tick(ws, name, now=None):
         if why:
             notes.append(f'{item}: no worker started, {why}')
             continue
-        ok, said = start(ws, cfg, pool, item, now)
+        ok, said = start(ws, cfg, pool, item, now, lane='item')
         if ok:
             ran[item] = pool[item]
             word = 'launched'
@@ -535,7 +722,29 @@ def tick(ws, name, now=None):
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
     mark(ws, name, 'launched', json.dumps(ran))
-    return finish(ws, name, word, notes + share(ws, name, now, promoted))
+    records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
+    return finish(ws, name, word, notes + share(ws, name, now, promoted + records))
+
+
+def handed_over(ws, name, cfg, item, pool, waits, notes, now):
+    """Apply a card worker's handover: every outward act from its files, through the one place that does them. False when
+    its commit waits for the test environment's lock, so its word stays for the next tick."""
+    word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args))
+    notes += said
+    if word == 'waiting':
+        return False
+    if word == 'asked':
+        waits[item] = value
+    elif word == 'ready':
+        why = written(ws, cfg, 'move', item, *READY.split())[1]
+        if why:
+            notes.append(f'{item}: its proof is posted and it was not moved to {READY}: {why}')
+    if word in ('failed', 'nothing'):
+        tell(ws, name, [f'handover:{item}:{said[-1]}'], f'{item}: the worker\'s handover went nowhere. {said[-1]}', now,
+             every=float('inf'))
+    else:
+        del pool[item]
+    return True
 
 
 def asked(ws):
@@ -557,6 +766,16 @@ def wait(ws, name, item, key):
     return 'waiting', [f'{item}: waits on the answer to {key}, from the next tick']
 
 
+def handover(ws, name, item):
+    """A card worker's last word, left for the tick: its commit, proof and question are already files in its record, and
+    acting outward from the worker would skip the pause, the damaged-state check and the lock the tick holds."""
+    spec(ws, name)
+    if item not in load(ws, name, 'pool'):
+        raise SystemExit(f'agent.py: {name} has no worker on {item}, so there is nothing to hand over')
+    say(ws, name, 'handover', item)
+    return f'{item}: handed over; the next tick of {name} does the outward acts and says what it did'
+
+
 def finish(ws, name, word, notes):
     mark(ws, name, 'last', word)
     return word, notes
@@ -569,6 +788,36 @@ def age_hours(ws, rel, now):
         return 0
 
 
+def ticked(ws, name):
+    """(when agent `name` last ticked, whether it ticks in this clone, the state it shared). An agent in this clone is read
+    from its own files; one in another clone from what it shared, an hour coarser."""
+    beat, far = mark(ws, name, 'beat'), shared(ws, name)[1]
+    here = beat.exists() and beat.stat().st_mtime >= when(far.get('beat'))
+    return (beat.stat().st_mtime if here else when(far.get('beat'))), here, far
+
+
+def holder_ticked(ws, holder):
+    """When the agent that holds a claim last ticked, or None for a holder that is not one of this workspace's agents."""
+    name = str(holder).removeprefix('agent ')
+    if name == holder or not re.fullmatch(r'\w[\w.-]*', name) or not (Path(ws) / 'agents' / f'{name}.yaml').is_file():
+        return None
+    return ticked(ws, name)[0] or None
+
+
+def closed(ws, item):
+    rows = slot_rows(ws, 'tracker', 'read', item) if ITEM_ID.fullmatch(item) else None
+    return bool(rows) and rows[0].get('state') == 'done'
+
+
+def swept(ws, cfg, now, dry):
+    """The claims sweep: released lines for claims whose item is done, and (subject, line) for each stale claim. This
+    machine's test-environment locks go first, so a done item's lock goes before its claim, whose release says it."""
+    hours, done = float(cfg.get('claim_hours', 8)), lambda item: closed(ws, item)
+    lines, stale = outward.swept(ws, done, hours, now, dry)
+    more, later = claims.swept(ws, done, lambda holder: holder_ticked(ws, holder), hours, now, dry)
+    return lines + more, stale + later
+
+
 def findings(ws, name, now, fetch=True):
     cfg = spec(ws, name)
     found = []
@@ -577,11 +826,9 @@ def findings(ws, name, now, fetch=True):
     stuck, dirty = float(cfg.get('stuck_hours', 8)), float(cfg.get('dirty_hours', 1))
     for watched in common.listed(cfg, 'watches'):
         w = spec(ws, watched)
-        beat, far = mark(ws, watched, 'beat'), shared(ws, watched)[1]
-        # an agent in this clone is read from its own files; one in another clone from what it shared, an hour coarser
-        here = beat.exists() and beat.stat().st_mtime >= when(far.get('beat'))
-        seen, grace = (beat.stat().st_mtime, 0) if here else (when(far.get('beat')), BEAT_SHARED)
-        if now - seen > 2 * 60 * float(w['interval']) + grace:
+        seen, here, far = ticked(ws, watched)
+        grace = 0 if here else BEAT_SHARED
+        if now - seen > 2 * 60 * interval(ws, w) + grace:
             found.append((1, f'{watched}: no tick within twice its interval', f'alive:{watched}'))
         try:
             pool = load(ws, watched, 'pool') if here else far.get('pool') or {}
@@ -607,15 +854,22 @@ def monitor(ws, name, now=None, dry=False):
     """`dry` is a trial tick: it says what it would tell, and posts, shares and remembers nothing."""
     now = now or time.time()
     if dry:
-        return 'dry-run', [f'would tell: {text}' for _, text, _ in findings(ws, name, now, fetch=False)]
-    held = begin(ws, name, now)[1]
+        freed, stale = swept(ws, spec(ws, name), now, True)
+        return 'dry-run', [f'would tell: {text}' for text in freed + [t for _, t in stale]] + [
+            f'would tell: {text}' for _, text, _ in findings(ws, name, now, fetch=False)]
+    cfg, held = begin(ws, name, now)
     if held:
         return finish(ws, name, held, [])
-    found = findings(ws, name, now)
+    level(ws)
+    freed, stale = swept(ws, cfg, now, False)
+    for text in freed:
+        tell(ws, name, [f'lock:{text}'], text, now, every=float('inf'))
+    freed += [text for key, text in stale if tell(ws, name, [key], text, now, every=float('inf'))]
+    found = findings(ws, name, now, fetch=False)
     for _, text, key in found:
         if tell(ws, name, [key], text, now):
-            return finish(ws, name, 'told', [text])
-    return finish(ws, name, 'quiet' if not found else 'known', [t for _, t, _ in found])
+            return finish(ws, name, 'told', freed + [text])
+    return finish(ws, name, 'told' if freed else 'quiet' if not found else 'known', freed + [t for _, t, _ in found])
 
 
 def deploys(ws, item, now):
@@ -721,22 +975,80 @@ def release(ws, name, now=None, dry=False):
     return finish(ws, name, 'told' if notes else 'quiet', notes + said)
 
 
-# a kind's tick and the fields its definition takes; a string names the module that holds both (tick, FIELDS)
+# the core's own kinds: a tick here, or the core module that holds tick and FIELDS. A part declares the rest (`declared`).
 KINDS = {'card': tick, 'monitor': monitor, 'release': release, 'review': 'review_agent'}
 FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
           'monitor': 'interval: 15\nwatches:\n  - <agent name>\nstuck_hours: 8\ndirty_hours: 1\n',
           'release': 'interval: 15\nsystems:\n  - <system name>\nwindow_hours: 24\nundeployed_days: 14\n'}
 
 
+def declared():
+    """({kind: its module file}, {kind: why it is refused}) of the agent kinds the installed parts declare under
+    agent_kinds: in their module.md, each a kind and the file in the part that holds its tick and FIELDS. Only parts
+    installed beside the core at its version count, never a folder in the workspace, which a worker can write."""
+    import setup
+    by = {}
+    for part, top in sorted(setup.installed_parts().items()):
+        try:
+            head = common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1])
+        except (OSError, IndexError):
+            continue
+        table = head.get('agent_kinds')
+        for kind, rel in table.items() if isinstance(table, dict) else ():
+            by.setdefault(str(kind), []).append((part, Path(top), str(rel or '')))
+    found, refused = {}, {}
+    for kind, ((part, top, rel), *more) in by.items():
+        f = top / rel
+        if kind in KINDS or kind in event.KINDS:
+            refused[kind] = f'{part} declares it, and it is a kind the core keeps'
+        elif more:
+            refused[kind] = f"it is declared twice, by {' and '.join([part, *(p for p, _, _ in more)])}"
+        elif not NAME.fullmatch(kind):
+            refused[kind] = f'{part} declares it, and a kind is 1 to 40 small letters, digits and dashes, a letter first'
+        elif f.suffix != '.py' or not f.is_file() or top.resolve() not in f.resolve().parents:
+            refused[kind] = f'{part} names its module {shown(rel, 80)}, which is not a file in that part'
+        else:
+            found[kind] = f
+    return found, refused
+
+
+def kinds():
+    """Every kind an agent can be now: the core's, then those the installed parts declare."""
+    return [*KINDS, *declared()[0]]
+
+
+def kind_module(kind):
+    """The module that holds a kind's tick and FIELDS, None for a tick in this file; SystemExit saying why for a kind there
+    is not, or one refused."""
+    if kind in KINDS:
+        return importlib.import_module(KINDS[kind]) if isinstance(KINDS[kind], str) else None
+    found, refused = declared()
+    if kind in refused:
+        raise SystemExit(f'agent.py: the kind {kind!r} is refused: {refused[kind]}')
+    if kind not in found:
+        raise SystemExit(f"agent.py: {kind!r} is not a kind of agent. The kinds are: {', '.join([*KINDS, *found])}")
+    loader = importlib.util.spec_from_file_location(f"kind_{kind.replace('-', '_')}", found[kind])
+    mod = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(mod)
+    if not callable(getattr(mod, 'tick', None)) or not isinstance(getattr(mod, 'FIELDS', None), str):
+        raise SystemExit(f'agent.py: the kind {kind!r} is refused: its module has no tick or no FIELDS')
+    return mod
+
+
 def kind_of(kind):
     """(tick function, definition fields) of a kind, or SystemExit naming the kinds there are."""
-    if kind not in KINDS:
-        raise SystemExit(f"agent.py: {kind!r} is not a kind of agent. The kinds are: {', '.join(KINDS)}")
-    held = KINDS[kind]
-    if isinstance(held, str):
-        mod = importlib.import_module(held)
-        return mod.tick, mod.FIELDS
-    return held, FIELDS[kind]
+    mod = kind_module(kind)
+    return (mod.tick, mod.FIELDS) if mod else (KINDS[kind], FIELDS[kind])
+
+
+def interval(ws, cfg):
+    """Minutes between an agent's ticks: its kind's own reading of them when the kind has one (a findings agent's is its
+    setup's), else its definition's."""
+    try:
+        own = getattr(kind_module(str(cfg.get('kind'))), 'interval', None)
+    except SystemExit:
+        own = None
+    return float(own(ws, cfg) if own else cfg['interval'])
 
 
 def run_tick(ws, name, now=None):
@@ -757,10 +1069,10 @@ def new(ws, name, kind):
 def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
-    p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait', 'pause',
-                                    'resume', 'last'))
+    p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
+                                    'handover', 'pause', 'resume', 'last'))
     p.add_argument('name')
-    p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; reviewed: REVIEW; not-reviewed: REVIEW WHY')
+    p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
         p.add_argument(flag, help='reviewed: what the review worker wrote, in its worktree or sessions/REVIEW/')
     p.add_argument('--worktree', help='reviewed: ignored; the evidence is checked in the worktree the launch program named')
@@ -771,6 +1083,10 @@ def main(argv=None):
         if len(a.rest) != 2:
             p.error('wait takes NAME ITEM KEY')
         print(wait(ws, a.name, *a.rest)[1][0])
+    elif a.verb == 'handover':
+        if len(a.rest) != 1:
+            p.error('handover takes NAME ITEM')
+        print(handover(ws, a.name, a.rest[0]))
     elif a.verb == 'new':
         if len(a.rest) != 1:
             p.error('new takes NAME KIND')

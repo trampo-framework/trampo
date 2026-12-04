@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Agent claims: what an item's worker holds while it works, kept in the workspace's shared state so every copy of the
+workspace, on every machine, sees them.
+
+  area   the work area an item changes: a repository or a folder (a document folder, a data project), and the paths in
+         it the item touches; no paths is all of it
+  ports  a block of ports for the worker's local services, from the range under run: ports
+  env    a test environment's one exclusive lock, with the commit deployed under it: its shared half, beside the file on
+         the machine that outward.py takes first
+  worker a place in the one worker pool the agents share (run: pool), held while the unit's worker works: an item's
+         place is its own, a finding's is one of the pool's numbered places
+
+Each claim is one file under sessions/agents/claims/, naming its workspace, its item, its holder, the copy that took it
+and when. Two claims clash when they are of one kind and one key and, for an area, their paths overlap; and when they
+name one item from two copies, so two machines never work one item. Of two that clash, the one shared first holds, by
+the store's own order: on storage: git, the order the files landed on the team's branch (origin's, or the branch itself
+in a workspace with no origin); on storage: files, the order of an exclusive create in the shared folder. A claim
+written only in this copy holds nothing: the copy that lost removes its own and waits.
+"""
+import hashlib
+import json
+import os
+import posixpath
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+
+import common
+from untrusted import read_held, shown, walked
+
+DIR = 'sessions/agents/claims'
+KINDS = ('area', 'ports', 'env', 'worker')
+UNSHARED = {'item': None, 'unshared': True}
+CLAIM_MAX = 64 * 1024
+# ponytail: a fixed block size; a team setting when a worker runs more local services than this
+BLOCK = 10
+RANGE = re.compile(r'(\d+)-(\d+)')
+
+
+def stamp():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def copy_of(ws):
+    """This copy of the workspace: one machine's folder of it. Two clones, or one shared folder opened on two machines,
+    are two copies."""
+    f = common.config_dir() / 'machine'
+    f.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, secrets.token_hex(8).encode())
+        os.close(fd)
+    except FileExistsError:
+        pass
+    return hashlib.sha256(f'{f.read_text().strip()}:{Path(ws).resolve()}'.encode()).hexdigest()[:16]
+
+
+def paths_of(paths):
+    """The paths of an area, normalised, or ValueError for one that is not a plain path inside it."""
+    out = set()
+    for p in paths:
+        p = posixpath.normpath(str(p).strip())
+        if p.startswith('/') or p == '..' or p.startswith('../'):
+            raise ValueError(f'{shown(p, 80)} is not a path inside the area')
+        if p != '.':
+            out.add(p)
+    return sorted(out)
+
+
+def overlap(a, b):
+    return not a or not b or any(x == y or x.startswith(y + '/') or y.startswith(x + '/') for x in a for y in b)
+
+
+def clash(a, b):
+    if a.get('item') == b.get('item'):
+        return a.get('copy') != b.get('copy')
+    return (a.get('kind') == b.get('kind') and a.get('key') == b.get('key')
+            and (a.get('kind') != 'area' or overlap(a.get('paths') or [], b.get('paths') or [])))
+
+
+def who(rec):
+    return shown(rec.get('item'), 60) if rec.get('item') else "no one: this copy's claim is not shared yet, so it is tried again"
+
+
+def parsed(text):
+    try:
+        rec = json.loads(text)
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) and rec.get('kind') in KINDS else None
+
+
+def on_git(ws):
+    return common.storage_of(ws) == 'git'
+
+
+def level(ws):
+    import agent
+    return agent.level(ws)
+
+
+def store(ws):
+    """The ref whose history orders the claims: origin's branch when the workspace has an origin, else its own branch."""
+    return common.team_ref(ws) if common.git(ws, 'remote', 'get-url', 'origin')[0] else 'HEAD'
+
+
+def local(ws):
+    """[(name, claim)] in this copy's folder, shared or not. A shared folder can hold a link to anywhere on the machine that
+    opens it, so a link or anything but a small regular file is never read."""
+    try:
+        fd = walked(Path(ws) / 'sessions', ('agents', 'claims'))
+    except OSError:
+        return []
+    try:
+        held = [(n, read_held(fd, n, CLAIM_MAX)) for n in sorted(os.listdir(fd)) if n.endswith('.json')]
+    finally:
+        os.close(fd)
+    return [(n, rec) for n, (raw, why) in held if not why and (rec := parsed(raw.decode('utf-8', errors='replace')))]
+
+
+def shared(ws):
+    """[(name, claim)] of every claim in the store, the first shared first."""
+    if not on_git(ws):
+        return sorted(((n, r) for n, r in local(ws) if n[:-5].isdigit()), key=lambda c: int(c[0][:-5]))
+    at = store(ws)
+    names = [p for p in common.git(ws, 'ls-tree', '-r', '--name-only', at, '--', f'{DIR}/')[1].splitlines() if p.endswith('.json')]
+    added = common.git(ws, 'log', '--topo-order', '--diff-filter=A', '--name-only', '--format=', at, '--', f'{DIR}/')[1].split()
+    rank = {p: n for n, p in reversed(list(enumerate(added)))}
+    out = []
+    for p in sorted(names, key=lambda p: (-rank.get(p, -1), p)):
+        rec = parsed(common.git(ws, 'show', f'{at}:{p}')[1])
+        if rec:
+            out.append((posixpath.basename(p), rec))
+    return out
+
+
+def standing(ws, name, order=None):
+    """UNSHARED while the claim is not in the store; else the first shared claim that clashes with it, or None when it
+    holds."""
+    order = shared(ws) if order is None else order
+    names = [n for n, _ in order]
+    if name not in names:
+        return UNSHARED
+    mine = order[names.index(name)][1]
+    return next((r for _, r in order[:names.index(name)] if clash(r, mine)), None)
+
+
+def own(ws, kind, item, key=None, paths=None):
+    """This copy's claim files of the item, of the kind, and of the key and paths when given."""
+    me = copy_of(ws)
+    return [n for n, r in local(ws) if r.get('copy') == me and r.get('item') == item and r.get('kind') == kind
+            and (key is None or r.get('key') == key) and (paths is None or (r.get('paths') or []) == paths)]
+
+
+def committed(ws, rels, message):
+    if on_git(ws) and rels:
+        common.git(ws, 'add', '-A', '--', *rels)
+        if common.git(ws, 'commit', '-q', '-m', message, '--', *rels)[0]:
+            level(ws)
+
+
+def put(ws, rec):
+    """Write the claim into this copy: a commit on git, an exclusive create in the shared folder. The name."""
+    d = Path(ws) / DIR
+    d.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(rec, indent=1, sort_keys=True) + '\n'
+    if on_git(ws):
+        name = f'{secrets.token_hex(8)}.json'
+        (d / name).write_text(text, encoding='utf-8')
+        common.git(ws, 'add', '--', f'{DIR}/{name}')
+        common.git(ws, 'commit', '-q', '-m', f"claim: {rec['kind']} {shown(rec['key'], 60)} for {shown(rec['item'], 60)}", '--',
+                   f'{DIR}/{name}')
+        return name
+    # ponytail: the create is ordered by the folder that takes it, which a mounted share does for every machine; a sync
+    # client that copies files later cannot order two creates, so two machines there can both hold until it settles
+    draft = d / f'.{os.getpid()}.{secrets.token_hex(4)}.draft'
+    draft.write_text(text, encoding='utf-8')
+    try:
+        while True:
+            n = max((int(f.stem) for f in d.glob('*.json') if f.stem.isdigit()), default=0) + 1
+            try:
+                os.link(draft, d / f'{n:06d}.json')
+                return f'{n:06d}.json'
+            except FileExistsError:
+                continue
+    finally:
+        draft.unlink(missing_ok=True)
+
+
+def take(ws, kind, key, item, holder, paths=()):
+    """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
+    caller waits on, or UNSHARED while this copy's claim is not in the store yet."""
+    want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
+            'copy': copy_of(ws)}
+    name = next(iter(own(ws, kind, want['item'], want['key'], want['paths'])), None)
+    order = shared(ws)
+    if name is None or standing(ws, name, order) is UNSHARED:
+        level(ws)
+        order = shared(ws)
+    if name is None:
+        over = next((r for _, r in order if clash(r, want)), None)
+        if over:
+            return over
+        name = put(ws, {**want, 'holder': str(holder), 'workspace': str(common.config(ws).get('team') or Path(ws).resolve().name),
+                        'at': stamp()})
+        level(ws)
+        order = shared(ws)
+    over = standing(ws, name, order)
+    if over is UNSHARED:
+        return UNSHARED
+    if over:
+        drop(ws, [name], f'claim: {kind} {shown(key, 60)} lost to {who(over)}')
+    return over
+
+
+def holding(ws, kind, key, item, paths=None):
+    """This copy's claim of the item while it holds, as the store last read says; else None."""
+    order = shared(ws)
+    for name in own(ws, kind, str(item), str(key), None if paths is None else paths_of(paths)):
+        if standing(ws, name, order) is None:
+            return dict(order)[name]
+    return None
+
+
+def update(ws, kind, key, item, **fields):
+    """Write fields into the claim this copy's item holds, such as the commit deployed under a lock."""
+    for name in own(ws, kind, str(item), str(key)):
+        f = Path(ws) / DIR / name
+        rec = parsed(f.read_text(encoding='utf-8')) or {}
+        f.write_text(json.dumps({**rec, **fields}, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+        committed(ws, [f'{DIR}/{name}'], f'claim: {kind} {shown(key, 60)} for {shown(item, 60)}: {", ".join(fields)}')
+
+
+def drop(ws, names, message):
+    for name in names:
+        (Path(ws) / DIR / name).unlink(missing_ok=True)
+    committed(ws, [f'{DIR}/{n}' for n in names], message)
+
+
+def release(ws, item=None, holder=None, keep=(), kinds=KINDS):
+    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] freed."""
+    me, gone = copy_of(ws), []
+    for name, rec in local(ws):
+        if rec.get('copy') != me or rec.get('kind') not in kinds:
+            continue
+        if (item and rec.get('item') == item) or (holder and rec.get('holder') == holder and rec.get('item') not in keep):
+            gone.append((name, rec))
+    drop(ws, [n for n, _ in gone], f"claims released: {', '.join(sorted({shown(r.get('item'), 60) for _, r in gone}))}")
+    return [(r['kind'], r.get('key')) for _, r in gone]
+
+
+def port_range(cfg):
+    """(first, last) of `ports` in the team's run: settings, or None when it gives none or one that is not a range."""
+    m = RANGE.fullmatch(str(cfg.get('ports') or '').strip())
+    first, last = (int(m[1]), int(m[2])) if m else (0, 0)
+    return (first, last) if 1024 <= first and first + BLOCK - 1 <= last <= 65535 else None
+
+
+def ports(ws, item, holder):
+    """(first, last) of the block of ports this copy's item holds, claimed now when it holds none; None while no block is
+    free or its claim is not shared."""
+    import run
+    first, last = port_range(run.worker_config(ws))
+    mine = own(ws, 'ports', str(item))
+    if not mine:
+        level(ws)
+    taken = {r.get('key') for _, r in shared(ws) if r.get('kind') == 'ports'}
+    key = (parsed((Path(ws) / DIR / mine[0]).read_text(encoding='utf-8')) or {}).get('key') if mine else next(
+        (str(p) for p in range(first, last - BLOCK + 2, BLOCK) if str(p) not in taken), None)
+    if key is None or take(ws, 'ports', key, item, holder):
+        return None
+    return int(key), int(key) + BLOCK - 1
+
+
+def swept(ws, closed, last_tick, hours, now, dry=False):
+    """The monitor's sweep: (lines, stale). Each claim whose item `closed(item)` says is closed is released, said in one
+    line; each claim taken more than `hours` before its holder's last tick, `last_tick(holder)` (now when it cannot be
+    read), is (subject, line) in stale, for a person and never released."""
+    lines, stale, gone = [], [], []
+    for name, rec in shared(ws):
+        item, what = str(rec.get('item') or ''), f"{rec.get('kind')} {shown(rec.get('key'), 80)}"
+        if closed(item):
+            gone.append(name)
+            lines.append(f"the claim on {what} was still held for {shown(item, 60)}, which is done: "
+                         f"{'it would be released' if dry else 'released'}. Its holder ({shown(rec.get('holder'), 60)}) missed "
+                         'the release at ready, park or takeover.')
+            continue
+        tick = last_tick(str(rec.get('holder') or '')) or now
+        taken = datetime.strptime(str(rec.get('at')), '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp() \
+            if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', str(rec.get('at'))) else 0
+        if tick - taken > hours * 3600:
+            stale.append((f'claim:{name}', f"the claim on {what} for {shown(item, 60)} was taken over {hours:g} hours before its "
+                                           f"holder ({shown(rec.get('holder'), 60)}) last ticked and is still held. Nothing "
+                                           'takes it over: its holder releases it, or a person does.'))
+    if gone and not dry:
+        drop(ws, gone, 'claims released: their items are done')
+    return lines, stale

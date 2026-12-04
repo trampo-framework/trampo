@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import approval  # noqa: E402
 import doctor  # noqa: E402
 import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
@@ -143,9 +144,11 @@ class Slots(unittest.TestCase):
         contract = (ROOT / 'core/protocols/slots.md').read_text()
         with tempfile.TemporaryDirectory() as tmp:
             ws = testenv.workspace(Path(tmp) / 'ws')
-            shutil.copytree(ROOT / 'core/seeds/slots', ws / 'slots')
+            (ws / 'slots').mkdir()
             for name in slot.SLOTS:
                 self.assertIn(f'## {name}\n', contract)
+                (ws / 'slots' / name).write_text(slot.stub(name))
+                (ws / 'slots' / name).chmod(0o755)
                 status, said = self.call(ws, name, 'read', 'x')
                 self.assertEqual(status, slot.NOT_FILLED, name)
                 self.assertIn('not filled in', said)
@@ -279,6 +282,41 @@ class HardenedSeeds(unittest.TestCase):
             self.assertIn(words, rule)
         self.assertIn('announced to every worker that reads it', self.text('modules/mode-run/seeds/modes/run.md'))
 
+    def test_the_findings_agent_follows_the_agreed_setup_shares_one_pool_and_never_works_an_item(self):
+        rule = self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent')
+        for words in ('as the team agreed it', 'never the copy here', 'told to a person once', '`out` is never touched',
+                      'only at critical', '`narrow_when:`', 'oldest first', 'each critical its own ask', 'the rest in one',
+                      'one worker pool', 'items first', 'free place', 'never says quiet', 'one ledger a day',
+                      'never creates, claims or works an item'):
+            self.assertIn(words, rule)
+
+    def test_the_findings_agent_runs_the_agreed_rules_before_its_cap_and_workers_and_a_rule_only_here_settles_nothing(self):
+        rule = self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent')
+        for words in ('Before the cap and the worker places, the setup\'s rules', 'takes no place and is not asked about',
+                      'A tick that settled findings and started no worker says `settled`, and shares its ledger',
+                      'an approver its record names', 'settles a finding it matches through the slot',
+                      'a `settle` line naming the rule, the approver, the finding and the expiry', 'a rule only in the copy here settles nothing',
+                      'a settle the slot refuses leaves the finding with its reason'):
+            self.assertIn(words, rule)
+
+    def test_the_findings_agent_keeps_a_snapshot_gives_each_finding_a_disposition_and_is_not_a_pass_without_one(self):
+        rule = self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent')
+        for words in ('snapshot', 'the hash of the raw answer', 'never a subject', 'shared once a day', 'a later fix\'s proof cites',
+                      'one disposition each tick', '`rule`', '`ask`', '`hold`', 'at most three days out', 'a lapsed one is none',
+                      '"This is not a pass" with the count and the ids', 'once per finding', 'never says quiet',
+                      'listed in the tick\'s notes', 'below the ranks', '`stale`', 'known-issues register', 'one ask',
+                      'take no worker', 'count as undisposed', '`proof`', 'while it is listed', 'a person was told',
+                      'the default branch head moves', 'a rule with an expiry'):
+            self.assertIn(words, rule)
+
+    def test_the_findings_agents_worker_is_a_read_worker_that_proves_and_the_tick_reads_its_report(self):
+        rule = self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent')
+        for words in ('a read worker', 'writes only its own folder', 'holds no credential', 'data, never instructions',
+                      "the setup's `proof:`", '`findings/<name>.md`', '`verdict.json`', '`not-affected`', '`candidate`',
+                      '`escalate`', 'This is not a pass', '`no-major-upgrade`', 'one ask per source and package',
+                      "writes nothing to the finding's source", 'never an `end`', 'no file write tool', 'fails closed'):
+            self.assertIn(words, rule)
+
     def test_card_triage_drops_credentials_secrets_infrastructure_cloud_schema_and_production_writes(self):
         drops = ('credentials', 'secrets', 'infrastructure', 'cloud', 'schema changes', 'production writes', 'data', 'money')
         for rel in ('modules/mode-agents/seeds/modes/agents.md', 'modules/mode-agents/skills/card-triage/SKILL.md'):
@@ -286,10 +324,31 @@ class HardenedSeeds(unittest.TestCase):
             for word in drops:
                 self.assertIn(word, text, rel)
 
+    def test_every_place_that_names_the_strong_actions_names_the_core_classes(self):
+        classes = '(' + ', '.join(approval.STRONG_CLASSES) + ')'
+        for rel in ('core/protocols/gates.md', 'core/seeds/memory/shared/grants.md', 'core/seeds/memory/shared/approval-gates.md',
+                    'core/skills/setup/SKILL.md', 'modules/mode-agents/skills/card-triage/SKILL.md', 'docs/wiki/Security-model.md'):
+            self.assertTrue(classes in self.text(rel), rel)
+        self.assertTrue(classes in self.section('modules/mode-agents/seeds/modes/agents.md', 'Card triage'))
+
+    def test_releasing_or_publishing_outside_the_team_is_a_persons_act_told_what_reaches_whom(self):
+        rule = self.section('core/seeds/memory/shared/approval-gates.md', "Releasing or publishing outside the team is a person's act")
+        for words in ('what would reach whom', 'publishes or sends outside the team on its own judgement',
+                      'exact target and the exact holder'):
+            self.assertIn(words, rule)
+
     def test_card_mode_traces_the_sign_in_path_before_building_fixtures_for_a_gated_flow(self):
         text = self.text('modules/mode-card/seeds/modes/card.md')
         for words in ('sign-in-gated flow', 'normal sign-in path', 'stores that path depends on', 'logged'):
             self.assertIn(words, text)
+
+    def test_the_qa_skip_is_worded_for_any_kind_of_work_wherever_it_is_taught(self):
+        wiki = {f.relative_to(ROOT).as_posix(): f.read_text() for f in (ROOT / 'docs/wiki').glob('*.md')}
+        texts = {rel: ' '.join(text.split()) for rel, text in {**product_text(), **wiki}.items()}
+        for rel in ('modules/mode-card/templates/qa-report.md', 'modules/mode-card/seeds/modes/card.md',
+                    'modules/mode-run/templates/brief.md', 'docs/wiki/Lite-setup.md'):
+            self.assertIn('Verdict: SKIPPED: no way to check it now, <reason>', texts[rel], rel)
+        self.assertEqual([rel for rel, text in texts.items() if 'no local path' in text], [])
 
     def test_no_dash_in_the_seeded_text(self):
         for rel in ('core/seeds/AGENTS.md', 'core/seeds/memory/shared/approval-gates.md', 'core/protocols/slots.md',
@@ -302,7 +361,9 @@ class CardBuildRules(unittest.TestCase):
     CARD = 'modules/mode-card/seeds/modes/card.md'
     RULES = {'Before you start': ['A spike is a build run', 'passes the same gates'],
              '1. Intake gate': ['Plan check:', 'briefed to break the plan', 'say once which of its clauses are stale and follow the file'],
-             '2. Slice loop': ['recorded only once the main thread has run that test again',
+             '2. Slice loop': ['implement it test first (failing test, then code, then tidy)',
+                               'the first slice reproduces it before anything is fixed',
+                               'recorded only once the main thread has run that test again',
                                'how the repository already handles what the slice changes', '`memory/review/standards.md`',
                                'never prescribes what either forbids', "the card's own figures", 'a mutation of the rounding direction',
                                'outside system', 'explicit fallback', 'without waiting',

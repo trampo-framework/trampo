@@ -344,9 +344,9 @@ class QaBeforeDone(Case):
 
 
 class QaSkipped(Case):
-    """QA recorded as skipped (no local path to test) lets a card close as done once an approver said yes to closing it."""
+    """QA recorded as skipped (no way to check it now) lets a card close as done once an approver said yes to closing it."""
     open, card, DONE = OpenClose.open, CardClose.card, CardClose.DONE
-    SKIPPED = '## Pass 1\n\nVerdict: SKIPPED: no local path, the export runs only on the test site\n'
+    SKIPPED = '## Pass 1\n\nVerdict: SKIPPED: no way to check it now, the export runs only on the test site\n'
     CLOSE = 'python3 core/scripts/event.py close --session c1 --outcome done --goal-met "the export matches"'
 
     def setUp(self):
@@ -398,6 +398,13 @@ class QaSkipped(Case):
             (Path(self.ws) / 'sessions/item-12/qa-report.md').write_text(self.SKIPPED + f'\n## Pass 2\n\nVerdict: {verdict}\n')
             self.assertIsNone(self.gate(('human', 'Yes, close item-12 as done without QA.')), verdict)
             self.refused(verdict)
+
+    def test_a_skip_worded_either_way_is_read_as_a_skip_so_older_records_still_count(self):
+        self.approve()
+        for reason in ('no way to check it now', 'no local path'):
+            (Path(self.ws) / 'sessions/item-12/qa-report.md').write_text(f'Verdict: SKIPPED: {reason}, the export runs only on the test site\n')
+            self.assertEqual(event.qa_verdict(self.ws, 'item-12')[1], 'SKIPPED', reason)
+            self.assertIsNone(event.qa_problem(self.ws, 'item-12'), reason)
 
     def test_a_skip_with_no_reason_is_not_a_skip(self):
         (Path(self.ws) / 'sessions/item-12/qa-report.md').write_text('Verdict: SKIPPED\n')
@@ -480,6 +487,16 @@ class Report(Case):
             self.emit('--ev', 'finding', '--verdict', verdict, '--refs', 'R1:F1', sid='r', kind='review')
         out = self.run_cmd('stats')
         self.assertIn('review findings: posted 3, accepted 1, rejected 1, ignored 1, not reviewed 1; people accepted 1 of the 2 they decided', out)
+
+    def test_a_finding_carries_its_rank_on_the_scale_and_the_report_counts_posted_findings_by_rank(self):
+        self.emit('--ev', 'start', '--subject', 'R1', sid='r', kind='review')
+        for rank in ('low', 'critical', 'high', 'critical'):
+            self.emit('--ev', 'finding', '--verdict', 'posted', '--rank', rank, '--refs', 'R1:F1', sid='r', kind='review')
+        self.emit('--ev', 'finding', '--verdict', 'posted', '--refs', 'R1:F9', sid='r', kind='review')
+        self.assertEqual(self.events('r')[-2]['rank'], 'critical')
+        self.assertIn('review findings posted by rank: critical 2, high 1, medium 0, low 1', self.run_cmd('report'))
+        self.assertIn('--rank', self.refused('--ev', 'touch', '--cause', 'other', '--rank', 'high'))
+        self.refused('--ev', 'finding', '--verdict', 'posted', '--rank', 'BLOCKER', sid='r', kind='review')
 
     def test_a_finding_needs_its_verdict_and_nothing_else_takes_one(self):
         self.assertIn('--verdict', self.refused('--ev', 'finding', kind='review'))

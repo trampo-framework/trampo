@@ -4,18 +4,19 @@ A team installs the core and then any parts it wants. Each part lists what it ne
 
 | Part | Needs | Notes |
 | --- | --- | --- |
-| core | nothing | rules, hooks, protocols, setup, session, readiness, doctor, the slot runner and the mock adapters |
+| core | nothing | rules, hooks, protocols, setup, session, readiness, doctor, the slot runner, the mock adapters and a findings adapter that reads a sheet |
 | mode-adhoc | core | a session with a record |
 | mode-card | core, planning, practices, tracker slot; code-host slot to open and read the review; evidence slot optional | one item from intake to done |
 | mode-triage | core, planning, monitoring and evidence slots optional | alarms and notices, and the support week |
 | mode-review | core, code-host slot | evidence rules checked in code |
 | mode-run | core, planning, practices, tracker, ask and code-host slots, mode-card | the controller; readiness, which it calls before the first dispatch, ships in the core |
-| mode-agents | core, planning, tracker, ask and code-host slots; monitoring for the release monitor; mode-card for the card worker, mode-review for the review worker | card agent, review agent, agents monitor, release monitor, card triage |
+| mode-agents | core, planning, tracker, ask and code-host slots; monitoring for the release monitor; findings optional; mode-card for the card worker, mode-review for the review worker | card agent, review agent, agents monitor, release monitor, card triage |
 | runbooks | core | system and flow runbooks, the first load from code, replay; no slot, no other mode |
 | planning | nothing | write-epic, write-task-description, write-acceptance-criteria, and estimate-story-points which the other three call; drafts only, never calls a tracker |
 | practices | nothing | reproduce-first, code-principles, watch-change, grill-me; no slot, no other part |
 
-A part that needs a slot works against the mock until the team fills the slot. A part never reaches an outside system except through a slot.
+Each part's `module.md` declares the slot verbs it calls, needed or optional, and a workspace uses only the slots
+the core and its modes' parts declare. A part that needs a slot works against the mock until the team fills the slot. A part never reaches an outside system except through a slot.
 
 The planning and practices parts need not even the core: install either one alone. They ship only skills a mode calls as a step, so the modes that call them need them.
 

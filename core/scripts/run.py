@@ -7,6 +7,9 @@
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start, bind its worktree, write its sandbox
                                                 settings, print the command that starts its worker
+  run.py --ws W --run R publish ITEM            every outward act from the files the item's worker left: share its commit,
+                                                deploy it to the test environment under its lock, post its proof and ask its
+                                                question (outward.py)
   run.py --ws W --run R confirm ITEM            the close-out checklist, read from the item's own records
   run.py --ws W --run R follow                  move each tracker item to the state its last phase earns
   run.py --ws W --run R rails                   the rules a controller keeps, as the start hook says them
@@ -40,7 +43,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
+import claims
 import common
+import outward
 from untrusted import shown
 
 LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build', 'Reading build', 'Waiting review',
@@ -67,7 +72,8 @@ RAILS = """If you are driving a run (workers started in the background), these r
 - You never poll by hand. Start one background waiter; nothing else to do means the tick is over.
 - Wide reads go to a sub-agent that returns a digest: the sweep of open review requests, any screenshot, any long
   log. Their bytes do not enter this thread.
-- Workers commit and report a commit id. You share.
+- Workers commit and report a commit id. They write no outward state: `run.py publish <item>` shares the commit, deploys it
+  under the test environment's lock, posts the proof and asks the question, from the files the worker left. You share.
 - Your workers outlived the compaction. List the running sessions before you conclude anything about who is working.
 - Records: `run.py state` to read, `run.py write` to write, then `run.py follow`, the only writer of tracker states.
   A tracker comment is final or parked on a person, nothing in between.
@@ -359,14 +365,15 @@ def gates_seen(ws, item):
     return 'gate hook not seen in its session'
 
 
-def bind(worktree, ws, run, item, hosts=()):
+def bind(worktree, ws, run, item, hosts=(), ports=()):
     """Tie a worktree outside the workspace to it, in the machine's own folder, where no checkout can carry it. The hosts
-    dispatch gave the worker go with it, so the spawn check compares a start with what dispatch decided."""
+    and the port block dispatch gave the worker go with it, so the spawn check compares a start with what dispatch
+    decided."""
     real = Path(worktree).resolve()
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
-                             'hosts': list(hosts)}), encoding='utf-8')
+                             'hosts': list(hosts), 'ports': list(ports)}), encoding='utf-8')
 
 
 def worker_config(ws):
@@ -398,6 +405,11 @@ CREDENTIAL_VAR = re.compile(r'([A-Za-z_]\w*)=(.*)')
 PROBE_SECONDS = 60
 
 
+def ported(ports):
+    """The variable a worker finds its port block in, when it holds one."""
+    return {'TRAMPO_PORTS': f'{ports[0]}-{ports[1]}'} if ports else {}
+
+
 def credential_env(cfg):
     """(the variables every worker starts with, the lines under run: credential_env that are not NAME=value)."""
     env, bad = {}, []
@@ -418,6 +430,9 @@ def team_problems(cfg):
     if env and not (common.listed(cfg, 'probe_must_pass') and common.listed(cfg, 'probe_must_fail')):
         bad.append('run: credential_env is proven by nothing: list a probe under run: probe_must_pass (the worker credentials '
                    'reach the test account) and one under run: probe_must_fail (they do not reach a production one)')
+    if cfg.get('ports') is not None and not claims.port_range(cfg):
+        bad.append(f'run: ports is "{shown(cfg.get("ports"), 40)}", which is not a range FIRST-LAST of at least {claims.BLOCK} '
+                   'ports between 1024 and 65535: no worker starts until a person fixes it')
     return host_problems(cfg) + bad
 
 
@@ -477,10 +492,10 @@ def sandbox(ws, item, tree, hosts=()):
             'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
 
 
-def settings(ws, item, tree, hosts=()):
+def settings(ws, item, tree, hosts=(), ports=()):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
-    env = credential_env(worker_config(ws))[0]
-    return {'sandbox': sandbox(ws, item, tree, hosts), **({'env': env} if env else {})}
+    env = {**credential_env(worker_config(ws))[0], **ported(ports)}
+    return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, **({'env': env} if env else {})}
 
 
 def work_area(ws, worktree):
@@ -561,12 +576,15 @@ def dispatch(run, item, brief, worktree):
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
-    bind(tree, run.ws, run.name, item, hosts)
+    ports = claims.ports(run.ws, item, f'run {run.name}') if claims.port_range(worker_config(run.ws)) else ()
+    if ports is None:
+        raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
+    bind(tree, run.ws, run.name, item, hosts, ports)
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
     record = (run.ws / 'sessions' / item).resolve()
-    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts), indent=1), encoding='utf-8')
+    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports), indent=1), encoding='utf-8')
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
             'it, and the observable condition that resumes it. A refused command is a park: name the exact command, and never reach '
@@ -578,11 +596,41 @@ def dispatch(run, item, brief, worktree):
             f'--settings {work / f"{item}.settings.json"}')
 
 
+def publish(run, item):
+    """What the controller did outward from the item's worker's files, and what it does next. The worker wrote none of it."""
+    apart(run, item)
+    ledger = run.ledger()
+    if item not in ledger:
+        raise Refused(f'{item} is not in the run ledger: plan it first')
+
+    def tracker(verb, *args):
+        import slot
+        call = [verb, item, *args]
+        gate = slot.unapproved(run.ws, 'tracker', call)
+        if gate:
+            return None, f'"{gate}" is a gated action and this session holds no recorded yes for it'
+        rows = slot_rows(run.ws, 'tracker', *call)
+        return rows, None if rows is not None else 'the tracker refused it'
+    word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker)
+    if word in ('continue', 'ready') and value and ledger[item].get('review') != value:
+        ledger[item]['review'] = cell(value)
+        run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
+                 f'run {run.name}: {item} shared as {cell(value)}')
+    then = {'asked': 'park it with run.py write, naming the question in its blocker',
+            'waiting': 'run publish again once the item it waits on releases its claim',
+            'ready': 'move it on to Ready with run.py write',
+            'continue': 'send the worker on to its test checks, from its record',
+            'nothing': 'read its report: it handed over nothing new',
+            'failed': 'fix what the line above says, or ask its owner'}[word]
+    return word, notes + [f'{item}: {then}']
+
+
 def confirm(run, item):
     """What the close-out checklist still lacks for this item, read from its own records and never re-run."""
     lacks, row = [], run.ledger().get(item, {})
-    ends = [e for e in common.load_events(run.ws)[0] if e.get('ev') == 'end' and e.get('outcome') == 'done'
-            and any(s.get('sid') == e.get('sid') and s.get('subject') == item for s in common.load_events(run.ws)[0] if s.get('ev') == 'start')]
+    events = common.load_events(run.ws)[0]
+    started_sids = {s.get('sid') for s in events if s.get('ev') == 'start' and s.get('subject') == item}
+    ends = [e for e in events if e.get('ev') == 'end' and e.get('outcome') == 'done' and e.get('sid') in started_sids]
     if not ends:
         lacks.append('no session on this item has ended done with how the goal was checked (event.py close --outcome done --goal-met)')
     import event
@@ -642,6 +690,7 @@ def main(argv=None):
     d.add_argument('item')
     d.add_argument('--brief', required=True)
     d.add_argument('--worktree', required=True)
+    sub.add_parser('publish').add_argument('item')
     sub.add_parser('confirm').add_argument('item')
     sub.add_parser('follow')
     sub.add_parser('rails')
@@ -664,9 +713,16 @@ def main(argv=None):
                 raise Refused(f'the batch is not JSON: {e}')
             if not run.save(*apply(run, batch), str(batch['message'])):
                 raise Refused('the files were written but the commit was refused: commit them by path')
+            for r in batch['records']:
+                if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
+                    outward.release(run.ws, item=str(r['item']))
             print(f"wrote {len(batch['records'])} records to sessions/{run.name}/")
         elif a.cmd == 'dispatch':
             print(dispatch(run, a.item, a.brief, a.worktree))
+        elif a.cmd == 'publish':
+            word, said = publish(run, a.item)
+            print('\n'.join(said))
+            return 1 if word == 'failed' else 0
         elif a.cmd == 'confirm':
             lacks = confirm(run, a.item)
             print('\n'.join(lacks) if lacks else f'{a.item}: every row of the close-out checklist is there')

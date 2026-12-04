@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Check a workspace's slot adapters against the contract in protocols/slots.md.
+"""Check a workspace's slot adapters against their contracts: protocols/slots.md for a core slot, slots/<slot>.yaml for
+a slot the team declares itself.
 
   slot_contract.py <workspace> [--slot NAME]... [--write] [--foreign ID]
 
-Without --write only the reading verbs are called. With --write it also creates one item, one question, one
-notice and one review request, each titled "contract check", and keeps two versions of one file under the subject
-contract-check: point it at a test project and a test store, never at the team's live ones. --foreign names an
-item that exists in another test project: every tracker verb that takes an id must refuse it, reads included, and
---write needs it. An optional verb the team left out (exit 3) is a note, never a failure. Every program an adapter
-starts is watched for a credential in its arguments. The product's mock adapter passes the same checks in the
-product's tests, so an adapter that passes here can stand where the mock stood.
+It checks the slots the workspace uses (what the core and the parts of its modes declare, and the team's own), or
+those --slot names. Without --write only the reading verbs are called. With --write it also creates one item, one
+question, one notice and one review request, each titled "contract check", keeps two versions of one file under the
+subject contract-check, and settles the first open finding until tomorrow under the rule contract-check, after trying
+to settle it without each part: point it at a test project, a test store and a test source, never at the team's live
+ones. A team slot's writing verbs are never called. --foreign names an item that exists in another test project: every
+tracker verb that takes an id must refuse it, reads included, and --write needs it. An optional verb the team left out
+(exit 3) is a note, never a failure, and so is a slot no part in use needs that answers 3 to every verb or is not
+there. Every program an adapter starts is watched for a credential in its arguments. The product's mock adapter passes
+the same checks in the product's tests, so an adapter that passes here can stand where the mock stood.
 
 Exit: 0 every check passed, 1 at least one failed (one line each), 2 the call itself is wrong.
 """
@@ -20,10 +24,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import severity
 from doctor import SECRET_PATTERNS
-from slot import NOT_FILLED, OPTIONAL, SLOTS, deploy_row
+from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used
 
 ITEM = ('id', 'state', 'assignee', 'title', 'needs')
 CLAIMED = (*ITEM, 'iteration', 'blocked')
@@ -55,7 +61,7 @@ def credentials_in_arguments(root):
 
 class Check:
     def __init__(self, ws, slot, foreign=None):
-        self.ws, self.slot, self.foreign, self.problems, self.notes = Path(ws), slot, foreign, [], []
+        self.ws, self.slot, self.foreign, self.problems, self.notes, self.codes = Path(ws), slot, foreign, [], [], []
 
     def run(self, *args):
         """Run one verb as the runner would, watching what it starts; None, with the problem said, when it could not be run."""
@@ -66,6 +72,7 @@ class Check:
                                      stdout=out, stderr=err, text=True)
             except OSError as e:
                 self.problems.append(f'{said}: could not be run ({e})')
+                self.codes.append(None)
                 return None
             seen, deadline = set(), time.monotonic() + 60
             while p.poll() is None:
@@ -74,8 +81,10 @@ class Check:
                     p.kill()
                     p.wait()
                     self.problems.append(f'{said}: could not be run (no answer in 60 seconds)')
+                    self.codes.append(None)
                     return None
                 time.sleep(0.02)
+            self.codes.append(p.returncode)
             if seen:
                 self.problems.append(f"{said}: {', '.join(sorted(seen))} in the arguments of a program it ran, where any user of "
                                      'the machine can read it: pass a credential on standard input or in a file only the adapter reads')
@@ -83,9 +92,10 @@ class Check:
             err.seek(0)
             return subprocess.CompletedProcess(p.args, p.returncode, out.read(), err.read())
 
-    def call(self, *args, status=0, fields=None, one=False, bare=False):
+    def call(self, *args, status=0, fields=None, one=False, bare=False, read=None):
         """Run one verb; its rows as dicts. A wrong exit status, a line that is not a JSON object, a row without the
-        contract's fields, or a `bare` row that carries a body is a problem."""
+        contract's fields, or a `bare` row that carries a body is a problem. `read` gives (rows, why) of the answer's
+        text where the slot's own reader checks it."""
         said = f"{self.slot} {' '.join(args)}"
         r = self.run(*args)
         if r is None:
@@ -96,8 +106,11 @@ class Check:
         if r.returncode != status:
             self.problems.append(f'{said}: exit {r.returncode}, the contract says {status}: {r.stderr.strip()[:120]}')
             return []
-        rows = []
-        for line in r.stdout.splitlines() if status == 0 else []:
+        rows, why = read(r.stdout) if read and status == 0 else ([], None)
+        if why:
+            self.problems.append(f'{said}: what it answers cannot be used: {why}')
+            return []
+        for line in r.stdout.splitlines() if status == 0 and not read else []:
             try:
                 row = json.loads(line)
             except ValueError:
@@ -196,7 +209,8 @@ def ask(c, write):
 
 
 def code_host(c, write):
-    c.call('list', fields=REVIEW)
+    for row in c.call('list', fields=REVIEW)[:1]:
+        c.call('diff', str(row.get('review')), read=lambda text: ([], diff_text(text)[1]))
     for row in c.call('deploys', 'contract-check'):
         why = deploy_row(row, time.time())[1]
         c.expect(not why, f'deploys prints a row the release monitor cannot use: {why}')
@@ -209,6 +223,7 @@ def code_host(c, write):
     c.call('status', ref, fields=REVIEW, one=True)
     c.call('describe', ref, c.draft('contract check, described\n\nSecond text.\n'))
     c.call('comment', ref, c.draft('severity: note\nA finding from the contract check.\n'), one=True)
+    c.call('diff', ref, read=lambda text: ([], diff_text(text)[1]))
     found = c.call('findings', ref, fields=('id', 'by', 'state', 'severity', 'text'))
     c.expect(found, 'a finding posted is not read back')
     c.expect(any(r.get('review') == ref for r in c.call('list', fields=REVIEW)), 'list does not show the review request just opened')
@@ -244,19 +259,70 @@ def evidence(c, write):
              'get writes over a file that exists: it must refuse and leave the file as it was')
 
 
-CHECKS = {'tracker': tracker, 'ask': ask, 'code-host': code_host, 'monitoring': monitoring, 'evidence': evidence}
+def findings(c, write):
+    table, unranked = severity.table(c.ws), set()
+
+    def answer(*args, one=False):
+        return c.call(*args, one=one, read=lambda text: finding_rows(args[0], text, time.time(), table, unranked))
+    sources = answer('sources')
+    found = answer('list')
+    c.expect(all(r.get('status') == 'open' for r in found), 'list shows a finding that is not open')
+    for s in sources[:1]:
+        c.expect(all(r.get('source') == s['source'] for r in answer('list', s['source'])),
+                 f"list {s['source']} shows a finding of another source")
+    for r in found[:1]:
+        answer('read', r['id'], one=True)
+    answer('at', '0' * 40)
+    c.problems += [f'{c.slot}: {severity.unmapped(label)}' for label in sorted(unranked)]
+    if not write:
+        return
+    if not found:
+        c.notes.append(f'{c.slot} settle: not checked, as no source lists an open finding to settle')
+    else:
+        today = datetime.now(timezone.utc).date()
+        key, rule, until = found[0]['id'], 'contract-check', str(today + timedelta(days=1))
+        for args, what in (((key, '', rule, until), 'no rule'), ((key, rule, '', until), 'no approver'), ((key, rule, rule), 'no expiry'),
+                           ((key, rule, rule, str(today + timedelta(days=SETTLE_DAYS + 2))), f'an expiry over {SETTLE_DAYS} days out')):
+            r = c.run('settle', *args)
+            c.expect(r is None or (r.returncode != 0 and not r.stdout.strip()), f'settle with {what} is not refused')
+        settled = answer('settle', key, rule, rule, until, one=True)
+        for row in settled + (answer('read', key, one=True) if settled else []):
+            c.expect([row.get(f) for f in ('status', 'rule', 'approver', 'expires')] == ['settled', rule, rule, until],
+                     'settle does not leave the finding settled with its rule, approver and expiry, as read back')
+    for s in sources[:1]:
+        answer('recheck', s['source'], one=True)
 
 
-def check(ws, slots=SLOTS, write=False, foreign=None, notes=None):
-    """Every way the workspace's adapters fall short of the contract, one line each. `notes` gets each optional verb left out."""
-    problems = []
-    for slot in slots:
+# a core slot's contract is the function named after it, so a new core slot is its entry in SLOTS and its contract
+CHECKS = {slot: globals()[slot.replace('-', '_')] for slot in SLOTS}
+
+
+def check(ws, slots=None, write=False, foreign=None, notes=None):
+    """Every way the workspace's adapters fall short of their contracts, one line each, for the slots it uses or those
+    named. `notes` gets each optional verb left out, and each slot left unfilled that no part in use needs."""
+    problems, use = [], used(ws)
+    for slot in use if slots is None else slots:
+        contract, refused = team_slot(ws, slot)
+        problems += [f'{slot}: slots/{slot}.yaml is refused: {why}' for why in refused]
+        if slot not in SLOTS and contract is None and not refused:
+            problems.append(f'{slot}: there is no such slot, and no slots/{slot}.yaml declares one')
+        if slot not in SLOTS and (refused or contract is None):
+            continue
         c = Check(ws, slot, foreign)
         if not (Path(ws) / 'slots' / slot).is_file():
-            problems.append(f'{slot}: slots/{slot} is not there')
+            if slots is not None or use.get(slot) is not False:
+                problems.append(f'{slot}: slots/{slot} is not there')
+            elif notes is not None:
+                notes.append(f'{slot}: not there, which the parts in use allow: none of them needs it')
             continue
         c.call('no-such-verb', status=3)
-        CHECKS[slot](c, write)
+        if slot in SLOTS:
+            CHECKS[slot](c, write)
+        else:
+            for verb, fields in contract['reads'].items():
+                c.call(verb, fields=fields)
+        if not use.get(slot) and all(code == NOT_FILLED for code in c.codes):
+            c.problems, c.notes = [], [f'{slot}: not filled in, which the parts in use allow: none of them needs it']
         problems += c.problems
         if notes is not None:
             notes += c.notes
@@ -274,12 +340,13 @@ def main(argv=None):
             slots, foreign = (slots + [value], foreign) if a == '--slot' else (slots, value)
         else:
             rest.append(a)
-    if len(rest) != 1 or any(s not in SLOTS for s in slots) or foreign == '':
+    if len(rest) != 1 or any(s not in [*SLOTS, *team_names(rest[0])] for s in slots) or foreign == '':
         print(__doc__, file=sys.stderr)
         return 2
     notes = []
-    problems = check(rest[0], slots or SLOTS, write, foreign, notes)
-    print('\n'.join(problems) if problems else f"the {', '.join(slots or SLOTS)} adapters meet the contract"
+    problems = check(rest[0], slots or None, write, foreign, notes)
+    slots = slots or list(used(rest[0]))
+    print('\n'.join(problems) if problems else f"the {', '.join(slots)} adapters meet the contract"
           + ('' if write else ' (reading verbs only; --write and --foreign check the rest)'))
     for n in notes:
         print(f'note: {n}')

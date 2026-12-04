@@ -1,0 +1,30 @@
+{
+  "name": "trampo",
+  "version": "0.6.2",
+  "description": "A way of working with AI coding agents that your team builds and keeps: sessions with records, human-opened gates, routed memory, and runbooks.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "pi-package",
+    "trampo",
+    "workflow",
+    "runbooks",
+    "governance"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./pi/extensions/trampo.ts"
+    ],
+    "skills": [
+      "./core/skills",
+      "./modules/*/skills"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  }
+}

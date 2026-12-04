@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_check  # noqa: E402
+import severity  # noqa: E402
 
 CODE = '\n'.join(f'line {n}' for n in range(1, 61)) + '\n'
 DIFF = '--- a/app.py\n+++ b/app.py\n@@ -10,2 +10,3 @@\n context\n+added\n context\n'
@@ -95,6 +96,37 @@ class Rules(unittest.TestCase):
         got = self.verdict(finding(severity='BLOCKER'), finding(severity='MINOR', category='security'), finding(severity='MAJOR'), cap=1)
         self.assertEqual(got, ['KEEP', 'KEEP', 'over the cap'])
 
+    def test_a_label_mapped_to_nothing_ranks_critical_and_is_kept_for_a_person_never_dropped(self):
+        unranked = set()
+        rows, _ = review_check.check({'findings': [finding(severity='MAJOR'), finding(severity='SEV-9')]}, self.tree, DIFF,
+                                     cap=1, unranked=unranked)
+        self.assertEqual([why for _, _, why in rows], ['over the cap', 'KEEP'])
+        self.assertEqual(unranked, {'sev-9'})
+
+    def test_the_command_names_each_label_mapped_to_nothing_once(self):
+        import contextlib, io, json
+        (self.tree / 'f.json').write_text(json.dumps({'findings': [finding(severity='SEV-9'),
+                                                                   finding(severity='sev-9', line=12, evidence_quote='line 12')]}))
+        (self.tree / 'd.patch').write_text(DIFF)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = review_check.main([str(self.tree / 'f.json'), '--worktree', str(self.tree), '--diff', str(self.tree / 'd.patch')])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().count('maps to no rank'), 1, out.getvalue())
+        self.assertIn('"sev-9" maps to no rank, so it ranked critical', out.getvalue())
+
+    def test_a_teams_own_label_ranks_as_the_team_mapped_it_and_the_review_labels_as_shipped(self):
+        ws = Path(self.tmp.name) / 'ws'
+        ws.mkdir()
+        (ws / 'workspace.yaml').write_text('severity:\n  P1: critical\n  MAJOR: low\n')
+        rows, _ = review_check.check({'findings': [finding(severity='MINOR'), finding(severity='MAJOR'), finding(severity='P1')]},
+                                     self.tree, DIFF, cap=2, table=severity.table(ws, review_check.CODE))
+        self.assertEqual([why for _, _, why in rows], ['over the cap', 'KEEP', 'KEEP'])
+
+    def test_at_equal_rank_a_security_finding_takes_its_place_under_the_cap_first(self):
+        got = self.verdict(finding(severity='MAJOR'), finding(severity='MAJOR', category='security'), cap=1)
+        self.assertEqual(got, ['over the cap', 'KEEP'])
+
     def test_a_duplicate_of_an_open_finding_is_dropped(self):
         open_one = [{'open': True, 'path': 'app.py', 'line': 13, 'category': 'correctness'}]
         self.assertIn('duplicates an open finding', self.verdict(finding(), comments=open_one)[0])
@@ -119,6 +151,86 @@ class Rules(unittest.TestCase):
         self.assertIn('suppressed by S1', rows[0][2])
         self.assertEqual((rows[1][2], rows[1][1]['severity']), ('KEEP', 'MINOR'))
         self.assertEqual((rows[2][2], rows[2][1]['severity']), ('KEEP', 'BLOCKER'))
+
+
+def touching(path, line='x = 1'):
+    return f'--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,2 @@\n context\n+{line}\n'
+
+
+class SecurityPass(unittest.TestCase):
+    """A change that touches a risky area gets the security section of the brief; a secret in it is named, never shown."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = Path(self.tmp.name)
+        (self.ws / 'workspace.yaml').write_text('storage: git\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_change_touching_each_marked_area_gets_the_security_section_and_one_touching_none_does_not(self):
+        marks = review_check.marks(self.ws)
+        by_path = {'sign-in and sessions': touching('web/login_view.py'),
+                   'access checks': touching('api/views.py', 'if not user.hasPermission(item):'),
+                   'money': touching('billing/invoice.py'),
+                   'personal data': touching('model.py', 'phone_number = field()'),
+                   'input handling': touching('report.py', 'cursor.execute(text)'),
+                   review_check.DEPENDENCIES: touching('frontend/package-lock.json', '"version": "2.0.1",')}
+        self.assertEqual(sorted(by_path), sorted(marks))
+        for area, diff in by_path.items():
+            with self.subTest(area):
+                self.assertEqual(list(review_check.marked(diff, marks)), [area])
+                section = review_check.security_section(diff, marks)
+                self.assertIn('## Security pass', section)
+                self.assertIn(area, section)
+        self.assertEqual(review_check.marked(DIFF, marks), {})
+        self.assertEqual(review_check.security_section(DIFF, marks), '')
+        self.assertEqual(review_check.marked(touching('docs/author.md', 'The retrieval of footprints'), marks), {})
+        self.assertIn('web/login_view.py', review_check.security_section(by_path['sign-in and sessions'], marks))
+        self.assertIn('entry point', review_check.security_section(by_path['sign-in and sessions'], marks))
+        self.assertIn('never the value', review_check.security_section(by_path['money'], marks))
+
+    def test_a_team_extends_the_marks_in_its_workspace_and_never_loses_the_shipped_ones(self):
+        (self.ws / 'workspace.yaml').write_text('storage: git\nsecurity_marks:\n  money:\n    - tally\n  tenancy:\n    - lease\n'
+                                                '  dependency manifests:\n    - deps.edn\n')
+        marks = review_check.marks(self.ws)
+        self.assertEqual(list(review_check.marked(touching('tally.py'), marks)), ['money'])
+        self.assertEqual(list(review_check.marked(touching('app.py', 'leaseEnd = when'), marks)), ['tenancy'])
+        self.assertEqual(list(review_check.marked(touching('svc/deps.edn'), marks)), [review_check.DEPENDENCIES])
+        self.assertEqual(list(review_check.marked(touching('billing/invoice.py'), marks)), ['money'])
+        self.assertEqual(review_check.marked(touching('svc/deps.edn'), review_check.marks(None)), {})
+
+    def test_the_command_prints_the_section_for_a_marked_diff_and_nothing_for_another(self):
+        import contextlib, io
+        diff = self.ws / 'd.patch'
+        diff.write_text(touching('auth/session.py'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(review_check.main(['--security', str(diff)]), 0)
+        self.assertIn('## Security pass', out.getvalue())
+        diff.write_text(DIFF)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(review_check.main(['--security', str(diff)]), 0)
+        self.assertEqual(out.getvalue().strip(), '')
+
+    def test_a_secret_in_a_diff_is_found_by_its_variable_name_and_a_reference_to_one_is_not(self):
+        password, key = 'hunter2-' + 'Zq81', 's3cr3t' + 'V4lu3K3yAbCdEf'
+        diff = ('--- a/settings.py\n+++ b/settings.py\n@@ -3,1 +3,6 @@\n context\n'
+                f'+DB_PASSWORD = "{password}"\n+apiKey: {key}\n+token = os.environ["TOKEN"]\n'
+                '+password_field = "password_input"\n+SECRET = "${VAULT_SECRET}"\n')
+        self.assertEqual(review_check.secrets(diff), [('settings.py', 4, 'DB_PASSWORD', password),
+                                                      ('settings.py', 5, 'apiKey', key)])
+        self.assertEqual(review_check.hidden(f'x {password} y', [password]), 'x [secret left out] y')
+
+    def test_each_file_given_for_tracing_is_traced_or_the_pass_says_why_not(self):
+        areas = {'money': ['billing/invoice.py', 'pay.py'], review_check.DEPENDENCIES: ['package.json']}
+        self.assertEqual(review_check.untraced({'traced': ['billing/invoice.py', 'pay.py']}, areas), [])
+        self.assertEqual(review_check.untraced(None, areas), ['the worker reported no security pass'])
+        why = review_check.untraced({'traced': ['billing/invoice.py'], 'untraced': [{'path': 'pay.py', 'why': 'generated code'}]}, areas)
+        self.assertEqual(why, ['pay.py could not be traced (generated code)'])
+        self.assertEqual(review_check.untraced({'traced': []}, {'money': ['pay.py']}), ['pay.py was not traced'])
+        self.assertEqual(review_check.untraced(None, {review_check.DEPENDENCIES: ['package.json']}), [])
 
 
 SUPPRESSIONS = """# Suppressions

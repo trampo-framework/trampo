@@ -15,9 +15,11 @@ atexit.register(shutil.rmtree, ROOT, True)
 os.environ['XDG_CONFIG_HOME'] = os.path.join(ROOT, 'config')
 os.environ['XDG_STATE_HOME'] = os.path.join(ROOT, 'state')
 os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(ROOT, 'runtime')
+os.environ['PI_CODING_AGENT_DIR'] = os.path.join(ROOT, 'pi-runtime')
 os.environ['GIT_CONFIG_GLOBAL'] = '/dev/null'
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
-for name in ('TRAMPO_USER', 'TRAMPO_SID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE'):
+for name in ('TRAMPO_USER', 'TRAMPO_SID', 'TRAMPO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE',
+             'PI_CODING_AGENT', 'PI_SESSION_ID'):
     os.environ.pop(name, None)
 VERSION = json.loads((Path(__file__).resolve().parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
@@ -66,8 +68,17 @@ def project(ws):
     return Path(os.environ['CLAUDE_CONFIG_DIR']) / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', os.path.realpath(ws))
 
 
+def pin(sid, path):
+    """What the runtime's hooks hand a session at its start: where this sitting's transcript is."""
+    import common
+    f = common.config_dir() / 'pinned' / sid
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(str(path), encoding='utf-8')
+
+
 def sitting(ws, sid, *lines):
     """The transcript of sitting `sid` in that workspace, where the runtime keeps it: one file per sitting."""
     f = project(ws) / f'{sid}.jsonl'
     f.parent.mkdir(parents=True, exist_ok=True)
+    pin(sid, f)
     return transcript(f, *lines)

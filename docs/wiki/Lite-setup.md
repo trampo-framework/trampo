@@ -50,7 +50,7 @@ workspace and makes its first commit. It also writes your repository folder into
 (`~/.config/trampo/areas`). Run `/trampo-core:doctor`: it reports `0 failures`.
 
 The workspace now holds `workspace.yaml`, `constitution.md`, `AGENTS.md` and `CLAUDE.md`, `memory.md` and
-`memory/`, `modes/card.md`, `modes/runbooks.md`, `runbooks/README.md`, the four slot stubs under `slots/`, and the
+`memory/`, `modes/card.md`, `modes/runbooks.md`, `runbooks/README.md`, a stub under `slots/` for each slot the card mode and the core use, and the
 setup session's ledger under `telemetry/events/`. It is saved in git on this machine only. To share it with the
 team, make an empty repository on your code host and give the assistant its address; it shares the workspace, and
 nobody types a git command.
@@ -87,8 +87,8 @@ flowchart TD
 3. A helper builds each slice test first; another checks it.
 4. An independent QA helper appends a pass to `sessions/demo-1/qa-report.md` and ends it with one line:
    `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`.
-5. Closing as done is refused unless the last verdict is PASS. With no local path to test, QA is recorded as
-   `Verdict: SKIPPED: no local path, <reason>`, and the close then waits for your yes, for example "Yes, close
+5. Closing as done is refused unless the last verdict is PASS. With no way to check it now, QA is recorded as
+   `Verdict: SKIPPED: no way to check it now, <reason>`, and the close then waits for your yes, for example "Yes, close
    demo-1 as done without QA". It catches a forgotten QA step, not a dishonest one.
 6. At close each correction becomes a memory entry or "no durable lesson". System facts go into
    `runbooks/systems/<system>.md` or `runbooks/flows/<flow>.md`, and the record gets `runbook: <paths changed>` or

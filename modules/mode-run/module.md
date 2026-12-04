@@ -4,6 +4,10 @@ version: 0.6.2
 kind: run
 seeds:
   - seeds/modes/run.md
+slots:
+  tracker: read move
+  ask: ask notify
+  code-host: status
 ---
 
 # mode-run

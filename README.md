@@ -32,15 +32,16 @@ order. The full-size file is on the
 Most AI tools give you pieces: a component, a plugin, a bot. None is a way of working your team builds. And what
 the AI learns gets lost: in one chat, on one laptop.
 
-Trampo is a toolbox your team builds as it needs, reusing the tools you already have. It runs inside Claude Code. It
+Trampo is a toolbox your team builds as it needs, reusing the tools you already have. It runs inside Claude Code and Pi. It
 starts small and grows into how your team already works.
 
 ## Get started
 
-You need Claude Code, Python 3 (tested on 3.12) and git.
+You need Claude Code or Pi, Python 3 (tested on 3.12+) and git.
 
-**1. Install.** In a terminal, add the marketplace and install five parts: the core, the card mode, the planning
-and practices parts it calls, and runbooks.
+**1. Install.**
+
+On **Claude Code**, add the marketplace and install five parts (the core, the card mode, planning, practices, and runbooks):
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
@@ -51,7 +52,13 @@ claude plugin install trampo-practices@trampo
 claude plugin install trampo-runbooks@trampo
 ```
 
-**2. Set up.** Make an empty folder for your team's workspace, start Claude Code in it, and run `/trampo-core:setup`.
+On **Pi**, install the repository as a single Pi package (which registers the Trampo extension hooks and all skills):
+
+```bash
+pi install git:github.com/trampo-framework/trampo
+```
+
+**2. Set up.** Make an empty folder for your team's workspace, start Claude Code or Pi in it, and run `/trampo-core:setup` (or `/skill:setup` in Pi).
 It asks whether this is lite (one person, one project) or full (a whole team). Answer lite, and it asks three
 questions, one at a time:
 
@@ -215,8 +222,9 @@ The next session, by anyone, reads what this one wrote. More in [How it works](d
   person accepts. [Controllers and agents](docs/wiki/Controllers-and-agents.md)
 - [ ] **Unattended delivery for low-risk work.** [Roadmap](ROADMAP.md)
 
-Each part installs on its own. A tracker, a chat tool, a code host, monitoring and an evidence store are five slots
-the team fills with its own programs; until then each slot is a stub and the assistant asks a person to do that step.
+Each part installs on its own. A tracker, a chat tool, a code host, monitoring, an evidence store and the team's
+findings are six core slots the team fills with its own programs; until then each slot is a stub and the assistant
+asks a person to do that step. A workspace uses only the slots its parts declare, and a team may declare a slot of its own.
 [The parts](docs/wiki/The-parts.md) and [Slots and adapters](docs/wiki/Slots-and-adapters.md) say what each part
 needs.
 
@@ -229,7 +237,7 @@ flowchart TD
   triage["mode-triage<br/>monitoring and evidence slots optional"]
   review["mode-review<br/>needs the code-host slot"]
   run["mode-run<br/>needs tracker, ask and code-host slots"]
-  agents["mode-agents<br/>needs tracker, ask and code-host slots"]
+  agents["mode-agents<br/>needs tracker, ask and code-host slots, findings optional"]
   core --> runbooks
   core --> adhoc
   core --> card
@@ -282,7 +290,7 @@ installed core.
 | [Several teams](docs/wiki/Several-teams.md) | more than one team on the same product, and what scale means here |
 | [Measured results](docs/wiki/Measured-results.md) | what was measured on the reference system, with its caveats |
 | [How it was built](docs/wiki/How-it-was-built.md) | how each practice was tried, and kept or dropped on the numbers |
-| [Slots and adapters](docs/wiki/Slots-and-adapters.md) | the five slots and how a team fills one |
+| [Slots and adapters](docs/wiki/Slots-and-adapters.md) | the core slots, a team's own, and how a team fills one |
 
 The reference docs: `core/constitution.md` (the core rules, each with what checks it), `core/protocols/`
 (`read.md`, `write.md`, `gates.md`, `slots.md`), `docs/parts.md`, `docs/agents.md`, `docs/principles.md`,

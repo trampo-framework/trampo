@@ -13,6 +13,6 @@ Limits: <what could not be checked, and why>
 
 Verdict: <PASS | FAIL | CANNOT-VERIFY>
 
-<When QA cannot run at all because there is no local path to test, the pass is one line instead, with its reason:
-"Verdict: SKIPPED: no local path, <reason>". A card whose last line is a skip closes as done only on an approver's yes
+<When QA cannot run at all because there is no way to check it now, the pass is one line instead, with its reason:
+"Verdict: SKIPPED: no way to check it now, <reason>". A card whose last line is a skip closes as done only on an approver's yes
 naming the card, which the close command asks for.>

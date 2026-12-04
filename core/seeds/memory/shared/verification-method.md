@@ -40,12 +40,21 @@ A conclusion read from code is legitimate, and so is one from a reproduction. Pr
 **How to apply:** say in the sentence whether the claim rests on a code trace, a measurement or a reproduction. In a
 triage record every material claim is `PROVEN`, `REFUTED` or `OPEN` with what settled it; keep the refuted rows.
 
-## Code is written test first (seed)
+## Write the check before the work, in one of five shapes (seed)
 
-A test written after the code describes the code. A test written first can refute it.
+A check written after the work describes the work. A check written first can refute it.
 
-**How to apply:** write the failing test, see it fail for the reason you expect, then make it pass, then tidy. For a
-bug, reproduce it before proposing a fix.
+**How to apply:** before the work starts, write the check that would show it wrong, and name its shape in the record
+as `Proof: <shape>`. Pick the shape that fits the work:
+
+- **test first**: a failing test, then the change, then tidy.
+- **reproduction**: the fault made to happen on purpose, before anything is changed.
+- **measured query**: the query and the figure it should return, written down before it is run.
+- **cited source**: each claim quoted from its source, with where it is, so a reader can open it.
+- **second reader**: a checklist written before the work, and a different reader's sign-off against it.
+
+For code the shape is test first: write the failing test, see it fail for the reason you expect, then make it pass, then
+tidy. For a bug, reproduce it before proposing a fix.
 
 ## A finding needs a reachable trigger (seed)
 

@@ -7,6 +7,10 @@ seeds:
   - seeds/incidents/index.md
   - seeds/incidents/decisions.md
   - seeds/incidents/HANDOVER.md
+optional_slots:
+  tracker: search move create
+  monitoring: alarm query
+  evidence: put
 ---
 
 # mode-triage

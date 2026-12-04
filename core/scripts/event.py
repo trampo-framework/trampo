@@ -8,7 +8,7 @@
   event.py emit    --ws DIR --sid SID --kind KIND --ev EV [--subject NAME] [--parent SID] [--cause TAG] [--subtag TEXT]
                    [--ask CLASS] [--by agent|review] [--source S] [--risk R] [--prior P] [--fp SYSTEM:CLASS]
                    [--outcome O] [--goal-met HOW] [--refs a,b] [--min N] [--note TEXT] [--usage JSON]
-                   [--worker ID] [--model NAME] [--effort LEVEL] [--what W] [--severity S] [--verdict V]
+                   [--worker ID] [--model NAME] [--effort LEVEL] [--what W] [--severity S] [--verdict V] [--rank R]
   event.py report  --ws DIR [--since DAY] [--until DAY]   (sessions, touches by cause, blocks, outcomes, repeated failure classes)
   event.py waiting --ws DIR                               (every block nobody has cleared, oldest first)
   event.py whoami  --ws DIR                               (who this machine says is at the keyboard)
@@ -32,13 +32,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import common
+import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
 from untrusted import DATA, SID_RE, lines as file_lines, outlast_reader, shown
 
 KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong', 'finding')
 # Written only by the code that checks them: the gate hook records a person's yes, the journal its own writes
-OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal'}
+OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
+              'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
@@ -58,7 +60,7 @@ NOTE_CAP, SUBTAG_CAP = 140, 40
 NOT_A_PERSON = ('loop', 'peer', 'notification')
 SPAWN_FIELDS = ('worker', 'model', 'effort')
 FIELDS = ('parent', 'subject', 'cause', 'subtag', 'ask', 'by', 'source', 'risk', 'prior', 'fp', 'outcome', 'refs', 'min', 'note',
-          'usage', *SPAWN_FIELDS, 'what', 'severity', 'verdict')
+          'usage', *SPAWN_FIELDS, 'what', 'severity', 'verdict', 'rank')
 SUBJECT = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}')
 SESSION_VAR = 'CLAUDE_CODE_SESSION_ID'
 
@@ -126,6 +128,8 @@ def emit_problem(ws, a):
         return '--what and --severity describe a wrong direction or action: a wrong needs both and nothing else takes them'
     if (a.ev == 'finding') != (a.verdict is not None):
         return '--verdict says what became of a review finding: a finding needs it and nothing else takes it'
+    if a.rank is not None and a.ev != 'finding':
+        return '--rank is where a finding stands on the severity scale, so only a finding takes it'
     if a.ev == 'block' and a.cause in (None, 'untagged'):
         return f"a block needs --cause ({', '.join(c for c in CAUSES if c != 'untagged')}): a wait nobody can attribute is not counted"
     if a.ev == 'end':
@@ -228,7 +232,7 @@ def untagged(events):
 
 VERDICT_LINE = re.compile(r'(?m)^Verdict:(.*)$')
 VERDICTS = ('PASS', 'FAIL', 'CANNOT-VERIFY')
-# a skip carries its reason on the same line: "Verdict: SKIPPED: no local path, ..."
+# any reason reads as a skip: older records say "no local path", newer ones "no way to check it now"
 SKIPPED = re.compile(r'SKIPPED: *(\S.*)')
 SKIP_GATE = 'close a card with QA skipped'
 
@@ -453,7 +457,7 @@ def report(ws, since=None, until=None):
     kind_of = {sid: next((e['kind'] for e in es if e.get('kind')), None) for sid, es in by_sid.items()}
     fmt = lambda c: ', '.join(f'{k} {v}' for k, v in sorted(c.items())) or 'none'
     out = []
-    for kind in KINDS:
+    for kind in [*KINDS, *sorted({k for k in kind_of.values() if k and k not in KINDS})]:
         sids = [s for s, k in kind_of.items() if k == kind]
         if not sids:
             continue
@@ -484,6 +488,10 @@ def report(ws, since=None, until=None):
         decided = verdicts['accepted'] + verdicts['rejected']
         out.append(f"review findings: posted {verdicts['posted']}, accepted {verdicts['accepted']}, rejected {verdicts['rejected']}, "
                    f"ignored {verdicts['ignored']}, not reviewed {verdicts['not-reviewed']}; people accepted {verdicts['accepted']} of the {decided} they decided")
+    ranked = Counter(severity.RANKS[severity.rank(e['rank'], {}, set())] for e in events
+                     if e.get('ev') == 'finding' and e.get('verdict') == 'posted' and 'rank' in e)
+    if ranked:
+        out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
     if repeats:
         out += [f'repeats, one failure class in more than one session ({DATA}):', *repeats]
     return out or ['no events']
@@ -585,7 +593,7 @@ def main(argv=None):
     for s in (e, o, c):
         s.add_argument('--note')
     for s in (o, c):
-        s.add_argument('--session', default=os.environ.get(SESSION_VAR) or None,
+        s.add_argument('--session', default=common.runtime_session_id() or None,
                        help='the assistant session id; the prompt hook files under the ledger named for it')
     for s in (e, c):
         s.add_argument('--cause', choices=CAUSES)
@@ -607,6 +615,7 @@ def main(argv=None):
     e.add_argument('--what', choices=WHATS)
     e.add_argument('--severity', choices=SEVERITIES)
     e.add_argument('--verdict', choices=FINDING_VERDICTS)
+    e.add_argument('--rank', choices=severity.RANKS)
     c.add_argument('--park', action='store_true', help='the session waits on a person: a block is written and no end')
     r.add_argument('--since', type=day_type)
     r.add_argument('--until', type=day_type)

@@ -18,6 +18,7 @@ ANSWERS is a file in the workspace.yaml subset:
   gated_commands: (name: pattern)                           backstops: (name: what stops it outside the assistant)
   outside: ask-first           slots: mock | stub           mock_home: <shared folder of the mock>
   rules: (list, the team's own rules, in their words)
+  findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen modes use the findings slot>
   your_name: <the name of the person running setup, read only when the machine has no git user name>
   setup: lite                  one person, card mode with runbooks: only team, approvers (the person at the keyboard)
                                and repositories (folders on this machine) are read; the rest is set as LITE says below
@@ -35,10 +36,11 @@ from pathlib import Path
 import approval
 import common
 import event
-from slot import SLOTS
+import slot
 from untrusted import shown
 
 CORE = Path(__file__).resolve().parent.parent
+READY = CORE / 'findings'
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
 # Lite: one person, the card mode and the runbooks part. Each default keeps every gate the full interview's recommended
@@ -77,9 +79,9 @@ def installed_parts():
     return parts
 
 
-def lacking(names):
-    """The plugins these need that this machine lacks: each name, then every dependency an installed part's manifest
-    declares, and theirs. The core is the one running."""
+def needs(names):
+    """Each of these plugins, then every dependency an installed part's manifest declares, and theirs. The core is the
+    one running."""
     parts, seen, todo = installed_parts(), [], list(names)
     while todo:
         name = todo.pop(0)
@@ -91,10 +93,19 @@ def lacking(names):
                      if isinstance(d, str)]
         except (KeyError, OSError, ValueError):
             pass
-    return [n for n in seen if n not in parts]
+    return seen
+
+
+def lacking(names):
+    """The plugins these need that this machine lacks."""
+    parts = installed_parts()
+    return [n for n in needs(names) if n not in parts]
 
 
 def install_line(missing):
+    if os.environ.get('PI_CODING_AGENT') or os.environ.get('PI_SESSION_ID'):
+        return ('Install the full Trampo Pi package (`pi install git:github.com/trampo-framework/trampo`) so '
+                + ', '.join(missing) + ' are present, run `/reload` and run setup again')
     return 'Install ' + ' and '.join(f'`claude plugin install {p}@trampo`' for p in missing) + ', start a new session and run setup again'
 
 
@@ -139,6 +150,13 @@ def answers_of(path):
     empty = [g for g, pattern in a['gated_commands'].items() if not str(pattern or '').strip()]
     if empty:
         raise Refused(f"the gated action {shown(empty[0], 60)!r} has no pattern over a command, so it would gate nothing")
+    a['findings'] = str(a.get('findings') or '').strip()
+    ready = sorted(f.stem for f in READY.glob('*.yaml'))
+    if a['findings'] and 'findings' not in slot.needed_by(a['modes']):
+        raise Refused('a findings setup is for a team that fills the findings slot, and the chosen modes use no findings slot: '
+                      'leave findings: out')
+    if a['findings'] and a['findings'] not in ready:
+        raise Refused(f"{shown(a['findings'], 40)!r} is not a ready-made findings setup: one of {', '.join(ready)}")
     return a
 
 
@@ -204,6 +222,14 @@ def remote_state(ws, a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def slots_line(a):
+    use = slot.needed_by(a['modes'])
+    said = [f"{', '.join(s for s in use if use[s] is needed)} {word}" for needed, word in ((True, 'needed'), (False, 'optional'))
+            if needed in use.values()]
+    return (f"Slots the chosen ways of working use ({'; '.join(said)}): "
+            + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
+
+
 def summary(ws, a):
     me = who(ws, a)
     kept = (f"in git, shared at {a['remote']} (branch {a['branch']})" if a.get('remote') else
@@ -218,8 +244,10 @@ def summary(ws, a):
     lines += [f"A file change outside the workspace waits for an approver: {'yes' if a.get('outside') == 'ask-first' else 'no'}",
               f"Ways of working to start with: {', '.join(a['modes']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
-              'Connections to the tracker, the chat, the code host, monitoring and the evidence store: '
-              + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'),
+              slots_line(a),
+              *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
+                 + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
+                 + ". It acts on no source until the team classes the sources its findings slot lists"] if a.get('findings') else []),
               *([f"Folders on this machine where the assistant edits without asking: {', '.join(a['repositories'])}"]
                 if a.get('setup') == 'lite' else []),
               "The team's own rules:"]
@@ -262,12 +290,20 @@ def agreed(ws, a, sitting):
     if not any(common.same(me, x) for x in a['approvers']):
         raise Refused(f"{shown(me, 60)} is running setup and is not one of the approvers in the answers ({', '.join(a['approvers'])}). "
                       'The first approval comes from an approver: add this person, or have an approver run setup')
-    said = [t for texts in approval.sitting_transcripts(ws, sitting or '') for t in approval.typed(texts)
-            if t['sitting'] == sitting and t['at'] > float(seen.get('at', 0))]
+    pinned = common.pinned_transcript(sitting)
+    if pinned is None:
+        raise Refused('the transcript the session start pinned for this sitting is not there, and setup reads the person\'s yes only '
+                      'from it. Start a new session with the Trampo hooks installed, show the summary again and wait for their answer')
+    said = [t for t in approval.typed(pinned) if t['sitting'] == sitting and t['at'] > float(seen.get('at', 0))]
     read = [(t, approval.verdict(t['text'], KEY)) for t in sorted(said, key=lambda t: t['at'])]
     read = [(t, v) for t, v in read if v]
     if not read or read[-1][1] != 'yes':
-        why = 'their latest answer about the setup is not an agreement' if read else 'they have not answered since it was shown'
+        if not said:
+            why = 'they have not answered since it was shown'
+        elif read:
+            why = 'their latest answer about the setup is not an agreement (a refusal or condition word such as if, when, after or wait holds it back)'
+        else:
+            why = 'their latest answer about the setup is not an agreement (it needs an explicit yes phrase such as yes, go ahead or approve)'
         raise Refused(f'{shown(me, 60)} has not agreed to the summary: {why}. Show the summary and wait for a typed sentence that says '
                       f'yes to the setup, such as "{AGREE}"')
     return me, read[-1][0]
@@ -315,9 +351,20 @@ def write_control_files(ws, a):
                 if not dst.exists():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(top / rel, dst)
+    (ws / 'slots').mkdir(exist_ok=True)
+    for name in slot.needed_by(a['modes']):
+        f = ws / 'slots' / name
+        if a.get('slots') == 'mock':
+            shutil.copy2(CORE / 'mocks' / 'slot', f)
+        elif not f.exists():
+            f.write_text(slot.stub(name), encoding='utf-8')
+            f.chmod(0o755)
+    if a.get('findings'):
+        (ws / 'findings').mkdir(exist_ok=True)
+        for f in (READY / f"{a['findings']}.yaml", READY / f"{a['findings']}.md"):
+            if f.is_file():
+                shutil.copy2(f, ws / 'findings' / f.name)
     if a.get('slots') == 'mock':
-        for name in SLOTS:
-            shutil.copy2(CORE / 'mocks' / 'slot', ws / 'slots' / name)
         (ws / 'slots' / 'mock-home').write_text(f"{a.get('mock_home') or '.trampo/mock'}\n", encoding='utf-8')
 
 
@@ -386,6 +433,7 @@ def build(ws, a, sitting):
                             'msg_sha': approval.sha(said['text']), 'msg_at': said.get('stamp'), 'text_sha': text_sha})
     ref = [e for e in common.session_events(ws, sid) if e.get('ev') == 'approve'][-1]['event_id']
     out = [f'The workspace for {a["team"]} is built. {me} agreed to the setup summary, and that is recorded as the founding approval.']
+    (ws / 'setup-answers.yaml').unlink(missing_ok=True)
     if a['storage'] == 'git':
         git(ws, 'add', '-A')
         mail = [] if git(ws, 'config', 'user.email')[1] else ['-c', 'user.email=not-set@invalid']
@@ -399,7 +447,7 @@ def build(ws, a, sitting):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    sitting = os.environ.get(event.SESSION_VAR) or ''
+    sitting = os.environ.get(event.SESSION_VAR) or common.runtime_session_id()
     if '--session' in argv[:-1]:
         at = argv.index('--session')
         sitting = argv[at + 1]
