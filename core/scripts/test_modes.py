@@ -317,6 +317,24 @@ class HardenedSeeds(unittest.TestCase):
                       "writes nothing to the finding's source", 'never an `end`', 'no file write tool', 'fails closed'):
             self.assertIn(words, rule)
 
+    def test_the_findings_agent_drafts_asks_or_reports_what_a_worker_proved_and_never_writes_to_an_item(self):
+        rule = self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent')
+        for words in ("the setup's `output:`", 'a `candidate` that went to no person', 'the ready queue', 'the evidence hash',
+                      'a draft in the form `tracker create` reads', 'a person creates the item',
+                      'worst rank first, then more findings, then the oldest', 'proposes the item agent as its `assignee:`',
+                      'mediums alone proposes nobody', 'This source backs more than one product: check each product that uses it.',
+                      'its body names the proof', 'never the subject or any other free text', 'One ask goes to the approvers',
+                      'never again for it', "Draft <row> is ready: <n> findings from <source>, highest <rank>, at <draft path>. "
+                      'Yes: a person creates the item from it. No: its findings are declined and never drafted again.',
+                      "An approver's latest bare no declines every finding of the draft for good", 'deletes nothing',
+                      'writes nothing to the findings source', 'a no from anyone else, a no with a reason and a question change nothing',
+                      "searching the tracker for the draft's marker line", "records its id",
+                      'never commented on, moved, assigned or claimed', 'does not answer leaves every row as it was',
+                      'the read-back did not run', 'a draft is one entry in the known-issues register', 'the ask names it',
+                      'one ask with its proof and no draft', '`report:` file', 'its id, rank, source, verdict, change and evidence hash',
+                      'outside the workspace or under a control folder is refused'):
+            self.assertIn(words, rule)
+
     def test_card_triage_drops_credentials_secrets_infrastructure_cloud_schema_and_production_writes(self):
         drops = ('credentials', 'secrets', 'infrastructure', 'cloud', 'schema changes', 'production writes', 'data', 'money')
         for rel in ('modules/mode-agents/seeds/modes/agents.md', 'modules/mode-agents/skills/card-triage/SKILL.md'):

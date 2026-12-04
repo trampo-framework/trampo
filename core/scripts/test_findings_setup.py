@@ -55,6 +55,7 @@ guards:
   - no-source-writes
 proof: cited source
 output: report
+report: reports/findings.md
 interval: 1440
 cap: 20
 '''
@@ -137,6 +138,25 @@ class Reader(unittest.TestCase):
         self.assertEqual(why, [])
         self.assertEqual((setup['output'], setup['proof'], setup['ranks']), ('report', 'cited source', ['critical', 'high', 'medium']))
         self.assertEqual(setup['sources'], {'field-survey.csv': 'in', 'partner-audit.md': 'in', 'drafts.csv': 'out'})
+
+    def test_a_report_output_needs_a_report_file_inside_the_workspace_and_outside_every_control_folder(self):
+        for path in ('reports/findings.md', 'notes/open-findings.csv'):
+            setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
+            self.assertEqual((why, setup['report']), ([], path))
+        for path, reason in (('../out.md', 'outside the workspace'), ('/tmp/out.md', 'outside the workspace'),
+                             ('~/out.md', 'outside the workspace'), ('a/../../out.md', 'outside the workspace'),
+                             ('slots/out.md', 'control folder'), ('findings/out.md', 'control folder'),
+                             ('agents/out.md', 'control folder'), ('workspace.yaml', 'control folder'),
+                             ('.git/config', 'control folder'), ('.trampo/state/out.md', 'control folder'),
+                             ('memory/shared/grants.md', 'control folder'), ('.claude/hooks/out.sh', 'control folder')):
+            setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
+            self.assertIsNone(setup, path)
+            self.assertIn(reason, ' '.join(why), path)
+        setup, why = findings_setup.parse(REPORTS.replace('report: reports/findings.md\n', ''))
+        self.assertIsNone(setup)
+        self.assertIn('no report:', ' '.join(why))
+        setup, why = findings_setup.parse(VALID)
+        self.assertEqual((why, setup['report']), ([], ''))
 
     def test_read_takes_a_setup_by_its_name_and_refuses_a_link_or_a_name_that_is_not_one(self):
         with tempfile.TemporaryDirectory() as tmp:

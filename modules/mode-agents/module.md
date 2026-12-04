@@ -12,6 +12,7 @@ slots:
   ask: ask poll notify
   code-host: list findings comment
 optional_slots:
+  tracker: search
   code-host: deploys diff
   monitoring: checks
   findings: sources list at settle

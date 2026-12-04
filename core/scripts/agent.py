@@ -32,8 +32,9 @@ agents/NAME.yaml:
                    unwatched and a person told (default 14); only with the code host's deploys step
 
 The foundation every agent goes through: `begin` (definition, beat, pause), `start` (one worker under the cap), `tell`
-(a person told at most once per subject per window), `ledger`, `diary` (the agent's one ledger a day), `candidate` (a
-memory entry a person accepts or declines), `share` and `finish`. A kind is a tick function, here or in a core module
+(a person told at most once per subject per window), `question` and `replies` (a question whose answer is read from the
+ask slot's records), `item_rows` (a read of the tracker), `ledger`, `diary` (the agent's one ledger a day), `candidate`
+(a memory entry a person accepts or declines), `share` and `finish`. A kind is a tick function, here or in a core module
 named in KINDS, or a module a part declares under agent_kinds: in its module.md, with the fields its definition takes.
 Workers of the card agent and the findings agents share one pool when the team sets run: pool, items first (`start`,
 `room`). The contract is in docs/agents.md.
@@ -156,7 +157,8 @@ def moved_once(ws):
 
 
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
-STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions')
+STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
+         'declined', 'reported')
 
 
 class Damaged(SystemExit):
@@ -546,6 +548,55 @@ def unranked(ws, name, labels, now):
         tell(ws, name, [f'unranked:{shown(label, 40)}'], severity.unmapped(label), now, every=float('inf'))
 
 
+def question(ws, name, subject, text):
+    """Put one question to the approvers through the ask slot, as one line naming the sender like a notice: its key, which
+    `replies` reads the answers by, or None when the slot took none."""
+    asked = mark(ws, name, 'question', shown(f'{name}: {text}', NOTICE_CHARS) + '\n')
+    rows = slot_rows(ws, 'ask', 'ask', str(subject), str(asked))
+    key = str(rows[0].get('key') or '')[:200] if rows else ''
+    return key or None
+
+
+def replies(ws):
+    """Every reply in the ask slot's records, oldest first, once `ask poll` has fetched the new ones into them. A poll prints
+    only what the records lack, so a reply another agent's poll fetched first is read here, never lost."""
+    slot_rows(ws, 'ask', 'poll')
+    try:
+        return [e for events in approval.bridge_events(ws) for e in events if e.get('ev') == 'answer']
+    except (OSError, ValueError):
+        return []
+
+
+def item_rows(ws, verb, word):
+    """(rows, '') of one tracker read, `search <word>` or `read <id>`, each row with a plain id; (None, '') when the team
+    fills no tracker; (None, why) when it did not answer. A read only: an agent writes to an item through `written`."""
+    if verb not in ('search', 'read'):
+        raise ValueError(f'item_rows reads, and {verb} is not a read')
+    text, why = answered(ws, 'tracker', verb, word)
+    if text is None:
+        return None, '' if why in ('it is not filled in', f'it has no {verb}') else why
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        rows += [row] if isinstance(row, dict) and ITEM_ID.fullmatch(str(row.get('id'))) else []
+    return rows, ''
+
+
+def items_agent(ws):
+    """The tracker name of the agent that works this workspace's items, or None when it runs none."""
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            cfg = spec(ws, f.stem)
+        except (OSError, ValueError, SystemExit):
+            continue
+        if cfg.get('kind') == 'card':
+            return str(cfg['assignee'])
+    return None
+
+
 def notify(ws, name, text):
     """The one way anything here tells the team, as one line naming the sender. A notice says which thing, its state and one
     line of why: it reaches a channel more people read than the item, so no body, comment, reply or payload goes in, and the
@@ -656,7 +707,7 @@ def tick(ws, name, now=None):
         mark(ws, name, 'waits', json.dumps(waits))
         forget(ws, name, item, entry)
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    for row in slot_rows(ws, 'ask', 'poll') or []:
+    for row in replies(ws):
         held = [i for i, k in waits.items() if k == row.get('key')]
         if not any(common.same(str(row.get('by') or ''), a) for a in approvers):
             notes += [f"{i}: {shown(row.get('by'), 60)} replied to {row.get('key')} and is not an approver, so the wait stays"

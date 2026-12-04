@@ -27,6 +27,7 @@ NO = re.compile(r"\b(no|not|don'?t|wait|hold|stop)\b", re.I)
 # A bridge reply approves only as a bare yes: any other word may carry a condition, and no word list names every one.
 # A false refusal costs one more ask; a false pass runs the action.
 SAID_YES = {'yes', 'y', 'approve', 'approved', 'ok', 'okay', 'agreed', 'agree', 'yep', 'yeah', 'sure'}
+SAID_NO = {'no', 'n', 'nope', 'decline', 'declined'}
 FILLER = {'please', 'go', 'ahead', 'run', 'it', 'thanks', 'for', 'and'}
 WORD = re.compile(r"[a-z0-9']+")
 BARE_MARKS = re.compile(r'^[\s,.!]*$')
@@ -292,6 +293,15 @@ def says_yes(text, options, key):
     picked = next((o for o in options if o and str(o[0]).lower() == words[0]), None)
     opens = opens_yes(picked) and sum(map(opens_yes, options)) == 1 if picked else words[0] in SAID_YES
     return opens and all(w in SAID_YES or w in FILLER for w in words[1:])
+
+
+def says_no(text, key):
+    """Whether a bridge reply is a bare no, read as strictly as a yes: a no with a reason or a question is a word to a
+    person, and a false no would drop what it refuses for good."""
+    rest = re.sub(rf'(?<![\w-]){re.escape(key.lower())}(?![\w-])', ' ', str(text).lower())
+    words = WORD.findall(rest)
+    return bool(words) and bool(BARE_MARKS.match(WORD.sub(' ', rest))) and words[0] in SAID_NO and \
+        all(w in SAID_NO or w == 'thanks' for w in words)
 
 
 def thread_refusal(rid, key, threads, approvers):

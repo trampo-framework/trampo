@@ -30,6 +30,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The findings agent keeps a snapshot of each read: ids, ranks, sources, statuses and the raw answer's hash, never a subject or any other field. The day's first is shared in `sessions/agents/snapshots/`, for a later fix's proof to cite.
 - Every open finding the findings agent acts on gets one disposition each tick: a rule, an ask (for one day from when a person was told), a hold of at most three days, or its worker's proof or candidate while the finding is listed. While any lacks one, the tick says "This is not a pass" with the ids, and a person is told once per finding. A person puts a finding off with an agreed rule that expires.
 - The findings slot's `sources` rows may carry `stale`. A stale source the setup acts on is one known-issues entry and one ask, and its findings take no worker and count as undisposed.
+- What a proven finding becomes is the findings setup's `output:`. `item`: one draft per source in `sessions/agents/drafts/`, in the form `tracker create` reads, with a row in the ready queue (worst rank first, then more findings, then the oldest) and one ask; a person creates the item and the agent reads its id back. A critical or high draft proposes the item agent as its assignee. With no tracker filled, a draft is one known-issues entry. `ask`: one notice per finding with its proof. `report`: one line per finding in the file the setup's new `report:` key names, inside the workspace and outside every control folder.
+- The findings agent never creates an item or writes to one. An item it did not draft that names a finding is left alone, and that finding gets no draft. An approver's no to a draft's ask declines its findings for good; a reply from anyone else, or a question back, changes nothing. When the tracker does not answer, no draft is made or changed that tick.
+- A draft, an ask and a report carry a finding's id, rank, source and link and its worker's checked change, impact and evidence name. Text from the findings source never reaches them.
 
 ### Changed
 - A workspace uses only the slots its core and its modes' parts declare, plus its own. Setup seeds stubs for those, and the contract check and the health check call only those, so a team with no code host passes both. A team with every mode sees no change. Upgrade: make sure `modes:` in `workspace.yaml` lists every mode in use, since an unlisted mode's slots are no longer checked; stubs for slots no mode uses stay and are ignored.
@@ -50,6 +53,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - An agent keeps one ledger a day, and a quiet tick opens none.
 - The findings agent's launch program starts its worker from `TRAMPO_START`. Upgrade: copy the seed `agents/launch-<name>.sh` (`eval "$TRAMPO_START"`) and the read worker sentences of "The findings agent" in `modes/agents.md`.
 - Upgrade for the findings agent's dispositions: copy the new paragraphs of "The findings agent" in `modes/agents.md`, and the `stale` comment in `findings/security.yaml`.
+- Agents read ask replies from the ask records after a poll, so a reply another agent's poll fetched first still ends the wait.
+- Upgrade for the findings agent's outputs: copy the paragraph of "The findings agent" in `modes/agents.md` that starts "What a proven finding becomes", and add `report: <path>` to a findings setup with `output: report`.
 
 ### Security
 - A grant on a gate such as "send to a client" with no target, or with any holder, is refused. Before, only some words made a gate strong.
@@ -88,6 +93,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A read worker runs only under Claude Code, where the sandbox exists. Where the sandbox cannot start, no worker starts, and its finding keeps its place in the pool while it is listed. The same holds for a worker that ends with no report, and a refused report is not retried while its finding is listed.
 - The gate cannot tell from a command whether a worker read the default branch head or another branch. The brief asks for the head commit in the evidence, and no code checks it yet.
 - A worker's proof is not made again when the default branch head moves: it holds until the finding leaves the list.
+- A finding proven while the item made from its source's draft is open gets a new draft. It is not added to that item, since the agent writes to no item.
+- A draft of only medium findings names no assignee, also once no critical or high draft waits: a person assigns it.
+- Under `output: ask` the finding goes out as a notice, and a reply to it is not read back, so it cannot decline the finding.
 
 ## [0.6.2] - 2026-12-01
 

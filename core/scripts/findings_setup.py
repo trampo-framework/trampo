@@ -13,6 +13,7 @@
   proof:        one of the proof shapes (common.PROOF_SHAPES): a finding's worker gets the core's brief for it
                 (`proof_brief`) and the team's own method, findings/<name>.md, when it keeps one (`method`)
   output:       item, ask or report
+  report:       the file in the workspace a report output writes, outside every control folder; needed for one
   interval:     minutes between runs
   cap:          at most this many findings taken up in one run
   rules:        each `- id:` a rule: `when:` the field tests a finding must meet, `reason:`, and `days:` it stays settled
@@ -44,7 +45,7 @@ GUARDS = {'no-major-upgrade': "a change of major version waits for a person's ye
           'no-item-work': 'drafts items and never works one'}
 OUTPUTS = ('item', 'ask', 'report')
 NEEDED = ('sources', 'ranks', 'guards', 'proof', 'output', 'interval', 'cap')
-KEYS = (*NEEDED, 'narrow_when', 'rules', 'protect')
+KEYS = (*NEEDED, 'narrow_when', 'rules', 'protect', 'report')
 RULE_KEYS = ('id', 'when', 'reason', 'days')
 
 
@@ -89,6 +90,16 @@ def entries(text, key, problems):
         else:
             into[name], sub = value, sub if nested else None
     return out
+
+
+def report_problem(rel):
+    """Why a setup's report: path is not a file the agent may write, or None."""
+    path = Path(rel)
+    if path.is_absolute() or rel.startswith('~') or '..' in path.parts:
+        return f'report: {shown(rel, 80)} is outside the workspace; it names a file in it, such as reports/findings.md'
+    if approval.is_control(rel) or path.parts[0].casefold() in ('.git', '.trampo'):
+        return f'report: {shown(rel, 80)} is under a control folder, where the agent writes nothing'
+    return None
 
 
 def tests(table, what, problems):
@@ -161,6 +172,11 @@ def parse(text):
         problems.append(f"{shown(proof, 40)!r} is not a proof: one of {', '.join(common.PROOF_SHAPES)}")
     if output and output not in OUTPUTS:
         problems.append(f"{shown(output, 40)!r} is not an output: one of {', '.join(OUTPUTS)}")
+    report = str(head.get('report') or '').strip()
+    if output == 'report' and not report:
+        problems.append('it has output: report and no report: naming the file the findings go in')
+    why = report_problem(report) if report else None
+    problems += [why] if why else []
     for k in ('interval', 'cap'):
         v = head.get(k)
         if v not in (None, '') and not (isinstance(v, int) and v > 0):
@@ -168,7 +184,8 @@ def parse(text):
     if problems:
         return None, problems
     return {'sources': sources, 'narrow_when': narrow_when, 'ranks': ranks, 'guards': guards, 'proof': proof,
-            'output': output, 'interval': head['interval'], 'cap': head['cap'], 'rules': rules, 'protect': protect}, []
+            'output': output, 'report': report, 'interval': head['interval'], 'cap': head['cap'], 'rules': rules,
+            'protect': protect}, []
 
 
 def names(ws):

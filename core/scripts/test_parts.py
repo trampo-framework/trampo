@@ -53,6 +53,7 @@ def code_calls(text):
     found = set(re.findall(r"slot_rows\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
     found |= {('tracker', verb) for verb in re.findall(r"\bwritten\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
     found |= {('findings', verb) for verb in re.findall(r"\bfindings_answer\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
+    found |= {('tracker', verb) for verb in re.findall(r"\bitem_rows\([^,()]+, *'([\w-]+)'", text)}
     found |= set(re.findall(r"\banswered\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
     return found | set(re.findall(r"'slots' / '([\w-]+)'(?:\n.*){0,8}?\[str\(prog\), '([\w-]+)'", text))
 

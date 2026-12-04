@@ -30,7 +30,7 @@ guards:
   - no-source-writes
   - no-item-work
 proof: reproduction  # the method beside this file, security.md, says how
-output: item
+output: item  # a draft per source for a person to create; ask or report instead, and report: names the file the report goes in
 interval: 60
 cap: 5
 #

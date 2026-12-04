@@ -85,7 +85,7 @@ carries `body`, `comments`, `attachments` or `payload`. In a clone that acts as 
 than one line, and a question of more than one line besides its options.
 
 **The records.** The slot, and nothing else, appends JSON lines to `.trampo/state/ask/<profile>.jsonl` in the
-workspace. Sessions read them and the gate hook refuses a session's write to them.
+workspace. Sessions read them and the gate hook refuses a session's write to them. An agent reads the replies it waits for from these records after it calls `poll`, never from `poll`'s rows alone: a poll prints only what the records lack, so a reply another agent's poll fetched first is in the records and not in its rows.
 
     {"ev": "ask", "key": "<ask key>", "subject": "<the subject the yes is for>", "options": [["a", "yes, send it"], ["b", "no"]], "at": "<ISO time>"}
     {"ev": "answer", "key": "<ask key>", "id": "<reply id>", "by": "<who answered, as the tool reports them>", "text": "<their words>", "at": "<ISO time>"}
@@ -212,7 +212,7 @@ setup says how its adapter fills the field.
 backs more than one product), `narrow` (critical findings only, and only when the setup's `narrow_when:` sentence
 holds), `retired` (counted, never made an item, until a person moves it) or `out` (never touched). It names the ranks
 acted on, the guards no rule overrides, the proof (one of the verification method's shapes), the output (`item`, `ask`
-or `report`), the interval in minutes and the cap per run. Its `rules:` each test fields a finding row carries
+or `report`; `report` needs `report:`, a file inside the workspace and outside every control folder), the interval in minutes and the cap per run. Its `rules:` each test fields a finding row carries
 (`field: value` or `field: [value, value]`) and match only when every tested field is on the finding and holds; its
 `protect:` conditions name what no rule settles, and there a field the finding lacks counts as holding. A rule settles
 only an open finding at an acted rank from an `in`, `platform` or `narrow` source (narrow at critical only). An agreed
