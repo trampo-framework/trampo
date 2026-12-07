@@ -2229,6 +2229,32 @@ class ProofWorker(ReadWorld):
                 self.assertIsNone(gate('Bash', command=cmd), cmd)
         self.assertIsNone(gate('Write', file_path=str(repo / 'src.py'), content='x'))
 
+    def test_a_read_worker_starts_with_no_user_level_settings_and_still_loads_the_core_plugin_and_its_own_settings(self):
+        import shlex
+        f = self.found('app', 'critical')
+        self.ftick()
+        words = shlex.split(self.line(f))
+        self.assertEqual(words.count('--setting-sources'), 1)
+        self.assertEqual(words[words.index('--setting-sources') + 1], 'project')
+        self.assertEqual(Path(words[words.index('--plugin-dir') + 1]), self.reader.CORE)
+        settings = json.loads(Path(words[words.index('--settings') + 1]).read_text())
+        self.assertIs(settings['sandbox']['enabled'], True)
+        self.assertIs(settings['autoMemoryEnabled'], False)
+        self.assertIn('--strict-mcp-config', words)
+
+    def test_every_git_command_the_rails_and_the_core_briefs_name_is_one_the_gate_allows_in_a_read_worker(self):
+        import re
+        f = self.found('app', 'critical')
+        self.ftick()
+        own = self.own(f)
+        texts = [self.reader.RAILS, self.fa.HOW, *(p.read_text() for p in (HERE.parent / 'findings').rglob('*.md'))]
+        named = [re.sub(r'<[^>]*>', 'x', c) for t in texts for c in re.findall(r'`(git\s[^`]*)`', t)]
+        self.assertTrue(any(re.search(r'rev-parse\b.*origin/HEAD', c) for c in named), named)
+        with mock.patch.dict(os.environ, {self.reader.ENV: str(own)}):
+            for cmd in named:
+                self.assertIsNone(hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(own),
+                                                  'session_id': 'w1', 'permission_mode': 'bypassPermissions'}), cmd)
+
     def test_each_verdict_is_read_and_recorded_once_and_the_evidence_text_is_kept_nowhere_else(self):
         a, b, c = self.found('app', 'critical'), self.found('back', 'critical'), self.found('app', 'high')
         self.ftick()
