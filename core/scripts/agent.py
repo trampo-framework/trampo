@@ -252,7 +252,7 @@ def program(ws, cfg, field, item, env=None):
                        env=env)
     if r.returncode == 0:
         return True, (r.stdout.strip().splitlines() or [''])[-1][:4096]
-    return False, (r.stderr or r.stdout).strip()[:200]
+    return False, shown((r.stderr or r.stdout).strip(), NOTICE_CHARS)
 
 
 def launch(ws, cfg, item, ports=(), brief=None):
@@ -331,7 +331,7 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     Nothing starts while the worker credentials are not proven."""
     unproven = credentials_unproven(ws)
     if unproven:
-        return False, '; '.join(unproven)[:200]
+        return False, shown('; '.join(unproven), NOTICE_CHARS)
     why = place(ws, cfg, unit, lane)
     if why:
         return False, why

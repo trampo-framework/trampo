@@ -139,19 +139,18 @@ class Reader(unittest.TestCase):
         self.assertEqual((setup['output'], setup['proof'], setup['ranks']), ('report', 'cited source', ['critical', 'high', 'medium']))
         self.assertEqual(setup['sources'], {'field-survey.csv': 'in', 'partner-audit.md': 'in', 'drafts.csv': 'out'})
 
-    def test_a_report_output_needs_a_report_file_inside_the_workspace_and_outside_every_control_folder(self):
-        for path in ('reports/findings.md', 'notes/open-findings.csv'):
+    def test_a_report_output_needs_a_report_file_under_reports_and_nowhere_a_session_reads_as_instructions(self):
+        for path in ('reports/findings.md', 'reports/2026/open-findings.csv'):
             setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
             self.assertEqual((why, setup['report']), ([], path))
-        for path, reason in (('../out.md', 'outside the workspace'), ('/tmp/out.md', 'outside the workspace'),
-                             ('~/out.md', 'outside the workspace'), ('a/../../out.md', 'outside the workspace'),
-                             ('slots/out.md', 'control folder'), ('findings/out.md', 'control folder'),
-                             ('agents/out.md', 'control folder'), ('workspace.yaml', 'control folder'),
-                             ('.git/config', 'control folder'), ('.trampo/state/out.md', 'control folder'),
-                             ('memory/shared/grants.md', 'control folder'), ('.claude/hooks/out.sh', 'control folder')):
+        for path in ('CLAUDE.md', 'AGENTS.md', '.claude/commands/notes.md', 'skills/x/SKILL.md', 'modes/agents.md',
+                     'sessions/agents/findings.json', 'notes/open-findings.csv', 'reports', '.', 'Reports/findings.md',
+                     'reports/../CLAUDE.md', '../out.md', '/tmp/out.md', '/reports/out.md', '~/out.md', 'slots/out.md',
+                     'findings/out.md', 'agents/out.md', 'workspace.yaml', '.git/config', '.trampo/state/out.md',
+                     'memory/shared/grants.md', '.claude/hooks/out.sh'):
             setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
             self.assertIsNone(setup, path)
-            self.assertIn(reason, ' '.join(why), path)
+            self.assertIn(f'report: {path} is not under reports/; it names a file there, such as reports/findings.md', why, path)
         setup, why = findings_setup.parse(REPORTS.replace('report: reports/findings.md\n', ''))
         self.assertIsNone(setup)
         self.assertIn('no report:', ' '.join(why))

@@ -332,8 +332,28 @@ class HardenedSeeds(unittest.TestCase):
                       'never commented on, moved, assigned or claimed', 'does not answer leaves every row as it was',
                       'the read-back did not run', 'a draft is one entry in the known-issues register', 'the ask names it',
                       'one ask with its proof and no draft', '`report:` file', 'its id, rank, source, verdict, change and evidence hash',
-                      'outside the workspace or under a control folder is refused'):
+                      'a setup whose `report:` is missing or not under `reports/` is refused',
+                      'the tick is not a pass and a person is told once', 'the register entry carries that sentence too'):
             self.assertIn(words, rule)
+
+    def test_the_findings_agents_setup_names_the_trust_steps_before_the_timer(self):
+        steps = self.section('docs/agents.md', '7. The findings agent')
+        trust = steps.find('once in the workspace folder and once in each repository the worker reads')
+        self.assertGreater(trust, -1, steps)
+        self.assertLess(trust, steps.index('Install a timer'))
+        for said in ('accept each trust prompt', '"Workspace not trusted"', '"Added folder not trusted"'):
+            self.assertIn(said, steps[:steps.index('Install a timer')])
+
+    def test_the_findings_docs_quote_the_draft_ask_as_sent_and_say_an_escalate_is_already_told_to_a_person(self):
+        docs = self.section('docs/agents.md', 'What a proven finding becomes')
+        self.assertIn('"<name>: Draft <row> is ready: <n> findings from <source>, highest <rank>, at <draft path>. Yes: a person '
+                      'creates the item from it. No: its findings are declined and never drafted again."', docs)
+        self.assertIn('"findings: Draft r1 is ready: 1 finding from login, highest critical, at '
+                      'sessions/agents/drafts/findings-r1.md.', docs)
+        for rel, text in (('docs/agents.md', docs), ('modules/mode-agents/seeds/modes/agents.md',
+                                                     self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent'))):
+            self.assertIn('an `escalate` is already told to a person', text, rel)
+            self.assertNotIn('already an ask', text, rel)
 
     def test_card_triage_drops_credentials_secrets_infrastructure_cloud_schema_and_production_writes(self):
         drops = ('credentials', 'secrets', 'infrastructure', 'cloud', 'schema changes', 'production writes', 'data', 'money')

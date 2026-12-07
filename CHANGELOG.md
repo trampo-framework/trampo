@@ -30,8 +30,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The findings agent keeps a snapshot of each read: ids, ranks, sources, statuses and the raw answer's hash, never a subject or any other field. The day's first is shared in `sessions/agents/snapshots/`, for a later fix's proof to cite.
 - Every open finding the findings agent acts on gets one disposition each tick: a rule, an ask (for one day from when a person was told), a hold of at most three days, or its worker's proof or candidate while the finding is listed. While any lacks one, the tick says "This is not a pass" with the ids, and a person is told once per finding. A person puts a finding off with an agreed rule that expires.
 - The findings slot's `sources` rows may carry `stale`. A stale source the setup acts on is one known-issues entry and one ask, and its findings take no worker and count as undisposed.
-- What a proven finding becomes is the findings setup's `output:`. `item`: one draft per source in `sessions/agents/drafts/`, in the form `tracker create` reads, with a row in the ready queue (worst rank first, then more findings, then the oldest) and one ask; a person creates the item and the agent reads its id back. A critical or high draft proposes the item agent as its assignee. With no tracker filled, a draft is one known-issues entry. `ask`: one notice per finding with its proof. `report`: one line per finding in the file the setup's new `report:` key names, inside the workspace and outside every control folder.
-- The findings agent never creates an item or writes to one. An item it did not draft that names a finding is left alone, and that finding gets no draft. An approver's no to a draft's ask declines its findings for good; a reply from anyone else, or a question back, changes nothing. When the tracker does not answer, no draft is made or changed that tick.
+- What a proven finding becomes is the findings setup's `output:`. `item`: one draft per source in `sessions/agents/drafts/`, in the form `tracker create` reads, with a row in the ready queue (worst rank first, then more findings, then the oldest) and one ask; a person creates the item and the agent reads its id back. A critical or high draft proposes the item agent as its assignee. With no tracker filled, a draft is one known-issues entry. `ask`: one notice per finding with its proof. `report`: one line per finding in the file the setup's new `report:` key names, under `reports/`.
+- The findings agent never creates an item or writes to one. An item it did not draft that names a finding is left alone, and that finding gets no draft. An approver's no to a draft's ask declines its findings for good; a reply from anyone else, or a question back, changes nothing. When the tracker does not answer, no draft is made or changed, the tick is `not-a-pass`, and a person is told once until it answers again.
 - A draft, an ask and a report carry a finding's id, rank, source and link and its worker's checked change, impact and evidence name. Text from the findings source never reaches them.
 
 ### Changed
@@ -51,10 +51,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - Setup removes `setup-answers.yaml` before the founding commit, so a local folder path from the interview never lands in git, and its refusal says whether the person has not answered yet or answered without an explicit yes.
 - The health check no longer reads a package version such as `name@1.2.3` as an email address.
 - An agent keeps one ledger a day, and a quiet tick opens none.
-- The findings agent's launch program starts its worker from `TRAMPO_START`. Upgrade: copy the seed `agents/launch-<name>.sh` (`eval "$TRAMPO_START"`) and the read worker sentences of "The findings agent" in `modes/agents.md`.
+- The findings agent's launch program starts its worker from `TRAMPO_START`. Upgrade: make the definition's launch program start its worker with `eval "$TRAMPO_START"`, as the program in "The findings agent" of `docs/agents.md` does, and the read worker sentences of "The findings agent" in `modes/agents.md`.
 - Upgrade for the findings agent's dispositions: copy the new paragraphs of "The findings agent" in `modes/agents.md`, and the `stale` comment in `findings/security.yaml`.
 - Agents read ask replies from the ask records after a poll, so a reply another agent's poll fetched first still ends the wait.
-- Upgrade for the findings agent's outputs: copy the paragraph of "The findings agent" in `modes/agents.md` that starts "What a proven finding becomes", and add `report: <path>` to a findings setup with `output: report`.
+- Upgrade for the findings agent's outputs: copy the paragraph of "The findings agent" in `modes/agents.md` that starts "What a proven finding becomes", and add `report: reports/<file>` to a findings setup with `output: report`.
+- A line cut to fit (a note, a notice, a line held from a file) is cut at a word, never inside one. A refused worker start keeps up to 300 characters of its reason, the notice limit, up from 200.
 
 ### Security
 - A grant on a gate such as "send to a client" with no target, or with any holder, is refused. Before, only some words made a gate strong.
@@ -77,6 +78,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - An agent kind is never read from the workspace, which workers can write: a kind declared twice, one that shadows a core kind, or one whose module is not a file in its part is refused, and the health check names it.
 - A setup's `protect:` names what no rule settles, and a field the finding lacks counts as holding. A settle needs both the agreed setup and the local copy to allow it, so a local edit can only restrict, and a settled finding is never settled again by a rule. An unknown setup or rule key, a repeated rule id or `days:` out of range refuses the whole setup. Only the rule book writes a `settle` ledger line. The `no-source-writes` guard now reads: its only write to where the findings come from is an agreed rule's settle through the slot.
 - A read worker's shell check refuses a write target that climbs with `..`, and finds every git call in a command, in a group, a subshell or a substitution, so only git's read verbs run. A command that only mentions git is refused too.
+- A findings report is written only to a file under `reports/`, and the tick opens no part of its path through a link. A `report:` anywhere else, such as `CLAUDE.md` or `.claude/commands/`, is refused when the setup is read, since a session may read those as instructions.
 
 ### Known limits
 - Two workspaces on two different machines that share one test environment do not lock each other out: the machine half covers one machine, and the shared half one workspace.
@@ -96,6 +98,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A finding proven while the item made from its source's draft is open gets a new draft. It is not added to that item, since the agent writes to no item.
 - A draft of only medium findings names no assignee, also once no critical or high draft waits: a person assigns it.
 - Under `output: ask` the finding goes out as a notice, and a reply to it is not read back, so it cannot decline the finding.
+- A report file inside `reports/` whose name a runtime reads as instructions, such as `reports/CLAUDE.md`, is still accepted. Name the report file something else, such as `reports/findings.md`.
 
 ## [0.6.2] - 2026-12-01
 

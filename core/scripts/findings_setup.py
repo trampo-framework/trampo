@@ -13,7 +13,7 @@
   proof:        one of the proof shapes (common.PROOF_SHAPES): a finding's worker gets the core's brief for it
                 (`proof_brief`) and the team's own method, findings/<name>.md, when it keeps one (`method`)
   output:       item, ask or report
-  report:       the file in the workspace a report output writes, outside every control folder; needed for one
+  report:       the file under reports/ a report output writes; needed for one
   interval:     minutes between runs
   cap:          at most this many findings taken up in one run
   rules:        each `- id:` a rule: `when:` the field tests a finding must meet, `reason:`, and `days:` it stays settled
@@ -93,12 +93,11 @@ def entries(text, key, problems):
 
 
 def report_problem(rel):
-    """Why a setup's report: path is not a file the agent may write, or None."""
+    """Why a setup's report: path is not a file the agent may write, or None. Only a file under reports/: anywhere else a
+    session may read it as instructions, and no list of such places stays complete."""
     path = Path(rel)
-    if path.is_absolute() or rel.startswith('~') or '..' in path.parts:
-        return f'report: {shown(rel, 80)} is outside the workspace; it names a file in it, such as reports/findings.md'
-    if approval.is_control(rel) or path.parts[0].casefold() in ('.git', '.trampo'):
-        return f'report: {shown(rel, 80)} is under a control folder, where the agent writes nothing'
+    if path.is_absolute() or '..' in path.parts or len(path.parts) < 2 or path.parts[0] != 'reports':
+        return f'report: {shown(rel, 80)} is not under reports/; it names a file there, such as reports/findings.md'
     return None
 
 

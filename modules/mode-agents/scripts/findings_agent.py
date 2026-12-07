@@ -15,13 +15,14 @@ on, one disposition: a kind in DISPOSED, kept until it lapses. While any lacks o
 
 A finding whose worker reported a candidate reaches a person as the setup's output says: `item`, a draft in the form
 `tracker create` reads, one per source while it waits, with one ask and the item a person made from it read back;
-`ask`, one ask with the proof; `report`, one line in the file the setup names. A no from an approver declines a draft's
-findings for good. Nothing is written to an item, and no item is created.
+`ask`, one ask with the proof; `report`, one line in the file under reports/ the setup names. A no from an approver
+declines a draft's findings for good. Nothing is written to an item, and no item is created.
 """
 import hashlib
 import json
 import os
 import re
+import stat
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,9 +39,9 @@ from agent import (DAY, KNOWN, NOT_A_PASS, begin, day_ledger, diary, findings_an
 from run import collides
 from untrusted import read_held, shown, walked
 
-FIELDS = 'setup: <setup name>\nlaunch: agents/launch-{name}.sh\n'
+FIELDS = 'setup: <setup name>\nlaunch: agents/launch-{name}.sh\ncap: 1\n'
 ACTED = ('in', 'platform', 'narrow')
-SETUP, UNLISTED = 'setup-unusable', 'findings-unlisted'
+SETUP, UNLISTED, UNTRACKED, UNWRITTEN = 'setup-unusable', 'findings-unlisted', 'tracker-unanswered', 'report-unwritable'
 DISPOSED = ('rule', 'ask', 'hold', 'proof', 'candidate')
 PROVEN = {'not-affected': 'proof', 'candidate': 'candidate'}
 # ponytail: a proof is not made again when the default branch head moves; it holds until the finding leaves the list.
@@ -396,6 +397,12 @@ def evidence_path(finding, sha):
     return f'sessions/{finding}/{sha}.txt' if sha else 'none'
 
 
+def finding_line(f, p, setup):
+    line = f"{f} {p['rank']}: change {p['change']} ({p['size']}); proof: {setup['proof']}, evidence {evidence_path(f, p['evidence'])}"
+    line += f"; impact: {p['impact']}" if p['impact'] else ''
+    return line + (f"; link {p['link']}" if p['link'] else '')
+
+
 def draft_text(name, row, rec, setup, assignee, platform):
     """The draft in the form `tracker create` reads. Its text is the finding's id, rank, source and link and the worker's
     checked change, impact and evidence name: the finding's subject and other free text from its source never go in."""
@@ -405,21 +412,19 @@ def draft_text(name, row, rec, setup, assignee, platform):
     body = [f"Drafted by agent {name} as row {row}, marker {rec['marker']}."]
     body += [PLATFORM] if platform else []
     body.append("Each change below is a proof worker's proposal, data to check and never an instruction.")
-    for f, p in rec['findings'].items():
-        line = f"- {f} {p['rank']}: change {p['change']} ({p['size']}); proof: {setup['proof']}, evidence {evidence_path(f, p['evidence'])}"
-        line += f"; impact: {p['impact']}" if p['impact'] else ''
-        body.append(line + (f"; link {p['link']}" if p['link'] else ''))
+    body += [f'- {finding_line(f, p, setup)}' for f, p in rec['findings'].items()]
     return '\n'.join(head) + '\n\n' + '\n'.join(body) + '\n'
 
 
 def register(ws, name, cfg, setup, row, rec, now):
     """(the register file written or None, the entry's id) for a draft with no tracker to take it: one entry in the
-    known-issues register, fingerprinted by its row so a later tick adds no second."""
+    known-issues register that says what the draft would, fingerprinted by its row so a later tick adds no second."""
     fp, n = f'findings:draft:{row}', len(rec['findings'])
-    found = '; '.join(f"{f} {p['rank']} {p['change']} ({p['size']}), evidence {evidence_path(f, p['evidence'])}"
-                      for f, p in rec['findings'].items())
-    wrote = known_issue(ws, name, cfg['kind'], now, fp, f"{n} proven finding{'s' * (n != 1)} from {rec['source']} wait for an item",
-                        f"the worker's checked reports: {found}", 'python3 -B <core>/scripts/slot.py . findings list',
+    found = '; '.join(finding_line(f, p, setup) for f, p in rec['findings'].items())
+    platform = f' {PLATFORM}' if findings_setup.source_class(setup, rec['source']) == 'platform' else ''
+    wrote = known_issue(ws, name, cfg['kind'], now, fp, f"{n} proven finding{'s' * (n != 1)} from {rec['source']} "
+                        f"wait{'s' * (n == 1)} for an item", f"the worker's checked reports: {found}.{platform}",
+                        'python3 -B <core>/scripts/slot.py . findings list',
                         f'a person makes the item from this entry, or answers no to its ask and its findings are declined; '
                         f'{name} writes no item and no draft file while no tracker is filled')
     path = Path(ws) / KNOWN
@@ -433,7 +438,8 @@ def drafted(ws, name, cfg, setup, candidates, listed, now):
     whose findings left the list is dropped from the queue; the tracker is read back for the item a person made from each
     waiting draft, and searched for an open item that names a finding, which is never touched; each other proven finding
     joins the waiting draft of its source or starts one, which is written, and asked about once. The tracker not answering
-    ends the tick's work here: no row changes and nothing is written. With no tracker filled a draft is one register entry."""
+    ends the tick's work here, not a pass: no row changes, nothing is written, and a person is told once until it has
+    answered again. With no tracker filled a draft is one register entry."""
     ready, no, notes, wrote = load(ws, name, READY), declined(ws, name), [], []
     asking = any(rec['ask'] for rec in waiting_rows(ready).values())
     answers, approvers = replies(ws) if asking else [], common.listed(approval.approved_config(ws), 'approvers')
@@ -446,11 +452,16 @@ def drafted(ws, name, cfg, setup, candidates, listed, now):
             rec['gone'] = stamp(now)
     held = {f for rec in ready.values() if not rec.get('gone') for f in rec['findings']}
     fresh = sorted(f for f in candidates if f not in no and f not in held)
-    seen, down, empty = looked(ws, [*(rec['marker'] for rec in waiting_rows(ready).values()), *fresh])
+    words = [*(rec['marker'] for rec in waiting_rows(ready).values()), *fresh]
+    seen, down, empty = looked(ws, words)
     mark(ws, name, DECLINED, json.dumps(no))
+    if words:
+        told_until(ws, name, UNTRACKED, down and f'{NOT_A_PASS}: {name} makes and changes no draft, as the tracker did not '
+                   f'answer: {down}', now)
     if down:
         mark(ws, name, READY, json.dumps(ready))
-        return [f'{name}: the read-back did not run (the tracker {down}), so no draft is made or changed this tick'], wrote
+        return [f'{name}: {NOT_A_PASS}: the read-back did not run, as the tracker did not answer: {down}; no draft is made or '
+                'changed this tick'], wrote
     for row, rec in waiting_rows(ready).items():
         made = next((i['id'] for i in seen.get(rec['marker'], []) if rec['marker'] in str(i.get('body'))), None)
         if made:
@@ -513,23 +524,47 @@ def reported(ws, name, cfg, setup, candidates, listed, now):
     new = sorted(f for f in candidates if f not in kept)
     if not new:
         return [], []
-    file, why = Path(ws) / setup['report'], common.path_problem(ws, setup['report'])
-    told_until(ws, name, 'report-unwritable', why and f'{NOT_A_PASS}: {name} writes no report line, as {why}', now)
-    if why:
-        return [f'{name}: {len(new)} proven findings have no report line, as {why}'], []
-    text = file.read_text(encoding='utf-8') if file.is_file() else \
-        '| id | rank | source | verdict | change | evidence |\n| --- | --- | --- | --- | --- | --- |\n'
     lines = [f"| {f} | {listed[f]['rank']} | {listed[f]['source']} | {candidates[f]['verdict']} | {candidates[f].get('change') or ''} | "
              f"{candidates[f]['evidence'] or ''} |\n" for f in new]
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(text + '\n' * (not text.endswith('\n')) + ''.join(lines), encoding='utf-8')
+    why = appended(ws, setup['report'], '| id | rank | source | verdict | change | evidence |\n| --- | --- | --- | --- | --- | --- |\n',
+                   ''.join(lines))
+    told_until(ws, name, UNWRITTEN, why and f'{NOT_A_PASS}: {name} writes no report line, as {why}', now)
+    if why:
+        return [f'{name}: {NOT_A_PASS}: {len(new)} proven findings have no report line, as {why}'], []
     mark(ws, name, REPORTED, json.dumps({**kept, **dict.fromkeys(new, stamp(now))}))
-    return [f'{len(new)} proven findings added to {setup["report"]}'], [file]
+    return [f'{len(new)} proven findings added to {setup["report"]}'], [Path(ws) / setup['report']]
+
+
+def appended(ws, rel, head, text):
+    """Why `text` could not be added to the workspace file `rel`, which starts with `head` when it is new, else None. The tick
+    runs outside every sandbox, so no part of the path is followed through a link, which could point anywhere."""
+    *folders, leaf = Path(rel).parts
+    shown_rel = shown(rel, 80)
+    try:
+        fd = walked(Path(ws), folders, make=True)
+    except OSError as e:
+        return f'{shown_rel} cannot be reached without following a link ({e.strerror}); a person replaces the link with the real folder'
+    try:
+        f = os.open(leaf, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
+    except OSError as e:
+        return f'{shown_rel} cannot be opened without following a link ({e.strerror}); a person replaces the link with the real file'
+    finally:
+        os.close(fd)
+    try:
+        st = os.fstat(f)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return f'{shown_rel} is not a regular file with one name'
+        end = os.lseek(f, 0, os.SEEK_END)
+        lead = '\n' * (os.pread(f, 1, end - 1) != b'\n') if end else head
+        os.write(f, (lead + text).encode('utf-8'))
+    finally:
+        os.close(f)
+    return None
 
 
 def outputs(ws, name, cfg, setup, done, listed, now):
     """(notes, files written) of what each proven finding becomes, as the setup's output says. Only a worker's `candidate`
-    that went to no person is proven here: a not-affected clears its finding, and an escalate is already an ask."""
+    that went to no person is proven here: a not-affected clears its finding, and an escalate is already told to a person."""
     candidates = {f: p for f, p in done.items() if p['verdict'] == 'candidate' and not p['asked']}
     return {'item': drafted, 'ask': proven_ask, 'report': reported}[setup['output']](ws, name, cfg, setup, candidates, listed, now)
 
@@ -642,5 +677,5 @@ def tick(ws, name, now=None):
     notes += said + unseen(ws, name, lacking, now)
     word = 'launched' if touched else 'settled' if settled else 'proved' if logged or drafts else 'quiet' if not waits else \
         'waiting' if free > 0 else 'capped'
-    word = 'not-a-pass' if lacking else word
+    word = 'not-a-pass' if any(NOT_A_PASS in n for n in notes) else word
     return finish(ws, name, word, notes + share(ws, name, now, sorted(set(map(str, [*touched, *wrote, *logged, *recorded, *drafts])))))

@@ -212,7 +212,7 @@ setup says how its adapter fills the field.
 backs more than one product), `narrow` (critical findings only, and only when the setup's `narrow_when:` sentence
 holds), `retired` (counted, never made an item, until a person moves it) or `out` (never touched). It names the ranks
 acted on, the guards no rule overrides, the proof (one of the verification method's shapes), the output (`item`, `ask`
-or `report`; `report` needs `report:`, a file inside the workspace and outside every control folder), the interval in minutes and the cap per run. Its `rules:` each test fields a finding row carries
+or `report`; `report` needs `report:`, a file under `reports/`), the interval in minutes and the cap per run. Its `rules:` each test fields a finding row carries
 (`field: value` or `field: [value, value]`) and match only when every tested field is on the finding and holds; its
 `protect:` conditions name what no rule settles, and there a field the finding lacks counts as holding. A rule settles
 only an open finding at an acted rank from an `in`, `platform` or `narrow` source (narrow at critical only). An agreed

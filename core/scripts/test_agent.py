@@ -1381,6 +1381,9 @@ class Foundation(World):
             self.assertIn(field, cfg)
         self.call('new', 'releases', 'release')
         self.assertEqual(common.parse_yaml((self.bot / 'agents/releases.yaml').read_text())['undeployed_days'], 14)
+        self.call('new', 'scan', 'findings')
+        self.assertEqual((self.bot / 'agents/scan.yaml').read_text(),
+                         'kind: findings\nsetup: <setup name>\nlaunch: agents/launch-scan.sh\ncap: 1\n')
         with self.assertRaises(SystemExit):
             self.call('new', 'sec-agent', 'review')
         with self.assertRaises(SystemExit):
@@ -1875,6 +1878,18 @@ class FindingsAgent(FindingsWorld):
         self.assertIn('reached from inside with no outside party', next(a for a in asks if c2 in a))
         self.ftick()
         self.assertEqual(len(self.notes()), 3 + 0)
+
+    def test_a_refused_worker_start_reaches_the_person_with_as_much_reason_as_fits_cut_at_a_word(self):
+        import untrusted
+        reason = ' '.join(f'step-{i}' for i in range(60))
+        (self.bot / 'agents/launch.sh').write_text(f'#!/bin/sh\necho "{reason}" >&2\nexit 1\n')
+        f = self.found('app', 'critical')
+        self.ftick()
+        told = [n.strip() for n in self.notes() if f in n and 'no worker started' in n]
+        words, kept = f'findings: finding {f} (critical, from app) waits for a person; no worker started: {reason}'.split(' '), ''
+        while len(f'{kept} {words[0]}'.strip()) <= agent.NOTICE_CHARS - len(untrusted.CUT):
+            kept = f'{kept} {words.pop(0)}'.strip()
+        self.assertEqual(told, [kept + untrusted.CUT])
 
     def test_the_pool_is_shared_with_the_item_agent_items_first_counted_from_the_shared_claims(self):
         import claims
@@ -2599,6 +2614,28 @@ class Outputs(ReadWorld):
         self.assertEqual(self.every_item(), before)
         self.assertIn('the read-back did not run', ' '.join(notes))
 
+    def test_a_tracker_that_does_not_answer_is_not_a_pass_told_once_until_it_has_answered_and_stopped_again(self):
+        self.proven(self.DAY, ('app', 'critical'))
+        tracker, rows = self.bot / 'slots/tracker', self.ready()
+        works = tracker.read_text()
+
+        def told():
+            return [n for n in self.notes() if 'the tracker did not answer' in n]
+        tracker.write_text('#!/bin/sh\nexit 1\n')
+        for at in (self.DAY + 600, self.DAY + 1200):
+            word, notes = self.ftick(at)
+            self.assertEqual(word, 'not-a-pass', notes)
+            self.assertIn(f'findings: {agent.NOT_A_PASS}: the read-back did not run, as the tracker did not answer: it failed '
+                          'with exit 1', ' '.join(notes))
+        self.assertEqual(self.ready(), rows)
+        self.assertEqual(len(told()), 1, self.notes())
+        self.assertIn(agent.NOT_A_PASS, told()[0])
+        tracker.write_text(works)
+        self.assertNotEqual(self.ftick(self.DAY + 1800)[0], 'not-a-pass')
+        tracker.write_text('#!/bin/sh\nexit 1\n')
+        self.ftick(self.DAY + 2400)
+        self.assertEqual(len(told()), 2, self.notes())
+
     def test_an_approvers_no_declines_the_drafts_findings_for_good_and_deletes_and_writes_nothing(self):
         (f1, f2), _ = self.proven(self.DAY, ('app', 'critical'), ('app', 'high'))
         draft = self.bot / self.ready()['r1']['draft']
@@ -2636,6 +2673,18 @@ class Outputs(ReadWorld):
         self.assertEqual(len(asks), 1, asks)
         self.assertIn(f'at {entry} in memory/shared/known-issues.md', asks[0])
 
+    def test_with_no_tracker_a_register_entry_says_what_a_draft_says(self):
+        (self.bot / 'slots/tracker').unlink()
+        self.proven(self.DAY, ('login', 'high'), ('app', 'high'), ('app', 'critical'))
+        register = (self.bot / 'memory/shared/known-issues.md').read_text()
+        entries = dict(re.findall(r'(?ms)^## issue-\d+: ([^\n]*?) \(\d{4}-[^\n]*\n(.*?)\n\n', register))
+        login, app = '1 proven finding from login waits for an item', '2 proven findings from app wait for an item'
+        self.assertEqual(sorted(entries), [login, app], register)
+        self.assertIn(self.fa.PLATFORM, entries[login])
+        self.assertNotIn(self.fa.PLATFORM, entries[app])
+        for entry in entries.values():
+            self.assertIn('proof: reproduction', entry)
+
     def test_output_ask_asks_once_with_the_proof_and_drafts_nothing(self):
         self.setup(AUDIT.format(cap=10))
         (f,), _ = self.proven(self.DAY, ('app', 'critical'))
@@ -2660,14 +2709,32 @@ class Outputs(ReadWorld):
         self.ftick(self.DAY + 600)
         self.assertEqual(report.read_text().splitlines(), lines)
         self.found('app', 'critical')
-        for at, (path, reason) in enumerate((('../out.md', 'outside the workspace'), ('/tmp/out.md', 'outside the workspace'),
-                                             ('slots/out.md', 'control folder'), ('findings/out.md', 'control folder'),
+        for at, (path, reason) in enumerate((('../out.md', 'not under reports/'), ('/tmp/out.md', 'not under reports/'),
+                                             ('slots/out.md', 'not under reports/'), ('CLAUDE.md', 'not under reports/'),
                                              ('', 'no report:'))):
             text = ITEM.replace('output: item', 'output: report' + (f'\nreport: {path}' if path else ''))
             self.assertIn(reason, ' '.join(findings_setup.parse(text)[1]), path)
             self.setup(text)
             self.assertEqual(self.ftick(self.DAY + 1200 + at)[0], 'no-setup', path)
         self.assertEqual(len(self.sent()), 2)
+
+    def test_a_report_path_through_a_link_writes_nothing_and_is_not_a_pass_told_once(self):
+        self.setup(REPORTED)
+        away, outside = Path(self.tmp.name) / 'away', Path(self.tmp.name) / 'outside.md'
+        away.mkdir()
+        outside.write_text('kept\n')
+        (self.bot / 'reports').symlink_to(away)
+        _, (word, notes) = self.proven(self.DAY, ('app', 'critical'))
+        self.assertEqual(word, 'not-a-pass', notes)
+        self.assertIn(f'findings: {agent.NOT_A_PASS}: ', ' '.join(notes))
+        self.assertEqual(list(away.iterdir()), [])
+        (self.bot / 'reports').unlink()
+        (self.bot / 'reports').mkdir()
+        (self.bot / 'reports/findings.md').symlink_to(outside)
+        word, notes = self.ftick(self.DAY + 600)
+        self.assertEqual(word, 'not-a-pass', notes)
+        self.assertEqual(outside.read_text(), 'kept\n')
+        self.assertEqual(len([n for n in self.notes() if 'writes no report line' in n]), 1, self.notes())
 
     def test_text_from_the_findings_source_never_reaches_a_draft_an_ask_or_a_report(self):
         (f,), _ = self.proven(self.DAY, ('app', 'critical', *INJECTION.split()))
