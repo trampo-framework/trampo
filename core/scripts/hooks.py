@@ -667,6 +667,13 @@ RECURSIVE = re.compile(r'-[a-zA-Z]*[rR][a-zA-Z]*|--recursive')
 KILL_BY_PATTERN = re.compile(r'(?<![\w-])(?:pkill|killall)\b|(?<![\w-])pgrep\b[^;&\n]*\|\s*xargs\s+kill\b|(?<![\w-])kill\b[^;&|\n]*(?:\$\(|`)\s*pgrep\b')
 
 
+def spawned(data):
+    """Whether the session is a worker another process started: one in bypass mode, or a read worker, which starts in
+    dontAsk mode with its folder in its runtime's environment."""
+    import reader
+    return data.get('permission_mode') == 'bypassPermissions' or bool(os.environ.get(reader.ENV))
+
+
 def worker_item(ws, data):
     """The item a worker session works on: its worktree's binding, else the subject of the session it opened."""
     cwd = Path(os.path.realpath(data.get('cwd') or os.getcwd()))
@@ -680,7 +687,7 @@ def worker_item(ws, data):
 def guard_why(ws, data, cmd, path):
     """What the worker guard flags in a worker's call, or None. The sandbox already stops most of these; the guard counts
     how often a worker reaches for them, which says where a brief or a sandbox is short."""
-    if data.get('permission_mode') != 'bypassPermissions':
+    if not spawned(data):
         return None
     import run
     cfg = run.worker_config(ws)
@@ -938,7 +945,7 @@ def sync_gate(data):
     paths += [p for p in how if p not in paths]
     if not paths:
         return None
-    worker = data.get('permission_mode') == 'bypassPermissions'
+    worker = spawned(data)
     dirty, unpushed = unsettled(ws, paths)
 
     def listed(a):
@@ -1009,7 +1016,7 @@ def start(data):
         said.append(f"Trampo sync: {len(rows)} local commit(s) conflicted with origin's branch on the last sync and were set "
                     f'aside, not lost; tell the person. Inspect: git log --oneline {common.team_ref(ws)}..{ref} (list: {stranded})')
     # a spawned worker does not sync: whoever spawned it does
-    if data.get('permission_mode') != 'bypassPermissions' and hook_mode(ws, 'session-sync') != 'off':
+    if not spawned(data) and hook_mode(ws, 'session-sync') != 'off':
         detach([sys.executable, '-B', str(SYNC_SCRIPT), str(ws), '--session'], Path(common_dir) / 'trampo-session-sync.log')
     return {'say': '\n'.join(said)} if said else None
 

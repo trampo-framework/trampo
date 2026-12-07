@@ -1,8 +1,9 @@
 # Slots
 
-The framework names no tracker, chat tool, code host, monitoring product, file store or source of findings. A mode
+The framework names no tracker, chat tool, code host, monitoring product, file store, source of findings or package
+index. A mode
 reaches each of them only through a slot: a named place the team fills, in its own workspace, with its own program.
-The core has six slots, listed in `slot.py`, each with its contract below.
+The core has seven slots, listed in `slot.py`, each with its contract below.
 
 **The slots a workspace uses.** Each part, the core included, declares in the frontmatter of its `module.md` the slot
 verbs it calls: under `slots:` those it needs, under `optional_slots:` those it works without, one line per slot with
@@ -231,6 +232,26 @@ needed, `link` optional, any other a plain field). A blank status is open, and `
 closed, so a status the slot does not know refuses the answer instead of hiding the row. Its `settle` writes the
 status, rule, approver and expiry back into the row, adding a column the sheet lacks; it has no `recheck` and no `at`.
 
+## packages
+
+Where a package's published versions are read: a library, a dataset or any other thing the team's findings name by a
+`package` field and its owners publish in versions. A finding's worker reaches no host, so the findings agent's tick
+reads them here, outside the worker's sandbox, and hands them over in the worker's brief. A team whose findings name no
+package leaves the slot out. The security setup needs it.
+
+| Call | Does | Prints |
+| --- | --- | --- |
+| `packages versions <package>` | reads one package's published versions | a row per version, newest first: `version` and optionally `published` (when it was published, an ISO 8601 date such as `2026-11-30` or `2026-11-30T01:02:03Z`); nothing for a package it does not know |
+
+**One check for every answer.** `version_rows` in `slot.py` reads each answer as data from outside, for the runner, the
+contract check and the findings agent alike: at most 262144 characters, every row one JSON object, `version` a plain
+value as the findings slot defines one, `published` an ISO 8601 date or empty, every other field a plain value under a
+field name. An answer that fails any of it is refused whole: the runner prints none of it and exits 1, and the worker
+gets no version. The runner refuses a call that is not one package name, a plain value, before the team's program
+starts. The tick hands a worker at most the newest 200 versions, as data, never instructions. A row with no `package`,
+a slot not filled in, or one that does not answer gives the worker none, and its brief says so; a slot that fails or is
+refused is "This is not a pass" in the tick's notes, told to a person once until it answers again.
+
 ## A slot of the team's own
 
 A system no core slot covers (a document store, a publishing channel, a data source, or what a release or done means
@@ -270,7 +291,7 @@ team's own tool. A mode then reads the team's own definition instead of assuming
 ## The mock adapter
 
 `<core>/mocks/slot` is one file that stands in for any slot: copied to `slots/tracker`, `slots/ask`,
-`slots/code-host`, `slots/monitoring`, `slots/evidence` and `slots/findings`, it answers as the slot it is named after and keeps
+`slots/code-host`, `slots/monitoring`, `slots/evidence`, `slots/findings` and `slots/packages`, it answers as the slot it is named after and keeps
 everything in plain JSON files (the evidence slot's bytes beside them, named by their sha256). It is for a trial, a
 simulated team, or a dry run of a mode before the real adapters exist. Every clone of the team points at one shared
 folder through the first line of `slots/mock-home`; without that file each clone keeps its own world under
@@ -290,5 +311,6 @@ only after `sim-rule deploys on`, so by default it is a team without the step), 
 `sim-finding <source> <label> <subject words> [field=value]...` and `sim-close <id>` (a scan reports a finding, or
 stops reporting it), `findings sim-stale <source> [why words]` (a source stops covering what it says, or covers it
 again with no words), and `findings sim-at <commit> <id>...` (a scan of that commit reports those findings, which its `at`
-then answers; its code-host rows carry a `base` for each change). A real adapter has none of them, and a mode never
+then answers; its code-host rows carry a `base` for each change), and `packages sim-version <package> <version>
+[published]` (a new version is published, newest first in what `versions` answers). A real adapter has none of them, and a mode never
 calls one.

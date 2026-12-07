@@ -23,7 +23,7 @@ import common
 import severity
 from untrusted import DATA, lines, shown
 
-SLOTS = ('tracker', 'ask', 'code-host', 'monitoring', 'evidence', 'findings')
+SLOTS = ('tracker', 'ask', 'code-host', 'monitoring', 'evidence', 'findings', 'packages')
 CORE = Path(__file__).resolve().parent.parent
 NAME = re.compile(r'[a-z][a-z0-9-]{0,39}')
 STUB = ('#!/bin/sh\n# Stub. The team replaces this file with its own program for the {0} slot.\n'
@@ -60,6 +60,8 @@ FINDING_ID = re.compile(r'[\w#][\w.#:-]{0,79}', re.ASCII)
 PLAIN = re.compile(r'(?!.*\.(?: |$))[\w#@.^~=][\w .#@:+/^~=-]{0,79}', re.ASCII)
 LINK = re.compile(r'[a-z][a-z0-9+.-]{0,15}://[^\s"\'<>`\\]{1,280}', re.ASCII)
 SETTLE_DAYS = 90
+VERSION = ('version', 'published')
+VERSIONS_CHARS = 256 * 1024
 SETTLE = ('the finding id', 'the rule id', 'the approver', 'the expiry date')
 
 
@@ -292,6 +294,47 @@ def finding_rows(verb, text, now, table, unranked):
     return rows, None
 
 
+def version_rows(text):
+    """(rows, None): the published versions the packages slot printed for one package, newest first as it printed them,
+    each row only its version and when it was published; or (None, why) when the answer cannot be used. It is data from
+    outside that a worker reads, so one row that is not plain values refuses the whole answer."""
+    if len(text) > VERSIONS_CHARS:
+        return None, f'it printed over {VERSIONS_CHARS} characters'
+    rows = []
+    for line in filter(str.strip, text.splitlines()):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            row = None
+        if not isinstance(row, dict):
+            return None, 'a line is not one JSON object'
+        if not (isinstance(row.get('version'), str) and PLAIN.fullmatch(row['version'])):
+            return None, 'version is not a plain value: one line of at most 80 letters, digits, spaces and _#@.:+/^~=-'
+        if row.get('published') not in (None, '') and not iso_date(row['published']):
+            return None, 'published is not an ISO 8601 date, such as 2026-11-30 or 2026-11-30T01:02:03Z, or empty'
+        for k, v in row.items():
+            if not (isinstance(k, str) and FIELD.fullmatch(k)):
+                return None, f'"{shown(k, 40)}" is not a field name of 1 to 40 small letters, digits and _'
+            if not plain(k, v):
+                return None, f'{k} is not a plain value: free text, advice and nested values are never read'
+        rows.append({k: row[k] for k in VERSION if row.get(k) not in (None, '')})
+    return rows, None
+
+
+def iso_date(value):
+    try:
+        return isinstance(value, str) and bool(PLAIN.fullmatch(value)) and bool(datetime.fromisoformat(value.replace('Z', '+00:00')))
+    except ValueError:
+        return False
+
+
+def versions_refusal(args):
+    """Why `versions <package>` must not run, or None: one package name, a plain value, never an option."""
+    if len(args) == 1 and PLAIN.fullmatch(args[0]):
+        return None
+    return 'versions needs one package name of at most 80 letters, digits, spaces and _#@.:+/^~=-, never an option'
+
+
 def settle_refusal(args, today):
     """Why `settle <id> <rule> <approver> <expires>` must not run, or None: each part named, and the expiry a date after
     today and at most SETTLE_DAYS out, so no settled finding stays settled unseen."""
@@ -370,6 +413,8 @@ def main(argv=None):
         why = settle_refusal(call[1:], datetime.now(timezone.utc).date())
     if name == 'findings' and call[0] == 'at':
         why = at_refusal(call[1:])
+    if name == 'packages' and call[0] == 'versions':
+        why = versions_refusal(call[1:])
     if why:
         print(why, file=sys.stderr)
         return 2
@@ -405,6 +450,12 @@ def main(argv=None):
         rows, why = finding_rows(call[0], r.stdout, datetime.now(timezone.utc).timestamp(), severity.table(ws), unranked)
         if why:
             print(f'what the findings slot answered to {call[0]} cannot be used, so none of it is shown: {why}', file=sys.stderr)
+            return 1
+        said = ''.join(json.dumps(row) + '\n' for row in rows)
+    if name == 'packages' and r.returncode == 0 and call[0] == 'versions':
+        rows, why = version_rows(r.stdout)
+        if why:
+            print(f'what the packages slot answered to versions cannot be used, so none of it is shown: {why}', file=sys.stderr)
             return 1
         said = ''.join(json.dumps(row) + '\n' for row in rows)
     if name == 'code-host' and r.returncode == 0 and call[0] == 'diff':

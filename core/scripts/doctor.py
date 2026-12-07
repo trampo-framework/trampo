@@ -217,11 +217,19 @@ def check_findings(ws):
     used = {n: s for n, (s, _) in read.items() if s}
     if not used:
         return fails, []
+    warns = [f'findings/{n}.md reads the published versions the packages slot gives a worker, and the packages slot is not '
+             'filled in: each finding\'s worker gets none, and a reached finding is escalated. Fill slots/packages'
+             for n in used if 'packages slot' in ' '.join(findings_setup.method(ws, n).split()) and not packages_filled(ws)]
     rows, why = agent.findings_sources(ws, time.time())
     if why:
-        return fails, [f'the findings slot did not answer its sources ({why}), so no unmapped source was counted']
+        return fails, warns + [f'the findings slot did not answer its sources ({why}), so no unmapped source was counted']
     unmapped = {n: findings_setup.unmapped(s, [r['source'] for r in rows]) for n, s in used.items()}
-    return fails, [findings_setup.unmapped_line(n, u) for n, u in unmapped.items() if u]
+    return fails, warns + [findings_setup.unmapped_line(n, u) for n, u in unmapped.items() if u]
+
+
+def packages_filled(ws):
+    f = Path(ws) / 'slots' / 'packages'
+    return f.is_file() and 'is not filled in' not in f.read_text(encoding='utf-8', errors='ignore')
 
 
 def part_checks(ws):

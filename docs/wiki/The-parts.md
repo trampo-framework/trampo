@@ -50,7 +50,7 @@ The diagram leaves out some arrows to stay readable. The table is complete.
 | mode-triage | `trampo-mode-triage` | core, planning, monitoring and evidence slots optional | alarms and notices, and the support week |
 | mode-review | `trampo-mode-review` | core, code-host slot | one change request reviewed read-only, with evidence rules checked in code |
 | mode-run | `trampo-mode-run` | core, planning, practices, tracker, ask and code-host slots, mode-card | the controller, which calls the core readiness step before the first dispatch |
-| mode-agents | `trampo-mode-agents` | core, planning, tracker, ask and code-host slots, monitoring for the release monitor, findings optional, mode-card for the card worker, mode-review for the review worker. The review agent's tick lists changes and comments through the code-host slot | card agent, review agent, agents monitor, release monitor, card triage |
+| mode-agents | `trampo-mode-agents` | core, planning, tracker, ask and code-host slots, monitoring for the release monitor, findings and packages optional, mode-card for the card worker, mode-review for the review worker. The review agent's tick lists changes and comments through the code-host slot | card agent, review agent, agents monitor, release monitor, card triage |
 
 Each part declares the slots and verbs it calls in its `module.md`, and setup writes a stub only into the slots the
 chosen modes and the core use. The stub answers exit status `3` to every verb, and the assistant then asks

@@ -77,6 +77,13 @@ class StopGate(Case):
         self.assertIsNone(self.stop('a.md', permission_mode='bypassPermissions'))
         self.assertIn('"would_block": true', (self.ws / '.trampo/state/hook-log.jsonl').read_text())
 
+    def test_a_read_worker_in_dont_ask_mode_is_a_spawned_worker_and_never_blocked(self):
+        import reader
+        (self.ws / 'a.md').write_text('x\n')
+        with mock.patch.dict(os.environ, {reader.ENV: str(self.ws / 'sessions/F-1')}):
+            self.assertIsNone(self.stop('a.md', permission_mode='dontAsk'))
+        self.assertTrue(self.stop('a.md', permission_mode='dontAsk'))
+
     def test_the_ledger_the_hooks_append_is_not_the_sessions_to_settle(self):
         (self.ws / 'telemetry/events').mkdir(parents=True)
         (self.ws / 'telemetry/events/s1.jsonl').write_text('{}\n')
@@ -180,6 +187,12 @@ class Start(Case):
 
     def test_a_spawned_worker_does_not_sync(self):
         self.assertEqual(self.start(permission_mode='bypassPermissions')[1], [])
+
+    def test_a_read_worker_in_dont_ask_mode_does_not_sync(self):
+        import reader
+        with mock.patch.dict(os.environ, {reader.ENV: str(self.ws / 'sessions/F-1')}):
+            self.assertEqual(self.start(permission_mode='dontAsk')[1], [])
+        self.assertTrue(self.start(permission_mode='dontAsk')[1])
 
     def test_stranded_commits_are_said_at_the_start(self):
         (self.ws / '.git/trampo-sync-stranded.txt').write_text('abc123 my change\n')

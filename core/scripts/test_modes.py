@@ -344,6 +344,15 @@ class HardenedSeeds(unittest.TestCase):
         for said in ('accept each trust prompt', '"Workspace not trusted"', '"Added folder not trusted"'):
             self.assertIn(said, steps[:steps.index('Install a timer')])
 
+    def test_only_a_worker_that_starts_in_bypass_mode_is_asked_for_the_bypass_notice(self):
+        steps = self.section('docs/agents.md', '7. The findings agent')
+        self.assertNotIn('accept the bypass notice', steps.lower())
+        self.assertIn('`--permission-mode dontAsk`', steps)
+        self.assertIn('needs no bypass notice', steps)
+        once = self.section('docs/agents.md', 'Four one-time steps before a worker can start')
+        self.assertIn('**Accept the bypass notice.**', once)
+        self.assertIn('A read worker', once)
+
     def test_the_findings_docs_quote_the_draft_ask_as_sent_and_say_an_escalate_is_already_told_to_a_person(self):
         docs = self.section('docs/agents.md', 'What a proven finding becomes')
         self.assertIn('"<name>: Draft <row> is ready: <n> findings from <source>, highest <rank>, at <draft path>. Yes: a person '

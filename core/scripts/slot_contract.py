@@ -29,7 +29,7 @@ from pathlib import Path
 
 import severity
 from doctor import SECRET_PATTERNS
-from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used
+from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used, version_rows
 
 ITEM = ('id', 'state', 'assignee', 'title', 'needs')
 CLAIMED = (*ITEM, 'iteration', 'blocked')
@@ -291,6 +291,12 @@ def findings(c, write):
                      'settle does not leave the finding settled with its rule, approver and expiry, as read back')
     for s in sources[:1]:
         answer('recheck', s['source'], one=True)
+
+
+def packages(c, write):
+    c.call('versions', 'contract-check', read=version_rows)
+    r = c.run('versions')
+    c.expect(r is None or (r.returncode != 0 and not r.stdout.strip()), 'versions with no package name is not refused')
 
 
 # a core slot's contract is the function named after it, so a new core slot is its entry in SLOTS and its contract

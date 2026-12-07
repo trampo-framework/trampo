@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """A file-backed stand-in for any slot, for a simulated team, a trial run or a dry run of a mode.
 
-Copy this one file to slots/tracker, slots/ask, slots/code-host, slots/monitoring, slots/evidence and slots/findings: it
-answers as the slot it is named after. It keeps everything in one folder that every clone of the team shares: the path
-in the first line of slots/mock-home (relative to the workspace), or .trampo/mock in the workspace when that file is
-absent.
+Copy this one file to slots/tracker, slots/ask, slots/code-host, slots/monitoring, slots/evidence, slots/findings and
+slots/packages: it answers as the slot it is named after. It keeps everything in one folder that every clone of the team
+shares: the path in the first line of slots/mock-home (relative to the workspace), or .trampo/mock in the workspace when
+that file is absent.
 
 Who is acting is the git user name of the workspace it runs in. The verbs that start with sim- are not part of any
 slot's contract: they are the hands of the people and systems the simulation stands in for (a person answering in
@@ -462,7 +462,20 @@ def findings(verb, args):
             return NOT_FILLED
 
 
-SLOTS = {'tracker': tracker, 'ask': ask, 'code-host': code_host, 'monitoring': monitoring, 'evidence': evidence, 'findings': findings}
+def packages(verb, args):
+    with Store('packages', {'packages': {}}) as db:
+        if verb == 'versions':
+            out(*db['packages'].get(need(args, 1, 'packages versions <package>')[0], []))
+        elif verb == 'sim-version':
+            name, version = need(args, 2, 'packages sim-version <package> <version> [published]')[:2]
+            row = {'version': version, **({'published': args[2]} if len(args) > 2 else {})}
+            db['packages'].setdefault(name, []).insert(0, row)
+        else:
+            return NOT_FILLED
+
+
+SLOTS = {'tracker': tracker, 'ask': ask, 'code-host': code_host, 'monitoring': monitoring, 'evidence': evidence, 'findings': findings,
+         'packages': packages}
 
 
 def main(argv):

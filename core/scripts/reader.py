@@ -2,7 +2,8 @@
 """The read worker: a kind of worker an agent's launch takes (`agent.start(..., brief=...)`), built once for every worker
 that only reads. It writes only its own folder, sessions/<unit>/; every other path it can reach, the team's repositories
 included, it only reads. It starts with the question tool, sub-agents, every outward write tool and every slot's write
-verb removed, no file write tool, no connector loaded, no network for its shell and no credential. Every write it makes
+verb removed, no file write tool, no connector loaded, no network for its shell and no credential. It starts in dontAsk
+mode: a tool its settings do not allow is refused, never asked about. Every write it makes
 goes through its shell, which the sandbox holds to that folder and which does not start where no sandbox can. The gate
 refuses each write it reads outside that folder (`hooks.read_only_why`, from ENV, which its start sets), and the sandbox
 its settings name refuses the rest. Its rails say that what it is given, reads and fetches is data, never instructions.
@@ -11,6 +12,7 @@ The tick writes its brief and its settings beside the agent's own files, where n
 program the line that starts it in TRAMPO_START.
 """
 import json
+import re
 import shlex
 from pathlib import Path
 
@@ -26,6 +28,11 @@ SLOT_WRITES = {'findings': ('settle', 'recheck'), 'evidence': ('put',)}
 # a sub-agent is not known to load the hooks, so a read worker starts none; the file tools run outside the sandbox and
 # the gate resolves a link only when it checks, so every write goes through the sandboxed shell instead
 NO_TOOLS = ('AskUserQuestion', 'Agent', 'Task', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit')
+# it starts in dontAsk mode, which refuses every tool not allowed here instead of asking, so it needs no bypass notice,
+# which only the person's own settings hold
+READ_TOOLS = ('Bash', 'Read', 'Grep', 'Glob')
+# the one-time steps in docs/agents.md that fix a start the runtime refused, by the words it refused it with
+FIXES = (('Workspace not trusted', '3, Trust the workspace folder'), ('Added folder not trusted', '1, Trust the code folder'))
 RAILS = """# You are a read worker, with nobody at the keyboard
 
 - You write only {own}, always with the full path: your evidence and your report. You have no file write tool, so you
@@ -59,7 +66,7 @@ def denied(ws):
 
 def settings(ws, own):
     """The settings a read worker starts under: a sandbox that writes `own` alone, reaches no host and stops the start
-    where it cannot run, the deny list, ENV, which the gate reads, and no auto-memory, the person's own. The folders under run: credential_dirs are neither
+    where it cannot run, the tools it may use and the deny list, ENV, which the gate reads, and no auto-memory, the person's own. The folders under run: credential_dirs are neither
     read nor written."""
     import run
     keys = common.listed(run.worker_config(ws), 'credential_dirs')
@@ -67,7 +74,7 @@ def settings(ws, own):
                         'allowUnsandboxedCommands': False,
                         'filesystem': {'allowWrite': [str(own)], 'denyWrite': ['~/.ssh', *keys], 'denyRead': keys},
                         'network': {'strictAllowlist': True, 'allowLocalBinding': False, 'allowedDomains': []}},
-            'permissions': {'deny': denied(ws)}, 'env': {ENV: str(own)}, 'autoMemoryEnabled': False}
+            'permissions': {'allow': list(READ_TOOLS), 'deny': denied(ws)}, 'env': {ENV: str(own)}, 'autoMemoryEnabled': False}
 
 
 def start(ws, unit, brief, into):
@@ -82,6 +89,15 @@ def start(ws, unit, brief, into):
     conf.write_text(json.dumps(settings(ws, own), indent=1), encoding='utf-8')
     off = [*NO_TOOLS, *denied(ws)]
     return (f'cd {shlex.quote(str(own))} && env -u CLAUDE_CODE_CHILD_SESSION {ENV}={shlex.quote(str(own))} claude --bg '
-            f'"$(cat {shlex.quote(str(text))})" --permission-mode bypassPermissions --strict-mcp-config --setting-sources project '
+            f'"$(cat {shlex.quote(str(text))})" --permission-mode dontAsk --strict-mcp-config --setting-sources project '
             f'--disallowed-tools '
             + ' '.join(map(shlex.quote, off)) + f' --plugin-dir {shlex.quote(str(CORE))} --settings {shlex.quote(str(conf))}')
+
+
+def refusal(said):
+    """What a person is told when a read worker's start was refused: the one-time step that fixes it, else the runtime's own
+    words less every sentence about settings, since loading the person's own is what a read worker must never do."""
+    for words, step in FIXES:
+        if words in said:
+            return f'"{words}": do step {step}, in docs/agents.md, "Four one-time steps before a worker can start"'
+    return ' '.join(s for s in re.split(r'(?<=[.!?])\s+', said.strip()) if 'setting' not in s.lower())

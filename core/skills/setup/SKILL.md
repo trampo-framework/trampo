@@ -105,7 +105,9 @@ One question at a time, with a recommended answer for each. Write down the perso
     `${CLAUDE_PLUGIN_ROOT}/findings/`, security first), ask which ready-made one to start from, or none, and write its
     name under `findings` in the answers. The build writes it on the same yes as the rest of the summary. It starts with
     no source classed: each source the slot lists is unmapped, counted and never touched, until the team classes it
-    under `sources:`, on an approver's yes naming `findings/` or the file.
+    under `sources:`, on an approver's yes naming `findings/` or the file. The security setup also needs the packages
+    slot filled: a finding's worker reaches no host, so the tick reads the package's published versions through it and
+    hands them over in the brief. Until it is filled each worker gets none, and a reached finding is escalated.
 11. **Standing grants:** none are written at setup. Say that an approver can add one later, with a scope and a
     holder, and that the health check asks for a review of any grant with no ceiling and no expiry after
     `grants.review_days` (90 unless they choose another number).

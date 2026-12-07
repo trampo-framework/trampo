@@ -10,7 +10,7 @@ A team installs the core and then any parts it wants. Each part lists what it ne
 | mode-triage | core, planning, monitoring and evidence slots optional | alarms and notices, and the support week |
 | mode-review | core, code-host slot | evidence rules checked in code |
 | mode-run | core, planning, practices, tracker, ask and code-host slots, mode-card | the controller; readiness, which it calls before the first dispatch, ships in the core |
-| mode-agents | core, planning, tracker, ask and code-host slots; monitoring for the release monitor; findings optional; mode-card for the card worker, mode-review for the review worker | card agent, review agent, agents monitor, release monitor, card triage |
+| mode-agents | core, planning, tracker, ask and code-host slots; monitoring for the release monitor; findings and packages optional; mode-card for the card worker, mode-review for the review worker | card agent, review agent, agents monitor, release monitor, card triage |
 | runbooks | core | system and flow runbooks, the first load from code, replay; no slot, no other mode |
 | planning | nothing | write-epic, write-task-description, write-acceptance-criteria, and estimate-story-points which the other three call; drafts only, never calls a tracker |
 | practices | nothing | reproduce-first, code-principles, watch-change, grill-me; no slot, no other part |

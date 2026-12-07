@@ -263,7 +263,8 @@ def launch(ws, cfg, item, ports=(), brief=None):
     import reader
     scoped = credential_env(worker_config(ws))[0]
     env = {k: v for k, v in os.environ.items() if k not in scoped}
-    return program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
+    ok, said = program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
+    return ok, said if ok else reader.refusal(said)
 
 
 def acting(ws):
@@ -415,13 +416,13 @@ def told_until(ws, name, key, text, now):
 UNANSWERED = 'findings-unanswered'
 
 
-def answered(ws, slot, verb, *args):
-    """(what the slot printed, '') to one read verb now, or (None, why) when it gave no answer. Every argument is a plain
-    id, since it comes from another system."""
+def answered(ws, slot, verb, *args, form=FINDING_ID):
+    """(what the slot printed, '') to one read verb now, or (None, why) when it gave no answer. Every argument matches
+    `form`, a plain id by default, since it comes from another system."""
     prog = Path(ws) / 'slots' / slot
     if not prog.is_file():
         return None, 'it is not filled in'
-    if not all(FINDING_ID.fullmatch(str(a)) for a in args):
+    if not all(form.fullmatch(str(a)) for a in args):
         return None, f'{verb} was given an id that is not a plain name, so it was not called'
     try:
         r = subprocess.run([str(prog), verb, *args], cwd=ws, capture_output=True, text=True, errors='replace', timeout=60,

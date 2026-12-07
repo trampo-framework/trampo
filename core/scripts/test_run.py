@@ -559,6 +559,20 @@ class Guard(Case):
         for tool, given, words in self.FLAGGED:
             self.assertIn(words, self.call(tool, self.given(given)) or '', given)
 
+    def test_a_read_worker_in_dont_ask_mode_is_guarded_as_a_worker_and_a_person_in_that_mode_is_not(self):
+        import reader
+
+        def call(tool, given):
+            return hooks.gate_why({'tool_name': tool, 'tool_input': given, 'cwd': str(self.tree), 'session_id': 'w1',
+                                   'permission_mode': 'dontAsk'})
+        seen = len(self.flagged())
+        with mock.patch.dict(os.environ, {reader.ENV: str(self.tree)}):
+            call('Bash', {'command': 'pkill -f vite'})
+        self.assertEqual(len(self.flagged()), seen + 1)
+        self.assertIn('by pattern', self.flagged()[-1])
+        call('Bash', {'command': 'pkill -f vite'})
+        self.assertEqual(len(self.flagged()), seen + 1)
+
     def test_a_person_in_bypass_mode_outside_any_worker_is_still_gated_and_a_broken_guard_never_opens_the_gate(self):
         def gate(mode):
             return hooks.gate_why({'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / 'constitution.md'), 'content': 'x'},

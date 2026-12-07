@@ -18,7 +18,7 @@ flowchart LR
   runner -->|"marked as untrusted data"| mode
 ```
 
-## The six core slots
+## The seven core slots
 
 | Slot | What it is for | Verbs |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ flowchart LR
 | `monitoring` | where alarms, logs and metrics are read. Read-only | `alarms`, `alarm`, `checks`, `query` |
 | `evidence` | where a file derived from production is kept, by key, version and sha256 | `put`, `get` |
 | `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |
+| `packages` | a package's published versions, read by the findings agent's tick for a worker that reaches no host; the security setup needs it | `versions` |
 
 Merging and approving are not verbs of the code-host slot: a person does them.
 

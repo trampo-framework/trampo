@@ -6,9 +6,11 @@ and where the two differ this file holds. Every step reads; none changes anythin
 ## 1. Fixable is checked, not taken from the source
 
 A finding's own word that a fix exists is a lead, never the answer: fixable is checked. Read the package's published
-versions yourself and find one outside the vulnerable range that a patch or minor bump reaches along the dependency
-path the finding names, from the manifest through each package that pulls it in. Keep the commands and their output.
-With no such version the finding is not fixable now, and your verdict is `escalate`.
+versions from the versions your brief carries, which the tick read through the packages slot, and never a package index:
+your sandbox reaches no host. Find one outside the vulnerable range that a patch or minor bump reaches along the
+dependency path the finding names, from the manifest through each package that pulls it in, and copy the versions you
+used into your evidence. With no versions in your brief, or no such version among them, the finding is not proven
+fixable now, and your verdict is `escalate`.
 
 ## 2. The affected-function search
 
