@@ -57,15 +57,18 @@ One question at a time, with a recommended answer for each. Write down the perso
    name.
 5. **Modes:** which of the installed mode plugins to start with (ad-hoc session, card session, triage, review, epic run,
    unattended agents). The runbooks part is not a mode: its first load adds its own files.
-6. **Gated actions:** which actions must wait for an approver. Offer examples: a message that leaves the team, a
-   production change, a merge or a release, deleting data, creating a tracker item. For each, ask for the command that
-   performs it today and write a pattern over that command's own words under `gated_commands:`, narrow enough that
-   reading a file or writing a note does not match it: the name of the program, never an everyday word. When the
-   action is saving a file outside the workspace, write the pattern over the folder's path and turn on
-   `outside: ask-first`; the approval is then recorded under the gate's name. Never write a pattern that can never
-   match: one over a slot that is not filled in, or over a command the team does not have yet. Record such a gate in
-   `memory/shared/approval-gates.md` as waiting for its command, tell the person it is not enforced yet, and leave it
-   out of `gated_commands:`. An entry with no pattern fails the health check.
+6. **Gated actions:** which actions must wait for an approver. Offer the strong actions as examples, by their effect
+   (send outside the team, publish, change live data, delete data, release, create a tracker item), each in the team's
+   own work: a report sent to a client, a figure published on a site, a change to a live table, deleting survey answers,
+   a merge or a release, creating a tracker item. Name each gate by its effect in those words ("send the monthly report
+   to a client", not "monthly report"): its class is read from its name, and a grant on a strong one must name its exact
+   target and holder. For each, ask for the command that performs it today and write a pattern over that command's own
+   words under `gated_commands:`, narrow enough that reading a file or writing a note does not match it: the name of the
+   program, never an everyday word. When the action is saving a file outside the workspace, write the pattern over the
+   folder's path and turn on `outside: ask-first`; the approval is then recorded under the gate's name. Never write a
+   pattern that can never match: one over a slot that is not filled in, or over a command the team does not have yet.
+   Record such a gate in `memory/shared/approval-gates.md` as waiting for its command, tell the person it is not
+   enforced yet, and leave it out of `gated_commands:`. An entry with no pattern fails the health check.
    A chosen mode may ship gates of its own under `gates:` in its `module.md` (the agents mode ships
    `create a tracker item` and `assign an item to an agent`: an item is created, and handed to an agent, only on an
    approver's recorded approval). Write each one under
@@ -81,15 +84,30 @@ One question at a time, with a recommended answer for each. Write down the perso
    tell each person to list them, by hand, one full path per line, in the `areas` file beside their `user` file.
 9. **The team branch on the code host** (git): ask whether direct pushes to it are refused and a review is required.
    That rule is the backstop for every control-file change; record the answer under `backstops:` as
-   `control files`.
-10. **Slots:** for each of `tracker`, `ask`, `code-host`, `monitoring` and `evidence`, whether the team will fill it now. Setup
-    copies a stub for each; the team writes its own program later, on an approver's yes naming `slots/` (the folder with its slash, or the file's path). If the `ask`
+   `control files`. If it is not, tell them to turn it on: it is also the backstop for the team copy every hook reads
+   its rules from, which the hooks on one machine only guard.
+10. **Slots:** offer only the slots the chosen modes and the core declare (the summary of `SETUP . show` lists them,
+    each needed or optional), and ask whether the team will fill each now. Setup copies a stub for each of those and for
+    no other; the team writes its own program later, on an approver's yes naming `slots/` (the folder with its slash, or the file's path). If the `ask`
     slot will carry approvals, say what its contract requires: it reports who answered from the tool's own account
-    data, and it alone writes its records.
-    For a trial or a simulated team, offer the mock: copy `${CLAUDE_PLUGIN_ROOT}/mocks/slot` to each
-    slot file and write the shared folder's path in `slots/mock-home`, so every clone reads one world
-    (`protocols/slots.md`, "The mock adapter"). After filling any slot, run
-    `python3 -B ${CLAUDE_PLUGIN_ROOT}/scripts/slot_contract.py .` and read out what it says.
+    data, and it alone writes its records. A system no core slot covers (a document store, a publishing channel, what
+    a release or done means in the team's own process) can become a slot of the team's own later, declared in its own
+    contract file (`protocols/slots.md`, "A slot of the team's own").
+    For a trial or a simulated team, offer the mock (`slots: mock`): setup copies `${CLAUDE_PLUGIN_ROOT}/mocks/slot`
+    to each of those slot files and writes the shared folder's path in `slots/mock-home`, so every clone reads one world
+    (`protocols/slots.md`, "The mock adapter"). A team with no scanner can fill the findings slot from a sheet it keeps:
+    copy `${CLAUDE_PLUGIN_ROOT}/adapters/findings-file` to `slots/findings` and name the folder of sheets in
+    `slots/findings-folder` (`protocols/slots.md`, "findings"). After filling any slot, run
+    `python3 -B ${CLAUDE_PLUGIN_ROOT}/scripts/slot_contract.py .` and read out what it says: it checks the slots in use.
+    Offer a findings setup only when the team will fill the findings slot and the summary lists it. A findings setup
+    is the team's own control file, `findings/<name>.yaml`: which of the slot's sources a findings agent acts on, the
+    ranks, the guards it never breaks, the proof and the output. Name the ready-made ones (each file in
+    `${CLAUDE_PLUGIN_ROOT}/findings/`, security first), ask which ready-made one to start from, or none, and write its
+    name under `findings` in the answers. The build writes it on the same yes as the rest of the summary. It starts with
+    no source classed: each source the slot lists is unmapped, counted and never touched, until the team classes it
+    under `sources:`, on an approver's yes naming `findings/` or the file. The security setup also needs the packages
+    slot filled: a finding's worker reaches no host, so the tick reads the package's published versions through it and
+    hands them over in the brief. Until it is filled each worker gets none, and a reached finding is escalated.
 11. **Standing grants:** none are written at setup. Say that an approver can add one later, with a scope and a
     holder, and that the health check asks for a review of any grant with no ceiling and no expiry after
     `grants.review_days` (90 unless they choose another number).
@@ -113,7 +131,7 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `modes`, `repositories`, `gated_commands`, `backstops`,
-   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`.
+   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`.
 2. For each chosen mode, copy its plugin's `seeds/` into the folder (`modes/<mode>.md`, and for triage the
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not

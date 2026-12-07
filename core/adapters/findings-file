@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""The findings slot filled from sheets the team keeps, for a team with no scanner or report feed.
+
+Copy this file to slots/findings, and write the folder that holds the sheets, relative to the workspace and inside it,
+in the first line of slots/findings-folder. Each CSV file, and the first table of each markdown file, in that folder is
+one source, named by its file name. Its first row names the columns: id, label, subject and status are needed, link
+is optional, and any other column (package, installed, fixed) is a plain field a rule may test. A status is open,
+settled or closed, and a blank one is open; `list` shows every finding not settled or closed, so a status the slot does
+not know refuses the answer instead of hiding the row. The time a sheet was last changed is when its source was last
+read.
+
+`settle <id> <rule> <approver> <expires>` writes the status settled, the rule, the approver and the expiry back into
+the finding's row, adding a column the sheet lacks. `recheck` is left out: a sheet is read as it stands.
+
+Exit: 0 done, 3 a verb this slot does not have, 1 refused (the reason on standard error).
+"""
+import csv
+import io
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+NOT_FILLED = 3
+SETTLE_DAYS = 90
+SETTLED = ('rule', 'approver', 'expires')
+DIVIDER = re.compile(r'\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*')
+
+
+class Refused(Exception):
+    pass
+
+
+def folder():
+    named = Path('slots/findings-folder')
+    first = (named.read_text(encoding='utf-8').strip().splitlines() or [''])[0].strip() if named.is_file() else ''
+    if not first:
+        raise Refused('slots/findings-folder names no folder: its first line is the folder of sheets, inside the workspace')
+    here = Path.cwd().resolve()
+    path = (here / first).resolve()
+    if here not in path.parents or not path.is_dir():
+        raise Refused(f'{first} is not a folder inside the workspace')
+    return path
+
+
+def column(name):
+    return '_'.join(name.strip().casefold().split())
+
+
+def cells(line):
+    return [c.strip() for c in line.strip().strip('|').split('|')]
+
+
+class Sheet:
+    """One CSV file, or the first table of one markdown file: its columns and rows, and how to write them back."""
+
+    def __init__(self, path, base):
+        if path.is_symlink():
+            raise Refused(f'{path.name} is a link: a sheet is a file in the folder itself')
+        self.path, self.name, self.covers = path, path.name, path.relative_to(base).as_posix()
+        try:
+            self.text = path.read_text(encoding='utf-8-sig')
+        except UnicodeDecodeError:
+            raise Refused(f'{path.name} is not UTF-8 text')
+        if path.suffix == '.csv':
+            table = list(csv.reader(io.StringIO(self.text)))
+            self.head, self.rows = (table[0], table[1:]) if table else ([], [])
+            return
+        lines = self.text.splitlines(keepends=True)
+        start = next((i for i in range(len(lines) - 1) if lines[i].lstrip().startswith('|') and DIVIDER.fullmatch(lines[i + 1].rstrip('\n'))), None)
+        if start is None:
+            self.lines, self.span, self.head, self.rows = lines, (0, 0), [], []
+            return
+        end = start + 2
+        while end < len(lines) and lines[end].lstrip().startswith('|'):
+            end += 1
+        self.lines, self.span = lines, (start, end)
+        self.head, self.rows = cells(lines[start]), [cells(l) for l in lines[start + 2:end]]
+
+    def columns(self):
+        return [column(h) for h in self.head]
+
+    def findings(self):
+        names = self.columns()
+        for row in self.rows:
+            got = dict(zip(names, [*row, *[''] * (len(names) - len(row))]))
+            if any(got.values()):
+                yield {**got, 'status': got.get('status', '').casefold() or 'open', 'link': got.get('link', ''), 'source': self.name}
+
+    def settle(self, key, values):
+        names = self.columns()
+        for field in ('status', *SETTLED):
+            if field not in names:
+                self.head.append(field)
+                names.append(field)
+        for row in self.rows:
+            row += [''] * (len(names) - len(row))
+            if row[names.index('id')] == key:
+                for field, value in zip(('status', *SETTLED), ('settled', *values)):
+                    row[names.index(field)] = value
+        if self.path.suffix == '.csv':
+            out = io.StringIO()
+            csv.writer(out, lineterminator='\n').writerows([self.head, *self.rows])
+            text = out.getvalue()
+        else:
+            start, end = self.span
+            table = [self.head, ['---'] * len(self.head), *self.rows]
+            text = ''.join(self.lines[:start] + ['| ' + ' | '.join(r) + ' |\n' for r in table] + self.lines[end:])
+        tmp = self.path.with_name(f'.{self.path.name}.tmp')
+        tmp.write_text(text, encoding='utf-8')
+        tmp.replace(self.path)
+
+
+def sheets():
+    base = Path.cwd().resolve()
+    return [Sheet(p, base) for p in sorted(folder().iterdir()) if p.suffix in ('.csv', '.md') and not p.name.startswith('.')]
+
+
+def one(key):
+    held = [(s, f) for s in sheets() for f in s.findings() if f.get('id') == key]
+    if len(held) != 1:
+        raise Refused(f'there is no finding {key}' if not held else f'{key} names more than one finding: give each its own id')
+    return held[0]
+
+
+def settling(args):
+    """The four parts of a settle, or Refused: each named, and the expiry a date after today and at most 90 days out."""
+    named = [*args, '', '', '', ''][:4]
+    missing = [what for what, a in zip(('the finding id', 'the rule id', 'the approver', 'the expiry date'), named) if not a.strip()]
+    if missing:
+        raise Refused(f"settle needs <id> <rule> <approver> <expires>, and {', '.join(missing)} is missing")
+    if any('|' in a or '\n' in a for a in named):
+        raise Refused('settle needs plain names: a | or a line break would break the sheet')
+    try:
+        until = datetime.strptime(named[3], '%Y-%m-%d').date()
+    except ValueError:
+        raise Refused('settle needs its expiry as a date, such as 2027-01-31')
+    if not 0 < (until - datetime.now(timezone.utc).date()).days <= SETTLE_DAYS:
+        raise Refused(f'settle needs an expiry after today and at most {SETTLE_DAYS} days out')
+    return named
+
+
+def out(*rows):
+    for row in rows:
+        print(json.dumps(row, ensure_ascii=False))
+
+
+def main(argv):
+    verb, args = (argv[1], argv[2:]) if len(argv) > 1 else ('', [])
+    if verb == 'sources':
+        out(*[{'source': s.name, 'covers': s.covers,
+               'read_at': datetime.fromtimestamp(s.path.stat().st_mtime, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} for s in sheets()])
+    elif verb == 'list':
+        out(*[f for s in sheets() if not args or s.name == args[0] for f in s.findings() if f['status'] not in ('settled', 'closed')])
+    elif verb == 'read':
+        if not args:
+            raise Refused('usage: findings read <id>')
+        out(one(args[0])[1])
+    elif verb == 'settle':
+        key, *values = settling(args)
+        held, _ = one(key)
+        held.settle(key, values)
+        out(one(key)[1])
+    else:
+        return NOT_FILLED
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv))
+    except Refused as e:
+        print(f'findings: {e}', file=sys.stderr)
+        sys.exit(1)

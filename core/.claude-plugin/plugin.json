@@ -1,6 +1,6 @@
 {
   "name": "trampo-core",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Core rules, hooks, protocols, seeds, the readiness template, and the setup, session, readiness, retro, doctor and propose skills",
   "author": { "name": "Trampo maintainers" },
   "license": "Apache-2.0"

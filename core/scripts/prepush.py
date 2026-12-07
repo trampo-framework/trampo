@@ -28,7 +28,7 @@ from untrusted import shown
 
 ZERO = re.compile(r'0{40,64}')
 SHA = re.compile(r'[0-9a-f]{40,64}')
-TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
+TRAILER = approval.TRAILER
 MARK = 'trampo pre-push'
 # The runtime's transcript folder, written into the installed hook. The process that runs the hook never chooses it:
 # its environment is the pushing session's to set.
@@ -40,7 +40,7 @@ class CannotTell(Exception):
 
 
 def git(ws, *args):
-    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([*common.GIT, '-C', str(ws), *args], capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise CannotTell(f'git {" ".join(args[:2])} failed: {r.stderr.strip()[:200]}')
     return r.stdout
@@ -48,7 +48,7 @@ def git(ws, *args):
 
 def at(ws, commit, rel):
     """The file as that commit holds it, or '' when it does not hold it."""
-    r = subprocess.run(['git', '-C', str(ws), 'show', f'{commit}:{rel}'], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([*common.GIT, '-C', str(ws), 'show', f'{commit}:{rel}'], capture_output=True, text=True, timeout=60)
     return r.stdout if r.returncode == 0 else ''
 
 
@@ -222,10 +222,17 @@ def run(ws, remote, lines):
     return out
 
 
+def common_git_dir(ws):
+    dot = Path(ws) / '.git'
+    if dot.is_dir() and not dot.is_symlink():
+        return Path(os.path.realpath(dot))
+    return Path(git(ws, 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+
+
 def hooks_dir(ws):
     """The repository's own hooks folder, the only one this file writes in. A core.hooksPath setting is not followed:
     the folder it names may serve every repository on the machine."""
-    return Path(git(ws, 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()) / 'hooks'
+    return common_git_dir(ws) / 'hooks'
 
 
 # beside the stubs: the hooks folder a setting outside the repository names, whose hooks the stubs run after their own
@@ -346,7 +353,7 @@ def strays(ws):
 
 
 # what the runtime sets for the commands a session runs
-SESSION_MARKS = ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID')
+SESSION_MARKS = ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT', 'PI_SESSION_ID', 'TRAMPO_SESSION_ID')
 STUBS = {'pre-push': ('run', 'sys.exit(f"push refused: the pre-push check could not load ({e}). Open a session in the workspace, '
                               'or a person runs prepush.py install <workspace> from their own terminal")'),
          'prepare-commit-msg': ('message', 'sys.exit(0)')}
@@ -397,10 +404,15 @@ def install(ws, transcripts=None, kept=None):
 def ours(ws):
     """Whether git is running this hook for the workspace's own repository. With one hooks folder set for the whole
     machine, every repository runs it, and the others are none of its business."""
-    here = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True)
-    if here.returncode != 0:
-        raise CannotTell('it was not run from inside a repository')
-    return here.stdout.strip() == git(ws, 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()
+    cwd_dot = Path.cwd() / '.git'
+    if cwd_dot.is_dir() and not cwd_dot.is_symlink():
+        here_dir = Path(os.path.realpath(cwd_dot))
+    else:
+        here = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True)
+        if here.returncode != 0:
+            raise CannotTell('it was not run from inside a repository')
+        here_dir = Path(here.stdout.strip())
+    return here_dir == common_git_dir(ws)
 
 
 def then(ws, name, args, text=None):
@@ -419,17 +431,22 @@ def message(ws, args):
     """prepare-commit-msg: a commit made from a session ends `Session: <sid> <kind>`, so a change can be traced to the
     session that made it where several sessions commit under one git name. It never refuses a commit."""
     try:
-        session = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+        session = common.runtime_session_id()
         here = common.active(ws, session) if (session or os.environ.get('TRAMPO_SID')) and ours(ws) else None
-        # a replay re-commits someone else's work: it keeps its author's session
-        replay = any(Path(git(ws, 'rev-parse', '--git-path', n).strip()).exists() for n in ('CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge'))
-        body = subprocess.run(['git', 'stripspace', '--strip-comments'], input=Path(args[0]).read_text(encoding='utf-8'),
-                              capture_output=True, text=True).stdout.strip()
-        if here and not replay and body:
-            sid, kind = here
-            kind = kind or next((e.get('kind') for e in common.session_events(ws, sid) if e.get('kind')), '')
-            subprocess.run(['git', 'interpret-trailers', '--in-place', '--if-exists', 'doNothing', '--trailer',
-                            f'Session: {sid} {kind}'.strip(), args[0]], capture_output=True)
+        if here:
+            dot = Path(ws) / '.git'
+            if dot.is_dir() and not dot.is_symlink():
+                replay = any((dot / n).exists() for n in ('CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge'))
+            else:
+                replay = any(Path(git(ws, 'rev-parse', '--git-path', n).strip()).exists()
+                             for n in ('CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge'))
+            body = subprocess.run(['git', 'stripspace', '--strip-comments'], input=Path(args[0]).read_text(encoding='utf-8'),
+                                  capture_output=True, text=True).stdout.strip() if not replay else ''
+            if not replay and body:
+                sid, kind = here
+                kind = kind or next((e.get('kind') for e in common.session_events(ws, sid) if e.get('kind')), '')
+                subprocess.run(['git', 'interpret-trailers', '--in-place', '--if-exists', 'doNothing', '--trailer',
+                                f'Session: {sid} {kind}'.strip(), args[0]], capture_output=True)
     except Exception:
         pass
     try:

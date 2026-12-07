@@ -67,7 +67,17 @@ def words(cmd):
 
 
 READS = ('--get', '--get-all', '--get-regexp', '--list', '-l', '--get-urlmatch')
-GIT_VALUE_OPTIONS = ('-C', '-c', '--git-dir', '--work-tree', '--namespace')
+GIT_VALUE_OPTIONS = ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env')
+WRAPPERS = ('env', 'nohup', 'timeout', 'command', 'exec', 'nice', 'time', 'setsid', 'caffeinate')
+SHELL = re.compile(r'(?:ba|da|z|k)?sh')
+
+
+def unwrapped(toks):
+    """The words from the program on, past variable settings and the wrappers a program is commonly started behind."""
+    at = 0
+    while at < len(toks) and (re.fullmatch(r'\w+=.*|-\w+|\d+[smhd]?', toks[at]) or toks[at].rsplit('/', 1)[-1] in WRAPPERS):
+        at += 2 if toks[at] == '-u' else 1  # env -u NAME
+    return toks[at:]
 
 
 def sets_git_name(cmd):
@@ -91,6 +101,133 @@ def sets_git_name(cmd):
     return False
 
 
+# A name git reads as, or resolves before, a ref under refs/remotes/ or refs/replace/: a short origin/<branch> is looked
+# up under refs/origin/, refs/tags/ and refs/heads/ first. Case is ignored: a disk that ignores it opens the same file.
+TEAM_REF = re.compile(r'(?i)^\+?(?:refs/)?(?:(?:heads/|tags/)?origin/|remotes/|replace/)')
+# where origin is, what a fetch from it updates, and a file that may say either
+TEAM_CONFIG = re.compile(r'(?i)(?:^|\W)(?:remote\.|url\.|include\.|includeif\.|branch\.\S+\.(?:remote|merge)\b)')
+REMOTE_CHANGES = ('add', 'set-url', 'rename', 'remove', 'rm', 'set-head', 'set-branches')
+CONFIG_WRITES = ('--add', '--unset', '--unset-all', '--replace-all', '--rename-section', '--remove-section')
+TAKES_VALUE = {
+    'branch': ('-u', '--set-upstream-to', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--format', '--sort'),
+    'tag': ('-m', '--message', '-F', '--file', '-u', '--local-user', '--contains', '--no-contains', '--merged', '--no-merged',
+            '--points-at', '--format', '--sort', '--cleanup'),
+    'config': ('-f', '--file', '--blob', '--type', '--default', '--comment', '--value', '--url'),
+    'update-ref': ('-m',), 'symbolic-ref': ('-m',), 'notes': ('--ref',),
+    'checkout': ('-b', '-B', '--orphan'), 'switch': ('-c', '-C', '--create', '--force-create', '--orphan'), 'worktree': ('-b', '-B'),
+    'fetch': ('-o', '--server-option', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '-j', '--jobs',
+              '--upload-pack', '--negotiation-tip', '--refmap'),
+    'pull': ('-o', '--server-option', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '-j', '--jobs',
+             '--upload-pack', '--negotiation-tip', '--refmap', '-s', '--strategy', '-X', '--strategy-option'),
+    'push': ('-o', '--push-option'),
+}
+LISTS = {'branch': ('-l', '--list', '-a', '--all', '-r', '--remotes', '--contains', '--no-contains', '--merged', '--no-merged',
+                    '--points-at', '--show-current', '-v', '--verbose'),
+         'tag': ('-l', '--list', '-n', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '-v', '--verify')}
+DELETES = {'branch': ('-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy'), 'tag': ('-d', '--delete')}
+
+
+def options(args, takes):
+    """({option: its value or ''}, operands) of a git subcommand's words, as git's own option parser splits them: a
+    bundle of short options one by one, and the value an option in `takes` has attached, after `=` or in the next word."""
+    opts, ops, i = {}, [], 0
+    while i < len(args):
+        a, i = args[i], i + 1
+        if a == '--':
+            return opts, ops + args[i:]
+        if a.startswith('--'):
+            name, eq, value = a.partition('=')
+            if name in takes and not eq and i < len(args):
+                value, i = args[i], i + 1
+            opts[name] = value
+        elif a.startswith('-') and len(a) > 1:
+            for n, ch in enumerate(a[1:], 2):
+                opts['-' + ch] = ''
+                if '-' + ch in takes:
+                    opts['-' + ch] = a[n:]
+                    if not a[n:] and i < len(args):
+                        opts['-' + ch], i = args[i], i + 1
+                    break
+        else:
+            ops.append(a)
+    return opts, ops
+
+
+def git_move(verb, args):
+    """What this git subcommand does to the team copy, or None."""
+    opts, ops = options(args, TAKES_VALUE.get(verb, ()))
+    has = set(opts).intersection
+    if verb in ('fast-import', 'filter-branch') or verb == 'replace' and (ops and not has(('-l', '--list')) or set(opts) - {'-l', '--list', '--format'}):
+        return f'git {verb} rewrites objects or refs'
+    if verb == 'remote' and ops[:1] and ops[0] in REMOTE_CHANGES:
+        return f'git remote {ops[0]} changes where origin is or what a fetch from it updates'
+    if verb == 'config':
+        sub, keys = (ops[0], ops[1:]) if ops[:1] and ops[0] in ('set', 'unset', 'get', 'list', 'edit', 'rename-section', 'remove-section') else (None, ops)
+        if sub == 'edit' or has(('-e', '--edit')):
+            return 'git config --edit can change where origin is'
+        writes = sub in ('set', 'unset', 'rename-section', 'remove-section') or (not sub and (has(CONFIG_WRITES) or not has(READS) and len(keys) > 1))
+        if writes and any(TEAM_CONFIG.match(k) for k in keys[:2 if sub == 'rename-section' or has(('--rename-section',)) else 1]):
+            return 'git config changes where origin is or what a fetch from it updates'
+    named = []
+    if verb == 'update-ref':
+        if has(('--stdin',)):
+            return 'git update-ref --stdin moves refs the command line does not show'
+        named = ops[:1]
+    if verb == 'symbolic-ref' and (len(ops) > 1 or has(('-d', '--delete'))):
+        named = ops
+    if verb in DELETES:
+        named = ops if has(DELETES[verb]) else [] if has(LISTS[verb]) else ops[:1]
+    if verb in ('checkout', 'switch') or verb == 'worktree' and ops[:1] == ['add']:
+        named = [opts[o] for o in TAKES_VALUE[verb] if o in opts]
+    if verb == 'notes':
+        named = [opts.get('--ref', '')]
+    if verb == 'push':
+        named = [o.partition(':')[2] for o in ops if ':' in o]
+    if any(TEAM_REF.match(n) for n in named):
+        return f'git {verb} writes a ref named {shlex.quote(next(n for n in named if TEAM_REF.match(n)))}'
+    if verb in ('fetch', 'pull'):
+        specs = [] if has(('--all', '--multiple')) else ops[1:]
+        if has(('--refmap',)) or any(s.partition(':')[2] for s in specs):
+            return f'git {verb} names the ref it fetches into'
+    return None
+
+
+def moves_team_copy(cmd):
+    """What the command does to origin's branch as this checkout knows it, or to where that comes from, or None: a ref
+    under refs/remotes/ or refs/replace/ or one named origin/..., a replace object, a remote, the config that says where
+    origin is (also set for one command with -c, --config-env or GIT_CONFIG_KEY_<n>), a fetch into a named ref. Read
+    behind quotes, git's own options, variable settings, wrappers and `sh -c`; a script or another language is not."""
+    for toks in words(live(cmd)):
+        rest = unwrapped(toks)
+        env = dict(t.split('=', 1) for t in toks[:len(toks) - len(rest)] if re.fullmatch(r'\w+=.*', t))
+        prog = rest[0].rsplit('/', 1)[-1] if rest else ''
+        if (SHELL.fullmatch(prog) and '-c' in rest[1:-1]) or prog == 'eval':
+            found = moves_team_copy(rest[rest.index('-c') + 1] if prog != 'eval' else ' '.join(rest[1:]))
+            if found:
+                return found
+        if prog != 'git':
+            continue
+        keys, i = [v for k, v in env.items() if re.fullmatch(r'GIT_CONFIG_KEY_\d+', k)], 1
+        while i < len(rest) and rest[i].startswith('-'):
+            a = rest[i]
+            if a in ('-c', '--config-env') and i + 1 < len(rest):
+                keys.append(rest[i + 1].partition('=')[0])
+            elif a.startswith('--config-env='):
+                keys.append(a.partition('=')[2].partition('=')[0])
+            i += 2 if a in GIT_VALUE_OPTIONS else 1
+        if any(TEAM_CONFIG.match(k) for k in keys) or TEAM_CONFIG.search(env.get('GIT_CONFIG_PARAMETERS', '')):
+            return 'it sets where origin is, or what a fetch from it updates, for this command'
+        if TEAM_REF.match(env.get('GIT_NOTES_REF', '')):
+            return 'it writes notes into a ref named ' + shlex.quote(env['GIT_NOTES_REF'])
+        verb = rest[i] if i < len(rest) else ''
+        if verb in ('fetch', 'pull', 'remote') and set(env) & {'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'}:
+            return f'git {verb} reads where origin is from a config file it names'
+        found = git_move(verb, rest[i + 1:])
+        if found:
+            return found
+    return None
+
+
 def shell_write(cmd, names, raw=False):
     """Whether the command writes onto a file with one of these names, in a form an assistant reaches for: a
     redirect, tee, an in-place edit, a copy or move onto it, truncate, or an interpreter that names it and a write
@@ -111,7 +248,7 @@ def shell_write(cmd, names, raw=False):
 
 # ponytail: no parse ends the list of spellings (an alias, a pipe into a shell, another language's exec), so a line
 # that names push and one of these words reads as a push that skips git's hooks, whatever it pushes
-BYPASS_WORD = re.compile(r'--no-veri|hookspath|git_config|alias\.|claude_config_dir|(?<!\w)(?:home|xdg_config_home|git_dir|git_exec_path)=')
+BYPASS_WORD = re.compile(r'--no-veri|hookspath|git_config|alias\.|claude_config_dir|pi_coding_agent_dir|(?<!\w)(?:home|xdg_config_home|git_dir|git_exec_path)=')
 PUSH = re.compile(r'(?<![\w-])(?:git-)?push(?![\w-])')
 RUNS_TEXT = re.compile(r'\$\(|`|<\(|>\(')
 WRITES_FILE = re.compile(r'(?<![<>&\d])>{1,2}\s*(?!/dev/null|&)[^\s>&]')

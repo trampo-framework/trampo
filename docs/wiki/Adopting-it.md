@@ -54,7 +54,7 @@ flowchart TD
    - which actions are gated, and the backstop outside the hook for each
    - whether the team's changes pass a review before they take effect
    - whether direct pushes to the team branch are refused on the code host
-   - the five slots: setup copies a stub into each. Fill one later, or choose the mock for a trial
+   - the slots the chosen modes use: setup copies a stub into each. Fill one later, or choose the mock for a trial
    - the periodic review, the size prompts, the team's own rules, and the shared repository's address
 
 5. **Read the summary.** Setup shows one summary of what the control files will say.
@@ -88,7 +88,9 @@ constitution.md          the team's own rules, added to the core's
 memory.md                index of indexes: one row per category, with read triggers
 memory/shared|dev|support|review/   one index per category, one file per subject
 modes/<mode>.md          each mode's working instructions; the team edits them directly
-slots/<slot>             the team's programs for tracker, ask, code-host, monitoring, evidence
+slots/<slot>             the team's programs for tracker, ask, code-host, monitoring, evidence, findings, packages
+findings/<name>.yaml     a findings setup, when the team fills the findings slot: what a findings agent acts on
+findings/<name>.md       its method, when the team keeps one: how a finding's read worker proves it
 sessions/<subject>/      the record of an ad-hoc or card session, with its evidence
 incidents/               index.md, decisions.md, and one folder per investigated incident
 people/<name>.md         one person's preferences
@@ -172,6 +174,7 @@ see the prompt.
 2. **Accept the bypass notice.** The printed command starts the worker with `--permission-mode bypassPermissions`,
    and the runtime shows a one-time warning for that mode. Start the runtime once with that mode, read the warning
    and accept it. The worker's sandbox file, which dispatch writes, is what limits it after that.
+   A findings agent's read worker starts in `dontAsk` mode and does not need this step.
 3. **Trust the workspace folder.** Start the runtime in the workspace folder once and accept its trust prompt.
    Missing, the start says "Workspace not trusted".
 4. **Write your areas line.** The file `areas` in the product's folder under your own config folder

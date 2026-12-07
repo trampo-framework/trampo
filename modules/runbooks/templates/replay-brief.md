@@ -6,7 +6,7 @@ from the flow file and the files it names, and nothing else: never the writer's 
 replay's record or the flow's history. Run each step exactly as the flow words it; where the flow is wrong, that is
 a finding, never something to work around. You did not write this flow. If you did, stop and say so.
 
-On a git workspace read the flow from the team's shared branch (`git show origin/<branch>:<path>`), never from a
+On a git workspace read the flow from the team's shared branch (`git show refs/remotes/origin/<branch>:<path>`, the full name: a local branch called origin/<branch> is read first otherwise), never from a
 working copy that may lag it.
 
 ## Authority

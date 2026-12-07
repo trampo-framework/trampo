@@ -14,11 +14,12 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
 import common
-from common import branch_of, git, listed, parse_yaml, same, state_dir, storage_of
+from common import git, listed, parse_yaml, same, state_dir, storage_of
 from untrusted import shown
 
 YES = re.compile(r'\b(yes|go ahead|approved?|do it|run it)\b', re.I)
@@ -26,18 +27,27 @@ NO = re.compile(r"\b(no|not|don'?t|wait|hold|stop)\b", re.I)
 # A bridge reply approves only as a bare yes: any other word may carry a condition, and no word list names every one.
 # A false refusal costs one more ask; a false pass runs the action.
 SAID_YES = {'yes', 'y', 'approve', 'approved', 'ok', 'okay', 'agreed', 'agree', 'yep', 'yeah', 'sure'}
+SAID_NO = {'no', 'n', 'nope', 'decline', 'declined'}
 FILLER = {'please', 'go', 'ahead', 'run', 'it', 'thanks', 'for', 'and'}
 WORD = re.compile(r"[a-z0-9']+")
 BARE_MARKS = re.compile(r'^[\s,.!]*$')
 CITE = re.compile(r'#\s*ask-yes\s+([\w.-]+)')
 REPLIES = ('answer', 'note', 'objection')
+# the custom entry the Pi extension writes into the transcript for each input the person typed: the hash of its text
+PI_TYPED = 'trampo-typed'
 
 # The paths that decide what the assistant may do. modes/ is left out: working instructions are edited directly.
 # A directory counts whole, but only as a path component: hooks-old is not hooks.
-CONTROL_FILES = ('workspace.yaml', 'constitution.md', 'memory/shared/grants.md', 'memory/shared/approval-gates.md', '.claude/settings.json')
-CONTROL_DIRS = ('slots', 'agents', '.claude/hooks', '.claude/agents')
+# Pi loads these from the workspace's .pi folder and from the person's own Pi folder: a settings file, the files that add
+# to the system prompt or to the tools, and the folders whose files run as code or are stored as a message the person typed.
+PI_FILES = ('settings.json', 'mcp.json', 'SYSTEM.md', 'APPEND_SYSTEM.md')
+PI_DIRS = ('extensions', 'hooks', 'agents', 'prompts')
+PI_SKILLS = 'skills'
+CONTROL_FILES = ('workspace.yaml', 'constitution.md', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
+                 '.claude/settings.json', *(f'.pi/{f}' for f in PI_FILES))
+CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', *(f'.pi/{d}' for d in PI_DIRS))
 # each skill is approved under skills/<name>, never the bare name: a skill called notes is not opened by a yes about notes
-SKILLS = '.claude/skills'
+SKILL_DIRS = ('.claude/skills', f'.pi/{PI_SKILLS}', f'.agents/{PI_SKILLS}')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
 
@@ -52,9 +62,10 @@ def control_label(rel):
     for d in CONTROL_DIRS:
         if rel.startswith(d.casefold() + '/'):
             return d + '/'
-    if rel.startswith(SKILLS + '/'):
-        first = rel[len(SKILLS) + 1:].split('/')[0]
-        return 'skills/' + (first[:-3] if first.endswith('.md') else first)
+    for skills_dir in SKILL_DIRS:
+        if rel.startswith(skills_dir + '/'):
+            first = rel[len(skills_dir) + 1:].split('/')[0]
+            return 'skills/' + (first[:-3] if first.endswith('.md') else first)
     return None
 
 
@@ -72,10 +83,22 @@ def is_control(rel):
 # What no grant may open: approving or granting, and changing the gates, approvers, agents, grants, adapters or core rules
 NEVER = re.compile(r'(?i)\b(approv(?:e|es|al|als|ing)|granting|standing grants?|grants? file|gates?|approvers?|agents?|adapters?|slots?|'
                    r'constitution|core rules?|hooks?|settings)\b')
-STRONG = re.compile(r'(?i)\b(production|prod|merge|release|publish|create)\b')
+# Strong actions by their effect, each with the words a gate's name says it in. A word taken out leaves every gate
+# named with it weak, so a grant on it may name no target and any holder.
+STRONG_CLASSES = {
+    'send outside the team': r'send(?:s|ing)?|sent|e-?mail(?:s|ed|ing)?|mail(?:s|ed|ing)?|shar(?:e|es|ed|ing)|'
+                             r'repl(?:y|ies|ied|ying)|notif(?:y|ies|ied|ying)',
+    'publish': r'publish(?:es|ed|ing)?|post(?:s|ed|ing)?',
+    'change live data': r'live|production|prod',
+    'delete data': r'delet(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|'
+                   r'truncat(?:e|es|ed|ing)|drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?',
+    'release': r'releas(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|ship(?:s|ped|ping)?',
+    'create a tracker item': r'creat(?:e|es|ed|ing|ion)|rais(?:e|es|ed|ing)',
+}
 FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by):[ \t]*(.*)$')
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 REVIEW_DAYS = 90
+TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
 
 
 def sha(text):
@@ -85,20 +108,47 @@ def sha(text):
 def approved_text(ws, rel):
     """A control file as the team last agreed it: origin's copy on storage: git once there is one, else the file
     on disk. An unshared edit in this copy counts for nothing."""
-    if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', f'origin/{branch_of(ws)}')[0]:
-        ok, out = git(ws, 'show', f'origin/{branch_of(ws)}:{rel}')
+    if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+        ok, out = git(ws, 'show', f'{common.team_ref(ws)}:{rel}')
         return out + '\n' if ok else ''
     f = Path(ws) / rel
     return f.read_text(encoding='utf-8') if f.is_file() else ''
+
+
+def approved_names(ws, folder):
+    """The names of the files in a control folder as the team last agreed it, read where approved_text reads a file."""
+    if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+        ok, out = git(ws, 'ls-tree', '--name-only', common.team_ref(ws), f'{folder}/')
+        return [Path(line).name for line in out.splitlines()] if ok else []
+    top = Path(ws) / folder
+    return [f.name for f in top.iterdir()] if top.is_dir() else []
 
 
 def approved_config(ws):
     return parse_yaml(approved_text(ws, 'workspace.yaml'))
 
 
+def approver(ws, rel):
+    """The approver the record of a control file's agreed text names, in the team's spelling, or None when no record names
+    one: on git, the Approved-by line of the last commit on the team's branch that changed it; on files, the yes behind
+    the journal write that left it as it reads."""
+    approvers = listed(approved_config(ws), 'approvers')
+    if storage_of(ws) == 'git':
+        said = git(ws, 'log', '-1', '--format=%B', common.team_ref(ws), '--', rel)[1]
+        return next((a for line in TRAILER.findall(said) for a in approvers
+                     if f'{line} '.casefold().startswith(f'{a} '.casefold())), None)
+    events = common.load_events(ws)[0]
+    last = next((e for e in reversed(events) if e.get('ev') in ('write', 'remove') and e.get('path') == rel), {})
+    if last.get('ev') != 'write' or last.get('text') != approved_text(ws, rel):
+        return None
+    said = [e.get('by') for e in events if e.get('ev') == 'approve' and e.get('proposal') == last.get('approval')
+            and e.get('text_sha') == last.get('approval_sha') and proof_problem(ws, e, approvers, strict=False) is None]
+    return next((a for b in said for a in approvers if same(b, a)), None)
+
+
 def names(text, key):
-    # a folder's key ends in its slash and is met by any path under it; agents/ is not met by .claude/agents/
-    before = r'(?<![\w-])' + (r'(?<!\.claude/)' if key.endswith('/') and not key.startswith('.') else '')
+    # a folder's key ends in its slash and is met by any path under it; agents/ is not met by .claude/agents/ or .pi/agents/
+    before = r'(?<![\w-])' + (r'(?<!\.claude/)(?<!\.pi/)(?<!\.agents/)' if key.endswith('/') and not key.startswith('.') else '')
     return bool(key) and bool(re.search(rf'{before}{re.escape(key)}' + ('' if key.endswith('/') else r'(?![\w-])'), text, re.I))
 
 
@@ -171,21 +221,37 @@ def verdict(text, key, also=(), action=()):
 
 def typed(transcript):
     """What a person typed in this session, as [{text, at}]. Only a line the session itself marks as a person's:
-    a message from another agent, a notification or the assistant's own words never count."""
-    out = []
+    a message from another agent, a notification or the assistant's own words never count. A Pi transcript marks
+    nothing: it stores a prompt template and a message an extension sent as the user's, so a Pi message counts only
+    where the extension recorded the typed input it came from, once for each record."""
+    out, sitting, recorded = [], None, Counter()
     for line in transcript.split('\n'):
-        if '"user"' not in line:
+        if '"user"' not in line and '"session"' not in line and PI_TYPED not in line:
             continue
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(e, dict) or e.get('type') != 'user' or (e.get('origin') or {}).get('kind') != 'human':
+        if not isinstance(e, dict):
             continue
-        c = (e.get('message') or {}).get('content')
-        text = c if isinstance(c, str) else ' '.join(b.get('text', '') for b in c or [] if isinstance(b, dict) and b.get('type') == 'text')
-        out.append({'text': text, 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'), 'sitting': e.get('sessionId')})
+        kind, msg = e.get('type'), e.get('message')
+        if kind == 'session' and isinstance(e.get('id'), str):
+            sitting = e['id']
+        elif kind == 'custom' and e.get('customType') == PI_TYPED and isinstance(e.get('data'), dict):
+            recorded[str(e['data'].get('sha'))] += 1
+        elif kind == 'user' and (e.get('origin') or {}).get('kind') == 'human':
+            out.append({'text': text_of(msg), 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'), 'sitting': e.get('sessionId')})
+        elif kind == 'message' and isinstance(msg, dict) and msg.get('role') == 'user':
+            text = text_of(msg)
+            if recorded[sha(text)] > 0:
+                recorded[sha(text)] -= 1
+                out.append({'text': text, 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'), 'sitting': sitting})
     return out
+
+
+def text_of(message):
+    c = (message if isinstance(message, dict) else {}).get('content')
+    return c if isinstance(c, str) else ' '.join(b.get('text', '') for b in c or [] if isinstance(b, dict) and b.get('type') == 'text')
 
 
 def when(e):
@@ -227,6 +293,15 @@ def says_yes(text, options, key):
     picked = next((o for o in options if o and str(o[0]).lower() == words[0]), None)
     opens = opens_yes(picked) and sum(map(opens_yes, options)) == 1 if picked else words[0] in SAID_YES
     return opens and all(w in SAID_YES or w in FILLER for w in words[1:])
+
+
+def says_no(text, key):
+    """Whether a bridge reply is a bare no, read as strictly as a yes: a no with a reason or a question is a word to a
+    person, and a false no would drop what it refuses for good."""
+    rest = re.sub(rf'(?<![\w-]){re.escape(key.lower())}(?![\w-])', ' ', str(text).lower())
+    words = WORD.findall(rest)
+    return bool(words) and bool(BARE_MARKS.match(WORD.sub(' ', rest))) and words[0] in SAID_NO and \
+        all(w in SAID_NO or w == 'thanks' for w in words)
 
 
 def thread_refusal(rid, key, threads, approvers):
@@ -304,12 +379,19 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=()):
             'carries a condition is a new question once the condition is met'), None, None, None, {}
 
 
+def strong_class(gate, cfg):
+    """The strong action a gate's name says, or None. A name that opens with a class and a colon, as a team slot's write
+    does, is of that class. A gate the team lists under strong_gates: is strong whatever its name."""
+    said = next((c for c in STRONG_CLASSES if str(gate).casefold().startswith(f'{c}:')), None)
+    said = said or next((c for c, words in STRONG_CLASSES.items() if re.search(rf'(?i)\b(?:{words})\b', gate)), None)
+    return said or ('listed under strong_gates' if any(same(s, gate) for s in listed(cfg, 'strong_gates')) else None)
+
+
 def grants(ws, cfg=None, text=None):
     """Every entry of the grants file as the team agreed it, each with the problems that keep it from standing."""
     cfg = cfg if cfg is not None else approved_config(ws)
     text = approved_text(ws, GRANTS) if text is None else text
     approvers, out = listed(cfg, 'approvers'), []
-    strong = [str(g).casefold() for g in listed(cfg, 'strong_gates')]
     parts = re.split(r'(?m)^## +(.+)$', text)
     for title, body in zip(parts[1::2], parts[2::2]):
         f = {k.lower(): v.strip() for k, v in FIELD.findall(body)}
@@ -330,12 +412,12 @@ def grants(ws, cfg=None, text=None):
         if NEVER.search(g['gate']):
             g['problems'].append('it grants something on the never list (approving or granting, or changing the gates, approvers, '
                                  'agents, grants, adapters or core rules): a person does these through an approved proposal')
-        if g['gate'].casefold() in strong or STRONG.search(g['gate']):
+        cls = strong_class(g['gate'], cfg)
+        if cls:
             if not g['target']:
-                g['problems'].append('a strong action (production, merge, release, creating a tracker item) needs a "Target:" line '
-                                     'naming the exact target')
+                g['problems'].append(f'a strong action ({cls}) needs a "Target:" line naming the exact target')
             if 'any' in g['holder']:
-                g['problems'].append('a strong action names its exact holder, never "any"')
+                g['problems'].append(f'a strong action ({cls}) names its exact holder, never "any"')
         out.append(g)
     return out
 
@@ -389,30 +471,78 @@ def proposal_targets(text):
     return [t.strip() for t in line.group(1).split(',')] if line else []
 
 
+def pi_agent_dir():
+    """The person's own Pi folder: its settings, extensions, prompts and skills, and the sessions it keeps by default."""
+    return Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent')
+
+
+def pi_transcripts_dir():
+    return pi_agent_dir() / 'sessions'
+
+
 def transcripts_dir():
-    """Where the runtime keeps its transcripts: its config folder, which a person or a harness may have moved."""
+    """Where the active runtime keeps its transcripts: its config folder, which a person or a harness may have moved."""
+    if os.environ.get('PI_CODING_AGENT') or os.environ.get('PI_CODING_AGENT_DIR') or os.environ.get('PI_SESSION_ID'):
+        if not os.environ.get('CLAUDE_CONFIG_DIR') and not os.environ.get('CLAUDECODE'):
+            return pi_transcripts_dir()
     return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
 
 
+def transcripts_dirs(top=None):
+    """All candidate transcript roots when `top` is None; `[top]` when a caller pins one."""
+    if top is not None:
+        return [Path(os.path.realpath(top))]
+    primary = transcripts_dir()
+    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
+    pi = pi_transcripts_dir()
+    out = []
+    for candidate in (primary, claude, pi):
+        resolved = Path(os.path.realpath(candidate))
+        if resolved not in out:
+            out.append(resolved)
+    return out
+
+
 def project_dirs(ws, top=None):
-    """The folders the runtime keeps this workspace's transcripts in: one per spelling of the workspace's path."""
+    """The folders the runtime keeps this workspace's transcripts in: one per spelling of the workspace's path across
+    both Claude Code (-path-with-dashes) and Pi (--path-with-dashes--)."""
     # ponytail: the runtime names the folder after the path, each character that is no letter or digit made a dash,
     # and shortens a very long path its own way. A workspace on such a path is not found and its yes is refused at
     # the boundary; read the folder from the session start's own transcript path if that ever bites.
-    top = Path(os.path.realpath(top or transcripts_dir()))
-    return [top / re.sub(r'[^A-Za-z0-9]', '-', path) for path in dict.fromkeys((os.path.realpath(ws), os.path.abspath(ws)))]
+    spellings = list(dict.fromkeys((os.path.realpath(ws), os.path.abspath(ws))))
+    out = []
+    for root in transcripts_dirs(top):
+        for path in spellings:
+            claude_slug = re.sub(r'[^A-Za-z0-9]', '-', path)
+            pi_slug = '--' + re.sub(r'[/\\:]', '-', path.lstrip('/\\')) + '--'
+            for slug in dict.fromkeys((claude_slug, pi_slug)):
+                d = root / slug
+                if d not in out:
+                    out.append(d)
+    return out
 
 
 def sitting_transcripts(ws, sitting, top=None):
-    """The runtime's own transcripts of a sitting in this workspace, as text, found by the sitting's id. A path a
-    ledger line names is never read, and neither is another workspace's folder: either would point the check at a
-    file a session put there."""
+    """The runtime's own transcripts of a sitting in this workspace, as text, found by the sitting's id. Supports both
+    Claude (<sitting>.jsonl) and Pi (<timestamp>_<sitting>.jsonl). A path a ledger line names is never read, and
+    neither is another workspace's folder: either would point the check at a file a session put there."""
     if not re.fullmatch(r'[\w-]{1,100}', sitting):
         return []
-    files = [d / f'{sitting}.jsonl' for d in project_dirs(ws, top) if not d.is_symlink()]
-    # the listing, not the open, says what the file is called: a file system that ignores case opens a look-alike
-    return [f.read_text(encoding='utf-8', errors='replace') for f in files
-            if f.is_file() and not f.is_symlink() and f.name in os.listdir(f.parent)]
+    exact, suffixed = f'{sitting}.jsonl', f'_{sitting}.jsonl'
+    out = []
+    for d in project_dirs(ws, top):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        for name in sorted(entries):
+            if name == exact or name.endswith(suffixed):
+                f = d / name
+                if f.is_file() and not f.is_symlink():
+                    out.append(f.read_text(encoding='utf-8', errors='replace'))
+    return out
 
 
 def proof_problem(ws, e, approvers, strict=True, transcripts=None):

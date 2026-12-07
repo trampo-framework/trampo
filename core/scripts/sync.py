@@ -43,7 +43,7 @@ def say(text):
 
 def run(cwd, *args, binary=False):
     """(exit status, stdout) of one git call. Large files are never fetched on the way: this only moves text."""
-    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(cwd), *args], capture_output=True,
+    r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
                        env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true'})
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
@@ -68,7 +68,7 @@ class Sync:
     def __init__(self, ws, strand=False):
         self.ws = Path(ws).resolve()
         self.branch = common.branch_of(self.ws)
-        self.origin = f'origin/{self.branch}'
+        self.origin = common.team_ref(self.ws)
         self.strand = strand
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME

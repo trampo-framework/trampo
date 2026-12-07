@@ -91,11 +91,15 @@ def outlast_reader():
 
 def shown(text, limit=LINE_CHARS, squeeze=True):
     """Someone else's text as one printable line of at most `limit` characters. Line breaks and control
-    characters become spaces; `squeeze` False keeps the spacing of a line taken from a file."""
+    characters become spaces; `squeeze` False keeps the spacing of a line taken from a file. A longer line is cut at a
+    word, so no word is left half there to be read as another."""
     text = ''.join(c if c.isprintable() else ' ' for c in str(text))
     if squeeze:
         text = ' '.join(text.split())
-    return text if len(text) <= limit else text[:limit - len(CUT)] + CUT
+    if len(text) <= limit:
+        return text
+    head = text[:limit - len(CUT) + 1]
+    return (head.rsplit(' ', 1)[0].rstrip() if ' ' in head.strip() else head[:-1]) + CUT
 
 
 def named(kind, value):
@@ -129,12 +133,17 @@ def lines(text, limit=FILE_LINE_CHARS):
     return [shown(l, limit, squeeze=False) for l in str(text).splitlines()]
 
 
-def walked(base, parts):
+def walked(base, parts, make=False):
     """A descriptor on the folder base/parts..., base and each part opened without following a link: a worker can write
-    the folders on the way."""
+    the folders on the way. `make` makes each missing part first."""
     fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts:
+            if make:
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
             fd, up = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
             os.close(up)
     except Exception:

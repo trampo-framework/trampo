@@ -14,8 +14,15 @@ from untrusted import SID_RE, clean
 
 HERE = Path(__file__).resolve().parent
 TS = '%Y-%m-%dT%H:%M:%SZ'
+SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'TRAMPO_SESSION_ID')
 IDENTITY_HINT = ('nobody is declared on this machine: on storage: git a person sets `git config user.name`; on storage: '
                  'files a person puts their name on the first line of ~/.config/trampo/user. Never the assistant')
+# The one list: the seeded verification method names each, and any check that accepts a proof reads it from here.
+PROOF_SHAPES = ('test first', 'reproduction', 'measured query', 'cited source', 'second reader')
+
+
+def runtime_session_id():
+    return next((os.environ[v] for v in SESSION_VARS if os.environ.get(v)), '')
 
 
 def core_version():
@@ -109,6 +116,36 @@ def sitting_workspace(session, ws=None):
     return Path(ws)
 
 
+def pin_transcript(session, path, replace=False):
+    """Keep, for a sitting, the transcript path the runtime handed a hook for it. Only the runtime's own hook payload names
+    one, and only a person's declared folder holds the pins, so a setup that reads a yes from a pinned file reads the
+    sitting's own. A pin whose file is still there stays unless `replace` says the new path is as trusted."""
+    name = re.sub(r'[^\w-]', '', str(session or ''))
+    if not name or not isinstance(path, str) or not os.path.isabs(path) or not path.endswith('.jsonl'):
+        return
+    store = config_dir() / 'pinned' / name
+    try:
+        held = store.read_text(encoding='utf-8')
+    except OSError:
+        held = None
+    if held == path or (held and not replace and os.path.isfile(held)):
+        return
+    try:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(path, encoding='utf-8')
+    except OSError:
+        pass
+
+
+def pinned_transcript(session):
+    """The text of the transcript pinned for this sitting, or None when none is or it is no plain file."""
+    try:
+        f = Path((config_dir() / 'pinned' / re.sub(r'[^\w-]', '', str(session or ''))).read_text(encoding='utf-8').strip())
+        return f.read_text(encoding='utf-8', errors='replace') if f.is_file() and not f.is_symlink() else None
+    except (OSError, ValueError):
+        return None
+
+
 def config(ws, text=None):
     f = Path(ws) / 'workspace.yaml'
     if text is None:
@@ -133,11 +170,21 @@ def same(a, b):
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
+# fsmonitor is off: a hook must never start a daemon. Replace objects are off: a local `git replace` stands another
+# object in for one origin holds, under every name, so no read here honours one.
+GIT = ('git', '--no-replace-objects', '-c', 'core.fsmonitor=false')
+
+
+def team_ref(ws):
+    """origin's branch as this checkout last fetched it: what the team agreed, on storage: git. Named in full, because
+    git resolves a short origin/<branch> to a local branch or tag of that name first."""
+    return f'refs/remotes/origin/{branch_of(ws)}'
+
+
 def git(ws, *args, timeout=8):
-    """(ok, stdout) of one git call in the workspace. fsmonitor is off: a hook must never start a daemon."""
+    """(ok, stdout) of one git call in the workspace."""
     try:
-        r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True,
-                           timeout=timeout)
+        r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return False, ''
     return r.returncode == 0, r.stdout.strip()
@@ -224,10 +271,10 @@ def ledger_files(ws):
             if not path_problem(ws, f'telemetry/events/{f.name}')]
 
 
-def load_events(ws):
+def load_events(ws, files=None):
     """(events in time order, unreadable lines). A line a sync client copied twice counts once, by its event_id."""
     events, bad, seen = [], [], set()
-    for f in ledger_files(ws):
+    for f in (ledger_files(ws) if files is None else files):
         for n, line in enumerate(f.read_bytes().decode('utf-8', 'replace').splitlines(), 1):
             if not line.strip():
                 continue
@@ -247,7 +294,14 @@ def load_events(ws):
 
 
 def session_events(ws, sid):
-    return [e for e in load_events(ws)[0] if e.get('sid') == sid]
+    if not sid:
+        return []
+    direct = Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
+    if storage_of(ws) != 'files':
+        files = [direct] if direct.is_file() and not path_problem(ws, f'telemetry/events/{sid}.jsonl') else []
+    else:
+        files = [f for f in ledger_files(ws) if str(sid) in f.stem]
+    return [e for e in load_events(ws, files)[0] if e.get('sid') == sid]
 
 
 def append(ws, sid, event, ts=None):

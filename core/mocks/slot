@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """A file-backed stand-in for any slot, for a simulated team, a trial run or a dry run of a mode.
 
-Copy this one file to slots/tracker, slots/ask, slots/code-host, slots/monitoring and slots/evidence: it answers as the
-slot it is named after. It keeps everything in one folder that every clone of the team shares: the path in the first
-line of slots/mock-home (relative to the workspace), or .trampo/mock in the workspace when that file is absent.
+Copy this one file to slots/tracker, slots/ask, slots/code-host, slots/monitoring, slots/evidence, slots/findings and
+slots/packages: it answers as the slot it is named after. It keeps everything in one folder that every clone of the team
+shares: the path in the first line of slots/mock-home (relative to the workspace), or .trampo/mock in the workspace when
+that file is absent.
 
 Who is acting is the git user name of the workspace it runs in. The verbs that start with sim- are not part of any
 slot's contract: they are the hands of the people and systems the simulation stands in for (a person answering in
@@ -23,6 +24,7 @@ from pathlib import Path
 STATES = ('open', 'in progress', 'in review', 'ready for release', 'done')
 FIRST_ITERATION = 'iteration 1'
 NOT_FILLED = 3
+SETTLE_DAYS = 90
 
 
 class Refused(Exception):
@@ -232,7 +234,8 @@ def code_host(verb, args):
         return {'review': r['review'], 'branch': r['branch'], 'state': r['state'], 'author': r['author'], 'title': r['title'],
                 'approvals': r['approvals'], 'checks': r['checks'],
                 'open_findings': len([f for f in r['findings'] if f['state'] == 'open']), 'behind': r.get('behind', 0),
-                'head': hashlib.sha1(f"{r['review']}:{r.get('pushes', 0)}".encode()).hexdigest()}
+                'head': hashlib.sha1(f"{r['review']}:{r.get('pushes', 0)}".encode()).hexdigest(),
+                'base': hashlib.sha1(f"{r['review']}:base".encode()).hexdigest()}
 
     with Store('code-host', {'seq': 0, 'reviews': {}, 'rule': {'approvals': 1, 'checks': True, 'agents': []}}) as db:
         reviews = db['reviews']
@@ -275,6 +278,11 @@ def code_host(verb, args):
         elif verb == 'deploys' and db['rule'].get('deploys'):
             item = need(args, 1, 'code-host deploys <item>')[0]
             out(*[{f: d[f] for f in ('deploy', 'at', 'build', 'last_good')} for d in db.get('deploys', []) if item in d['items']])
+        elif verb == 'diff' and db['rule'].get('diff', True):
+            sys.stdout.write(review(need(args, 1, 'code-host diff <review>')[0]).get('diff', ''))
+        elif verb == 'sim-diff':
+            ref, path = need(args, 2, 'code-host sim-diff <review> <file>')
+            review(ref)['diff'] = text_of(path)
         elif verb == 'sim-deploy':
             build, _ = need(args, 2, 'code-host sim-deploy <build> <item>...')
             done = db.setdefault('deploys', [])
@@ -291,7 +299,7 @@ def code_host(verb, args):
             ref, count = need(args, 2, 'code-host sim-behind <review> <commits>')
             review(ref)['behind'] = int(count)
         elif verb == 'sim-rule':
-            name, value = need(args, 2, 'code-host sim-rule <approvals|checks|agents|deploys> <value>')
+            name, value = need(args, 2, 'code-host sim-rule <approvals|checks|agents|deploys|diff> <value>')
             db['rule'][name] = value.split(',') if name == 'agents' else int(value) if name == 'approvals' else value == 'on'
         elif verb in ('sim-approve', 'sim-merge'):
             r, rule, who = review(need(args, 1, f'code-host {verb} <review>')[0]), db['rule'], me()
@@ -383,7 +391,91 @@ def evidence(verb, args):
             return NOT_FILLED
 
 
-SLOTS = {'tracker': tracker, 'ask': ask, 'code-host': code_host, 'monitoring': monitoring, 'evidence': evidence}
+def settling(args):
+    """The four parts of a settle, or Refused: each named, and the expiry a date after today and at most 90 days out."""
+    named = [*args, '', '', '', ''][:4]
+    missing = [what for what, a in zip(('the finding id', 'the rule id', 'the approver', 'the expiry date'), named) if not a.strip()]
+    if missing:
+        raise Refused(f"settle needs <id> <rule> <approver> <expires>, and {', '.join(missing)} is missing")
+    try:
+        until = datetime.strptime(named[3], '%Y-%m-%d').date()
+    except ValueError:
+        raise Refused('settle needs its expiry as a date, such as 2027-01-31')
+    today = datetime.now(timezone.utc).date()
+    if not 0 < (until - today).days <= SETTLE_DAYS:
+        raise Refused(f'settle needs an expiry after today and at most {SETTLE_DAYS} days out')
+    return named
+
+
+def findings(verb, args):
+    with Store('findings', {'seq': 0, 'sources': {}, 'findings': {}}) as db:
+        sources, found = db['sources'], db['findings']
+
+        def finding(key):
+            if key not in found:
+                raise Refused(f'there is no finding {key}')
+            return found[key]
+
+        def source(name):
+            if name not in sources:
+                raise Refused(f'there is no source {name}: add one with findings sim-source <name> <what it covers>')
+            return sources[name]
+        if verb == 'sources':
+            out(*sources.values())
+        elif verb == 'list':
+            out(*[f for f in found.values() if f['status'] == 'open' and (not args or f['source'] == args[0])])
+        elif verb == 'read':
+            out(finding(need(args, 1, 'findings read <id>')[0]))
+        elif verb == 'settle':
+            key, rule, approver, expires = settling(args)
+            f = finding(key)
+            f.update(status='settled', rule=rule, approver=approver, expires=expires)
+            out(f)
+        elif verb == 'recheck':
+            s = source(need(args, 1, 'findings recheck <source>')[0])
+            s['read_at'] = now()
+            out(s)
+        elif verb == 'at':
+            out(*[found[key] for key in db.get('at', {}).get(need(args, 1, 'findings at <commit>')[0], [])])
+        elif verb == 'sim-at':
+            commit = need(args, 1, 'findings sim-at <commit> <id>...')[0]
+            db.setdefault('at', {})[commit] = [finding(key)['id'] for key in args[1:]]
+        elif verb == 'sim-source':
+            name = need(args, 2, 'findings sim-source <name> <what it covers>')[0]
+            sources[name] = {'source': name, 'covers': ' '.join(args[1:]), 'read_at': now()}
+        elif verb == 'sim-stale':
+            s = source(need(args, 1, 'findings sim-stale <source> [why words]')[0])
+            s['stale'] = ' '.join(args[1:]) or None
+        elif verb == 'sim-finding':
+            name, label = need(args, 3, 'findings sim-finding <source> <label> <subject words> [field=value]...')[:2]
+            source(name)
+            db['seq'] += 1
+            key = f"F-{db['seq']}"
+            words = [a for a in args[2:] if '=' not in a]
+            found[key] = {'id': key, 'label': label, 'subject': ' '.join(words), 'status': 'open',
+                          'link': f'https://findings.invalid/{key}', 'source': name,
+                          **dict(a.split('=', 1) for a in args[2:] if '=' in a)}
+            out(found[key])
+        elif verb == 'sim-close':
+            finding(need(args, 1, 'findings sim-close <id>')[0])['status'] = 'closed'
+        else:
+            return NOT_FILLED
+
+
+def packages(verb, args):
+    with Store('packages', {'packages': {}}) as db:
+        if verb == 'versions':
+            out(*db['packages'].get(need(args, 1, 'packages versions <package>')[0], []))
+        elif verb == 'sim-version':
+            name, version = need(args, 2, 'packages sim-version <package> <version> [published]')[:2]
+            row = {'version': version, **({'published': args[2]} if len(args) > 2 else {})}
+            db['packages'].setdefault(name, []).insert(0, row)
+        else:
+            return NOT_FILLED
+
+
+SLOTS = {'tracker': tracker, 'ask': ask, 'code-host': code_host, 'monitoring': monitoring, 'evidence': evidence, 'findings': findings,
+         'packages': packages}
 
 
 def main(argv):

@@ -41,7 +41,7 @@ The diagram leaves out some arrows to stay readable. The table is complete.
 
 | Part | Plugin name | Needs | What it adds |
 | --- | --- | --- | --- |
-| core | `trampo-core` | nothing | rules, hooks, protocols, setup, session, readiness, the health check, the slot runner and the mock adapters |
+| core | `trampo-core` | nothing | rules, hooks, protocols, setup, session, readiness, the health check, the slot runner, the mock adapters and a findings adapter that reads a sheet |
 | runbooks | `trampo-runbooks` | core | system and flow runbooks, the first load from code, replay. No slot, no other mode |
 | planning | `trampo-planning` | nothing | write-epic, write-task-description and write-acceptance-criteria, each sized by estimate-story-points: drafts of an epic and its items, a task or bug description, acceptance criteria and a size. Never calls a tracker |
 | practices | `trampo-practices` | nothing | reproduce-first, code-principles, watch-change and grill-me |
@@ -50,9 +50,10 @@ The diagram leaves out some arrows to stay readable. The table is complete.
 | mode-triage | `trampo-mode-triage` | core, planning, monitoring and evidence slots optional | alarms and notices, and the support week |
 | mode-review | `trampo-mode-review` | core, code-host slot | one change request reviewed read-only, with evidence rules checked in code |
 | mode-run | `trampo-mode-run` | core, planning, practices, tracker, ask and code-host slots, mode-card | the controller, which calls the core readiness step before the first dispatch |
-| mode-agents | `trampo-mode-agents` | core, planning, tracker, ask and code-host slots, monitoring for the release monitor, mode-card for the card worker, mode-review for the review worker. The review agent's tick lists changes and comments through the code-host slot | card agent, review agent, agents monitor, release monitor, card triage |
+| mode-agents | `trampo-mode-agents` | core, planning, tracker, ask and code-host slots, monitoring for the release monitor, findings and packages optional, mode-card for the card worker, mode-review for the review worker. The review agent's tick lists changes and comments through the code-host slot | card agent, review agent, agents monitor, release monitor, card triage |
 
-Setup copies a stub into each slot. The stub answers exit status `3` to every verb, and the assistant then asks
+Each part declares the slots and verbs it calls in its `module.md`, and setup writes a stub only into the slots the
+chosen modes and the core use. The stub answers exit status `3` to every verb, and the assistant then asks
 the person to do the step and tell it the result. A team that chose the mock at setup can run a part against the
 mock instead. A part never reaches an outside system except through a slot. See [Slots and adapters](Slots-and-adapters.md).
 

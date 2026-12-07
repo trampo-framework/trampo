@@ -1,0 +1,52 @@
+# The security setup: a code team's scanner findings, decided by a findings agent. Setup writes it, or a person copies
+# it, to findings/security.yaml in the workspace, a control file: it changes on an approver's yes naming findings/ or
+# the file.
+#
+# Each source the findings slot lists goes under one class. A source under none is unmapped: counted, never touched,
+# and told to a person once until it is classed.
+#   in: acted on
+#   platform: backs more than one product, acted on, and its items say so
+#   narrow: critical findings only, and only when narrow_when holds
+#   retired: counted, never made an item, until a person moves it
+#   out: never touched
+#
+# A scan of a dead tree reports false comfort. The team's findings adapter sets `stale` in a source's row, with a short
+# reason such as "not the default branch", when the branch the project scans is no longer the default branch, or the
+# project's manifest or lock file is gone at head. Its findings then take no worker and count as undisposed, the agent
+# records it once in the known-issues register and asks a person once, until the scan covers the default branch again.
+sources:
+  in:
+  platform:
+  narrow:
+  retired:
+  out:
+narrow_when: exploitable from inside with no outside party, and reaching money or data
+ranks:
+  - critical
+  - high
+guards:
+  - no-major-upgrade
+  - no-production
+  - no-source-writes
+  - no-item-work
+proof: reproduction  # the method beside this file, security.md, says how
+output: item  # a draft per source for a person to create; ask or report instead, and report: names the file the report goes in
+interval: 60
+cap: 5
+#
+# Rules settle findings unattended once the team agreed them in this file. Each is a test over fields a finding row
+# carries, and it matches only when every field it tests is there and holds: a field the finding lacks never matches. A
+# rule only in a local copy runs dry, counted and never written; an agreed one settles for its days, at most 90, under
+# the approver who agreed it. No rule settles a finding outside the ranks, from a source not classed in, platform or
+# narrow, or one a protect condition holds for. In protect, a field the finding lacks counts as holding, so unknown
+# protects. An example, in field names the team's own rows carry:
+# rules:
+#   - id: build-only
+#     when:
+#       scope: [development, test]
+#     reason: a package used only to build and test, never shipped
+#     days: 30
+# protect:
+#   - dependency: direct
+#     used_by: production
+#     exposure: public

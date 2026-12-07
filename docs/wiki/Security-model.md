@@ -67,14 +67,21 @@ unanswered ask is a no.
   words of a shell command. A matching command waits for a yes.
 - **Control files.** `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`,
-  `.claude/hooks/`, `.claude/agents/` and `.claude/skills/`. They decide what the assistant may do. `modes/` is
+  `findings/`, `.claude/hooks/`, `.claude/agents/` and `.claude/skills/`. They decide what the assistant may do. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
   file is named as `.claude/settings.json`. A control folder is named by its path with the slash (`slots/`,
-  `agents/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file being changed. The folder's word alone
+  `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file being changed. The folder's word alone
   does not count. A skill is named as `skills/<name>`.
 - **Outside the workspace, when the team turns it on.** With `outside: ask-first`, a file tool's write outside the
   workspace, the temp folder and the declared working areas waits for a yes. Off by default.
+- **The team copy.** On git the hooks read the team's rules from `refs/remotes/origin/<branch>`, named in full and
+  with git's replace objects off. A command that moves that ref or changes where it comes from (a ref named
+  `origin/...` or under `refs/remotes/` or `refs/replace/`, `git replace`, a change to a remote or to the `remote.*`,
+  `branch.*.remote`, `branch.*.merge` or `url.*` settings, a fetch into a named ref, a write into the git folder's
+  refs or config) waits for an approver's yes naming `team copy`. These are rails on one machine, and a script or
+  another language passes them. Behind them, the backstop for the team copy is origin's own protection: a protected
+  branch that takes changes only through review, which setup tells a team to turn on.
 
 On git a control-file change also needs an `Approved-by:` line on its commit, tied to a recorded yes. The pre-push
 hook refuses a control-file change headed for the team branch without it. One record covers one commit. The text
@@ -87,8 +94,10 @@ settings or core rules. A grant that names one stands for nothing, and the healt
 them, through a change an approver said yes to by name.
 
 The gate hook also refuses a session's write to: the declared name and working areas in the machine's config
-folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts, and git's
-installed hooks.
+folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts (the one the
+hook was handed, and the folders Pi keeps sessions in), the pin that ties a sitting to its transcript, Pi's own
+extensions, prompts, skills and settings in the person's folder, and git's installed hooks. A file tool's path is read
+the way Pi reads it before any of these checks.
 
 ## Standing grants
 
@@ -99,8 +108,10 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - The holder is a way of working (a kind of session such as `triage`), one session id, an agent's name, or `any`.
   A holder should not name a person. The code does not refuse it: a holder is matched against the git user name,
   so a person's name there would work.
-- Strong actions (production, merge, release, creating a tracker item) can be granted only with a `Target:` naming
-  the exact target and a holder that is not `any`.
+- Strong actions are named by their effect (send outside the team, publish, change live data, delete data, release,
+  create a tracker item), in one list in `approval.py`, and read from the gate's name. A strong action can be granted
+  only with a `Target:` naming the exact target and a holder that is not `any`. A gate whose name does not say its
+  effect is made strong by listing it under `strong_gates:`.
 - The health check asks for a review of any grant with no ceiling and no expiry after `grants.review_days`
   (90 in the seed).
 
@@ -133,6 +144,7 @@ per gate. The health check warns while one is missing, and keeps warning while o
 | A file change outside the workspace | gate hook, when turned on | file permissions, or review before a change takes effect |
 | Sharing every turn | stop hook | a periodic check outside any session that reports unshared files |
 | Sharing in a way that skips git's hooks | gate hook | the same branch rule |
+| A change to the team copy the hooks read | gate hook | origin's protected branch, which takes changes only through review |
 
 ## Known limits
 

@@ -1,9 +1,15 @@
 ---
 name: mode-card
-version: 0.6.2
+version: 0.7.0
 kind: card
 seeds:
   - seeds/modes/card.md
+slots:
+  tracker: read claim comment
+  code-host: open-review describe status findings
+optional_slots:
+  monitoring: query
+  evidence: put
 ---
 
 # mode-card

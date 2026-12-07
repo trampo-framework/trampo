@@ -1,8 +1,0 @@
-#!/bin/sh
-# Stub. The team replaces this file with its own program for the code-host slot.
-# The contract (verbs, what to print, exit status) is in protocols/slots.md of the trampo-core plugin.
-# list and status rows carry `head`, the change's head commit: the review agent reviews again when it moves.
-# deploys <item> is optional: answer it from your own flow and the release monitor opens each window at the item's
-# production deploy and names the last good build in a FAIL; leave it at exit 3 and the window opens when it sees done.
-echo "the code-host slot is not filled in: the team writes slots/code-host" >&2
-exit 3

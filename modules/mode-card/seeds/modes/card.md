@@ -10,6 +10,16 @@ reports, evidence) sits beside it. A file derived from production (an export, a 
 never does: `slot.py . evidence put <file> <card>` keeps it, and the record's Evidence store table keeps only the row it
 prints, its key, version and sha256. **Ledger kind:** `card`.
 
+**As a worker** started by a run's controller or an agent's tick, the session writes no outward state: no claim,
+comment, move, push, review request, deploy or question to a person. Each step below that acts outward becomes a file
+in the record, and the controller or the tick does the act: a line `Commit: <id>` in `sessions/<item>/report.md` (the
+push and the review), the proof comment in `sessions/<item>/proof.md`, one question in `sessions/<item>/ask.md` (one
+line, then its options). An agent's worker ends with `agent.py --ws . handover <agent> <item>`. The deploy to the test
+environment is theirs too, under that environment's lock; `sessions/<item>/outward.md` says what they did, so read it
+when you start again. Before the first edit, the work area the item changes goes in `sessions/<item>/area.md` (its first
+line the repository or folder, each later line a path in it, none for all of it), handed over the same way: edit there
+once `sessions/<item>/outward.md` says it is yours, and hand it over again after a question, which releases it.
+
 ## Before you start
 
 1. Open through the `session` skill (kind `card`, subject the card's id) before anything else.
@@ -107,7 +117,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 
 1. **A full pass over every acceptance criterion** by an independent helper, briefed with the criteria and the whole
    base-to-head diff, never the implementer's summary. A green suite and a clean lint are the condition for starting
-   it, not the pass. Where nothing can run locally, use the path that can run, or record the skip in `qa-report.md` as `Verdict: SKIPPED: no local path, <reason>` with
+   it, not the pass. Where nothing can run locally, use the path that can run, or record the skip in `qa-report.md` as `Verdict: SKIPPED: no way to check it now, <reason>` with
    the reason; a skip permits the push, not a claim that QA passed.
 2. **A finding that names a reachable trigger is fixed, or refuted with evidence** (a trace, a test, a reproduction),
    before the push. "Theoretical" is not a refutation. Write each finding's verdict beside it: `fixed <commit>`,
@@ -170,7 +180,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   the runbook was not enough: update the runbook, then run again. Never proceed past it.
 - **A card closes as done only on a last verdict of PASS.** The close command reads that one line and refuses a done
   close on FAIL, on CANNOT-VERIFY, on a missing report and on a report with no verdict line. The one exception is a
-  recorded skip, `Verdict: SKIPPED: <reason>` (no local path to test): the card may close as done once an approver
+  recorded skip, `Verdict: SKIPPED: <reason>` (no way to check it now): the card may close as done once an approver
   says yes to closing it that way, naming the card ("Yes, close <card> as done without QA"). The close command asks
   for that yes when it runs; show the approver the reason first. FAIL and CANNOT-VERIFY are never closed by a yes.
   Any other card whose QA cannot run now is parked with what it waits on, never closed as done. The command reads a line of a file this session can

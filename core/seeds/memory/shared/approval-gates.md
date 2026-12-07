@@ -5,8 +5,9 @@ said at every session start; read the whole file before a gated action. A contro
 
 ## An irreversible or outward action waits for a person (seed)
 
-Sending anything outside the team, a production change, a merge, a release, deleting data and creating a tracker item
-cannot be taken back by the session that did them. The team lists its own under `gated_commands:` in `workspace.yaml`.
+The strong actions (send outside the team, publish, change live data, delete data, release, create a tracker item)
+cannot be taken back by the session that did them. The team lists its own under `gated_commands:` in `workspace.yaml`,
+each named by its effect in those words, so a grant on it must name its exact target and holder.
 
 **How to apply:** draft it, show the exact text or command, and wait. Being told to "raise it" or "send it" earlier in
 the conversation is not the yes for the text you have now.
@@ -56,13 +57,14 @@ State moves between the yes and the action.
 
 **How to apply:** re-read the state the action changes just before acting on a yes, and say so if it no longer applies.
 
-## A production release is a person's act (seed)
+## Releasing or publishing outside the team is a person's act (seed)
 
-The assistant never merges, approves or releases on its own judgement. A team that wants one of these done for it
-writes a standing grant naming the exact target and the exact holder.
+The assistant never merges or approves, and never releases, publishes or sends outside the team on its own judgement.
+A team that wants one of these done for it writes a standing grant naming the exact target and the exact holder.
 
-**How to apply:** take the work to ready, state per repository what a merge would deploy, and hand over. Record the
-release only once it happened and was checked.
+**How to apply:** take the work to ready, tell the person what would reach whom (which readers, clients or systems get
+it, and in what form; for a repository, what a merge would deploy), and hand over. Record the release only once it
+happened and was checked.
 
 ## Control files change only on an approver's yes naming the file (seed)
 

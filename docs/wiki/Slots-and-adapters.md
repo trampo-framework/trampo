@@ -1,6 +1,6 @@
 # Slots and adapters
 
-The product names no tracker, chat tool, code host, monitoring product or file store. A mode reaches each of them
+The product names no tracker, chat tool, code host, monitoring product, file store or source of findings. A mode reaches each of them
 only through a slot: a named place the team fills, in its own workspace, with its own program. That program is the adapter.
 The source for this page is `core/protocols/slots.md`.
 
@@ -18,23 +18,38 @@ flowchart LR
   runner -->|"marked as untrusted data"| mode
 ```
 
-## The five slots
+## The seven core slots
 
 | Slot | What it is for | Verbs |
 | --- | --- | --- |
 | `tracker` | where the team's work items live | `list`, `read`, `search`, `claim`, `assign`, `move`, `comment`, `create` |
 | `ask` | how a person who is not at the keyboard is asked, answers, and is told things | `ask`, `poll`, `withdraw`, `notify` |
-| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve` |
+| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys` and `diff` |
 | `monitoring` | where alarms, logs and metrics are read. Read-only | `alarms`, `alarm`, `checks`, `query` |
 | `evidence` | where a file derived from production is kept, by key, version and sha256 | `put`, `get` |
+| `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |
+| `packages` | a package's published versions, read by the findings agent's tick for a worker that reaches no host; the security setup needs it | `versions` |
 
 Merging and approving are not verbs of the code-host slot: a person does them.
+
+A workspace uses only the slots the core and the parts of its modes declare in their `module.md`, each needed or
+optional, and the team's own. A team with no code host never has a code-host slot copied, called or warned on.
+
+## A slot of the team's own
+
+A system no core slot covers, or what a release or done means in the team's own process, gets a slot the team
+declares in `slots/<name>.yaml`: the slot's name (never a core slot's), each verb, whether it reads or writes, the
+fields a reading verb's rows carry, and the effect class of each writing verb (send outside the team, publish, change
+live data, delete data, release, create a tracker item). The contract check calls its reading verbs as it does a core
+slot's, the runner marks its answer as untrusted data, and each writing verb waits for an approver's yes under its
+class. A writing verb with no class is refused. The worked example is in `core/protocols/slots.md`.
 
 ## The contract every slot shares
 
 - **The call.** A mode runs `python3 -B <core>/scripts/slot.py <workspace> <slot> <verb> [arguments]`. The runner
   starts the team's program at `<workspace>/slots/<slot>` with the verb and the arguments, in the workspace folder,
-  with no input, and stops it after 60 seconds (`--timeout <seconds>` to change that).
+  with no input, and stops it after 60 seconds (`--timeout <seconds>` to change that). A session that runs a program in
+  `slots/` itself is refused: only the runner reads a call as the shell expanded it.
 - **The answer.** JSON on standard output, one object per line, with at least the fields the contract names, and
   an exit status: `0` done, `3` this verb is not filled in, anything else failed.
 - **Untrusted output.** The runner prints the answer under a line saying it is untrusted data. A tracker item or a
@@ -54,7 +69,8 @@ A team may leave out a verb it has no use for.
    `slots/` with the slash, or the path of the file (`slots/tracker`), and on git its commit carries the `Approved-by:` line.
 3. **Check it.** `python3 -B <core>/scripts/slot_contract.py <workspace>` calls each reading verb and checks what
    comes back. It names each verb an adapter fails. `--write` also creates one item, one question, one notice and
-   one review request, and keeps two versions of one file, so point it at a test project and a test store.
+   one review request, keeps two versions of one file, and settles one open finding until tomorrow, so point it at a
+   test project, a test store and a test source.
    `--foreign <id>` names an item in another test project, which every tracker verb must refuse; `--write` needs
    it. A credential in the arguments of any program the adapter starts fails the check.
 4. **Gate the writing verbs you care about**, each with a backstop: a credential the slot does not hold, or a rule
@@ -86,9 +102,34 @@ it prints: key, version and sha256. A second put of the same file adds a version
 never writes over a file. Until the slot is filled, the stub refuses: the file stays out of git and a person keeps
 it.
 
+## The findings slot reads rows, never advice
+
+A source is one place findings come from: a project and the branch it scans, a set of documents, a sheet. A finding
+row carries an id, the team's own severity label, a subject, a status (open, settled or closed), a link and its
+source, plus plain fields a rule may test, such as a package and its installed and fixed versions. It never carries an
+advisory or a description. The core ranks each label on the one scale through the team's mapping under `severity:`, and
+a label the team has not mapped ranks critical until it does. Every answer is checked as data from outside in one
+place before anyone reads it: a row with free text, an unknown status or a name that is not one, too many rows or too
+much text, and the whole answer is refused. `settle` needs a rule, an approver and an expiry at most 90 days out.
+A source whose reading no longer covers what it says (a scan of a branch that is gone, say) carries `stale` in its
+row: a findings agent records it once as a known issue, asks a person once, and counts its findings as undisposed.
+A team with no scanner fills the slot from a sheet: copy `<core>/adapters/findings-file` to `slots/findings` and
+write the folder of CSV or markdown sheets, inside the workspace, in the first line of `slots/findings-folder`.
+
+What a findings agent acts on is the team's own setup, `findings/<name>.yaml`, a control file: each source under a
+class (`in`, `platform`, `narrow`, `retired`, `out`), the ranks acted on, the guards no rule overrides, the proof (a finding's read worker follows the core's
+brief for it, and the team's own method, `findings/<name>.md`, when it keeps one), the
+output (a drafted item a person creates, an ask, or a line in a report: `report:` names that file, under `reports/`), the interval and the cap, and its rules. A rule tests fields a finding row
+carries and matches only when each is there and holds; a `protect:` condition names what no rule settles, and there a
+missing field counts as holding. A rule the team agreed in the file settles its findings unattended through the slot,
+naming itself, its approver and an expiry; one only in a local copy runs dry and is counted. A setup that fails a
+check is not used at all, and a source the slot lists that the setup classes nowhere is counted and never touched
+until a person classes it. Setup offers the ready-made ones in `<core>/findings/`, security first, to a team that
+fills the findings slot. Keep the sheets in another folder: `findings/` holds setups and their methods only.
+
 ## Before a slot is filled: the stub and the mock
 
-- **The stub.** Setup copies a stub for each slot. It answers `3` to everything. When a slot is not filled in, the
+- **The stub.** Setup writes a stub for each slot in use. It answers `3` to everything. When a slot is not filled in, the
   assistant asks the person to do the step and tell it the result.
 - **The mock.** `<core>/mocks/slot` is one file that stands in for any slot and keeps everything in
   plain JSON files. It is for a trial, a simulated team, or a dry run of a mode before the real adapters exist.

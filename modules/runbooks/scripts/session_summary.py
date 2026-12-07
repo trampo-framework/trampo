@@ -15,7 +15,7 @@ from pathlib import Path
 
 # A name is a plain identifier with no run of digits long enough to be a number that identifies something
 NAME = re.compile(r'(?!.*\d{6})[A-Za-z][A-Za-z0-9_.:-]{0,59}')
-SHELL_TOOLS = ('Bash', 'shell')
+SHELL_TOOLS = ('Bash', 'shell', 'bash', 'ctx_execute')
 LABELS = {
     'not installed': re.compile(r'(?i)command not found|not installed|is not recognized'),
     'not available': re.compile(r'(?i)no such tool|tool not found|unknown tool|not available|not connected|failed to connect'),
@@ -27,10 +27,27 @@ FIXED_WORDS = ('Tool', 'Calls', 'Failed', 'Connector', 'Skill', 'Program', 'Runs
 
 def blocks(line):
     try:
-        content = json.loads(line).get('message', {}).get('content')
+        entry = json.loads(line)
+        msg = entry.get('message') if isinstance(entry, dict) else None
     except (ValueError, AttributeError):
         return []
-    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    if not isinstance(msg, dict):
+        return []
+    if msg.get('role') == 'toolResult':
+        return [{'type': 'tool_result', 'tool_use_id': msg.get('toolCallId'), 'is_error': bool(msg.get('isError')),
+                 'content': msg.get('content')}]
+    content = msg.get('content')
+    if not isinstance(content, list):
+        return []
+    out = []
+    for b in content:
+        if not isinstance(b, dict):
+            continue
+        if b.get('type') == 'toolCall':
+            out.append({'type': 'tool_use', 'id': b.get('id'), 'name': b.get('name'), 'input': b.get('arguments')})
+        else:
+            out.append(b)
+    return out
 
 
 def program(command):
@@ -72,8 +89,12 @@ def summarise(folder, minimum=3):
                         connectors[name.split('__')[1]] += 1
                     elif name == 'Skill' and NAME.fullmatch(str(given.get('skill', ''))):
                         skills[given['skill']] += 1
+                    elif name == 'read' and str(given.get('path', '')).endswith('/SKILL.md'):
+                        sk = Path(str(given['path'])).parent.name
+                        if NAME.fullmatch(sk):
+                            skills[sk] += 1
                     elif name in SHELL_TOOLS:
-                        subject = program(given.get('command', ''))
+                        subject = program(given.get('command') or given.get('code') or '')
                         if subject:
                             programs[subject] += 1
                     calls[b.get('id')] = (name, subject)

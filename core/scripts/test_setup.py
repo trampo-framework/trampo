@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
 import doctor  # noqa: E402
+import findings_setup  # noqa: E402
 import hooks  # noqa: E402
 import setup  # noqa: E402
 import slot  # noqa: E402
@@ -109,8 +110,18 @@ class FromNothing(Case):
         fails, _ = doctor.check(self.ws)
         self.assertEqual(fails, [])
         self.assertEqual(testenv.sh(self.ws, 'git', 'status', '--porcelain'), '')
-        for name in slot.SLOTS:
+        self.assertEqual(sorted(f.name for f in (self.ws / 'slots').iterdir() if f.name != 'mock-home'),
+                         ['ask', 'evidence', 'monitoring', 'tracker'])
+        for name in slot.used(self.ws):
             self.assertEqual((self.ws / 'slots' / name).read_bytes(), (HERE.parent / 'mocks/slot').read_bytes(), name)
+
+    def test_a_stub_is_seeded_for_each_slot_the_chosen_modes_use_and_for_no_other(self):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n').replace('slots: mock', 'slots: stub'))
+        self.built()
+        self.assertEqual(sorted(f.name for f in (self.ws / 'slots').iterdir()), ['ask', 'evidence', 'monitoring', 'tracker'])
+        for name in slot.used(self.ws):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(slot.main([str(self.ws), name, 'list']), slot.NOT_FILLED, name)
 
     def test_the_next_share_goes_through_the_ordinary_way(self):
         self.built()
@@ -127,9 +138,18 @@ class FromNothing(Case):
                       'Who may approve an action that waits for a person: Robin Vale',
                       '  - send to a client (what stops it outside the assistant: only two named people can send from the mail account)',
                       '  - Client names never go into a commit message', 'You are Robin Vale.',
-                      'To agree, type a sentence that says yes to the setup, for example: "Yes, go ahead with the setup."'):
+                      'To agree, type a sentence that says yes to the setup, for example: "Yes, go ahead with the setup."',
+                      'Slots the chosen ways of working use (tracker, ask, monitoring, evidence optional): the practice '
+                      'versions that ship with the product'):
             self.assertIn(words, text)
+        self.assertNotIn('code-host', text)
         self.assertFalse((self.ws / 'workspace.yaml').exists())
+
+    def test_the_skill_offers_only_the_slots_the_chosen_modes_use(self):
+        text = ' '.join((HERE.parent / 'skills/setup/SKILL.md').read_text().split())
+        self.assertIn('only the slots the chosen modes and the core declare', text)
+        self.assertIn('the summary of `SETUP . show` lists them, each needed or optional', text)
+        self.assertNotIn('for each of `tracker`, `ask`, `code-host`, `monitoring` and `evidence`', text)
 
     def test_a_shared_folder_is_built_the_same_way_with_no_git(self):
         self.storage = 'files'
@@ -311,6 +331,7 @@ class TheApproval(Case):
 
     def test_another_sittings_agreement_is_not_read(self):
         self.show()
+        self.says()
         testenv.sitting(self.ws, 's2', ('agent-said', 'x'), ('human', 'Yes, go ahead with the setup.'))
         self.assertIn('have not answered', self.run_setup('build', status=1))
 
@@ -494,6 +515,36 @@ class NoNameOnTheMachine(Case):
         self.named('Robin Vale')
         with mock.patch.dict(os.environ, {'TRAMPO_USER': ''}):
             self.assertIn('not known to this machine by name', self.show())
+
+
+class FindingsSetup(Case):
+    def answers_with(self, pick, mode='agents'):
+        text = ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n').replace('  - adhoc\n', f'  - {mode}\n')
+        self.put_answers(text + f'findings: {pick}\n')
+
+    def test_a_team_that_uses_the_findings_slot_starts_from_a_ready_made_setup_on_the_same_yes(self):
+        self.answers_with('security')
+        self.assertIn('findings/security.yaml', self.show())
+        self.assertIn('its method to findings/security.md', self.show())
+        self.built()
+        self.assertEqual(self.on_team_copy('findings/security.yaml'), (HERE.parent / 'findings/security.yaml').read_text().strip())
+        self.assertEqual(self.on_team_copy('findings/security.md'), (HERE.parent / 'findings/security.md').read_text().strip())
+        self.assertEqual(findings_setup.read(self.ws, 'security')[1], [])
+        self.assertFalse([f for f in doctor.check(self.ws)[0] if 'findings' in f])
+
+    def test_a_findings_setup_is_refused_without_the_findings_slot_or_a_ready_made_name(self):
+        for mode, pick, why in (('adhoc', 'security', 'the chosen modes use no findings slot'),
+                                ('agents', 'audit', "'audit' is not a ready-made findings setup: one of security")):
+            self.answers_with(pick, mode)
+            with self.assertRaises(setup.Refused) as e:
+                setup.answers_of(self.answers)
+            self.assertIn(why, str(e.exception))
+
+    def test_the_skill_offers_a_findings_setup_only_with_the_findings_slot(self):
+        text = ' '.join((HERE.parent / 'skills/setup/SKILL.md').read_text().split())
+        self.assertIn('Offer a findings setup only when the team will fill the findings slot', text)
+        self.assertIn('ask which ready-made one to start from', text)
+        self.assertIn('`findings`', text)
 
 
 class TheSkill(unittest.TestCase):

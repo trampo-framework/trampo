@@ -1,9 +1,12 @@
 ---
 name: mode-adhoc
-version: 0.6.2
+version: 0.7.0
 kind: adhoc
 seeds:
   - seeds/modes/adhoc.md
+optional_slots:
+  tracker: read
+  ask: notify
 ---
 
 # mode-adhoc

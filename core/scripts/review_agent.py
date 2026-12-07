@@ -11,7 +11,15 @@ its head commit, one worker per change, and comments; it never approves, merges,
 agents/NAME.yaml (kind: review): assignee (the name the code host shows on the agent's comments), cap, interval, launch
 (a program that makes a worktree for one review request, starts its worker, and prints the worktree as its last line),
 review_minutes, intake_hours, max_comments.
+
+A change whose diff touches a marked area (review_check.py --security) gets the security pass. The tick reads that diff
+from the code host, never the one a worker hands over: the worker traces each marked file, a secret in the diff is posted
+under its variable's name and its value is left out of all the review posts and keeps, and for a dependency manifest the
+tick reads the findings slot `at` the change's base and head. A critical or high finding at head that base does not have
+blocks the change, with a proof extract under sessions/agents/extracts/. Whatever stopped the pass is said on the change
+as not a pass.
 """
+import hashlib
 import json
 import os
 import re
@@ -20,10 +28,12 @@ from pathlib import Path
 
 import event
 import review_check
-from agent import (DAY, NOT_A_PASS, begin, candidate, finish, forget, heard, ledger, load, mark, say, share, spec, stamp, start,
-                   tell, when)
+import severity
+from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, say,
+                   share, spec, stamp, start, tell, unranked, when)
 from common import same
 from run import slot_rows
+from slot import diff_text
 from untrusted import read_held, shown, walked
 
 KIND = 'review'
@@ -43,6 +53,8 @@ DECIDED = re.compile(r'^\s*(accept|reject|overrule|correct)\w*\s+([\w.-]+)[\s:.,
 SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
 POST_CAP = 12
 REPORT_MAX = 8 * 1024 * 1024
+BLOCKING = ('critical', 'high')
+EXTRACTS = Path('sessions') / 'agents' / 'extracts'
 
 
 class Unread(ValueError):
@@ -140,13 +152,16 @@ def outcomes(ws, name, cfg, rec, now):
     if rows is None:
         return [], []
     seen, posted, touched, notes = rec.setdefault('seen', {}), rec.setdefault('posted', {}), [], []
+    table, labels = severity.table(ws, review_check.CODE), set()
+    rank = lambda r: severity.rank(r.get('severity'), table, labels)
     by_me = [r for r in rows if same(r.get('by') or '', cfg['assignee'])]
     mine = {str(r.get('id')): r for r in by_me if str(r.get('severity')).lower() != 'note'}
     ref_of = lambda i: [f"{rec['subject']}:{shown(i, 20)}"]
     for i in mine:
         if i not in seen:
             seen[i] = 'posted'
-            touched.append(log(ws, rec, 'finding', verdict='posted', subject=rec['subject'], refs=ref_of(i)))
+            touched.append(log(ws, rec, 'finding', verdict='posted', subject=rec['subject'], refs=ref_of(i),
+                               rank=severity.RANKS[rank(mine[i])]))
     for r in rows:
         m = DECIDED.match(str(r.get('text') or ''))
         i = m[2].rstrip('.') if m else None
@@ -161,10 +176,11 @@ def outcomes(ws, name, cfg, rec, now):
             if spot and spot[0].strip('() ') in posted:
                 posted[spot[0].strip('() ')]['refuted'] = True
             touched.append(lesson(ws, rec, mine[i], m[3] or 'no reason given', now))
-            if str(mine[i].get('severity')).upper() == 'BLOCKER':
-                tell(ws, name, [f'refuted-blocker:{rec["ref"]}:{i}'], f'a person rejected its BLOCKER {shown(i, 20)} on {rec["ref"]}, '
+            if severity.RANKS[rank(mine[i])] == 'critical':
+                label = shown(str(mine[i].get('severity')).upper(), 20)
+                tell(ws, name, [f'refuted-blocker:{rec["ref"]}:{i}'], f'a person rejected its {label} {shown(i, 20)} on {rec["ref"]}, '
                      'with their reason on the change. Worth a look at what the agent got wrong.', now, every=float('inf'))
-                notes.append(f"{rec['ref']}: a rejected BLOCKER told")
+                notes.append(f"{rec['ref']}: a rejected {label} told")
     for i, r in mine.items():
         if seen[i] == 'posted' and r.get('state') == 'resolved':
             seen[i] = 'accepted'
@@ -176,6 +192,7 @@ def outcomes(ws, name, cfg, rec, now):
              f'limit of {cfg.get("max_comments", 20)}. A person reads the change, then resumes it with agent.py resume {name}.',
              now, every=float('inf'))
         notes.append(f"{rec['ref']}: over {cfg.get('max_comments', 20)} comments, paused")
+    unranked(ws, name, labels, now)
     return touched, notes
 
 
@@ -244,7 +261,7 @@ def tick(ws, name, now=None):
             subject = subject_of(ref)
             rec = recs[ref] = {'ref': ref, 'subject': subject, 'sid': f'{subject}-{event.stamp()}', 'seen': {}, 'author': still[ref]}
             touched.append(log(ws, rec, 'start', subject=subject))
-        rec['head'] = head
+        rec['head'], rec['base'] = head, str(row.get('base') or '')
         ok, said = start(ws, cfg, pool, ref, now)
         if ok:
             rec.update(state='working', at=now, tree=tree_of(ws, said))
@@ -261,9 +278,21 @@ def tick(ws, name, now=None):
     return finish(ws, name, word, notes + share(ws, name, now, sorted(set(map(str, touched)))))
 
 
-def checked(ws, rec, findings, diff):
-    """(summary paragraph, finding paragraphs, what to remember of each posted finding): the evidence rules and the team's
-    suppressions applied in code, so a worker cannot post past them."""
+def without(value, secrets):
+    """The worker's value with each secret the diff writes left out, before any of it is cut short, posted or kept."""
+    if isinstance(value, str):
+        return review_check.hidden(value, secrets)
+    if isinstance(value, list):
+        return [without(v, secrets) for v in value]
+    if isinstance(value, dict):
+        return {k: without(v, secrets) for k, v in value.items()}
+    return value
+
+
+def checked(ws, rec, findings, diff, labels, now):
+    """(summary paragraph, finding paragraphs, what to remember of each posted finding, files written): the evidence rules,
+    the team's suppressions and the security pass applied in code, so a worker cannot post past them. A label that maps to
+    no rank goes into labels."""
     if not rec.get('tree'):
         raise Unread('the launch program named no worktree for this change, so its evidence cannot be checked')
     data = json.loads(from_unit(ws, rec['ref'], rec['tree'], findings, 'findings file'))
@@ -274,17 +303,88 @@ def checked(ws, rec, findings, diff):
     rules_file = Path(ws) / SUPPRESSIONS
     rules = review_check.suppressions(rules_file.read_text(encoding='utf-8')) if rules_file.is_file() else []
     before = [{**p, 'open': not p.get('refuted')} for p in rec.get('posted', {}).values()]
-    rows, keep = review_check.check(data, rec['tree'], diff, before, POST_CAP, rules)
+    rows, keep = review_check.check(data, rec['tree'], diff, before, POST_CAP, rules, severity.table(ws, review_check.CODE), labels)
+    # the worker read the change's own text, which can lead it to leave a file or a secret out of the diff it hands over
+    hosted, unread = answered(ws, 'code-host', 'diff', rec['ref'])
+    hosted, unread = diff_text(hosted) if hosted is not None else (None, unread)
+    secrets = review_check.secrets(hosted or '')
+    values = [s[3] for s in secrets + review_check.secrets(diff)]
+    data, rows = without(data, values), [(i, without(f, values), why) for i, f, why in rows]
     kept = [f for i, f, _ in rows if i in keep]
     unchecked = [f"Unchecked security finding, dropped by the evidence rules: {shown(f.get('title'), 120)} "
                  f"({shown(f.get('path'), 120)}:{f.get('line')}): {why}." for i, f, why in rows if i not in keep and f.get('category') == 'security']
+    found, passed, files = security(ws, rec, data, hosted, unread, kept, secrets, labels, now)
     summary = (f"Reviewed at {shown(data.get('head_commit'), 40)}: {shown(data.get('summary'), 1500)} Posted {len(kept)} of "
-               f"{len(rows)} findings. {' '.join(unchecked)} This is not an approval.")
-    paragraphs = [f"severity: {f['severity'].lower()}\n{shown(f.get('category'), 30)}: {shown(f.get('title'), 160)}. "
-                  f"{shown(f.get('body'), 1200)} ({shown(f.get('path'), 160)}:{f['line']})" for f in kept]
+               f"{len(rows)} findings. {' '.join(unchecked + passed)} This is not an approval.")
+    # an unmapped label is the worker's own text, so the code host gets its rank instead
+    said = lambda f: 'critical' if severity.word(f.get('severity')) in labels else shown(f.get('severity'), 20).lower()
+    paragraphs = [f"severity: {said(f)}\n{shown(f.get('category'), 30)}: {shown(f.get('title'), 160)}. "
+                  f"{shown(f.get('body'), 1200)} ({shown(f.get('path'), 160)}:{f['line']})" for f in kept] + found
     remember = {f"{f['path']}:{f['line']}": {'path': f['path'], 'line': f['line'], 'category': f.get('category'),
                                              'quote': f.get('evidence_quote', '')} for f in kept}
-    return summary, paragraphs, remember
+    return summary, paragraphs, remember, files
+
+
+def security(ws, rec, data, diff, unread, kept, secrets, labels, now):
+    """(finding paragraphs, the summary's sentences, files written) of the security pass over the code host's diff of a
+    change: each secret it writes named by its variable, each marked file traced, and the findings at a dependency change's
+    head set against its base. Whatever stopped the pass, the diff not given included, is said as not a pass."""
+    if diff is None:
+        return [], [f'{NOT_A_PASS}: the code host gave no diff of this change to run the security pass on ({shown(unread, 200)}).'], []
+    named = ' '.join(f"{f.get('title')} {f.get('body')}" for f in kept if f.get('category') == 'security')
+    found = [f'severity: blocker\nsecurity: A secret is written into the change as {shown(name, 80)}. Its value is left out here: '
+             f'take it out of the change and its history, and replace it. ({shown(path, 160)}:{line})'
+             for path, line, name, _ in secrets if name not in named]
+    areas = review_check.marked(diff, review_check.marks(ws))
+    if not areas:
+        return found, [], []
+    stopped = [shown(why, 200) for why in review_check.untraced(data.get('security_pass'), areas)]
+    blocks, fixed, files = [], [], []
+    if review_check.DEPENDENCIES in areas:
+        blocks, fixed, why, files = against_base(ws, rec, labels, now)
+        stopped += [why] if why else []
+    said = [f"Security pass over {', '.join(areas)}."]
+    said += [f'Blocked: {len(blocks)} critical or high at head that base does not have.'] if blocks else []
+    gone = ', '.join(f"{shown(r['id'], 80)} ({r['rank']})" for r in fixed)
+    said += [f'Fixed at head: {gone}.'] if fixed else []
+    said += [f"{NOT_A_PASS}: {'; '.join(stopped)}."] if stopped else [f'{NOT_A_PASS}.'] if blocks else ['Nothing found blocks it.']
+    return found + blocks, said, files
+
+
+def against_base(ws, rec, labels, now):
+    """(blocking finding paragraphs, critical or high findings at base gone at head, why the comparison could not run or
+    None, the extract written) of the findings slot's answers `at` the change's base and head. The tick asks, since a worker
+    holds no credential, and keys each finding by its source and id."""
+    seen = {}
+    for side in ('base', 'head'):
+        commit = str(rec.get(side) or '')
+        if not commit:
+            return [], [], f'the code host gave no {side} commit for this change', []
+        rows, why, raw = findings_answer(ws, now, 'at', commit, unranked=labels)
+        if rows is None:
+            return [], [], f'the findings slot gave no findings at the {side} commit: {why}', []
+        seen[side] = (commit, {(r['source'], r['id']): r for r in rows}, raw)
+    before, after = seen['base'][1], seen['head'][1]
+    new = [r for k, r in after.items() if k not in before and r['rank'] in BLOCKING]
+    fixed = [r for k, r in before.items() if k not in after and r['rank'] in BLOCKING]
+    if not new:
+        return [], fixed, None, []
+    rel = EXTRACTS / f"{rec['subject']}-{subject_of(seen['head'][0][:12])}.json"
+    extract(Path(ws) / rel, rec['subject'], seen, new, fixed)
+    return [f"severity: blocker\nsecurity: {r['rank']} finding {shown(r['id'], 80)} from {shown(r['source'], 80)} is at the change's "
+            f"head and not at its base, so it blocks the change until a person resolves it. Its proof extract is {rel.as_posix()}."
+            for r in new], fixed, None, [Path(ws) / rel]
+
+
+def extract(f, review, seen, new, fixed):
+    """The proof a later fix cites: ids, ranks and sources at base and head, and the hash of each raw answer. Never the
+    rows' other fields, which may carry advice or a secret."""
+    bare = lambda rows: [{'id': r['id'], 'rank': r['rank'], 'source': r['source']} for r in rows]
+    side = lambda s: {'commit': seen[s][0], 'sha256': hashlib.sha256(seen[s][2].encode('utf-8')).hexdigest(),
+                      'findings': bare(seen[s][1].values())}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({'review': review, 'base': side('base'), 'head': side('head'), 'new': bare(new), 'fixed': bare(fixed)},
+                            indent=1) + '\n', encoding='utf-8')
 
 
 def reported(ws, name, ref, why=None, findings=None, diff=None):
@@ -304,19 +404,22 @@ def report(ws, name, ref, said, pool, recs, now):
         return [], [f'{shown(ref, 40)}: a report on a change {name} has no worker on was set aside']
     rec, why = recs[ref], None if said['verb'] == 'reviewed' else str(said.get('why') or 'no reason given')
     del pool[ref]
+    files = []
     if why is None:
+        labels = set()
         try:
-            summary, paragraphs, remember = checked(ws, rec, said.get('findings'), said.get('diff'))
+            summary, paragraphs, remember, files = checked(ws, rec, said.get('findings'), said.get('diff'), labels, now)
         except Unread as e:
             why = str(e)
         except Exception as e:  # the worker's files are its own text: whatever breaks on them is this change's alone
             why = f'its findings or diff could not be read ({type(e).__name__})'
     if why is None:
+        unranked(ws, name, labels, now)
         if not post(ws, ref, name, f'severity: note\n{summary}\n') or (paragraphs and not post(ws, ref, name, '\n\n'.join(paragraphs) + '\n')):
             why = 'the code host refused the comment'
         else:
             rec.setdefault('posted', {}).update(remember)
             rec.update(state='reviewed', at=now)
-            return [], [f'{ref}: reviewed']
+            return files, [f'{ref}: reviewed']
     t, told = not_reviewed(ws, name, ref, rec, why, now)
-    return [t], [f'{ref}: not reviewed, {shown(why, 140)}', *told]
+    return [t, *files], [f'{ref}: not reviewed, {shown(why, 140)}', *told]

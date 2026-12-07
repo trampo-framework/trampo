@@ -1,6 +1,6 @@
 ---
 name: runbooks
-version: 0.6.2
+version: 0.7.0
 kind: adhoc
 seeds:
   - seeds/modes/runbooks.md

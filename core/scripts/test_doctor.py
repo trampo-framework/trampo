@@ -147,5 +147,36 @@ class Reviews(Case):
         self.assertFalse(any('2026-01-05' in f for f in fails), fails)
 
 
+class Findings(Case):
+    SETUP = ('sources:\n  in: web-app\n  out: sandbox\nranks:\n  - critical\nguards:\n  - no-production\nproof: reproduction\n'
+             'output: item\ninterval: 60\ncap: 5\n')
+
+    def slot_lists(self, *sources):
+        rows = ''.join(f'{{"source": "{s}", "covers": "{s} main", "read_at": null}}\\n' for s in sources)
+        self.put('slots/findings', f'#!/bin/sh\n[ "$1" = sources ] && printf \'{rows}\'\n')
+        (self.ws / 'slots/findings').chmod(0o755)
+
+    def test_a_setup_that_fails_a_check_fails_the_health_check(self):
+        self.put('findings/security.yaml', self.SETUP.replace('cap: 5', 'cap: 0'))
+        self.put('findings/reports.yaml', self.SETUP)
+        fails = self.check()[0]
+        self.assertIn_any('findings/security.yaml: cap: is 0', fails)
+        self.assertFalse(any('reports.yaml' in f for f in fails), fails)
+
+    def test_each_source_the_slot_lists_and_a_setup_classes_nowhere_is_named_once(self):
+        self.put('findings/security.yaml', self.SETUP)
+        self.slot_lists('web-app', 'new-app', 'sandbox', 'other-app')
+        fails, warns = self.check()
+        self.assertEqual(fails, [])
+        said = [w for w in warns if 'findings/security.yaml' in w]
+        self.assertEqual(len(said), 1, warns)
+        self.assertIn('classes 2 of', said[0])
+        self.assertEqual((said[0].count('new-app'), said[0].count('other-app'), said[0].count('web-app')), (1, 1, 0))
+
+    def test_a_slot_that_does_not_answer_counts_nothing_and_says_so(self):
+        self.put('findings/security.yaml', self.SETUP)
+        self.assertIn_any('so no unmapped source was counted', self.check()[1])
+
+
 if __name__ == '__main__':
     unittest.main()
