@@ -29,6 +29,25 @@ def core_version():
     return json.loads((HERE.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
 
+def known_zone(name):
+    """Whether `name` is an IANA zone Python's zoneinfo knows."""
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo(str(name))
+    except (ValueError, OSError, LookupError):
+        return False
+    return bool(name)
+
+
+def machine_zone():
+    """The IANA name of this machine's time zone, from TZ or the system's zone link, or '' when neither names one."""
+    name = os.environ.get('TZ', '').lstrip(':')
+    if known_zone(name):
+        return name
+    at = re.search(r'/zoneinfo/(.+)$', os.path.realpath('/etc/localtime'))
+    return at[1] if at and known_zone(at[1]) else ''
+
+
 def parse_yaml(text):
     """The subset workspace.yaml uses: scalars, one level of nested maps, lists of scalars, and a list of scalars under
     a key of a nested map."""
@@ -172,7 +191,22 @@ def same(a, b):
 
 # fsmonitor is off: a hook must never start a daemon. Replace objects are off: a local `git replace` stands another
 # object in for one origin holds, under every name, so no read here honours one.
-GIT = ('git', '--no-replace-objects', '-c', 'core.fsmonitor=false')
+GIT = ('git', '--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false')
+
+
+def read_only_git(env):
+    """`env` with git set not to rewrite a repository's index on a read. `git status` refreshes the index unless optional locks
+    are off, and `git diff` unless diff.autoRefreshIndex is false: no-optional-locks does not stop a diff. A value the
+    environment already holds wins."""
+    out = {'GIT_OPTIONAL_LOCKS': '0', **env}
+    n = int(out.get('GIT_CONFIG_COUNT', 0)) if str(out.get('GIT_CONFIG_COUNT', 0)).isdigit() else 0
+    if not any(out.get(f'GIT_CONFIG_KEY_{i}') == 'diff.autoRefreshIndex' for i in range(n)):
+        out.update({'GIT_CONFIG_COUNT': str(n + 1), f'GIT_CONFIG_KEY_{n}': 'diff.autoRefreshIndex', f'GIT_CONFIG_VALUE_{n}': 'false'})
+    return out
+
+
+# every program this process starts (slots, launch programs, a worker's start) inherits it
+os.environ.update(read_only_git(os.environ))
 
 
 def team_ref(ws):

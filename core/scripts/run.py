@@ -492,10 +492,14 @@ def sandbox(ws, item, tree, hosts=()):
             'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
 
 
+# set by the worker's own settings, which nothing it runs can change, so a person's session never carries it
+WORKER_ENV = 'TRAMPO_WORKER'
+
+
 def settings(ws, item, tree, hosts=(), ports=()):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
-    env = {**credential_env(worker_config(ws))[0], **ported(ports)}
-    return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, **({'env': env} if env else {})}
+    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: '1'}
+    return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env}
 
 
 def work_area(ws, worktree):

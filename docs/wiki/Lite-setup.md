@@ -33,12 +33,14 @@ claude plugin install trampo-runbooks@trampo
 ```
 
 Make an empty folder for the workspace, start Claude Code in it (a new session, so the plugins load), and run
-`/trampo-core:setup`. It asks first: lite or full. Answer lite, then three
+`/trampo-core:setup`. It asks first: lite or full. Answer lite, then four
 questions, one at a time:
 
 1. The team or workspace name.
 2. The code repository you work in: the full path of its folder on this machine (or several).
 3. The approver: you. Setup reads your git user name, and asks for your name only if git has none.
+4. Telemetry: whether to send weekly counts to a collector your team runs. It shows a sample of what would be sent
+   first. The default is no, and no leaves `telemetry: off` ([TELEMETRY.md](../../TELEMETRY.md)).
 
 Setup sets the rest: storage `git`, the card mode, a change outside the workspace waits for your yes, your
 repository folders go into your own `areas` file so edits there go ahead, no gated commands, slots stay stubs, and
@@ -101,3 +103,12 @@ Bring in your teammates: [Joining a workspace](Adopting-it.md#joining-a-workspac
 more: [Teaching it a new playbook or skill](Adopting-it.md#teaching-it-a-new-playbook-or-skill). Set up a whole team
 with the full interview: [Adopting it](Adopting-it.md). Add parts: [The parts](The-parts.md). Parallel or unattended work:
 [Controllers and agents](Controllers-and-agents.md).
+
+## Troubleshooting
+
+Run `doctor` first: it names what is wrong and what to fix. If something still fails and you want to report it, ask
+the assistant to run `report-issue` with a line on what you were doing. It writes `reports/issue-<date>.md` with the
+version, the platform, the failed step, the error text and the health check output, with the names of your team,
+paths, repositories, addresses, item keys and secrets masked. Read it, then post it as a problem on the project's
+tracker or in a pull request. Nothing is sent for you: [TELEMETRY.md](../../TELEMETRY.md) says what is collected and
+masked. The doctor's first line says whether telemetry is on; `telemetry.py . off` turns it off at once.

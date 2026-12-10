@@ -8,6 +8,8 @@
     retired:    counted, never made an item, until a person moves it
     out:        never touched
   narrow_when:  the sentence a narrow source's finding must meet; needed once any source is narrow
+  later:        sources, each also classed under sources:, that take no worker or draft while a finding from any other
+                source the setup acts on still waits; optional
   ranks:        the ranks acted on, from the one scale (severity.RANKS)
   guards:       what the agent never does whatever a rule says, from GUARDS
   proof:        one of the proof shapes (common.PROOF_SHAPES): a finding's worker gets the core's brief for it
@@ -45,8 +47,9 @@ GUARDS = {'no-major-upgrade': "a change of major version waits for a person's ye
           'no-item-work': 'drafts items and never works one'}
 OUTPUTS = ('item', 'ask', 'report')
 NEEDED = ('sources', 'ranks', 'guards', 'proof', 'output', 'interval', 'cap')
-KEYS = (*NEEDED, 'narrow_when', 'rules', 'protect', 'report')
+KEYS = (*NEEDED, 'narrow_when', 'later', 'rules', 'protect', 'report')
 RULE_KEYS = ('id', 'when', 'reason', 'days')
+INSTRUCTION_FILES = ('claude.md', 'claude.local.md', 'agents.md', 'skill.md')
 
 
 def items(value):
@@ -94,10 +97,14 @@ def entries(text, key, problems):
 
 def report_problem(rel):
     """Why a setup's report: path is not a file the agent may write, or None. Only a file under reports/: anywhere else a
-    session may read it as instructions, and no list of such places stays complete."""
+    session may read it as instructions, and no list of such places stays complete. Inside reports/, a runtime still
+    loads its instruction file names and dot folders from any folder it works in."""
     path = Path(rel)
     if path.is_absolute() or '..' in path.parts or len(path.parts) < 2 or path.parts[0] != 'reports':
         return f'report: {shown(rel, 80)} is not under reports/; it names a file there, such as reports/findings.md'
+    if path.name.casefold() in INSTRUCTION_FILES or any(part.startswith('.') for part in path.parts[1:]):
+        return (f'report: {shown(rel, 80)} names a file a session reads as instructions; name it something else, '
+                'such as reports/findings.md')
     return None
 
 
@@ -158,6 +165,8 @@ def parse(text):
         for s in items(names):
             if sources.setdefault(s, cls) != cls:
                 problems.append(f'{shown(s, 80)!r} is under both {sources[s]} and {cls}: a source has one class')
+    later = items(head.get('later'))
+    problems += [f'{shown(s, 80)!r} is under later: and classed nowhere under sources:' for s in later if s not in sources]
     narrow_when = str(head.get('narrow_when') or '').strip()
     if 'narrow' in sources.values() and not narrow_when:
         problems.append('a source is narrow and narrow_when: is empty: a narrow source is acted on only when that sentence holds')
@@ -182,7 +191,7 @@ def parse(text):
             problems.append(f'{k}: is {shown(str(v), 20)}, and it is a whole number above 0')
     if problems:
         return None, problems
-    return {'sources': sources, 'narrow_when': narrow_when, 'ranks': ranks, 'guards': guards, 'proof': proof,
+    return {'sources': sources, 'later': later, 'narrow_when': narrow_when, 'ranks': ranks, 'guards': guards, 'proof': proof,
             'output': output, 'report': report, 'interval': head['interval'], 'cap': head['cap'], 'rules': rules,
             'protect': protect}, []
 
@@ -229,6 +238,12 @@ def read(ws, name):
 def proof_brief(shape):
     """The core's brief for a proof shape (common.PROOF_SHAPES): how a read worker proves a finding that way."""
     return (Path(__file__).resolve().parent.parent / 'findings' / 'proofs' / f"{shape.replace(' ', '-')}.md").read_text(encoding='utf-8')
+
+
+def about_code(setup):
+    """Whether the setup's findings are about code, whose changes are versions of packages: a reproduction or a test first
+    proof. Any other proof shape is about something else, and its worker is told nothing of versions."""
+    return setup['proof'] in ('reproduction', 'test first')
 
 
 def method(ws, name):

@@ -6,6 +6,7 @@
                                        record the founding approval, make the first commit and the first share
   setup.py WORKSPACE share [ADDRESS]   the first share alone, when build could not reach the team's copy
   setup.py WORKSPACE name              the only workspace name setup may suggest: the folder's own name
+  setup.py WORKSPACE telemetry         what the telemetry question says, with a sample export; writes nothing
 
 This works only while there is no workspace yet: the team's copy holds none (on git, the shared repository has no
 branch or no workspace.yaml on it and no commit here ever held one; on a shared folder, no workspace.yaml with
@@ -19,6 +20,8 @@ ANSWERS is a file in the workspace.yaml subset:
   outside: ask-first           slots: mock | stub           mock_home: <shared folder of the mock>
   rules: (list, the team's own rules, in their words)
   findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen modes use the findings slot>
+  telemetry: <the address of the team's own collector, only on the person's yes; anything else leaves it off>
+  timezone: <an IANA zone, such as Europe/Paris; the machine's own when left out, and asked for when it names none>
   your_name: <the name of the person running setup, read only when the machine has no git user name>
   setup: lite                  one person, card mode with runbooks: only team, approvers (the person at the keyboard)
                                and repositories (folders on this machine) are read; the rest is set as LITE says below
@@ -30,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -46,7 +50,7 @@ AGREE = 'Yes, go ahead with the setup.'
 # Lite: one person, the card mode and the runbooks part. Each default keeps every gate the full interview's recommended
 # answers keep for a person with no second reviewer: a change outside the workspace asks first, and the folders of the
 # named repositories go into this person's areas so their own code edits do not.
-LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name')
+LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry')
 LITE_PARTS = ('trampo-mode-card', 'trampo-runbooks')
 
 
@@ -126,6 +130,36 @@ def lite(a):
     return a
 
 
+TELEMETRY_SAID = (
+    'Trampo can send weekly counts to a collector your team runs: sessions, outcomes, blocks, health check fault classes '
+    'and the version, under a random team id.',
+    'No names, notes, paths or text are sent, and the project runs no collector, so nothing reaches it.',
+    'It is off unless you say yes; telemetry.py off, TRAMPO_TELEMETRY=0 or DO_NOT_TRACK=1 turns it off at any time.')
+TELEMETRY_ASK = "Send these counts to your team's own collector? (yes or no, default no)"
+SAMPLE_TEAM = '0123456789abcdef'
+
+
+def telemetry_step():
+    import telemetry
+    sample = Path(tempfile.mkdtemp(prefix='trampo-sample-'))
+    try:
+        text = telemetry.body(sample, SAMPLE_TEAM, time.time())
+    finally:
+        shutil.rmtree(sample, ignore_errors=True)
+    return '\n'.join(TELEMETRY_SAID) + '\n\n' + json.dumps(json.loads(text), indent=1) + '\n\n' + TELEMETRY_ASK
+
+
+def checked_telemetry(a):
+    said = str(a.get('telemetry') or '').strip()
+    if said.lower() in ('', 'no', 'off', 'none'):
+        a['telemetry'] = ''
+    elif re.fullmatch(r'https?://[^\s/]\S*', said):
+        a['telemetry'] = said
+    else:
+        raise Refused(f"telemetry takes the address of the team's own collector (http or https), or no: not {shown(said, 40)!r}")
+    return a
+
+
 def answers_of(path):
     f = Path(path)
     if not f.is_file():
@@ -150,6 +184,12 @@ def answers_of(path):
     empty = [g for g, pattern in a['gated_commands'].items() if not str(pattern or '').strip()]
     if empty:
         raise Refused(f"the gated action {shown(empty[0], 60)!r} has no pattern over a command, so it would gate nothing")
+    a['timezone'] = str(a.get('timezone') or '').strip() or common.machine_zone()
+    if not a['timezone']:
+        raise Refused('this machine does not say its time zone: ask the person for theirs as an IANA name, such as Europe/Paris, '
+                      'and put it in the answers as timezone:')
+    if not common.known_zone(a['timezone']):
+        raise Refused(f"timezone is an IANA zone, such as Europe/Paris, not {shown(a['timezone'], 40)!r}")
     a['findings'] = str(a.get('findings') or '').strip()
     ready = sorted(f.stem for f in READY.glob('*.yaml'))
     if a['findings'] and 'findings' not in slot.needed_by(a['modes']):
@@ -157,7 +197,7 @@ def answers_of(path):
                       'leave findings: out')
     if a['findings'] and a['findings'] not in ready:
         raise Refused(f"{shown(a['findings'], 40)!r} is not a ready-made findings setup: one of {', '.join(ready)}")
-    return a
+    return checked_telemetry(a)
 
 
 def git_name(ws):
@@ -237,6 +277,7 @@ def summary(ws, a):
     lines = [f"SETUP SUMMARY for {a['team']}", '',
              'This is what the workspace\'s control files will say. Nothing is written until you agree.', '',
              f'Where the work is kept: {kept}',
+             f"The team's time zone: {a['timezone']}",
              f"Who may approve an action that waits for a person: {', '.join(a['approvers'])}",
              'Actions that wait for an approver:']
     lines += [f"  - {g}" + (f" (what stops it outside the assistant: {a['backstops'][g]})" if a['backstops'].get(g) else
@@ -250,6 +291,7 @@ def summary(ws, a):
                  + ". It acts on no source until the team classes the sources its findings slot lists"] if a.get('findings') else []),
               *([f"Folders on this machine where the assistant edits without asking: {', '.join(a['repositories'])}"]
                 if a.get('setup') == 'lite' else []),
+              f"Weekly usage counts sent to the team's own collector: {'yes, to ' + a['telemetry'] if a.get('telemetry') else 'no'}",
               "The team's own rules:"]
     lines += [f'  - {r}' for r in a['rules']] or ['  - none yet']
     lines += ['', f"You are {me or 'not known to this machine by name'}. Only an approver named above can agree to this.", '',
@@ -325,11 +367,14 @@ def write_control_files(ws, a):
     text = re.sub(r'(?m)^team:.*$', f"team: {a['team']}", seed)
     text = re.sub(r'(?m)^storage:.*$', f"storage: {a['storage']}", text)
     text = re.sub(r'(?m)^branch:.*$', f"branch: {a['branch']}", text)
+    text = re.sub(r'(?m)^timezone: <[^>]*>', f"timezone: {a['timezone']}", text)
     text = re.sub(r'(?m)^core_version:.*$', f'core_version: {common.core_version()}', text)
     for key in ('approvers', 'repositories', 'modes'):
         text = re.sub(rf'(?m)^{key}: \[\]\n', lambda m: block(key, a[key]), text)
     extra = ''.join(block(k, a[k]) for k in ('gated_commands', 'backstops') if a[k])
     extra += 'outside: ask-first\n' if a.get('outside') == 'ask-first' else ''
+    if a.get('telemetry'):
+        text = re.sub(r'(?m)^telemetry: off$', f"telemetry:\n  endpoint: {a['telemetry']}", text)
     (ws / 'workspace.yaml').write_text(text.rstrip('\n') + ('\n\n' + extra if extra else '\n'), encoding='utf-8')
 
     rules = ''.join(f'- {r}\n' for r in a['rules'])
@@ -454,6 +499,9 @@ def main(argv=None):
         del argv[at:at + 2]
     if len(argv) == 2 and argv[1] == 'name':
         print(Path(argv[0]).resolve().name)
+        return 0
+    if len(argv) == 2 and argv[1] == 'telemetry':
+        print(telemetry_step())
         return 0
     if len(argv) < 2 or argv[1] not in ('show', 'build', 'share') or (argv[1] != 'share' and len(argv) != 3):
         print(__doc__)

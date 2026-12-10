@@ -8,7 +8,7 @@
     {
       "name": "trampo-core",
       "source": "./core",
-      "description": "Core rules, hooks, protocols, seeds, the readiness template, and the setup, session, readiness, retro, doctor and propose skills"
+      "description": "Core rules, hooks, protocols, seeds, the readiness template, and the setup, session, readiness, retro, doctor, report-issue and propose skills"
     },
     {
       "name": "trampo-mode-adhoc",

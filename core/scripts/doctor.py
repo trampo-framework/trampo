@@ -270,6 +270,9 @@ def check(ws, rebuild=False):
     if pinned != common.core_version():
         fails.append(f'core version mismatch: workspace pins {pinned!r}, installed {common.core_version()!r}; on storage: files '
                      'memory writes are refused until they match')
+    if 'timezone' in cfg and not common.known_zone(cfg['timezone']):
+        warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "
+                     'person sets it, and the times people read are wrong until then')
     for key in ('gates', 'approvers'):
         if cfg.get(key) is not None and not isinstance(cfg[key], list):
             fails.append(f'{key}: in workspace.yaml must be a list, one "- item" per line; a person fixes it')
@@ -332,6 +335,8 @@ def check(ws, rebuild=False):
     f4, w4 = check_findings(ws)
     f2, w2 = f2 + f4, w2 + w4
     f3, w3, parts = part_checks(ws)
+    import telemetry
+    w3 += telemetry.doctor_warnings(ws)
     import agent
     f3 += [f'agent kind {kind}: {why}. No agent of that kind runs until the parts are fixed' for kind, why in agent.declared()[1].items()]
     if (ws / 'runbooks').is_dir() and 'trampo-runbooks' not in parts:
@@ -344,6 +349,8 @@ def main(argv):
     if not argv or argv[0].startswith('-'):
         print(__doc__)
         return 2
+    import telemetry
+    print(telemetry.status(argv[0]))
     fails, warns = check(argv[0], rebuild='--rebuild' in argv[1:])
     for w in warns:
         print(f'WARN  {w}')

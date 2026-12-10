@@ -4,6 +4,36 @@ What changes for a team using Trampo, newest first. The format follows Keep a Ch
 change are in `docs/decisions.md`. An entry marked (gap filler) or (new) is this product's own and not the practice it
 was built from. Unless an entry says more, upgrading means setting `core_version` in `workspace.yaml` to the new version.
 
+## [0.7.1] - 2026-12-10
+
+### Added
+- `report-issue`: one command writes `reports/issue-<date>.md` with the version, platform, failed step, error text, health check output and a note from the person, with paths, repositories, remotes, item keys, emails, approvers and secrets masked. It sends nothing: the person reads the file and posts it themselves. (new)
+- `core/scripts/mask.py`, a shared masking module; `.github/ISSUE_TEMPLATE/problem.md`, with the report's headings; and `TELEMETRY.md` at the root, which says what the reporter collects and masks.
+- A Troubleshooting section in the setup docs.
+- Opt-in telemetry (new): with `telemetry.endpoint` set in `workspace.yaml`, Trampo sends weekly counts (sessions, outcomes, blocks, health check fault classes, repeated failure classes, version) as OpenTelemetry metrics to the team's own collector only, under a random team id it can reset. Off by default; never sent from a worker.
+- `telemetry.py . preview` prints exactly the next export and sends nothing. Every export is kept in `reports/telemetry-sent/`, and the health check's first line says whether telemetry is on.
+- `telemetry.py . off`, removing the endpoint, `TRAMPO_TELEMETRY=0` or `DO_NOT_TRACK=1` each stop sending at once and delete what waits. `off` stops this machine; removing the endpoint, an approver's change, stops every copy.
+- Setup asks once, shows a sample export, and no is the default. New workspaces carry `telemetry: off`; a workspace with no `telemetry:` key is off, so no team copies anything to upgrade.
+- The findings agent works dependency findings first: a setup's optional `later:` names sources (such as containers, static analysis and infrastructure) that take no worker or draft while a finding from another source still waits. A worker's candidate of size `rebuild` is recorded in the known-issues register as "Fixed by a rebuild: <source> <id>" and told once per source, never drafted.
+- The agents monitor tells a person once of any commit on the team branch that changes a control file without an approver's yes the push hook accepts, whoever the commit names as author, and of any commit it cannot read, so a change pushed past the hook is seen within a tick. `--dry-run` shows it as `would tell:`.
+- A read that would print a secret is refused before it runs: the gate hook's `secret-read` check (block by default) refuses a shell command, Read or Grep whose text would print a `.env` file, a runtime or worker settings file, a bare environment dump or a variable named as a secret, and names the way around (one named key, or `mask.py`, which now reads stdin). It reads text and is not a sandbox. A Grep glob that names a `.env` or settings file is refused; otherwise it is matched against `.env` files only, so a search such as `*.json` runs and can reach a settings file, while reading one by name is still refused.
+- The `needs-you` stop check also sends back, once per turn, a long answer that asks the person something in its last paragraph with no "Needs you" block right after its headline.
+- Only the agents monitor or a person starts, stops, pauses or schedules an agent: `agent.py` refuses those verbs to a worker, and the gate hook's `agent-launch` check (block by default) refuses them, the OS timers and the background start to workers and to agents that are not provably the monitor. A worker is known by a mark its start sets, never by its permission mode, so a person in bypass mode may start and stop agents.
+
+- An unattended worker (card, review or findings) can hand back the defects it saw outside its item in `outside.json` in its own folder, at most 5 entries. The tick records each in the known-issues register as an unverified worker report under its own `outside:<agent>:` fingerprint, or as a dated sighting, never changes an existing entry beyond a sighting, and tells a person of an urgent one, at most one notice per tick. A bad file is refused on its own and the item's report is still read.
+### Changed
+- A findings draft whose highest finding is medium or lower now proposes the item agent once no critical or high draft waits, gains it on a later tick when the severe draft is dealt with, and loses it only to a new critical draft. A draft rewritten for this says so in the tick's notes and asks no new question.
+
+### Fixed
+- A second sighting of a known issue is now added as a dated line under the entry's `Sightings:`, once a day at most, instead of being dropped.
+- An agent tick's word and notes say what it did: a tick that only declined findings or read an item back is `noted`, not `quiet`; counts read as English ("1 proven finding"); a reply from someone who is not an approver is noted once, not on every tick; and a start refused again gives its reason each time.
+- Setup writes the team's time zone instead of leaving the `timezone:` placeholder, and the health check warns about a placeholder or an unknown zone. The slot contract check reports a tracker or code host that no agent uses as not used, not failed. A findings setup that is not about code packages gives its workers a report format with no package versions or upgrades.
+- One unusable row in the findings list no longer stops the whole list: that row is set aside, a person is told once by the finding's id (or its position) and the field, never its value, and the finding keeps its proof, worker and place until its row is usable again. An answer that cannot be read as rows still refuses the list.
+- A proven finding under `output: ask` and a finding a worker escalates are asked as keyed questions: an approver's no declines the finding, and a yes is recorded as that approver's decision.
+- Reading a code repository no longer rewrites its `.git/index`: every git read, and the programs the tick starts, run without optional locks and without the index refresh `git diff` does.
+- A findings setup whose `report:` names, under `reports/`, a file a session reads as instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `SKILL.md` in any case, or a path through a dot folder) is refused when it is read, with the reason "report: <path> names a file a session reads as instructions; name it something else, such as reports/findings.md". This closes the 0.7.0 known limit; a team whose report file has such a name renames it.
+
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

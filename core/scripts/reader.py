@@ -74,7 +74,7 @@ def settings(ws, own):
                         'allowUnsandboxedCommands': False,
                         'filesystem': {'allowWrite': [str(own)], 'denyWrite': ['~/.ssh', *keys], 'denyRead': keys},
                         'network': {'strictAllowlist': True, 'allowLocalBinding': False, 'allowedDomains': []}},
-            'permissions': {'allow': list(READ_TOOLS), 'deny': denied(ws)}, 'env': {ENV: str(own)}, 'autoMemoryEnabled': False}
+            'permissions': {'allow': list(READ_TOOLS), 'deny': denied(ws)}, 'env': common.read_only_git({ENV: str(own)}), 'autoMemoryEnabled': False}
 
 
 def start(ws, unit, brief, into):

@@ -119,7 +119,7 @@ write the folder of CSV or markdown sheets, inside the workspace, in the first l
 What a findings agent acts on is the team's own setup, `findings/<name>.yaml`, a control file: each source under a
 class (`in`, `platform`, `narrow`, `retired`, `out`), the ranks acted on, the guards no rule overrides, the proof (a finding's read worker follows the core's
 brief for it, and the team's own method, `findings/<name>.md`, when it keeps one), the
-output (a drafted item a person creates, an ask, or a line in a report: `report:` names that file, under `reports/`), the interval and the cap, and its rules. A rule tests fields a finding row
+output (a drafted item a person creates, an ask, or a line in a report: `report:` names that file, under `reports/` and never one a session reads as instructions, such as `CLAUDE.md`, `AGENTS.md`, `SKILL.md` or a path through a dot folder), the interval and the cap, its rules, and `later:`, sources (each classed under `sources:` too) that take no worker or draft while a finding from any other acted source waits. A rule tests fields a finding row
 carries and matches only when each is there and holds; a `protect:` condition names what no rule settles, and there a
 missing field counts as holding. A rule the team agreed in the file settles its findings unattended through the slot,
 naming itself, its approver and an expiry; one only in a local copy runs dry and is counted. A setup that fails a

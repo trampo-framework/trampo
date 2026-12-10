@@ -53,7 +53,7 @@ class Case(unittest.TestCase):
         testenv.sh(top, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.remote))
         conf = top / 'gitconfig'
         conf.write_text(f'[user]\n\tname = {self.who}\n\temail = test@example.invalid\n')
-        self.env = mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(conf), 'TRAMPO_USER': self.who})
+        self.env = mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(conf), 'TRAMPO_USER': self.who, 'TZ': 'Europe/Paris'})
         self.env.start()
         self.answers = top / 'answers.yaml'
         self.put_answers()
@@ -545,6 +545,44 @@ class FindingsSetup(Case):
         self.assertIn('Offer a findings setup only when the team will fill the findings slot', text)
         self.assertIn('ask which ready-made one to start from', text)
         self.assertIn('`findings`', text)
+
+
+class TimeZone(Case):
+    def zone_of_built(self):
+        self.built()
+        return common.parse_yaml(self.on_team_copy('workspace.yaml'))['timezone']
+
+    def test_setup_writes_the_machines_zone_and_never_leaves_the_placeholder(self):
+        with mock.patch.object(common, 'machine_zone', return_value='Europe/Paris'):
+            self.assertEqual(self.zone_of_built(), 'Europe/Paris')
+        self.assertNotIn('<IANA', self.on_team_copy('workspace.yaml'))
+        self.assertEqual(doctor.check(self.ws)[1], [])
+
+    def test_a_zone_in_the_answers_wins_over_the_machines(self):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n') + 'timezone: Asia/Tokyo\n')
+        with mock.patch.object(common, 'machine_zone', return_value='Europe/Paris'):
+            self.assertEqual(self.zone_of_built(), 'Asia/Tokyo')
+
+    def test_a_machine_with_no_readable_zone_asks_once_and_writes_nothing(self):
+        with mock.patch.object(common, 'machine_zone', return_value=''):
+            said = self.run_setup('show', status=1)
+        self.assertIn('timezone:', said)
+        self.assertIn('IANA', said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+
+    def test_a_zone_python_does_not_know_is_refused(self):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n') + 'timezone: Mars/Phobos\n')
+        self.assertIn('Mars/Phobos', self.run_setup('show', status=1))
+
+    def test_the_machines_zone_is_read_from_the_environment_and_the_system_link(self):
+        with mock.patch.dict(os.environ, {'TZ': 'Europe/Paris'}):
+            self.assertEqual(common.machine_zone(), 'Europe/Paris')
+        with mock.patch.dict(os.environ, {'TZ': 'Not/AZone'}), mock.patch('os.path.realpath', return_value='/usr/share/zoneinfo/Asia/Tokyo'):
+            self.assertEqual(common.machine_zone(), 'Asia/Tokyo')
+
+    def test_the_summary_names_the_zone(self):
+        with mock.patch.object(common, 'machine_zone', return_value='Europe/Paris'):
+            self.assertIn('time zone: Europe/Paris', self.show())
 
 
 class TheSkill(unittest.TestCase):

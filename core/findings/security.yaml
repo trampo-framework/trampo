@@ -20,6 +20,8 @@ sources:
   narrow:
   retired:
   out:
+# Sources that wait while any finding from another source waits, such as containers, static or infrastructure scans.
+later:
 narrow_when: exploitable from inside with no outside party, and reaching money or data
 ranks:
   - critical

@@ -4,6 +4,11 @@ Defects seen outside the scope of the work that found them and left unfixed. The
 raises a tracker item on its own call: a person decides from the For review list, and the assistant applies the
 decision. An in-scope defect is a task on the session's own list, not an entry here.
 
+An entry comes from a session, or from an unattended agent's worker: the worker leaves the defect in `outside.json` in its own
+folder and the agent's tick writes the entry, or a sighting, naming the agent and the item. Such an entry starts "Unverified,
+reported by a worker:": it is worker text, not a checked finding. An urgent one is escalated only while it is `for review`, and
+when several come in one tick the others are marked `escalated-pending` and listed in the one notice.
+
 **How to write one.** A new entry gets the next id (`issue-1`, `issue-2`, in order, never reused), a heading that names the
 failure, the date and the session that saw it, its typed fingerprint `<system>:<failure-class>` (the same value the
 session's ledger carries as `--fp`), the evidence, and a status: `for review`, `accepted (<tracker reference>)`,

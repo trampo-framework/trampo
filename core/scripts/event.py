@@ -449,6 +449,19 @@ def in_window(e, since, until):
     return (not since or e.get('ts', '') >= since) and (not until or e.get('ts', '') < until)
 
 
+def failure_classes(events):
+    """{failure class: the sessions it was seen in}."""
+    seen = {}
+    for e in events:
+        if e.get('fp'):
+            seen.setdefault(re.sub(r'[\s_]+', '-', str(e['fp']).strip().casefold()), set()).add(e.get('sid'))
+        # an incident is named for its day and its failure: the same failure on another day is the same class
+        dated = DATED_SUBJECT.fullmatch(str(e.get('subject') or '')) if e.get('ev') == 'start' else None
+        if dated:
+            seen.setdefault(dated.group(1).casefold(), set()).add(e.get('sid'))
+    return seen
+
+
 def report(ws, since=None, until=None):
     events = [e for e in load_events(ws)[0] if e.get('ev') != 'usage' and in_window(e, since, until)]
     by_sid = {}
@@ -474,15 +487,8 @@ def report(ws, since=None, until=None):
                 f'  touches by cause: {fmt(sum(causes, Counter()))}',
                 f"  prompts by origin: {fmt(Counter(e.get('prompt_origin') or 'unknown' for e in mine if e.get('ev') == 'touch' and e.get('cause') == 'untagged'))}",
                 f"  outcomes: {fmt(Counter(e['outcome'] for e in mine if e.get('ev') == 'end' and e.get('outcome')))}"]
-    seen = {}
-    for e in events:
-        if e.get('fp'):
-            seen.setdefault(re.sub(r'[\s_]+', '-', str(e['fp']).strip().casefold()), set()).add(e.get('sid'))
-        # an incident is named for its day and its failure: the same failure on another day is the same class
-        dated = DATED_SUBJECT.fullmatch(str(e.get('subject') or '')) if e.get('ev') == 'start' else None
-        if dated:
-            seen.setdefault(dated.group(1).casefold(), set()).add(e.get('sid'))
-    repeats = [f"  {fp}: {len(sids)} sessions ({', '.join(sorted(map(str, sids)))})" for fp, sids in sorted(seen.items()) if len(sids) > 1]
+    repeats = [f"  {fp}: {len(sids)} sessions ({', '.join(sorted(map(str, sids)))})"
+               for fp, sids in sorted(failure_classes(events).items()) if len(sids) > 1]
     verdicts = Counter(e.get('verdict') for e in events if e.get('ev') == 'finding')
     if verdicts:
         decided = verdicts['accepted'] + verdicts['rejected']
@@ -640,6 +646,10 @@ def main(argv=None):
         if a.park == bool(a.outcome):
             sys.exit('close takes --outcome <outcome>, or --park --cause <what it waits on>, never both')
         print(close_session(a.ws, a))
+        import telemetry
+        said = telemetry.after(a.ws)
+        if said:
+            print(said)
     elif a.cmd == 'stats':
         print('\n'.join(stats_lines(load_events(a.ws)[0], a.since or '') + report(a.ws, a.since)))
     elif a.cmd == 'report':

@@ -15,6 +15,9 @@ tracker verb that takes an id must refuse it, reads included, and --write needs 
 there. Every program an adapter starts is watched for a credential in its arguments. The product's mock adapter passes
 the same checks in the product's tests, so an adapter that passes here can stand where the mock stood.
 
+A team may run with no tracker or no code host: when every agent the workspace defines is of a kind that calls neither
+(the monitor, the findings agent), the slot is reported as not used, a note and never a failure.
+
 Exit: 0 every check passed, 1 at least one failed (one line each), 2 the call itself is wrong.
 """
 import hashlib
@@ -27,6 +30,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import common
 import severity
 from doctor import SECRET_PATTERNS
 from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used, version_rows
@@ -299,6 +303,19 @@ def packages(c, write):
     c.expect(r is None or (r.returncode != 0 and not r.stdout.strip()), 'versions with no package name is not refused')
 
 
+# the slots an agent of each kind calls among those a team may run without; an unlisted kind is assumed to call both
+AGENT_CALLS = {'card': {'tracker'}, 'release': {'tracker', 'code-host'}, 'review': {'code-host'}, 'monitor': set(), 'findings': set()}
+OPTIONAL_FOR_AGENTS = ('tracker', 'code-host')
+
+
+def unused_by_agents(ws):
+    """The slots a team may run without that none of the workspace's agents calls; none when it has no agent yet."""
+    kinds = [str(common.parse_yaml(f.read_text(encoding='utf-8', errors='replace')).get('kind')) for f in sorted((Path(ws) / 'agents').glob('*.yaml'))]
+    if not kinds or any(k not in AGENT_CALLS for k in kinds):
+        return set()
+    return set(OPTIONAL_FOR_AGENTS) - set().union(*(AGENT_CALLS[k] for k in kinds))
+
+
 # a core slot's contract is the function named after it, so a new core slot is its entry in SLOTS and its contract
 CHECKS = {slot: globals()[slot.replace('-', '_')] for slot in SLOTS}
 
@@ -307,6 +324,7 @@ def check(ws, slots=None, write=False, foreign=None, notes=None):
     """Every way the workspace's adapters fall short of their contracts, one line each, for the slots it uses or those
     named. `notes` gets each optional verb left out, and each slot left unfilled that no part in use needs."""
     problems, use = [], used(ws)
+    use.update(dict.fromkeys(unused_by_agents(ws) & use.keys(), False))
     for slot in use if slots is None else slots:
         contract, refused = team_slot(ws, slot)
         problems += [f'{slot}: slots/{slot}.yaml is refused: {why}' for why in refused]

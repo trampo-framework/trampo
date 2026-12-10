@@ -5,9 +5,11 @@ Each is a check against a confused assistant, not a wall: it reads typed text an
 docs/decisions.md lists the known ways around each one and the backstop a team keeps outside it. A hook that cannot
 tell lets the call through; the boundary that refuses when unsure is git's pre-push hook (prepush.py).
 """
+import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -719,6 +721,54 @@ def guard_why(ws, data, cmd, path):
     return None
 
 
+LAUNCHCTL_WRITES = {'load', 'unload', 'bootstrap', 'bootout', 'enable', 'disable', 'kickstart', 'kill', 'remove', 'start', 'stop',
+                    'submit'}
+SYSTEMCTL_WRITES = {'start', 'stop', 'restart', 'try-restart', 'reload-or-restart', 'enable', 'disable', 'reenable', 'mask',
+                    'unmask', 'kill', 'link', 'edit', 'revert', 'preset'}
+SCHEDULER_FILES = [r'''(?i:Library/Launch(?:Agents|Daemons)(?:/[^\s;&|<>"']*)?)''', r'''systemd/user(?:\.control)?(?:/[^\s;&|<>"']*)?''',
+                   r'''/(?:etc/cron[\w.]*|var/spool/cron|var/at/tabs|usr/lib/cron/tabs)(?:/[^\s;&|<>"']*)?''']
+AGENT_TEXT = re.compile(r'(?<![\w-])agent(?:\.py|-loop\.sh)(?![\w.-])')
+PAYLOAD_SCHEDULERS = re.compile(r'(?<![\w./-])(?:at|batch|systemd-run)(?![\w.-])')
+
+
+def starts_or_stops(toks):
+    """Whether one command's words start, stop, pause or schedule an agent: agent.py with any verb but the ones that only
+    report, the loop script, a kill aimed at either, a timer's own command, or the runtime's background start, wherever in
+    the words they stand. A word that holds a command line (sh -c, xargs, a payload) is read as one too."""
+    import agent
+    if any(any(starts_or_stops(w) for w in shellread.words(t)) for t in toks if len(t.split()) > 1):
+        return True
+    names = [t.rsplit('/', 1)[-1] for t in toks]
+    if 'agent-loop.sh' in names or {'kill', 'pkill', 'killall'} & set(names) and any(AGENT_TEXT.search(t) for t in toks):
+        return True
+    if 'agent.py' in names:
+        rest = toks[names.index('agent.py') + 1:]
+        verbs = [w for i, w in enumerate(rest) if not w.startswith('-') and (i == 0 or rest[i - 1] != '--ws')]
+        if verbs and verbs[0] not in agent.QUIET_VERBS:
+            return True
+    for at, prog in enumerate(names):
+        args = [a for a in toks[at + 1:] if not a.startswith('-')]
+        if (prog == 'launchctl' and args[:1] and args[0] in LAUNCHCTL_WRITES
+                or prog == 'systemctl' and args[:1] and args[0] in SYSTEMCTL_WRITES
+                or prog == 'crontab' and toks[at + 1:] != ['-l']
+                or prog == 'schtasks' and any(a.lower() in ('/create', '/delete', '/change', '/run', '/end') for a in toks[at + 1:])
+                or prog == 'claude' and bool({'--bg', '--background'} & set(toks[at:]))):
+            return True
+    return False
+
+
+def agent_launch_why(ws, data, cmd, path):
+    import agent
+    live = shellread.live(cmd) if cmd else ''
+    if not ((cmd and (any(starts_or_stops(t) for t in shellread.words(live))
+                      or PAYLOAD_SCHEDULERS.search(live) and AGENT_TEXT.search(cmd)
+                      or shellread.shell_write(cmd, SCHEDULER_FILES, raw=True)))
+            or (path and any(re.search(p, path) for p in SCHEDULER_FILES))):
+        return None
+    who = agent.not_the_monitor(ws, clone=True)
+    return who and agent.launch_refusal(who)
+
+
 def git_verbs(cmd):
     """The verb of every git call the command names, wherever it stands: behind a wrapper, a group, a subshell, `sh -c` or
     a substitution alike; '' for one with none. A word that only mentions git counts too, which a read worker can spare."""
@@ -754,10 +804,243 @@ def read_only_why(cmd, raw, path):
     return why('writes a file outside it') if shellread.shell_write(cmd, [elsewhere, climbs], raw=True) else None
 
 
+MASK = Path(__file__).resolve().parent / 'mask.py'
+SECRET_FILE = re.compile(r'''(?<![\w.-])\.env(?!\.(?:example|sample)(?![\w.-]))(?:\.[\w-]+)*(?![\w-])'''
+                         r'''|(?<![\w-])\.(?:claude|pi(?:/agent)?)/settings(?:\.local)?\.json|[\w-]+\.settings\.json''')
+SECRET_NAME = r'\w*(?:token|secret|password|api_?key|private_?key|credential)\w*'
+VAR_USE = re.compile(r'\$(\{#?)?(\w+)(:?\+)?')
+NO_OUTPUT = {'cp', 'mv', 'rm', 'ls', 'touch', 'chmod', 'chown', 'stat', 'test', '[', 'ln', 'mkdir', 'source', '.', 'echo', 'printf',
+             'wc', 'file', 'claude', 'tee'}
+GIT_QUIET = {'add', 'commit', 'rm', 'mv', 'status', 'restore', 'checkout', 'reset', 'update-index', 'ls-files', 'check-ignore'}
+KEY_PATH = re.compile(r'(?:\.[A-Za-z_]\w*)+')
+GREPS = {'grep', 'egrep', 'fgrep', 'rg'}
+GREP_VALUED = set('efmABCdDgtTjM')
+GREP_QUIET = set('cqlL')
+GREP_QUIET_LONG = {'--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'}
+SUBSTITUTION = re.compile(r'\$\(([^()]*)\)|`([^`]*)`|<\(([^()]*)\)')
+SECRET_EXAMPLES = ('.env', '.env.local')
+SETTINGS_EXAMPLES = ('settings.json', 'settings.local.json', '.claude/settings.json', '.claude/settings.local.json',
+                     'worker.settings.json')
+WALK_LIMIT = 5000
+
+
+def secret_word(name):
+    return re.fullmatch(SECRET_NAME, name, re.I)
+
+
+def secret_path(path):
+    name = os.path.basename(path)
+    if re.fullmatch(r'\.env(?:\.[\w.-]+)?', name):
+        return not re.fullmatch(r'\.env\.(?:example|sample)', name)
+    parts = Path(path).parts
+    return name.endswith('.settings.json') or (name in ('settings.json', 'settings.local.json') and bool({'.claude', '.pi'} & set(parts)))
+
+
+def dump_or_value(toks):
+    """What a printing stage prints of the environment: the whole of it, a secret variable, or None."""
+    prog, args = toks[0].rsplit('/', 1)[-1], toks[1:]
+    if prog == 'env' and not [a for a in args if not a.startswith('-') and '=' not in a]:
+        return 'the whole environment'
+    if prog in ('printenv', 'set') and not args or prog == 'export' and args in ([], ['-p']):
+        return 'the whole environment'
+    if prog == 'printenv' and any(secret_word(a) for a in args):
+        return 'a variable named as a secret'
+    if prog in ('echo', 'printf', 'print') and any(secret_word(m.group(2)) for a in args for m in VAR_USE.finditer(a)
+                                                  if m.group(1) != '{#' and not m.group(3)):
+        return 'a variable named as a secret'
+    return None
+
+
+def words_of(stage):
+    try:
+        said = shlex.split(stage, comments=True)
+    except ValueError:
+        said = stage.split()
+    return said, shellread.unwrapped(said)
+
+
+def grep_options(toks):
+    """(option letters and long options, the arguments that are not options) of a grep or rg call, read as grep reads
+    them: a letter that takes a value ends its cluster, and `--` ends the options."""
+    opts, args, i = set(), [], 1
+    while i < len(toks):
+        t = toks[i]
+        if t == '--':
+            args += toks[i + 1:]
+            break
+        if t.startswith('--'):
+            opts.add(t.split('=', 1)[0])
+            i += 2 if t in ('--regexp', '--file') else 1
+            continue
+        if t.startswith('-') and len(t) > 1:
+            for n, c in enumerate(t[1:], 1):
+                opts.add(c)
+                if c in GREP_VALUED:
+                    i += 1 if n < len(t) - 1 else 2
+                    break
+            else:
+                i += 1
+            continue
+        args.append(t)
+        i += 1
+    return opts, args
+
+
+def quiet_grep(toks):
+    if not toks or toks[0].rsplit('/', 1)[-1] not in GREPS:
+        return False
+    opts = grep_options(toks)[0]
+    return bool(opts & GREP_QUIET or opts & GREP_QUIET_LONG)
+
+
+def named_key(toks):
+    """A read of one named key that is not a secret, as the one filter or pattern: jq '.a.b' file, or grep '^NAME=' file."""
+    prog = toks[0].rsplit('/', 1)[-1]
+    if prog == 'jq':
+        args = [a for a in toks[1:] if not a.startswith('-')]
+        if {'-f', '--from-file'} & set(toks) or not args or not KEY_PATH.fullmatch(args[0]):
+            return False
+        return not any(k in ('env', 'headers') or secret_word(k) for k in args[0].split('.')[1:])
+    if prog not in GREPS:
+        return False
+    opts, args = grep_options(toks)
+    m = re.fullmatch(r'\^?([A-Za-z_]\w*)=', args[0]) if args else None
+    if not m or {'e', 'f', '--regexp', '--file'} & opts or not all(secret_path(a) for a in args[1:]) or len(args) < 2:
+        return False
+    return not secret_word(m.group(1))
+
+
+def names_secret_file(text, toks, cwd):
+    return bool(SECRET_FILE.search(text)) or any(secret_path(normal_path(t, cwd) or '') for t in toks if not t.startswith('-'))
+
+
+def substituted_leak(stage, cwd):
+    """A command substitution or process substitution that reads a secret file. What it reads may reach the screen through
+    the command around it, so no exemption of that command applies."""
+    for m in SUBSTITUTION.finditer(stage):
+        body = next(g for g in m.groups() if g is not None)
+        body = 'cat ' + body[1:] if body.lstrip().startswith('<') else body
+        if names_secret_file(body, words_of(body)[0], cwd):
+            return True
+    return False
+
+
+def stage_leak(stage, cwd):
+    said, toks = words_of(stage)
+    # env is a wrapper too: with no program after it, it is the dump
+    found = (said and dump_or_value(said)) or (toks and dump_or_value(toks))
+    if found:
+        return found
+    if substituted_leak(stage, cwd):
+        return 'a file that holds secrets'
+    if not toks:
+        return None
+    prog = toks[0].rsplit('/', 1)[-1]
+    in_place = prog == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', w) for w in toks[1:])
+    if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
+        return None
+    return 'a file that holds secrets' if names_secret_file(stage, toks[1:], cwd) else None
+
+
+def safe_sink(stage, cwd):
+    """Whether the last stage of a pipeline keeps a secret off the screen: the product's own mask.py run by python, wc,
+    or a grep that only counts or names files."""
+    toks = words_of(stage)[1]
+    prog = toks[0].rsplit('/', 1)[-1] if toks else ''
+    if prog == 'wc' or quiet_grep(toks):
+        return True
+    if not re.fullmatch(r'python[\d.]*', prog):
+        return False
+    script = next((t for t in toks[1:] if not t.startswith('-')), None)
+    return bool(script) and not {'-c', '-m'} & set(toks[1:toks.index(script)]) and \
+        os.path.realpath(normal_path(script, cwd) or '') == os.path.realpath(MASK)
+
+
+def glob_takes(glob, rel):
+    """Whether a search glob, as ripgrep reads it (braces, a leading ! excluding), includes the file at rel."""
+    def expand(g):
+        m = re.search(r'\{([^{}]*)\}', g)
+        return [x for part in m.group(1).split(',') for x in expand(g[:m.start()] + part + g[m.end():])] if m else [g]
+    pats = [x for g in re.split(r'[\s,](?![^{]*\})', glob) if g for x in expand(g)]
+    def hit(p):
+        # ripgrep lets a leading **/ match no folder at all; fnmatch does not
+        return any(fnmatch.fnmatch(x, q) for x in (os.path.basename(rel), rel) for q in (p, re.sub(r'^(?:\*\*/)+', '', p)))
+    keep = [p for p in pats if not p.startswith('!')]
+    return (not keep or any(hit(p) for p in keep)) and not any(hit(p[1:]) for p in pats if p.startswith('!'))
+
+
+def secrets_under(top):
+    """The secret files a search of top would read, relative to it. ponytail: a bounded walk; a tree past WALK_LIMIT
+    folders is judged by the files seen so far and the representative names."""
+    found, seen = [], 0
+    for here, dirs, files in os.walk(top):
+        dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules')]
+        found += [os.path.relpath(os.path.join(here, f), top) for f in files if secret_path(os.path.join(here, f))]
+        seen += 1
+        if seen > WALK_LIMIT:
+            found += list(SECRET_EXAMPLES)
+            break
+    return found
+
+
+def grep_tool_leak(given, path, cwd):
+    glob = str(given.get('glob') or '')
+    top = path or cwd
+    if os.path.isfile(top):
+        return secret_path(top) and (not glob or glob_takes(glob, os.path.basename(top)))
+    candidates = secrets_under(top) if os.path.isdir(top) else list(SECRET_EXAMPLES)
+    if not glob:
+        return bool(candidates)
+    # a glob that names a .env or settings file by its form is refused whether or not one is there yet; otherwise a
+    # glob is judged on .env files alone, so a `*.json` search runs where settings files sit
+    named = [x for x in SECRET_EXAMPLES if not glob.lstrip().startswith('!') and glob_takes(glob, x)]
+    tail = glob.rsplit('/', 1)[-1]
+    if not glob.lstrip().startswith('!') and 'settings' in tail and '.json' in tail:
+        named += [x for x in SETTINGS_EXAMPLES if glob_takes(glob, x)]
+    envs = [rel for rel in candidates if os.path.basename(rel).startswith('.env')]
+    return any(glob_takes(glob, rel) for rel in envs + named)
+
+
+def secret_what(tool, given, cwd):
+    """What a call would print that holds a secret, or None. Read from the call's text, never from its output."""
+    cmd = shell_text(tool, given)
+    if cmd:
+        for pipeline in re.split(r'\s*(?:;|&&|\|\||\n|&(?!>))\s*', cmd):
+            stages = [s.strip() for s in re.split(r'(?<![|>])\|(?!\|)', pipeline)]
+            found = next(filter(None, (stage_leak(s, cwd) for s in stages)), None)
+            if found and not (len(stages) > 1 and safe_sink(stages[-1], cwd)):
+                return found
+        return None
+    low = tool.lower().rsplit('__', 1)[-1]
+    path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
+    if low in ('read', 'ctx_execute_file') and path and secret_path(path):
+        return 'a file that holds secrets'
+    if low == 'grep' and (tool == 'grep' or given.get('output_mode') == 'content') and grep_tool_leak(given, path, cwd):
+        return 'a file that holds secrets'
+    return None
+
+
+def secret_why(data, cwd):
+    tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
+    what = secret_what(tool, given, cwd)
+    if not what:
+        return None
+    ws = common.find_workspace(cwd)
+    mode = hook_mode(ws, 'secret-read') if ws else 'block'
+    if ws and mode != 'off':
+        common.hook_log(ws, {'hook': 'secret-read', 'tool': tool, 'session': data.get('session_id'), 'what': what,
+                             'blocked': mode == 'block'})
+    return (f'this call would print {what} into the transcript: read one named non-secret key instead (jq \'.<key>\' <file>, '
+            f'grep \'^<NAME>=\' <file>), or pipe it through python3 -B {MASK}') if mode == 'block' else None
+
+
 def gate_why(data):
     """Why this tool call must not run yet, or None."""
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     cwd = data.get('cwd') or os.getcwd()
+    why = secret_why(data, cwd)
+    if why:
+        return why
     cmd, raw = shell_text(tool, given), file_tool_path(tool, given)
     if not cmd and not raw:
         return None
@@ -790,6 +1073,13 @@ def gate_why(data):
     if guard == 'log':
         common.hook_log(ws, {'hook': 'worker-guard', 'would_block': True, 'tool': tool, 'session': data.get('session_id'),
                              'why': flagged[:200]})
+    launch = agent_launch_why(ws, data, cmd, path)
+    launch_mode = hook_mode(ws, 'agent-launch', cfg=cfg) if launch else 'off'
+    if launch_mode == 'block':
+        return launch
+    if launch_mode == 'log':
+        common.hook_log(ws, {'hook': 'agent-launch', 'would_block': True, 'tool': tool, 'session': data.get('session_id'),
+                             'why': launch[:200]})
     mode = hook_mode(ws, 'gate', cfg=cfg)
     if mode == 'off':
         return None
@@ -1198,25 +1488,42 @@ def last_text(data):
     return ''
 
 
+LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
+LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
+            'then the "Needs you" block second carrying each decision (or "Needs you: nothing"), then the detail below.')
+
+
+def late_ask(text):
+    """Whether a long answer asks something in its last paragraph with no "Needs you" block right after its headline."""
+    body = (text or '').strip()
+    if len(body) <= LONG_ANSWER or not ASK.search(re.split(r'\n\s*\n', body)[-1]):
+        return False
+    lines = body.split('\n')
+    at = next((i for i, l in enumerate(lines) if NEEDS_YOU.search(l)), None)
+    return at is None or any(LABEL.match(l) for l in lines[1:at])
+
+
 def needs_you(data):
-    """Stop: a "Needs you" item phrased as a bare question is sent back once. A rule read at the start does not reach the
-    turn, hundreds later, where the item is written; this does. It reads shapes, not meaning."""
+    """Stop: a "Needs you" item phrased as a bare question, or a long answer that asks late with no "Needs you" block
+    second, is sent back once. A rule read at the start does not reach the turn, hundreds later, where the answer is
+    written; this does. It reads shapes, not meaning."""
     ws = common.find_workspace(data.get('cwd') or os.getcwd())
     mode = hook_mode(ws, 'needs-you') if ws else 'off'
     text = last_text(data) if mode != 'off' else ''
-    block = needs_you_block(text)
-    if not block:
-        if len(text) > LONG_ANSWER and ASK.search(text.rstrip().rsplit('\n', 1)[-1]):
-            common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'verdict': 'trailing-ask', 'blocked': False})
+    block, late = needs_you_block(text), late_ask(text)
+    if not block and not late:
         return None
     bad, retry = bare_asks(text), bool(data.get('stop_hook_active'))
-    blocked = bool(bad) and not retry and mode == 'block'
-    common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry, 'items': len(needs_you_items(block)),
-                         'verdict': 'bare-ask' if bad else 'pass', 'blocked': blocked})
+    blocked = bool(bad or late) and not retry and mode == 'block'
+    common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry,
+                         'items': len(needs_you_items(block)) if block else 0,
+                         'verdict': 'trailing-ask' if late else 'bare-ask' if bad else 'pass', 'blocked': blocked})
     if not blocked:
         return None
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
-    return {'block': f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'}
+    said = [LATE_FIX] if late else []
+    said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
+    return {'block': '\n\n'.join(said)}
 
 
 GATES_FILE = 'memory/shared/approval-gates.md'

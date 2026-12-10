@@ -15,7 +15,7 @@ of modes: the interview in section 1). Recommend lite for one person who wants t
 
 Lite needs the card mode, the runbooks part and every part their manifests declare (planning and practices) installed;
 the build refuses without them and names the install command for each one missing. A full setup that chooses a mode is
-refused the same way while a part that mode declares is missing. Lite asks three questions, one at a time:
+refused the same way while a part that mode declares is missing. Lite asks four questions, one at a time:
 
 1. **Team or workspace name**, and one line on what the work is. You may suggest only what `SETUP . name`
    prints, the folder's own name, or no name at all: never from the account, email, connector, environment or anything
@@ -23,8 +23,10 @@ refused the same way while a part that mode declares is missing. Lite asks three
 2. **The code repository** (or repositories) the person works in: the full path of each folder on this machine.
 3. **The approver**: the person at the keyboard. Read their git user name yourself (`git config user.name`); when the
    machine has none, ask for their name and write it as `your_name:` too, as in the full interview.
+4. **Telemetry**, as in step 16 of the full interview.
 
-Write the answers file with only `setup: lite`, `team`, `approvers` and `repositories` (and `your_name` when asked),
+Write the answers file with only `setup: lite`, `team`, `approvers` and `repositories` (and `your_name` when asked, and
+`telemetry` on a yes),
 then go to section 2. Everything else is set by the build, and the summary shows it: storage git, branch main, the
 card mode, a change outside the workspace waits for the approver, the repositories' folders go into the person's own
 `areas` file so edits there go ahead, no gated commands (as in the full interview's recommended answers), the slots
@@ -121,6 +123,14 @@ One question at a time, with a recommended answer for each. Write down the perso
     yet" is a fine answer.
 15. **The shared repository** (git): its address, when the team has one. With none yet, the workspace is built on this
     machine and shared later.
+16. **Telemetry:** run `SETUP . telemetry` and read out what it prints, word for word: what is sent, where it goes,
+    how to turn it off, a sample export, and one yes or no question. The default is no. Ask it once and do not
+    recommend yes. Only on a typed yes, ask for the address of the team's own collector and write it under
+    `telemetry:` in the answers. A no, an empty answer, or nobody at the keyboard to answer: write nothing, and the
+    build leaves `telemetry: off`.
+
+The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
+does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.
 
 ## 2. Build
 
@@ -131,7 +141,7 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `modes`, `repositories`, `gated_commands`, `backstops`,
-   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`.
+   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`.
 2. For each chosen mode, copy its plugin's `seeds/` into the folder (`modes/<mode>.md`, and for triage the
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not

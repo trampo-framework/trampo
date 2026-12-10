@@ -10,7 +10,7 @@
 <p align="center"><b>A way of working with AI coding agents that your team builds, and keeps, even when people leave.</b></p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.7.0-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.7.1-blue">
   <img alt="runs on" src="https://img.shields.io/badge/runs%20on-Claude%20Code-555">
   <img alt="licence" src="https://img.shields.io/badge/licence-Apache--2.0-green">
 </p>
@@ -263,7 +263,7 @@ flowchart TD
 
 ## Status
 
-Status: 0.7.0. The core, the person-run modes, epic runs, unattended agents, review and the findings agent, with a mock for each slot.
+Status: 0.7.1. The core, the person-run modes, epic runs, unattended agents, review and the findings agent, with a mock for each slot.
 Not yet published. Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
 After an upgrade, update the marketplace, then each plugin you installed, then start a new session:
@@ -294,7 +294,8 @@ installed core.
 
 The reference docs: `core/constitution.md` (the core rules, each with what checks it), `core/protocols/`
 (`read.md`, `write.md`, `gates.md`, `slots.md`), `docs/parts.md`, `docs/agents.md`, `docs/principles.md`,
-`docs/writing-a-module.md`, `docs/decisions.md` and `docs/runtime-findings.md`. To contribute, read
+`docs/writing-a-module.md`, `docs/decisions.md`, `docs/runtime-findings.md` and [TELEMETRY.md](TELEMETRY.md) (what the issue reporter
+collects and masks, that nothing is sent on its own, and the opt-in telemetry a team can point at its own collector). To contribute, read
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence

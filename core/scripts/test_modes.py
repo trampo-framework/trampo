@@ -222,7 +222,8 @@ class Incidents(unittest.TestCase):
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
         shutil.copytree(ROOT / 'core/seeds', self.ws, dirs_exist_ok=True)
         shutil.copytree(ROOT / 'modules/mode-triage/seeds', self.ws, dirs_exist_ok=True)
-        text = (self.ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale')
+        text = (self.ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale').replace(
+            '<IANA zone, e.g. Europe/Paris>', 'Europe/Paris')
         (self.ws / 'workspace.yaml').write_text(text)
 
     def tearDown(self):

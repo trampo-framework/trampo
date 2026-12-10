@@ -241,53 +241,69 @@ def plain(field, value):
     return value in (None, '') or isinstance(value, (bool, int, float)) or isinstance(value, str) and bool(PLAIN.fullmatch(value))
 
 
-def finding_row(verb, row, now):
-    """Why one row the findings slot printed for `verb` cannot be used, or None."""
+def finding_fault(verb, row, now):
+    """(the field a row the findings slot printed for `verb` is bad in, why it cannot be used), or None. The field is '' when
+    no one field is at fault or its name is not a name: a name from outside is never repeated."""
     if not isinstance(row, dict):
-        return 'a line is not one JSON object'
+        return '', 'a line is not one JSON object'
     missing = [f for f in FINDING_FIELDS[verb] if f not in row]
     if missing:
-        return f"a row lacks {', '.join(missing)}"
+        return missing[0], f"a row lacks {', '.join(missing)}"
     if len(row) > FIELDS_MAX:
-        return f'a row carries {len(row)} fields, over the {FIELDS_MAX} a finding has'
+        return '', f'a row carries {len(row)} fields, over the {FIELDS_MAX} a finding has'
     for k, v in row.items():
         if not (isinstance(k, str) and FIELD.fullmatch(k)):
-            return f'"{shown(k, 40)}" is not a field name of 1 to 40 small letters, digits and _'
+            return '', 'a field name is not a name of 1 to 40 small letters, digits and _'
         if k == 'link':
             if not (v == '' or isinstance(v, str) and LINK.fullmatch(v)):
-                return 'link is not an address with its scheme, or empty'
+                return k, 'link is not an address with its scheme, or empty'
         elif k == 'read_at':
             if not (v in (None, '') or past(v, now) is not None):
-                return 'read_at is not a past time with its offset, such as 2026-11-30T01:02:03Z, or null'
+                return k, 'read_at is not a past time with its offset, such as 2026-11-30T01:02:03Z, or null'
         elif k == 'stale' and FINDING_FIELDS[verb] is SOURCE:
             if not (v in (None, '') or isinstance(v, bool) or isinstance(v, str) and PLAIN.fullmatch(v)):
-                return 'stale is not true, false, null or a plain reason why the source no longer covers what it says'
+                return k, 'stale is not true, false, null or a plain reason why the source no longer covers what it says'
         elif not plain(k, v):
-            return (f'{k} is not a plain value: one line of at most 80 letters, digits, spaces and _#@.:+/^~=-, no sentence; '
-                    'free text, advice and nested values are never read')
+            return k, (f'{k} is not a plain value: one line of at most 80 letters, digits, spaces and _#@.:+/^~=-, no sentence; '
+                       'free text, advice and nested values are never read')
     if 'status' in FINDING_FIELDS[verb] and row['status'] not in STATUSES:
-        return f"status is not one of {', '.join(STATUSES)}"
+        return 'status', f"status is not one of {', '.join(STATUSES)}"
     return None
 
 
-def finding_rows(verb, text, now, table, unranked):
+def finding_row(verb, row, now):
+    """Why one row the findings slot printed for `verb` cannot be used, or None."""
+    fault = finding_fault(verb, row, now)
+    return fault and fault[1]
+
+
+def finding_rows(verb, text, now, table, unranked, aside=None):
     """(rows, None): what the findings slot answered to `verb`, each finding ranked on the one scale by the team's
     mapping `table`, an unmapped label added to `unranked`; or (None, why) when the answer cannot be used. It is data from
-    outside, so a row with free text, an unknown status or a name that is not one refuses the whole answer."""
+    outside, so a row with free text, an unknown status or a name that is not one refuses the whole answer, unless `aside`
+    is a list: then that row alone is left out and `aside` gets (the finding's id, or its position when the id is not a
+    plain name, the field at fault, why), never a value, and the others are used. An answer that cannot be read as rows
+    (too long, too many, a line that is not JSON) is refused whole either way."""
     if len(text) > FINDINGS_CHARS:
         return None, f'it printed over {FINDINGS_CHARS} characters'
-    rows = []
+    parsed = []
     for line in filter(str.strip, text.splitlines()):
         try:
-            row = json.loads(line)
+            parsed.append(json.loads(line))
         except (ValueError, RecursionError):
             return None, 'a line is not one JSON object'
-        why = finding_row(verb, row, now)
-        if why:
-            return None, why
-        rows.append(row)
-    if len(rows) > FINDINGS_MAX:
-        return None, f'it printed {len(rows)} rows, over the {FINDINGS_MAX} read at once'
+    if len(parsed) > FINDINGS_MAX:
+        return None, f'it printed {len(parsed)} rows, over the {FINDINGS_MAX} read at once'
+    rows = []
+    for at, row in enumerate(parsed, 1):
+        fault = finding_fault(verb, row, now)
+        if fault and aside is None:
+            return None, fault[1]
+        if fault:
+            known = isinstance(row, dict) and plain('id', row.get('id'))
+            aside.append((row['id'] if known else f'row {at}', *fault))
+        else:
+            rows.append(row)
     for row in rows:
         if 'label' in FINDING_FIELDS[verb]:
             row['rank'] = severity.RANKS[severity.rank(row['label'], table, unranked)]

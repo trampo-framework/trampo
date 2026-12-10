@@ -205,4 +205,13 @@ its path with the slash ("Yes, change slots/"), or by the path of the file being
 no longer opens anything. `doctor` fails while the workspace pins a
 `core_version` other than the installed core.
 
+## Troubleshooting
+
+Run `doctor` first: it names what is wrong and what to fix. If something still fails and you want to report it, ask
+the assistant to run `report-issue` with a line on what you were doing. It writes `reports/issue-<date>.md` with the
+version, the platform, the failed step, the error text and the health check output, with the names of your team,
+paths, repositories, addresses, item keys and secrets masked. Read it, then post it as a problem on the project's
+tracker or in a pull request. Nothing is sent for you: [TELEMETRY.md](../../TELEMETRY.md) says what is collected and
+masked. The doctor's first line says whether telemetry is on; `telemetry.py . off` turns it off at once.
+
 Next: [Controllers and agents](Controllers-and-agents.md).

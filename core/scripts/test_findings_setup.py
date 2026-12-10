@@ -133,6 +133,14 @@ class Reader(unittest.TestCase):
         self.assertEqual(findings_setup.source_class(setup, 'web-app'), 'in')
         self.assertEqual(findings_setup.unmapped(setup, ['web-app', 'new-app', 'new-app', 'sandbox']), ['new-app'])
 
+    def test_later_names_sources_classed_under_sources_and_one_classed_nowhere_refuses_the_setup(self):
+        self.assertEqual(findings_setup.parse(VALID)[0]['later'], [])
+        setup, why = findings_setup.parse(VALID + 'later:\n  - phone-app\n  - shared-login\n')
+        self.assertEqual((why, setup['later']), ([], ['phone-app', 'shared-login']))
+        setup, why = findings_setup.parse(VALID + 'later: [phone-app, new-app]\n')
+        self.assertIsNone(setup)
+        self.assertTrue(any("'new-app' is under later: and classed nowhere under sources:" in w for w in why), why)
+
     def test_a_setup_for_a_team_with_no_code_passes(self):
         setup, why = findings_setup.parse(REPORTS)
         self.assertEqual(why, [])
@@ -156,6 +164,18 @@ class Reader(unittest.TestCase):
         self.assertIn('no report:', ' '.join(why))
         setup, why = findings_setup.parse(VALID)
         self.assertEqual((why, setup['report']), ([], ''))
+
+    def test_a_report_file_under_reports_that_a_session_reads_as_instructions_is_refused(self):
+        for path in ('reports/CLAUDE.md', 'reports/claude.md', 'reports/CLAUDE.local.md', 'reports/x/AGENTS.md',
+                     'reports/agents.MD', 'reports/skills/x/SKILL.md', 'reports/Skill.md', 'reports/.claude/commands/x.md',
+                     'reports/.hidden.md', 'reports/a/.cursor/rules.md'):
+            setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
+            self.assertIsNone(setup, path)
+            self.assertIn(f'report: {path} names a file a session reads as instructions; name it something else, such as '
+                          'reports/findings.md', why, path)
+        for path in ('reports/findings.md', 'reports/security/findings.md', 'reports/claude-notes.md'):
+            setup, why = findings_setup.parse(REPORTS.replace('reports/findings.md', path))
+            self.assertEqual((why, setup['report']), ([], path))
 
     def test_read_takes_a_setup_by_its_name_and_refuses_a_link_or_a_name_that_is_not_one(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +202,8 @@ class ReadyMade(unittest.TestCase):
         self.assertEqual((setup['ranks'], setup['guards'], setup['proof'], setup['output']),
                          (['critical', 'high'], list(findings_setup.GUARDS), 'reproduction', 'item'))
         self.assertEqual(setup['sources'], {}, 'the team classes its own sources')
+        self.assertEqual(setup['later'], [])
+        self.assertRegex(text, r'(?m)^# .*\n^later:\n')
         self.assertNotRegex(text, r'://|@|\.(?:com|org|net|io)\b')
         for line in text.splitlines():
             body = line.lstrip('# ').strip()

@@ -29,7 +29,7 @@ from pathlib import Path
 import event
 import review_check
 import severity
-from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, say,
+from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, outside, say,
                    share, spec, stamp, start, tell, unranked, when)
 from common import same
 from run import slot_rows
@@ -207,13 +207,18 @@ def tick(ws, name, now=None):
         tell(ws, name, ['code-host'], said, now)
         return finish(ws, name, 'no-code-host', [f'{name}: {said}'])
     pool, recs, intake = load(ws, name, 'pool'), load(ws, name, 'reviews'), load(ws, name, 'intake')
-    notes, touched, word = [], [], 'idle'
+    notes, touched, word, reported = [], [], 'idle', []
     for ref, entry, said in heard(ws, name, list(pool), now):
+        had = ref in pool and ref in recs and said.get('verb') in ('reviewed', 'not-reviewed')
         t, n = report(ws, name, ref, said, pool, recs, now)
         touched, notes = touched + t, notes + n
         mark(ws, name, 'pool', json.dumps(pool))
         mark(ws, name, 'reviews', json.dumps(recs))
         forget(ws, name, ref, entry)
+        reported += [ref] * had
+    if reported:
+        t, n = outside(ws, name, cfg, reported, now)
+        touched, notes = touched + t, notes + n
     still = {str(r.get('review')): str(r.get('author') or '') for r in rows}
     for ref, rec in list(recs.items()):
         rec['author'] = still.get(ref) or rec.get('author')
@@ -271,7 +276,7 @@ def tick(ws, name, now=None):
         else:
             t, told = not_reviewed(ws, name, ref, rec, f'the worker did not start ({said or "no reason given"})', now)
             touched.append(t)
-            notes += [f'{ref}: not reviewed, the worker did not start', *told]
+            notes += [f"{ref}: not reviewed, the worker did not start ({shown(said or 'no reason given', 120)})", *told]
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'reviews', json.dumps(recs))
     mark(ws, name, 'intake', json.dumps(intake))

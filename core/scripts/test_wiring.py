@@ -105,6 +105,13 @@ class Habits(Case):
 
 
 class Gate(Case):
+    def test_a_read_that_would_print_a_secret_is_refused_through_every_tool_that_reads(self):
+        env = str(self.ws / '.env')
+        for tool in SHELL_TOOLS:
+            self.assertTrue(self.refused(tool, shell_input(tool, f'cat {env}')), tool)
+        self.assertTrue(self.refused('Read', {'file_path': env}))
+        self.assertTrue(self.refused('Grep', {'pattern': 'x', 'path': env, 'output_mode': 'content'}))
+
     def test_a_gated_command_is_refused_through_every_shell_capable_tool(self):
         for tool in SHELL_TOOLS:
             self.assertTrue(self.refused(tool, shell_input(tool, './deliver.sh sessions/refund-letter/reply.txt')), tool)

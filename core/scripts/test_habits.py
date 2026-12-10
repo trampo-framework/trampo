@@ -179,19 +179,47 @@ class NeedsYou(Case):
         self.assertIsNone(self.stop(SHAPED.format(items='1. Should I send it?')))
 
 
-class TrailingAsk(Case):
+class LateAsk(Case):
+    """A long answer that asks the person something at its end, with no "Needs you" block second, is sent back once."""
     stop = NeedsYou.stop
     LONG = 'Detail of the work. ' * 90
+    HEAD = '**Merged the export fix.**\n\n'
 
-    def test_a_long_answer_ending_on_a_question_is_logged_and_never_blocks(self):
-        self.assertIsNone(self.stop(self.LONG + '\n\nShould I go ahead with the second option?'))
-        rows = [json.loads(l) for l in (common.state_dir(self.ws) / 'hook-log.jsonl').read_text().splitlines()]
-        self.assertEqual([(r['hook'], r['verdict'], r['blocked']) for r in rows], [('needs-you', 'trailing-ask', False)])
+    def rows(self):
+        f = common.state_dir(self.ws) / 'hook-log.jsonl'
+        return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
 
-    def test_a_short_answer_or_one_not_ending_on_a_question_leaves_no_row(self):
-        self.stop('Should I go ahead?')
-        self.stop(self.LONG + '\n\nDone.')
-        self.assertFalse((common.state_dir(self.ws) / 'hook-log.jsonl').exists())
+    def test_a_long_answer_that_asks_at_the_end_with_no_needs_you_is_sent_back_with_the_shape(self):
+        found = self.stop(self.HEAD + self.LONG + '\n\nShould I go ahead with the second option?')
+        self.assertIn('Needs you', found['block'])
+        self.assertIn('headline', found['block'])
+        self.assertEqual([(r['hook'], r['verdict'], r['blocked']) for r in self.rows()], [('needs-you', 'trailing-ask', True)])
+
+    def test_the_ask_may_sit_anywhere_in_the_last_paragraph(self):
+        self.assertTrue(self.stop(self.HEAD + self.LONG + '\n\nDo you want the second option? It costs a rerun.'))
+
+    def test_a_needs_you_block_below_the_first_labelled_block_is_late(self):
+        late = self.HEAD + '**What changed**\n' + self.LONG + '\n\n**Needs you:**\n1. Send it today: yes posts it, no waits. Your call.\n\nWant me to send it?'
+        self.assertTrue(self.stop(late))
+        heading = self.HEAD + '## Detail\n' + self.LONG + '\n\n**Needs you:** nothing\n\nShould I also file it?'
+        self.assertTrue(self.stop(heading))
+
+    def test_a_second_stop_in_the_same_turn_passes(self):
+        self.assertIsNone(self.stop(self.HEAD + self.LONG + '\n\nShould I go ahead?', stop_hook_active=True))
+
+    def test_short_well_shaped_or_asking_nothing_passes(self):
+        for text in ('Should I go ahead?',
+                     self.HEAD + '**Needs you:** nothing\n\n**Detail**\n' + self.LONG + '\n\nShould I also file it?',
+                     self.HEAD + '**Needs you:**\n1. Send it today: yes posts it, no waits. Your call.\n\n**Detail**\n'
+                     + self.LONG + '\n\nWant me to send it?',
+                     self.HEAD + self.LONG + '\n\nDone.'):
+            self.assertIsNone(self.stop(text), text[-60:])
+        self.assertFalse([r for r in self.rows() if r['verdict'] == 'trailing-ask'])
+
+    def test_log_mode_logs_the_late_ask_once_and_lets_it_through(self):
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  needs-you: log\n')
+        self.assertIsNone(self.stop(self.HEAD + self.LONG + '\n\nShould I go ahead with the second option?'))
+        self.assertEqual([(r['hook'], r['verdict'], r['blocked']) for r in self.rows()], [('needs-you', 'trailing-ask', False)])
 
 
 class Index(Case):
@@ -217,7 +245,7 @@ class Index(Case):
 class Seeds(Case):
     def seeded(self):
         shutil.copytree(SEEDS, self.ws, dirs_exist_ok=True)
-        text = (self.ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale')
+        text = (self.ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale').replace('<IANA zone, e.g. Europe/Paris>', 'Europe/Paris')
         (self.ws / 'workspace.yaml').write_text(text)
         return self.ws
 
@@ -370,7 +398,7 @@ class Release(unittest.TestCase):
     ROOT = HERE.parent.parent
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
-        self.assertEqual(testenv.VERSION, '0.7.0')
+        self.assertEqual(testenv.VERSION, '0.7.1')
         self.assertEqual(json.loads((self.ROOT / 'package.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())

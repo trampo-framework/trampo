@@ -284,7 +284,7 @@ class Dispatch(Case):
         self.probes()
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
-        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test'})
+        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': '1'})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())

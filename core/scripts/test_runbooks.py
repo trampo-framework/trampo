@@ -51,7 +51,7 @@ class Case(unittest.TestCase):
         shutil.copytree(ROOT / 'core/seeds', self.ws, dirs_exist_ok=True)
         shutil.copytree(PART / 'seeds', self.ws, dirs_exist_ok=True)
         settings = self.ws / 'workspace.yaml'
-        settings.write_text(settings.read_text().replace('approvers: []', 'approvers:\n  - Robin Vale'))
+        settings.write_text(settings.read_text().replace('approvers: []', 'approvers:\n  - Robin Vale').replace('<IANA zone, e.g. Europe/Paris>', 'Europe/Paris'))
 
     def tearDown(self):
         self.tmp.cleanup()

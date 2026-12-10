@@ -32,3 +32,10 @@ A candidate is a product with an open, fixable finding at an acted rank, called 
 a default. Propose the bump as the package and the version it moves to, and its size, patch or minor. A major is
 proposed too, with what it breaks as its impact, read from the package's own change notes and from the calls you found.
 Under the `no-major-upgrade` guard it goes to a person, one ask per repository and package.
+
+## 5. A rebuild
+
+When the fix needs no version of the product's own changed, only a rebuild on the current base (an image whose base
+layer already carries the fixed package, say), your verdict is `candidate` with the size `rebuild`, and the change may
+be empty. Use it only when the rebuild is the whole change: any bump, setting or switch-off makes it `patch`, `minor`
+or `major`. A `rebuild` is never drafted: the agent records it in the known-issues register and tells a person.

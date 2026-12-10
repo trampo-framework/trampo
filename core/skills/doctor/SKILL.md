@@ -9,6 +9,10 @@ Run `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py" .` in the workspace. I
 line to the person in plain words; fix what is yours to fix and say what is theirs. The health check is a tool a
 person or a session runs. It is not a gate.
 
+Its first line says `telemetry: off`, or `telemetry: on, sending to <endpoint>, last sent <week>`. Read it out. To see
+the next export, run `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" . preview`; when the person says to stop
+sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at the root says what is sent.
+
 **Failures** (the workspace is wrong):
 
 - `workspace.yaml` missing or malformed, an unknown storage, git inside a synced folder, or a pinned `core_version`
@@ -31,5 +35,7 @@ person or a session runs. It is not a gate.
 - Text that looks like an email address, a phone number, a street address or a secret (pattern guesses): take it out,
   in this session.
 - A document, archive, screenshot or recording git would take: move it out or add its type to the ignore file.
+- Telemetry is on and nobody has run its preview in this workspace, or `telemetry.endpoint` is not an http or https
+  address.
 
 `--rebuild` (storage: files) puts back memory files the journal holds and the folder lost.

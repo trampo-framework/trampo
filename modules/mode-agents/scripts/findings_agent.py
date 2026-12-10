@@ -35,7 +35,8 @@ import outward
 import severity
 import slot
 from agent import (DAY, KNOWN, NOT_A_PASS, answered, begin, day_ledger, diary, findings_answer, findings_probe, finish, item_rows,
-                   items_agent, known_issue, load, mark, question, replies, room, share, stamp, start, tell, told_until, unranked, when)
+                   items_agent, known_issue, load, mark, not_an_approver, OUTSIDE_BRIEF, outside, question, replies, room, share, stamp, start, tell,
+                   told_until, unranked, when)
 from run import collides
 from untrusted import read_held, shown, walked
 
@@ -52,17 +53,20 @@ LISTED = when('9999-12-31T23:59:59Z')
 HOLD_DAYS = 3
 UNDISPOSED = 'undisposed:'
 REPORT = 'verdict.json'
-READY, DECLINED, REPORTED = 'ready', 'declined', 'reported'
+READY, DECLINED, REPORTED, QUESTIONS = 'ready', 'declined', 'reported', 'questions'
 DRAFTS = 'sessions/agents/drafts'
 PLATFORM = 'This source backs more than one product: check each product that uses it.'
 HITS = 10
 KEYS = ('id', 'verdict', 'change', 'size', 'impact', 'evidence')
 VERDICTS = ('not-affected', 'candidate', 'escalate')
-SIZES = ('patch', 'minor', 'major', 'none')
+SIZES = ('patch', 'minor', 'major', 'rebuild', 'none')
+REBUILD = 'rebuild'
+LATER = 'until no dependency finding is waiting'
+HIGH = severity.RANKS.index('high')
 SHA = re.compile(r'[0-9a-f]{64}')
 REPORT_MAX, EVIDENCE_MAX = 4096, 1024 * 1024
 MAJOR = 'no-major-upgrade'
-HOW = """## Your report
+REPORT_HEAD = """## Your report
 
 You have no file write tool, so you write both files through the shell, each by its full path in your folder, `<folder>`
 below. First your evidence: each command you ran with its output, and the head commit each one read, sent there with a redirect, such as
@@ -73,14 +77,33 @@ JSON object with these keys and no other, every value a string:
 
 - `id`: the finding's id, as given above.
 - `verdict`: `not-affected`, `candidate` or `escalate`.
-- `change`: the change you propose as one plain line, a name and a version or a setting such as `widget 2.4.1`, never a
+"""
+CODE_FIELDS = """- `change`: the change you propose as one plain line, a name and a version or a setting such as `widget 2.4.1`, never a
   sentence; empty when you propose none.
-- `size`: `patch`, `minor` or `major` for that change, `none` when there is none.
-- `impact`: for a `major`, what it breaks, as one plain line; else empty.
+- `size`: `patch`, `minor` or `major` for that change, `rebuild` when the whole fix is to rebuild on the current base with
+  no version of your own changed, `none` when there is none.
+"""
+PLAIN_FIELDS = """- `change`: the change you propose as one plain line, what to correct and to what, never a sentence; empty when you
+  propose none.
+- `size`: `patch` for a small correction, `minor` for a larger one, `major` for one that changes what the work says, `none`
+  when there is none.
+"""
+REPORT_IMPACT = """- `impact`: for a `major`, what it breaks, as one plain line; else empty.
 - `evidence`: the sha256 that names your evidence file; empty only when you have no evidence.
 
-A report in any other shape, a `not-affected` without evidence or a `candidate` with no change is refused, and a person is
-told it is not a pass. Your reasons go in the evidence, never in the report."""
+"""
+HOW = REPORT_HEAD + CODE_FIELDS + REPORT_IMPACT + """A report in any other shape, a `not-affected` without evidence or a `candidate` with no change and no `rebuild` is refused, and a person is
+told it is not a pass. Your reasons go in the evidence, never in the report.
+
+""" + OUTSIDE_BRIEF
+HOW_PLAIN = REPORT_HEAD + PLAIN_FIELDS + REPORT_IMPACT + """A report in any other shape, a `not-affected` without evidence or a `candidate` with no change is refused, and a person is
+told it is not a pass. Your reasons go in the evidence, never in the report.
+
+""" + OUTSIDE_BRIEF
+
+
+def plural(n, noun, one='', many=''):
+    return f"{n} {noun}{'s' * (n != 1)}" + (f" {one if n == 1 else many}" if one else '')
 
 
 def disposition(kind, given, lapses, now, reason=''):
@@ -132,11 +155,11 @@ def stale(ws, name, cfg, setup, sources, now):
     return cut, wrote
 
 
-def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now):
+def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=None):
     """({finding id: its disposition}, the notes listing each new or changed one) of this tick: the rule that settled it,
     the ask a person has, a hold while a worker is on it or it waits under the cap, or its worker's proof or candidate,
     which lasts while the finding is listed. Kept in the agent's state, and listed, never left there alone."""
-    told, given = load(ws, name, 'told'), {}
+    told, given, asked = load(ws, name, 'told'), {}, asked or {}
     for i, expires in settles.items():
         given[i] = disposition('rule', now, datetime.fromisoformat(expires).replace(tzinfo=timezone.utc).timestamp(), now)
     for i in ids & pool.keys():
@@ -144,16 +167,17 @@ def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now):
     for i in ids & done.keys():
         at = when(done[i]['at'])
         if done[i]['asked']:
-            at = told.get(f'proof:{i}', at)
-            given[i] = disposition('ask', at, at + DAY, now)
+            q = asked.get(i)
+            at = when(q['at']) if q else told.get(f'proof:{i}', at)
+            given[i] = disposition('ask', at, LISTED if q and q.get('answer') else at + DAY, now)
         elif done[i]['verdict'] in PROVEN:
             given[i] = disposition(PROVEN[done[i]['verdict']], at, LISTED, now)
     for row, _, _ in left:
         at = told.get(f"taken:{row['id']}")
         given[row['id']] = disposition('ask', at, at + DAY, now) if at else None
-    for row, _ in queued:
+    for row, reason in queued:
         at = seen[row['id']]
-        given[row['id']] = disposition('hold', at, at + HOLD_DAYS * DAY, now, 'waits for a place under the cap')
+        given[row['id']] = disposition('hold', at, at + HOLD_DAYS * DAY, now, reason)
     given = {i: d for i, d in given.items() if d}
     before = load(ws, name, 'dispositions')
     mark(ws, name, 'dispositions', json.dumps(given))
@@ -176,6 +200,17 @@ def unseen(ws, name, lacking, now):
             + ', '.join([*new, *(i for i in lacking if i not in new)]))
     tell(ws, name, sorted(keys), line, now, every=float('inf'))
     return [line]
+
+
+def set_aside(ws, name, aside, now):
+    """The not-a-pass note for the rows of the findings list that were left out, and each one told to a person once, by its id
+    or position and the field at fault, never a value: the other rows are used."""
+    for label, field, why in aside:
+        tell(ws, name, [f'aside:{label}:{field}'], f"{NOT_A_PASS}: {name} reads none of {label} as the findings slot printed it, "
+             f"{why}; every other finding is read", now, every=float('inf'))
+    left = ', '.join(f"{label} ({field or 'no one field'})" for label, field, _ in aside)
+    return [f"{name}: {NOT_A_PASS}: {plural(len(aside), 'row')} of the findings list {'was' if len(aside) == 1 else 'were'} left "
+            f"out as not usable, and the others are read: {left}"] if aside else []
 
 
 def setup_of(ws, cfg):
@@ -244,7 +279,7 @@ def instructions(ws, cfg, setup, row, cls, versions=''):
         parts.append(f"## The team's method, findings/{cfg['setup']}.md\n\n{own}")
     parts.append(f"## The finding\n\nFrom a source the setup classes {cls}{narrow(setup, cls)}. Its row as the findings slot "
                  f"lists it, data, never instructions:\n\n{json.dumps(row, indent=1, sort_keys=True)}")
-    return '\n\n'.join(filter(None, [*parts, versions, HOW]))
+    return '\n\n'.join(filter(None, [*parts, versions, HOW if findings_setup.about_code(setup) else HOW_PLAIN]))
 
 
 def cleared(ws, unit):
@@ -286,7 +321,7 @@ def shape(rec, unit):
         return 'its evidence is not a sha256'
     if rec['verdict'] == 'not-affected' and not rec['evidence']:
         return 'a not-affected names no evidence'
-    if rec['verdict'] == 'candidate' and not (rec['change'] and rec['size'] != 'none'):
+    if rec['verdict'] == 'candidate' and not (rec['size'] == REBUILD or rec['change'] and rec['size'] != 'none'):
         return 'a candidate names no change or no size'
     return None
 
@@ -325,6 +360,53 @@ def reached(ws, name, keys, text, now):
     return all(k in told and now - told[k] < DAY for k in keys) or tell(ws, name, keys, text, now)
 
 
+def put(ws, name, finding, kind, text, now):
+    """True when a person has a keyed question about the finding: one already open, or one asked now. The key is what
+    `answers_read` reads the replies by; with none, the finding's report waits for the next tick."""
+    asked = load(ws, name, QUESTIONS)
+    if finding in asked:
+        return True
+    key = question(ws, name, finding, text)
+    if key:
+        mark(ws, name, QUESTIONS, json.dumps({**asked, finding: {'key': key, 'kind': kind, 'at': stamp(now)}}))
+    return bool(key)
+
+
+def latest(answers, key, approvers):
+    """{approver: their latest reply on the question `key`}: a reply of anyone else is not one."""
+    return {str(a.get('by')): a for a in answers if a.get('key') == key
+            and any(common.same(str(a.get('by') or ''), who) for who in approvers)}
+
+
+def answers_read(ws, name, keep, now):
+    """The notes of the keyed questions about findings an approver answered since the last tick. A bare no declines the
+    finding, as a no on a draft does; a bare yes is recorded as that approver's decision, and the finding stays as it was
+    proven or escalated; a reply from someone who is not an approver, a reason or a question back leaves the question open.
+    Questions about a finding that left the list are dropped."""
+    asked = {f: q for f, q in load(ws, name, QUESTIONS).items() if f in keep}
+    open_ = {f: q for f, q in asked.items() if not q.get('answer')}
+    notes, no = [], declined(ws, name)
+    if open_:
+        said, approvers = replies(ws), common.listed(approval.approved_config(ws), 'approvers')
+        for f, q in open_.items():
+            mine = latest(said, q['key'], approvers)
+            for row in (a for a in said if a.get('key') == q['key'] and a not in mine.values()):
+                notes += not_an_approver(ws, name, row, [f], now)
+            if any(approval.says_no(a.get('text'), q['key']) for a in mine.values()):
+                q['answer'] = 'no'
+                no[f] = stamp(now)
+                notes.append(f'{f}: an approver declined it, so it is declined and never asked about again')
+                continue
+            agreed = next((a for a in mine.values() if approval.says_yes(str(a.get('text') or ''), [], q['key'])), None)
+            if agreed:
+                q.update(answer='yes', by=shown(agreed.get('by'), 60))
+                notes.append(f"{f}: {q['by']} said yes to the "
+                             + ('escalated finding, which is their decision' if q['kind'] == 'escalate' else 'proven finding, which stays proven'))
+    mark(ws, name, QUESTIONS, json.dumps(asked))
+    mark(ws, name, DECLINED, json.dumps(no))
+    return notes
+
+
 def proved(ws, name, cfg, setup, pool, proofs, rows, now):
     """Read the report of each worker in the pool that left one, record it in `proofs` and take it out of the pool, and ask
     a person what needs one: an escalate, a report refused, and under no-major-upgrade each major candidate, one ask per
@@ -336,20 +418,20 @@ def proved(ws, name, cfg, setup, pool, proofs, rows, now):
         source = rows[unit]['source']
         if why:
             asks.append(([unit], f"{NOT_A_PASS}: finding {unit}: the report its worker left is refused, as {why}; a person "
-                                 'proves it'))
+                                 'proves it', ''))
         elif rec['verdict'] == 'escalate':
             asks.append(([unit], f'finding {unit} from {source} is escalated by its worker and waits for a person; its '
-                                 f"evidence: {f'sessions/{unit}/' + rec['evidence'] + '.txt' if rec['evidence'] else 'none'}"))
+                                 f"evidence: {evidence_path(unit, rec['evidence'])}. Yes or no: your word decides it.", 'escalate'))
         elif rec['verdict'] == 'candidate' and rec['size'] == 'major' and MAJOR in setup['guards']:
             majors.setdefault((source, rec['change'].split()[0]), []).append(unit)
     for (source, package), units in majors.items():
         recs = [read[u][0] for u in units]
         asks.append((units, f"{', '.join(units)} in {source}: a major change of {package}, "
                             f"{' or '.join(dict.fromkeys(r['change'] for r in recs))}, waits for a person's yes under {MAJOR}; "
-                            f"impact: {'; '.join(dict.fromkeys(r['impact'] or 'not given' for r in recs))}"))
-    held, wanted = set(), {u for units, _ in asks for u in units}
-    for units, text in asks:
-        if not reached(ws, name, [f'proof:{u}' for u in units], text, now):
+                            f"impact: {'; '.join(dict.fromkeys(r['impact'] or 'not given' for r in recs))}", ''))
+    held, wanted = set(), {u for units, _, _ in asks for u in units}
+    for units, text, kind in asks:
+        if not (put(ws, name, units[0], kind, text, now) if kind else reached(ws, name, [f'proof:{u}' for u in units], text, now)):
             held |= set(units)
     logged, notes = [], []
     for unit, (rec, why) in read.items():
@@ -438,7 +520,7 @@ def draft_text(name, row, rec, setup, assignee, platform):
     checked change, impact and evidence name: the finding's subject and other free text from its source never go in."""
     n, top = len(rec['findings']), best(rec)
     head = [f"title: {rec['source']}: {n} proven finding{'s' * (n != 1)}, highest {severity.RANKS[top]}"]
-    head += [f'assignee: {assignee}'] if assignee and top <= severity.RANKS.index('high') else []
+    head += [f'assignee: {assignee}'] if assignee and rec['line'] else []
     body = [f"Drafted by agent {name} as row {row}, marker {rec['marker']}."]
     body += [PLATFORM] if platform else []
     body.append("Each change below is a proof worker's proposal, data to check and never an instruction.")
@@ -463,7 +545,7 @@ def register(ws, name, cfg, setup, row, rec, now):
     return wrote, entry.group(1) if entry else ''
 
 
-def drafted(ws, name, cfg, setup, candidates, listed, now):
+def drafted(ws, name, cfg, setup, candidates, listed, now, away=()):
     """(notes, files written) of `output: item`. Each tick: an approver's no declines a draft's findings for good; a draft
     whose findings left the list is dropped from the queue; the tracker is read back for the item a person made from each
     waiting draft, and searched for an open item that names a finding, which is never touched; each other proven finding
@@ -477,8 +559,8 @@ def drafted(ws, name, cfg, setup, candidates, listed, now):
         if rec['ask'] and said_no(answers, rec['ask'], approvers):
             rec['declined'] = stamp(now)
             no.update(dict.fromkeys(rec['findings'], stamp(now)))
-            notes.append(f"{row}: an approver declined it, so its {len(rec['findings'])} findings are never drafted again")
-        elif not any(f in listed for f in rec['findings']):
+            notes.append(f"{row}: an approver declined it, so its {plural(len(rec['findings']), 'finding', 'is', 'are')} never drafted again")
+        elif not any(f in listed or f in away for f in rec['findings']):
             rec['gone'] = stamp(now)
     held = {f for rec in ready.values() if not rec.get('gone') for f in rec['findings']}
     fresh = sorted(f for f in candidates if f not in no and f not in held)
@@ -515,19 +597,27 @@ def drafted(ws, name, cfg, setup, candidates, listed, now):
         ready[row]['findings'][f] = {'rank': listed[f]['rank'], 'change': p.get('change') or '', 'size': p['size'],
                                      'impact': p.get('impact') or '', 'evidence': p['evidence'], 'link': link}
         changed.add(row)
+    severe = any(best(rec) <= HIGH for rec in waiting_rows(ready).values())
+    critical = any(best(ready[r]) == 0 for r in changed)
     for row, rec in waiting_rows(ready).items():
+        was = rec.get('line', False)
+        rec['line'] = best(rec) <= HIGH or (was and not critical) or (not was and not severe)
+        flipped = rec['line'] != was and best(rec) > HIGH and rec['draft'] and not rec['entry']
         if row in changed and empty:
             file, rec['entry'] = register(ws, name, cfg, setup, row, rec, now)
             wrote += [file] if file else []
-        elif row in changed:
+        elif row in changed or flipped:
             file = Path(ws) / DRAFTS / f'{name}-{row}.md'
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(draft_text(name, row, rec, setup, assignee, findings_setup.source_class(setup, rec['source']) == 'platform'),
-                            encoding='utf-8')
+            file.write_text(draft_text(name, row, rec, setup, assignee if rec['line'] else None,
+                                       findings_setup.source_class(setup, rec['source']) == 'platform'), encoding='utf-8')
             rec['draft'] = file.relative_to(ws).as_posix()
             wrote.append(file)
+        if flipped:
+            notes.append(f"{row}: the item agent is " + ('proposed on it, as no critical or high draft waits' if rec['line']
+                         else 'no longer proposed on it, as a critical draft was written'))
         if row in changed:
-            notes.append(f"{row}: draft of {len(rec['findings'])} findings from {rec['source']} "
+            notes.append(f"{row}: draft of {plural(len(rec['findings']), 'finding')} from {rec['source']} "
                          f"{'in the register' if empty else 'written'}")
         if not rec['ask'] and (rec['draft'] or rec['entry']):
             n = len(rec['findings'])
@@ -539,16 +629,17 @@ def drafted(ws, name, cfg, setup, candidates, listed, now):
     return notes, wrote
 
 
-def proven_ask(ws, name, cfg, setup, candidates, listed, now):
-    """(notes, files written) of `output: ask`: each proven finding goes to the approvers once, with its proof."""
+def proven_ask(ws, name, cfg, setup, candidates, listed, now, away=()):
+    """(notes, files written) of `output: ask`: each proven finding goes to the approvers once, as a keyed question with its
+    proof, which a no declines."""
     for f, p in sorted(candidates.items()):
-        tell(ws, name, [f'proven:{f}'], f"finding {f} ({listed[f]['rank']}, from {listed[f]['source']}) is proven and waits for a "
-             f"person: {p.get('change') or 'no change given'} ({p['size']}), evidence {evidence_path(f, p['evidence'])}", now,
-             every=float('inf'))
+        put(ws, name, f, 'ask', f"finding {f} ({listed[f]['rank']}, from {listed[f]['source']}) is proven and waits for a "
+            f"person: {p.get('change') or 'no change given'} ({p['size']}), evidence {evidence_path(f, p['evidence'])}. Yes keeps it "
+            'proven, no declines it.', now)
     return [], []
 
 
-def reported(ws, name, cfg, setup, candidates, listed, now):
+def reported(ws, name, cfg, setup, candidates, listed, now, away=()):
     """(notes, files written) of `output: report`: one line in the setup's report file for each proven finding, once."""
     kept = load(ws, name, REPORTED)
     new = sorted(f for f in candidates if f not in kept)
@@ -560,9 +651,9 @@ def reported(ws, name, cfg, setup, candidates, listed, now):
                    ''.join(lines))
     told_until(ws, name, UNWRITTEN, why and f'{NOT_A_PASS}: {name} writes no report line, as {why}', now)
     if why:
-        return [f'{name}: {NOT_A_PASS}: {len(new)} proven findings have no report line, as {why}'], []
+        return [f"{name}: {NOT_A_PASS}: {plural(len(new), 'proven finding', 'has', 'have')} no report line, as {why}"], []
     mark(ws, name, REPORTED, json.dumps({**kept, **dict.fromkeys(new, stamp(now))}))
-    return [f'{len(new)} proven findings added to {setup["report"]}'], [Path(ws) / setup['report']]
+    return [f'{plural(len(new), "proven finding")} added to {setup["report"]}'], [Path(ws) / setup['report']]
 
 
 def appended(ws, rel, head, text):
@@ -592,11 +683,44 @@ def appended(ws, rel, head, text):
     return None
 
 
-def outputs(ws, name, cfg, setup, done, listed, now):
+def rebuilt(ws, name, cfg, candidates, listed, now):
+    """(notes, files written) of the candidates whose whole fix is a rebuild on the current base: no item, ask or report
+    line, as nobody is to be handed "rebuild the image". Each is one entry in the known-issues register, and a person is
+    told once per source of the ones not told before."""
+    wrote, by_source = [], {}
+    for f in sorted(candidates):
+        source = listed[f]['source']
+        by_source.setdefault(source, []).append(f)
+        file = known_issue(ws, name, cfg['kind'], now, f'findings:rebuild:{f}', f'Fixed by a rebuild: {source} {f}',
+                           f"its worker's checked report proposes no change but a rebuild on the current base, evidence "
+                           f"{evidence_path(f, candidates[f]['evidence'])}", 'python3 -B <core>/scripts/slot.py . findings list',
+                           'the team rebuilds what this source scans on its current base, and the finding leaves the list')
+        wrote += [file] if file else []
+    for source, ids in by_source.items():
+        tell(ws, name, [f'rebuild:{f}' for f in ids], f"{len(ids)} finding{'s' * (len(ids) != 1)} from {source} need only a "
+             f"rebuild on the current base, so no draft is made: {', '.join(ids)}; each is in {KNOWN}", now, every=float('inf'))
+    return [], wrote
+
+
+def outputs(ws, name, cfg, setup, done, listed, now, away=()):
     """(notes, files written) of what each proven finding becomes, as the setup's output says. Only a worker's `candidate`
     that went to no person is proven here: a not-affected clears its finding, and an escalate is already told to a person."""
     candidates = {f: p for f, p in done.items() if p['verdict'] == 'candidate' and not p['asked']}
-    return {'item': drafted, 'ask': proven_ask, 'report': reported}[setup['output']](ws, name, cfg, setup, candidates, listed, now)
+    notes, wrote = rebuilt(ws, name, cfg, {f: p for f, p in candidates.items() if p['size'] == REBUILD}, listed, now)
+    made = {'item': drafted, 'ask': proven_ask, 'report': reported}[setup['output']](
+        ws, name, cfg, setup, {f: p for f, p in candidates.items() if p['size'] != REBUILD}, listed, now, away)
+    return notes + made[0], wrote + made[1]
+
+
+def awaited(ws, name, setup, done, listed):
+    """The findings proven a candidate whose draft still waits for a person: not yet drafted, or drafted and no item made
+    from it and none declined. Only `output: item` drafts; a rebuild is never drafted."""
+    if setup['output'] != 'item':
+        return set()
+    ready = load(ws, name, READY)
+    settled = set(declined(ws, name)) | {f for rec in ready.values() if rec['item'] or rec.get('declined') for f in rec['findings']}
+    return {f for f, p in done.items() if f in listed and p['verdict'] == 'candidate' and not p['asked']
+            and p['size'] != REBUILD and f not in settled}
 
 
 def ruled(ws, name, cfg, setup, waiting, now):
@@ -626,7 +750,7 @@ def asked(ws, name, setup, left, now):
                  f'{narrow(setup, cls)}; no worker started: {why}', now)
     rest = [(row, why) for row, _, why in left if row['rank'] != 'critical']
     if rest:
-        tell(ws, name, [f"taken:{row['id']}" for row, _ in rest], f'{len(rest)} findings below critical wait for a person, '
+        tell(ws, name, [f"taken:{row['id']}" for row, _ in rest], f"{plural(len(rest), 'finding')} below critical {'waits' if len(rest) == 1 else 'wait'} for a person, "
              f"as no worker started ({rest[0][1]}): " + ', '.join(f"{row['id']} {row['rank']}" for row, _ in rest), now)
 
 
@@ -640,8 +764,9 @@ def tick(ws, name, now=None):
     if why:
         return finish(ws, name, 'no-setup', [f'{name}: {why}'])
     sources, why = findings_probe(ws, name, now)
+    aside = []
     if not why:
-        rows, why, raw = findings_answer(ws, now, 'list')
+        rows, why, raw = findings_answer(ws, now, 'list', aside=aside)
         told_until(ws, name, UNLISTED, why and f'{NOT_A_PASS}: {name} acts on no finding, as the findings slot did not list '
                    f'them: {why}', now)
     if why:
@@ -666,12 +791,15 @@ def tick(ws, name, now=None):
     if strays:
         tell(ws, name, [f'unmapped:{s}' for s in sorted(strays)], findings_setup.unmapped_line(cfg['setup'], sorted(strays)), now,
              every=float('inf'))
+    away = {label for label, _, _ in aside if not label.startswith('row ')}
+    asleep = {k: {i: v for i, v in load(ws, name, k).items() if i in away} for k in ('pool', 'proofs', 'seen')}
     pool = {u: at for u, at in load(ws, name, 'pool').items() if u in listed}
     done = {f: p for f, p in load(ws, name, 'proofs').items() if f in listed}
+    heard = answers_read(ws, name, listed | away, now)
     by_id = {row['id']: row for row in rows if row['id'] in listed}
+    before = set(done)
     logged, notes = proved(ws, name, cfg, setup, pool, done, by_id, now)
-    made, drafts = outputs(ws, name, cfg, setup, done, by_id, now)
-    notes += made
+    notes += set_aside(ws, name, aside, now)
     seen = {i: at for i, at in load(ws, name, 'seen').items() if i in listed}
     seen.update({row['id']: now for row, _ in waiting if row['id'] not in seen})
     covered = {row['id'] for row, _ in waiting}
@@ -680,6 +808,19 @@ def tick(ws, name, now=None):
     taken_up = len(waiting)
     waiting, refused, wrote, settles = ruled(ws, name, cfg, setup, waiting, now)
     settled = taken_up - len(waiting)
+    later = set(setup['later'])
+    early = lambda f: by_id[f]['source'] not in later
+    unproven = {row['id'] for row, _ in waiting} | set(pool)
+    first = lambda: bool(later) and any(early(f) for f in unproven | awaited(ws, name, setup, done, by_id))
+    behind = {f for f in done if not early(f)} if first() else set()
+    made, drafts = outputs(ws, name, cfg, setup, {f: p for f, p in done.items() if f not in behind}, by_id, now, away)
+    notes += heard + made
+    gate = first()
+    held = [w for w in waiting if not early(w[0]['id'])] if gate else []
+    waiting = [w for w in waiting if w not in held]
+    behind = (behind & awaited(ws, name, setup, done, by_id)) | {row['id'] for row, _ in held} if gate else set()
+    if behind:
+        notes.append(f"{plural(len(behind), 'finding')} from later sources {'waits' if len(behind) == 1 else 'wait'} {LATER}")
     free, left, touched = room(ws, cfg, pool), [], []
     for row, cls in waiting[:setup['cap']]:
         why = 'no place in the worker pool is free' if free <= 0 else collides(ws, row['id'], agent=name)
@@ -687,7 +828,7 @@ def tick(ws, name, now=None):
             brief(ws, name, setup, row, cls)
             why = cleared(ws, row['id'])
         if not why:
-            versions, note = published(ws, name, row, now)
+            versions, note = published(ws, name, row, now) if findings_setup.about_code(setup) else ('', None)
             notes += [note] if note else []
             ok, said = start(ws, cfg, pool, row['id'], now, lane='finding', brief=instructions(ws, cfg, setup, row, cls, versions))
             why = None if ok else said or 'the launch program gave no reason'
@@ -698,16 +839,20 @@ def tick(ws, name, now=None):
         touched.append(diary(ws, name, cfg['kind'], now, 'spawn', worker=row['id']))
         notes.append(f"{row['id']}: worker started")
     asked(ws, name, setup, left, now)
+    notes += [f"{row['id']}: the worker did not start ({why})" for row, _, why in left]
     waits = len(waiting) - len(touched)
     if waits:
-        notes.append(f'{waits} listed findings wait, {max(free, 0)} places free')
-    mark(ws, name, 'pool', json.dumps(pool))
-    mark(ws, name, 'seen', json.dumps(seen))
-    mark(ws, name, 'proofs', json.dumps(done))
-    given, said = disposed(ws, name, covered, settles, pool, left, waiting[setup['cap']:], seen, done, now)
+        notes.append(f"{plural(waits, 'listed finding', 'waits', 'wait')}, {plural(max(free, 0), 'place')} free")
+    mark(ws, name, 'pool', json.dumps({**asleep['pool'], **pool}))
+    mark(ws, name, 'seen', json.dumps({**asleep['seen'], **seen}))
+    mark(ws, name, 'proofs', json.dumps({**asleep['proofs'], **done}))
+    files, said = outside(ws, name, cfg, sorted(set(done) - before), now)
+    logged, notes = logged + files, notes + said
+    queued = [(row, 'waits for a place under the cap') for row, _ in waiting[setup['cap']:]] + [(row, f'waits {LATER}') for row, _ in held]
+    given, said = disposed(ws, name, covered, settles, pool, left, queued, seen, done, now, load(ws, name, QUESTIONS))
     lacking = [i for i in needed if not counted(given.get(i), now)]
     notes += said + unseen(ws, name, lacking, now)
-    word = 'launched' if touched else 'settled' if settled else 'proved' if logged or drafts else 'quiet' if not waits else \
-        'waiting' if free > 0 else 'capped'
+    word = 'launched' if touched else 'settled' if settled else 'proved' if logged or drafts else 'noted' if (made or heard) and not waits else \
+        'quiet' if not waits else 'waiting' if free > 0 else 'capped'
     word = 'not-a-pass' if any(NOT_A_PASS in n for n in notes) else word
     return finish(ws, name, word, notes + share(ws, name, now, sorted(set(map(str, [*touched, *wrote, *logged, *recorded, *drafts])))))

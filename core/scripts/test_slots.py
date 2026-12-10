@@ -420,6 +420,24 @@ class Findings(Case):
         self.assertEqual((status, rows), (0, [{**GOOD, 'rank': 'high'}]))
         self.assertIn(DATA, said.splitlines()[0])
 
+    def test_one_bad_row_is_set_aside_by_its_id_or_position_and_field_and_the_others_are_used(self):
+        now, long = time.time(), 'x' * 200
+        other = {**GOOD, 'id': 'D-2'}
+        rows_of = lambda *rows: '\n'.join(json.dumps(r) for r in rows)
+        aside = []
+        rows, why = slot.finding_rows('list', rows_of(GOOD, {**GOOD, 'id': 'D-9', 'subject': long}, other), now, {}, set(), aside)
+        self.assertEqual((why, [r['id'] for r in rows]), (None, [GOOD['id'], 'D-2']))
+        self.assertEqual([a[:3] for a in aside], [('D-9', 'subject', aside[0][2])])
+        self.assertNotIn(long, repr(aside))
+        aside = []
+        rows, _ = slot.finding_rows('list', rows_of(GOOD, {**GOOD, 'id': '--all'}, {**GOOD, 'id': 'D-3', 'status': 'wontfix'},
+                                                    {k: v for k, v in GOOD.items() if k != 'source'}, ['not', 'an object']), now, {}, set(), aside)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual([a[:2] for a in aside], [('row 2', 'id'), ('D-3', 'status'), ('D-1', 'source'), ('row 5', '')])
+        self.assertEqual(slot.finding_rows('list', rows_of(GOOD, {**GOOD, 'subject': long}), now, {}, set())[0], None)
+        for text in ('D-1 high open', '\n'.join([json.dumps(GOOD)] * (slot.FINDINGS_MAX + 1))):
+            self.assertIsNone(slot.finding_rows('list', text, now, {}, set(), [])[0])
+
     def test_a_source_that_no_longer_covers_what_it_says_is_stale_with_true_or_a_plain_reason_and_nothing_else(self):
         now, source = time.time(), {'source': 'shop-deps', 'covers': 'shop main', 'read_at': None}
         for stale in (None, '', False, True, 'lock file gone at head'):
@@ -623,7 +641,7 @@ def seeded(ws, modes, *filled, extra=''):
     shutil.copytree(ROOT / 'core/seeds', ws, dirs_exist_ok=True)
     for mode in modes:
         shutil.copytree(ROOT / f'modules/mode-{mode}/seeds', ws, dirs_exist_ok=True)
-    text = (ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale')
+    text = (ws / 'workspace.yaml').read_text().replace('approvers: []', 'approvers:\n  - Robin Vale').replace('<IANA zone, e.g. Europe/Paris>', 'Europe/Paris')
     (ws / 'workspace.yaml').write_text(text.replace('modes: []', 'modes:\n' + ''.join(f'  - {m}\n' for m in modes)) + extra)
     (ws / 'slots').mkdir(exist_ok=True)
     for name in filled:
@@ -685,6 +703,36 @@ class UsedSlots(unittest.TestCase):
             self.assertEqual(slot_contract.main([str(agents)]), 0, out.getvalue())
         self.assertEqual(doctor.check(agents)[0], [])
         self.assertIn('findings: slots/findings is not there', slot_contract.check(agents, ['findings']))
+
+    def agents_without(self, kind, *filled):
+        ws = seeded(self.ws, ['agents'], 'ask', 'evidence', 'monitoring', *filled)
+        (ws / 'agents').mkdir()
+        (ws / 'agents' / f'{kind}.yaml').write_text(f'kind: {kind}\ninterval: 15\n')
+        return ws
+
+    def test_a_team_whose_agents_call_no_tracker_or_code_host_passes_with_neither_and_says_they_are_not_used(self):
+        ws = self.agents_without('monitor')
+        notes = []
+        self.assertEqual(slot_contract.check(ws, notes=notes), [])
+        for name in ('tracker', 'code-host'):
+            self.assertTrue(any(n.startswith(f'{name}: not there') for n in notes), notes)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(slot_contract.main([str(ws)]), 0, out.getvalue())
+
+    def test_a_card_agent_still_needs_a_tracker_and_a_review_agent_a_code_host(self):
+        self.assertIn('tracker: slots/tracker is not there', slot_contract.check(self.agents_without('card')))
+        self.setUp()
+        self.assertIn('code-host: slots/code-host is not there', slot_contract.check(self.agents_without('review')))
+
+    def test_a_stub_tracker_that_answers_not_filled_is_not_used_either(self):
+        ws = self.agents_without('monitor', 'tracker', 'code-host')
+        for name in ('tracker', 'code-host'):
+            (ws / 'slots' / name).write_text(slot.stub(name))
+            (ws / 'slots' / name).chmod(0o755)
+        notes = []
+        self.assertEqual(slot_contract.check(ws, notes=notes), [])
+        self.assertTrue(any(n.startswith('tracker:') and 'not filled in' in n for n in notes), notes)
 
     def test_a_mode_whose_part_cannot_be_read_counts_every_core_slot_as_needed(self):
         seeded(self.ws, ['adhoc'])

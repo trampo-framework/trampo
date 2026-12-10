@@ -1,6 +1,6 @@
 {
   "name": "trampo",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A way of working with AI coding agents that your team builds and keeps: sessions with records, human-opened gates, routed memory, and runbooks.",
   "license": "Apache-2.0",
   "keywords": [

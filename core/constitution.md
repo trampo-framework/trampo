@@ -47,7 +47,8 @@ nothing but the text (prose).
     task in progress, completed means verified, read before every stop. *Checked by:* prose.
 12. **Answers have a shape.** Past roughly 1,500 characters or with more than one kind of content: a bolded headline,
     then "Needs you" as a short numbered list or "nothing", then labelled detail, a self-correction in one line last.
-    *Checked by:* the stop hook sends back a "Needs you" item that asks a bare question; the rest is prose.
+    *Checked by:* the stop hook sends back, once, a "Needs you" item that asks a bare question and a long answer
+    that asks in its last paragraph with no "Needs you" block right after its headline; the rest is prose.
 13. **What a session wrote is committed and shared before it stops** (storage: git), only its own paths, never by
     pulling, stashing or rebasing in a shared checkout. *Checked by:* the stop hook, for files written with a file
     tool, the session's ledger and files one of its shell commands wrote.

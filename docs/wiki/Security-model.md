@@ -93,6 +93,12 @@ No grant opens these: approving or granting, and changing the gates, approvers, 
 settings or core rules. A grant that names one stands for nothing, and the health check fails it. A person does
 them, through a change an approver said yes to by name.
 
+The push hook refuses a commit that makes such a change without that yes. Behind it, the agents monitor reads every
+commit on the team branch, whatever author it names, and tells a person once of any that changed a control file without
+the yes the hook accepts, and of any whose changed paths git cannot list. So a change pushed from a machine without the
+hook, or with it off, is seen within a tick. A person reverts it or approves it by name. `agent.py monitor <name>
+--dry-run` prints it as `would tell:`.
+
 The gate hook also refuses a session's write to: the declared name and working areas in the machine's config
 folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts (the one the
 hook was handed, and the folders Pi keeps sessions in), the pin that ties a sitting to its transcript, Pi's own
@@ -128,6 +134,14 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - A repository whose own hooks-path setting a person pointed at another folder gets no hook until they unset it.
   The session start says so.
 - Each check has a mode under `hooks:` in `workspace.yaml`: `block`, `log` or `off`.
+- The `secret-read` check (block in the seed) refuses a shell command, file read or search whose text would print a
+  `.env` file (all but `.env.example` and `.env.sample`), a runtime or user settings file, a worker's settings file, a
+  bare environment dump (`env`, `printenv`, `set`, `export -p`) or a variable whose name says it holds a secret. The
+  way around is one named non-secret key, or the output piped through `core/scripts/mask.py`. A Grep glob is refused
+  when it names a `.env` or settings file (`settings.local.json`, `*.settings.json`), and is otherwise matched against
+  `.env` files only, so a broad glob such as `*.json` can reach a settings file; a Read or shell command naming one is
+  still refused. It reads the call's text, never its output, so it narrows the commonest leaks and is not a sandbox: a program
+  that reads the file itself, or a variable whose name says nothing, gets past it.
 - Another runtime that only reads `AGENTS.md` gets the rules as text and none of the hooks.
 
 ## The backstop each gated action must name

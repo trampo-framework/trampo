@@ -1,6 +1,6 @@
 {
   "name": "trampo-planning",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Trampo part: planning, drafting epics, work items, acceptance criteria and sizes; needs nothing",
   "author": {
     "name": "Trampo maintainers"

@@ -4,7 +4,8 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.7.0
+core_version: 0.7.1
+telemetry: off
 
 # Who may approve a gated action. One owner lists one name. On git the name is the person's git user name.
 approvers: []
@@ -83,7 +84,8 @@ caps:
   index_words: 600
   file_words: 1500
 
-# block, log or off per check. A new check starts as log and blocks once its hit rate is known.
+# block, log or off per check. A check whose miss costs more than a false refusal starts as block; another starts as log
+# and blocks once its hit rate is known.
 hooks:
   gate: block
   sync-gate: block
@@ -91,6 +93,10 @@ hooks:
   session-sync: block
   prepush: block
   worker-guard: log
+  # a read that would print a credential (.env, runtime settings, an environment dump) is refused before it runs
+  secret-read: block
+  # only the agents monitor or a person starts, stops, pauses or schedules an agent: no agent switches off its watcher
+  agent-launch: block
 
 grants:
   review_days: 90

@@ -178,5 +178,20 @@ class Findings(Case):
         self.assertIn_any('so no unmapped source was counted', self.check()[1])
 
 
+class TimeZone(Case):
+    def zone(self, text):
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + f'timezone: {text}\n')
+        return self.check()[1]
+
+    def test_a_placeholder_or_an_unknown_zone_warns_and_a_known_one_does_not(self):
+        self.assertIn_any('timezone', self.zone('<IANA zone, e.g. Europe/Paris>'))
+
+    def test_an_unknown_zone_warns(self):
+        self.assertIn_any('Mars/Phobos', self.zone('Mars/Phobos'))
+
+    def test_a_known_zone_is_clean(self):
+        self.assertEqual(self.zone('Europe/Paris'), [])
+
+
 if __name__ == '__main__':
     unittest.main()

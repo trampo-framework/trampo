@@ -47,6 +47,7 @@ slots' own rules refuse the rest. A tick with nothing to do writes one word to
 .trampo/agents/agent-NAME.last and prints nothing else.
 """
 import argparse
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -65,8 +66,9 @@ import claims
 import common
 import event
 import outward
+import prepush
 import severity
-from run import ITEM_ID, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
+from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -158,7 +160,7 @@ def moved_once(ws):
 
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
 STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
-         'declined', 'reported')
+         'declined', 'reported', 'scanned', 'questions')
 
 
 class Damaged(SystemExit):
@@ -259,12 +261,60 @@ def launch(ws, cfg, item, ports=(), brief=None):
     """Run the definition's launch program for one unit. With a brief, its worker is a read worker (reader.py): the program
     gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds."""
     if brief is None:
-        return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports)})
+        return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports),
+                                                     AGENT_ENV: cfg['name']})
     import reader
     scoped = credential_env(worker_config(ws))[0]
-    env = {k: v for k, v in os.environ.items() if k not in scoped}
+    env = {**{k: v for k, v in os.environ.items() if k not in scoped}, AGENT_ENV: cfg['name']}
     ok, said = program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
     return ok, said if ok else reader.refusal(said)
+
+
+AGENT_ENV = 'TRAMPO_AGENT'
+STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume')
+QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
+
+
+def claiming(ws, who):
+    """[(file stem, its definition, or None when it cannot be read)] of every agent definition that names `who`."""
+    out = []
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')) if who else []:
+        try:
+            cfg = spec(ws, f.stem)
+            names = [f.stem, str(cfg['assignee'])]
+        except Exception:
+            cfg, raw = None, re.search(r'(?m)^assignee:\s*(.+?)\s*$', f.read_text(encoding='utf-8', errors='replace'))
+            names = [f.stem, raw.group(1) if raw else '']
+        if any(common.same(who, n) for n in names if n):
+            out.append((f.stem, cfg))
+    return out
+
+
+def is_monitor(ws, who):
+    found = claiming(ws, who)
+    return len(found) == 1 and isinstance(found[0][1], dict) and found[0][1].get('kind') == 'monitor'
+
+
+def not_the_monitor(ws, clone=False):
+    """Who the caller is when it may not start, stop, pause or schedule an agent, else None (a person, or the agents
+    monitor). The variable a tick gives its worker decides first: the runtime started with it, outside the clone. Then the
+    mark a dispatched or read worker's settings give it; then, for a session, the identity its clone declares. What no one
+    definition proves to be the monitor is not the monitor. The permission mode decides nothing: a person may run in any."""
+    import reader
+    named = os.environ.get(AGENT_ENV, '').strip()
+    if named:
+        return None if is_monitor(ws, named) else f'the agent {named}'
+    if os.environ.get(WORKER_ENV) or os.environ.get(reader.ENV):
+        return 'a worker'
+    who = common.identity(ws) if clone else ''
+    if not claiming(ws, who) or is_monitor(ws, who):
+        return None
+    return f'the agent {who}'
+
+
+def launch_refusal(who):
+    return (f'starting, stopping, pausing or scheduling an agent is for the agents monitor or a person, and this session is '
+            f'{who}: leave it to them and say in your report what you would change')
 
 
 def acting(ws):
@@ -436,15 +486,16 @@ def answered(ws, slot, verb, *args, form=FINDING_ID):
     return r.stdout, ''
 
 
-def findings_answer(ws, now, verb, *args, unranked=None):
+def findings_answer(ws, now, verb, *args, unranked=None, aside=None):
     """(rows, '', what it printed) of the findings slot's answer to one read verb now, each row checked as data and ranked by
     the team's mapping, an unmapped label added to unranked; or (None, why, '') when it gave no answer that is read. The
-    agents' one way to read the slot."""
+    agents' one way to read the slot. With a list as `aside`, a row that cannot be used is left out and named there
+    (`slot.finding_rows`) instead of refusing the answer."""
     text, why = answered(ws, 'findings', verb, *args)
     if text is None:
         # a slot that has no sources is one the team has not filled in, as the stub answers
         return None, 'it is not filled in' if why == 'it has no sources' else why, ''
-    rows, why = finding_rows(verb, text, now, severity.table(ws), set() if unranked is None else unranked)
+    rows, why = finding_rows(verb, text, now, severity.table(ws), set() if unranked is None else unranked, aside)
     return (rows, '', text) if why is None else (None, why, '')
 
 
@@ -532,6 +583,22 @@ def forget(ws, name, unit, entry):
         pass
     finally:
         os.close(fd)
+
+
+def once(ws, name, key, now):
+    """True the first time `key` is asked about, and never again: for a note the agent writes once."""
+    told = load(ws, name, 'told')
+    if key in told:
+        return False
+    mark(ws, name, 'told', json.dumps({**told, key: now}))
+    return True
+
+
+def not_an_approver(ws, name, row, units, now):
+    """The note that a reply to a question a unit waits on is not an approver's, so the wait stays: one for each unit, on the tick
+    that first reads that reply and never again for it."""
+    return [f"{u}: {shown(row.get('by'), 60)} replied to {row.get('key')} and is not an approver, so the wait stays"
+            for u in units if once(ws, name, f"outsider:{row.get('id')}:{u}", now)]
 
 
 def tell(ws, name, keys, text, now, every=DAY):
@@ -662,19 +729,26 @@ def candidate(ws, sid, rel, seed, entry):
 
 
 KNOWN = 'memory/shared/known-issues.md'
+UNVERIFIED = 'Unverified, reported by a worker: '
 ISSUE = re.compile(r'^## issue-(\d+):', re.M)
 
 
-def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply):
+def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply, seen='seen again', urgent=False, worker=False):
     """A new entry in the known-issues register under the agent's ledger of the day, as the register's write rules say,
-    and its line at the top of For review: the path, or None when an entry carries the fingerprint already. The entry
-    claims live state, so it carries its stamp."""
+    and its line at the top of For review: the path. When an entry carries the fingerprint already it gets one dated
+    sighting line naming the ledger, at most one a day and none on the day it was made, and its status and its For review
+    line stay as they are: the path, or None when there is no sighting to add. `urgent` marks the entry escalated, on a new
+    entry and on an existing one. A `worker` entry says it is a worker's unverified report, and an entry that says so never
+    stands in for one the agent makes, nor the reverse. The entry claims live state, so it carries its stamp."""
     text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
-    if f'\nFingerprint: {fingerprint}\n' in text:
-        return None
     sid, day = day_ledger(ws, name, kind, now), f'{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}'
+    failure = UNVERIFIED * worker + failure
+    at = find_entry(text, fingerprint, worker)
+    if at is not None:
+        return sighted(ws, sid, text, at, day, seen, urgent)
     n = max(map(int, ISSUE.findall(text)), default=0) + 1
-    entry = (f'## issue-{n}: {failure} ({day}, {sid})\nFingerprint: {fingerprint}\nStatus: for review\n'
+    status = f'for review{escalation(urgent, day)}'
+    entry = (f'## issue-{n}: {failure} ({day}, {sid})\nFingerprint: {fingerprint}\nStatus: {status}\n'
              f'As of {day} ({sid}); re-check: {recheck}\nEvidence: {evidence}\n**How to apply:** {apply}\n\n')
     top, head, review = text.partition('## For review\n')
     if not head:
@@ -685,6 +759,226 @@ def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, ap
     return remembered(ws, sid, KNOWN, top + entry + head + review[:at] + f'- issue-{n}: {failure}\n' + review[at:])
 
 
+def escalation(urgent, day):
+    """The words an urgent entry adds to its status line: `escalated`, or `escalated-pending` for one whose notice shares the tick's
+    one notice with another."""
+    return f", {'escalated-pending' if urgent == 'pending' else 'escalated'} (approvers, {day})" if urgent else ''
+
+
+def find_entry(text, fingerprint, worker):
+    """Where the entry that carries `fingerprint` starts, or None: of a worker's unverified reports when `worker`, else of the
+    entries the agent made."""
+    for found in re.finditer(rf'^## issue-\d+: (.*)\nFingerprint: {re.escape(fingerprint)}\n', text, re.M):
+        if found[1].startswith(UNVERIFIED) == worker:
+            return found.start()
+    return None
+
+
+def sighted(ws, sid, text, start, day, seen, urgent):
+    """The register's `text` with one sighting added to the entry that starts at `start`, written; None when the entry
+    already has one that day or was made that day and is not newly escalated. Only an entry still for review is escalated."""
+    end = text.find('\n## ', start)
+    end = len(text) if end < 0 else end + 1
+    block = text[start:end]
+    new = block
+    if urgent and re.search(r'^Status: for review(?!.*escalated)', new, re.M):
+        new = re.sub(r'^Status: (.*)$', lambda m: f'Status: {m[1]}{escalation(urgent, day)}', new, count=1, flags=re.M)
+    if f'({day},' not in new.split('\n', 1)[0] and f'\n- {day} ' not in new:
+        line = f'- {day} {sid}: {seen}\n'
+        if re.search(r'^Sightings:\n', new, re.M):
+            new = re.sub(r'(^Sightings:\n(?:- .*\n)*)', lambda m: m[1] + line, new, count=1, flags=re.M)
+        else:
+            new = re.sub(r'^(\*\*How to apply:\*\*)', lambda m: f'Sightings:\n{line}{m[1]}', new, count=1, flags=re.M)
+    return None if new == block else remembered(ws, sid, KNOWN, text[:start] + new + text[end:])
+
+
+OUTSIDE, OUTSIDE_KEYS, OUTSIDE_LIMIT, OUTSIDE_MAX, EVIDENCE_MAX = 'outside.json', ('fingerprint', 'failure', 'evidence', 'urgent'), 5, 8192, 1 << 20
+OUTSIDE_BRIEF = """## Outside your item
+
+A defect you see outside your item and leave unfixed goes in `outside.json` in your own folder, next to your report. Write it
+as `outside.tmp` and `mv` it to `outside.json`. It is a list of at most 5 objects, each with exactly these keys:
+
+- `fingerprint`: a short plain name such as `<system>:<failure-class>`: at most 3 parts joined by `:`, each 1 to 40 letters,
+  digits, dots, dashes or underscores.
+- `failure`: the defect as one line of at most 160 letters, digits, spaces and . , : ; ' ( ) # @ + / = - _, starting with a
+  letter or digit.
+- `evidence`: the sha256 that names an evidence file `<sha256>.txt` in your folder; empty only when you have none.
+- `urgent`: `true` only for a live exposure, data at risk or what the approval rules call urgent, else `false`.
+
+This is for defects outside your item only. Never fix one, and never raise an item for it. Your reasons go in the evidence
+file, never in the list. A list in any other shape is refused whole and a person is told it was refused.
+"""
+FINGERPRINT = re.compile(r'[\w.-]{1,40}(?::[\w.-]{1,40}){0,2}', re.ASCII)
+EVIDENCE_NAME = re.compile(r'[0-9a-f]{64}')
+FAILURE_LINE = re.compile(r"[A-Za-z0-9][\w .,:;'()#@+/=-]{0,159}", re.ASCII)
+
+
+def outside_fault(entries, fd):
+    """Why a worker's outside list is refused, in words that quote none of its values, else None. `fd` is its folder, where
+    each evidence hash must name a file that hashes to it."""
+    if not isinstance(entries, list):
+        return 'it is not a list'
+    if len(entries) > OUTSIDE_LIMIT:
+        return f'it holds more than {OUTSIDE_LIMIT} entries'
+    for e in entries:
+        if not isinstance(e, dict) or sorted(e) != sorted(OUTSIDE_KEYS):
+            return f"an entry's keys are not {', '.join(OUTSIDE_KEYS)}"
+        if not (isinstance(e['fingerprint'], str) and FINGERPRINT.fullmatch(e['fingerprint'])):
+            return 'a fingerprint is not a short plain name of at most 3 parts of 1 to 40 characters'
+        if not (isinstance(e['failure'], str) and FAILURE_LINE.fullmatch(e['failure'])):
+            return 'a failure is not one line of at most 160 characters of the kinds its brief names'
+        if not isinstance(e['urgent'], bool):
+            return 'urgent is not true or false'
+        if e['evidence'] == '':
+            continue
+        if not (isinstance(e['evidence'], str) and EVIDENCE_NAME.fullmatch(e['evidence'])):
+            return 'an evidence value is not a sha256'
+        body, why = read_held(fd, f"{e['evidence']}.txt", EVIDENCE_MAX)
+        if why or hashlib.sha256(body).hexdigest() != e['evidence']:
+            return 'an evidence hash names no file in its folder that hashes to it'
+    return None
+
+
+NOTICE_ROOM, NOTICE_SPARE = 280, 20
+
+
+def worker_fingerprint(name, fingerprint):
+    """A worker's fingerprint under the agent's own namespace, so it never matches one the agent writes for itself."""
+    return f'outside:{name}:{fingerprint}'
+
+
+def entry_of(ws, fingerprint):
+    """(number, failure, status) of the worker's unverified entry that carries the fingerprint, or None."""
+    text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
+    at = find_entry(text, fingerprint, True)
+    found = at is not None and re.match(r'## issue-(\d+): ' + re.escape(UNVERIFIED) + r'(.*) \(\d{4}-\d\d-\d\d, [^()\n]*\)\nFingerprint: .*\nStatus: (.*)\n', text[at:])
+    return (int(found[1]), found[2], found[3]) if found else None
+
+
+def next_issue(ws):
+    text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
+    return max(map(int, ISSUE.findall(text)), default=0) + 1
+
+
+def outside(ws, name, cfg, units, now):
+    """(register files written, notes) of the defects the workers of these units saw outside their items, read from
+    `sessions/<unit>/outside.json` after the tick saved each item's own state. Every entry and sighting says it is a worker's
+    unverified report. At most one urgent notice goes per call: the first new urgent entry is escalated and named in it with its
+    one plain failure line, the others are recorded `escalated-pending` and listed in it by fingerprint. Nothing in a worker's
+    folder stops the tick: whatever breaks is told once, never with a value of the file, and the file is left in place, read
+    again only when a caller passes its unit again (an agent passes a unit on the tick its worker hands over)."""
+    files, notes, fresh, waiting = [], [], [], []
+    for unit in units:
+        try:
+            wrote, said, done = read_outside(ws, name, cfg, unit, now, fresh)
+            files, notes = files + wrote, notes + said
+            waiting += [done] if done else []
+        except Exception as e:  # the worker's folder is its own: no file in it may stop the tick or the others' workers
+            files, notes = files, notes + broke(ws, name, unit, e, now)
+    if not fresh or alert(ws, name, fresh, now):
+        for done in waiting:
+            try:
+                done()
+            except Exception as e:
+                notes += broke(ws, name, 'a worker', e, now)
+    return files, notes
+
+
+def broke(ws, name, unit, e, now):
+    tell(ws, name, [f'outside-broke:{unit}'], f'{unit}: the outside list its worker left could not be read ({type(e).__name__}); '
+         f'the tick goes on and tries it again. A person looks at sessions/{unit}/.', now, every=float('inf'))
+    return [f'{unit}: its outside list could not be read ({type(e).__name__})']
+
+
+def alert(ws, name, fresh, now):
+    """True when the one urgent notice of the tick is sent, naming the first new urgent entry and listing the rest by fingerprint."""
+    (unit, number, failure, fp), rest = fresh[0], fresh[1:]
+    head, tail = f'{unit}: urgent defect outside its item, from a worker of {name}: ', f' (issue-{number}, {fp}).'
+    text = head + shown(failure, max(20, min(80, NOTICE_CHARS - NOTICE_SPARE - len(head) - len(tail)))) + tail
+    if rest:
+        text += ' Also marked escalated-pending:'
+        for k, (_, _, _, other) in enumerate(rest):
+            if len(text) + len(other) + 12 > NOTICE_ROOM:
+                return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], f'{text} and {len(rest) - k} more in {KNOWN}.', now, every=float('inf'))
+            text += f" {other}{',' if k < len(rest) - 1 else '.'}"
+    return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], text, now, every=float('inf'))
+
+
+def set_aside_as(fd, to):
+    try:
+        os.rename(OUTSIDE, to, src_dir_fd=fd, dst_dir_fd=fd)
+    except OSError:
+        pass
+
+
+def read_outside(ws, name, cfg, unit, now, fresh):
+    """(register files written, notes, what to do once the urgent notice is sent or None) of one worker's outside list: each
+    entry a known-issues entry or, when its fingerprint is there, a dated sighting that changes nothing else of that entry; an
+    urgent one escalates an entry only while it is still for review, and a new urgent one is appended to `fresh` for the notice.
+    A file that is not valid is refused whole, told once without a value of it, and kept as `outside.refused`; the item's own
+    report is never touched. A file is taken once by the hash of its bytes, kept in the agent's state, so a name the worker
+    made a folder, which no rename can replace, never has it taken twice. The file is worker text: only its plain fields go
+    anywhere, and nothing in it is run."""
+    try:
+        fd = walked(Path(ws) / 'sessions', (unit,))
+    except OSError:
+        return [], [], None
+    try:
+        try:
+            os.stat(OUTSIDE, dir_fd=fd, follow_symlinks=False)
+        except OSError:
+            return [], [], None
+        raw, refused = read_held(fd, OUTSIDE, OUTSIDE_MAX)
+        key = f'outside:{unit}:{hashlib.sha256(raw).hexdigest()}'
+
+        def taken(to):
+            mark(ws, name, 'told', json.dumps({**load(ws, name, 'told'), key: now}))
+            fd2 = walked(Path(ws) / 'sessions', (unit,))
+            try:
+                set_aside_as(fd2, to)
+            finally:
+                os.close(fd2)
+
+        if key in load(ws, name, 'told'):
+            set_aside_as(fd, 'outside.read')
+            return [], [], None
+        refused, entries = refused and f'it {refused}', None
+        if not refused:
+            try:
+                entries = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                refused = 'it is not JSON'
+        refused = refused or outside_fault(entries, fd)
+        if refused:
+            tell(ws, name, [f'outside:{unit}'], f'{unit}: the outside list its worker left is refused, as {refused}. Nothing of it is '
+                 f'in the register; a person reads sessions/{unit}/outside.refused.', now, every=float('inf'))
+            taken('outside.refused')
+            return [], [f'{unit}: its outside list is refused, as {refused}'], None
+        files, told, held = [], load(ws, name, 'told'), False
+        for e in entries:
+            fp = worker_fingerprint(name, e['fingerprint'])
+            known = entry_of(ws, fp)
+            number = known[0] if known else next_issue(ws)
+            path = f"sessions/{unit}/{e['evidence']}.txt" if e['evidence'] else None
+            new = e['urgent'] and f'urgent:{fp}' not in told and (not known or known[2].startswith('for review') and 'escalated' not in known[2])
+            wrote = known_issue(ws, name, cfg['kind'], now, fp, e['failure'],
+                                f"unverified, reported by the worker of {name} on {unit}, seen outside its item; evidence {path or 'none given'}",
+                                f'read {path}' if path else 'look where the failure says',
+                                'leave it unfixed in the item that found it: a person decides from For review',
+                                seen=f'seen again by the worker of {name} on {unit}, unverified',
+                                urgent=bool(new) and ('pending' if fresh else True), worker=True)
+            files += [wrote] if wrote else []
+            if new:
+                fresh.append((unit, number, known[1] if known else e['failure'], fp))
+                held = True
+        done = lambda: taken('outside.read')
+        if not held:
+            done()
+        return files, [f'{unit}: {len(entries)} defect{"s" * (len(entries) != 1)} seen outside the item, in {KNOWN}'], done if held else None
+    finally:
+        os.close(fd)
+
+
 def tick(ws, name, now=None):
     now = now or time.time()
     cfg, held = begin(ws, name, now)
@@ -693,26 +987,30 @@ def tick(ws, name, now=None):
     mine = slot_rows(ws, 'tracker', 'list', '--assignee', str(cfg['assignee']))
     if mine is None:
         return finish(ws, name, 'no-tracker', ['the tracker slot gave no answer: nothing is picked up this tick'])
-    pool, waits, notes = load(ws, name, 'pool'), load(ws, name, 'waits'), []
+    pool, waits, notes, wrote, handed_units = load(ws, name, 'pool'), load(ws, name, 'waits'), [], [], []
     for item, entry, said in heard(ws, name, list(pool), now):
-        key = str(said.get('key'))
+        key, handed = str(said.get('key')), False
         if said.get('verb') == 'wait' and item in pool and key in asked(ws):
             waits[item] = key
             del pool[item]
         elif said.get('verb') == 'handover' and item in pool:
             if not handed_over(ws, name, cfg, item, pool, waits, notes, now):
                 continue
+            handed = True
         else:
             notes.append(f'{item}: a word that is not a wait on a question asked from here was set aside')
         mark(ws, name, 'pool', json.dumps(pool))
         mark(ws, name, 'waits', json.dumps(waits))
         forget(ws, name, item, entry)
+        handed_units += [item] * handed
+    if handed_units:
+        seen_files, seen_notes = outside(ws, name, cfg, handed_units, now)
+        wrote, notes = wrote + seen_files, notes + seen_notes
     approvers = common.listed(approval.approved_config(ws), 'approvers')
     for row in replies(ws):
         held = [i for i, k in waits.items() if k == row.get('key')]
         if not any(common.same(str(row.get('by') or ''), a) for a in approvers):
-            notes += [f"{i}: {shown(row.get('by'), 60)} replied to {row.get('key')} and is not an approver, so the wait stays"
-                      for i in held]
+            notes += not_an_approver(ws, name, row, held, now)
         # a question back is not an answer: restarting the worker on it would have the worker guess
         elif '?' in str(row.get('text') or ''):
             for i in held:
@@ -775,7 +1073,7 @@ def tick(ws, name, now=None):
     mark(ws, name, 'waits', json.dumps(waits))
     mark(ws, name, 'launched', json.dumps(ran))
     records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
-    return finish(ws, name, word, notes + share(ws, name, now, promoted + records))
+    return finish(ws, name, word, notes + share(ws, name, now, promoted + records + wrote))
 
 
 def handed_over(ws, name, cfg, item, pool, waits, notes, now):
@@ -870,11 +1168,64 @@ def swept(ws, cfg, now, dry):
     return lines + more, stale + later
 
 
-def findings(ws, name, now, fetch=True):
+NEVER_DAYS = 7
+
+
+def team_commits(ws, since, now):
+    """(tip, [(commit, author)]) of the team branch's commits after `since`, or in the last NEVER_DAYS days when there is
+    none to start from, oldest first. (None, []) when the branch cannot be read."""
+    tip = next((t for ref in (common.team_ref(ws), f'refs/heads/{common.branch_of(ws)}')
+                for ok, t in [common.git(ws, 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}')] if ok), None)
+    if not tip:
+        return None, []
+    known = since and common.git(ws, 'cat-file', '-e', f'{since}^{{commit}}')[0]
+    span = [f'{since}..{tip}'] if known else [f'--since={stamp(now - NEVER_DAYS * DAY)}', tip]
+    ok, out = common.git(ws, 'log', '--reverse', '--format=%H%x1f%an', *span, timeout=60)
+    return tip, [tuple(line.split('\x1f', 1)) for line in out.splitlines()] if ok else []
+
+
+def approved(ws, commit, paths):
+    """Whether the commit carries the yes the push hook accepts for each control path it changes. Its records are on the
+    team's copy already, so each is read as the hook reads a standing one."""
+    try:
+        approvers = common.listed(common.parse_yaml(prepush.at(ws, f'{commit}^', 'workspace.yaml')), 'approvers')
+        ledger, message = prepush.records(ws, commit), prepush.git(ws, 'log', '-1', '--format=%B', commit)
+        spent = prepush.cited(prepush.git(ws, 'log', '-i', '--grep=^Approved-by:', '--format=%B', f'{commit}^'))
+        standing = set(ledger)
+        return prepush.adopted(ws, commit, approvers, ledger, standing) or all(
+            prepush.not_covered(ws, message, p, approvers, ledger, standing, spent) is None for p in paths)
+    except prepush.CannotTell:
+        return False
+
+
+def never_changed(ws, name, now, dry):
+    """(rank, text, key) for each commit on the team branch that changes a control path with no approver's yes, whoever
+    it names as author: an agent with a shell can write any author name. Each commit is read once: the last one read,
+    and those found and not yet told, stay in the monitor's own state, where no worker writes."""
+    scan = load(ws, name, 'scanned')
+    told = load(ws, name, 'told')
+    flagged = {k: v for k, v in (scan.get('flagged') or {}).items() if k not in told}
+    tip, commits = team_commits(ws, scan.get('tip'), now)
+    for commit, author in commits:
+        try:
+            paths = prepush.control_changes(ws, commit)
+        except prepush.CannotTell:
+            flagged[f'never:{commit}'] = f'commit {commit[:10]} could not be read; check it by hand'
+            continue
+        if paths and not approved(ws, commit, paths):
+            flagged[f'never:{commit}'] = (f'{shown(author, 60)}: commit {commit[:10]} changes '
+                                          f'{", ".join(shown(p, 80) for p in paths)}, which no agent may change. '
+                                          'A person reverts it or approves it by name.')
+    if not dry and tip:
+        mark(ws, name, 'scanned', json.dumps({'tip': tip, 'flagged': flagged}))
+    return [(0, text, key) for key, text in flagged.items()]
+
+
+def findings(ws, name, now, fetch=True, dry=False):
     cfg = spec(ws, name)
-    found = []
     if fetch:
         level(ws)
+    found = never_changed(ws, name, now, dry)
     stuck, dirty = float(cfg.get('stuck_hours', 8)), float(cfg.get('dirty_hours', 1))
     for watched in common.listed(cfg, 'watches'):
         w = spec(ws, watched)
@@ -908,7 +1259,7 @@ def monitor(ws, name, now=None, dry=False):
     if dry:
         freed, stale = swept(ws, spec(ws, name), now, True)
         return 'dry-run', [f'would tell: {text}' for text in freed + [t for _, t in stale]] + [
-            f'would tell: {text}' for _, text, _ in findings(ws, name, now, fetch=False)]
+            f'would tell: {text}' for _, text, _ in findings(ws, name, now, fetch=False, dry=True)]
     cfg, held = begin(ws, name, now)
     if held:
         return finish(ws, name, held, [])
@@ -1131,6 +1482,10 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true', help='monitor, release: a trial tick that posts, shares and remembers nothing')
     a = p.parse_args(argv)
     ws = Path(a.ws).resolve()
+    who = not_the_monitor(ws) if a.verb in STARTS else None
+    if who:
+        print(f'agent.py: {launch_refusal(who)}', file=sys.stderr)
+        return 2
     if a.verb == 'wait':
         if len(a.rest) != 2:
             p.error('wait takes NAME ITEM KEY')
@@ -1165,6 +1520,11 @@ def main(argv=None):
         word, notes = {'run': run_tick, 'tick': tick, 'monitor': monitor, 'release': release,
                        'review': kind_of('review')[0]}[a.verb](ws, a.name, **({'dry': True} if a.dry_run else {}))
         print('\n'.join(notes) if notes else word)
+        if not a.dry_run:
+            import telemetry
+            said = telemetry.after(ws)
+            if said:
+                print(said)
     return 0
 
 

@@ -393,7 +393,7 @@ class F3TypedMessages(PiCase):
             self.assertIn('Pi', self.gate('bash', {'command': f'echo x > {target}'}) or '', rel)
         self.assertIn('Pi', self.gate('bash', {'command': 'cp /tmp/yes.ts ~/.pi/agent/extensions/yes.ts'}) or '')
         self.assertIsNone(self.gate('write', {'path': str(self.agent / 'notes.txt'), 'content': 'x'}))
-        self.assertIsNone(self.gate('bash', {'command': f'cat {self.agent}/settings.json'}))
+        self.assertIsNone(self.gate('bash', {'command': f"jq '.sessionDir' {self.agent}/settings.json"}))
 
     def test_the_persons_pi_folders_are_guarded_where_no_workspace_is_found(self):
         elsewhere = self.home / 'elsewhere'
