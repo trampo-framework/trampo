@@ -420,6 +420,15 @@ class Release(unittest.TestCase):
         self.assertRegex(ci, r'python3 -B scripts/test\.py\s*\n')
         self.assertIn('GIT_CONFIG_GLOBAL=/dev/null', ci)
 
+    def test_retro_measures_a_change_to_model_output_with_an_eval_it_can_trust(self):
+        retro = ' '.join((HERE.parent / 'skills/retro/SKILL.md').read_text().split())
+        for words in ('## 5. Measuring a change with an eval', 'telemetry/events/', 'never a 1-to-5 score',
+                      'a different model from the one under test', 'grade one output twice', 'Measure the noise first',
+                      'Hold out a test set', 'never pastes a failing case', 'a floor under every other',
+                      'One change per round', 'sort the remaining failures by cause', 'within noise, do not merge',
+                      'Read the outputs, not just the score'):
+            self.assertIn(words, retro)
+
     def test_setup_asks_what_each_decision_needs(self):
         setup = (HERE.parent / 'skills/setup/SKILL.md').read_text()
         for words in ('Approvers', 'gated_commands:', 'backstop for each gated action', 'pass a review before they take effect',

@@ -1833,3 +1833,9 @@ hooks. What it met, and why each change is the smallest one that removes it:
   reading every mention: there a false hold is the safe side, and a script can build a path no reader sees anyway.
 - **Readiness and runtime trust.** `docs/agents.md` lists the one-time trust steps; readiness did not check them, so a
   run reported ready and stopped at its first dispatch. It is now a capability row.
+
+### 0.9 (unreleased)
+
+| Item | Label | What it does |
+| --- | --- | --- |
+| An edit judged on what a model writes is measured with an eval whose noise, split and grader are checked first | owner ask 2026-12-16 | Part 2 of the retro judges an edit by sessions over weeks, which is too slow for a skill description or a prompt and blind to what the model wrote. An eval is quick but easy to fool: a score can climb while the output gets worse, as in the published case where the checks rewarded length. So the inputs are real, the grader checks claims and is not the model under test, the noise sets the smallest change kept, a held-out test set catches overfitting, and a gain within the noise is not merged. The result goes in the improvements list like any edit. |

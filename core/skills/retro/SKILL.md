@@ -78,3 +78,38 @@ is a session like any other: open one with `--kind review --subject review-<date
    the same window: a line that no longer matches means work arrived since, so run `EV stats` again and correct every
    number taken from the old line.
 
+
+## 5. Measuring a change with an eval
+
+Use this when an edit is judged on what a model writes, not on how sessions went: a skill's description (does it trigger
+when it should), a skill body, a rule in `AGENTS.md`, a memory read trigger, or a prompt the team ships in its own
+product. Part 2 judges an edit over weeks of sessions; an eval judges it in one sitting, and it is only as good as these
+rules make it.
+
+1. **Inputs are real.** First choice: real requests from the ledger (`telemetry/events/`) and the session records,
+   personal details removed. Then tickets and bug reports, then 5 to 10 cases written by hand. Made-up cases come last
+   and never stand alone, since they hold the happy path a real request rarely takes.
+2. **The grader checks claims.** Each check is a yes-or-no claim a reader can verify ("the first sentence answers the
+   question"), never a 1-to-5 score or "helpful and thorough". The judge is a different model from the one under test.
+   Before trusting it, read a sample of its grades and rewrite every check whose grade you disagree with, and grade one
+   output twice to see how much the grader itself varies.
+3. **Measure the noise first.** Run the unchanged version several times on the same cases. The gap between its lowest
+   and highest score is the smallest change you may keep. When the gain you are after is smaller, add repeats or cases
+   before editing anything.
+4. **Hold out a test set.** Split the cases at random before the first edit, about a third for test. Edits are written
+   from the training cases only, and an edit never pastes a failing case into the instructions. Keep an edit only when
+   both sets rise by more than the noise; training up with test flat means revert.
+5. **One goal, a floor under every other measure.** Each climb raises one measure; the floor under the rest is their
+   current test score less the noise. When quality is already near the top (about 95%), climb cost or speed instead,
+   such as a cheaper model or less effort, kept while it stays above the floor.
+6. **One change per round,** a fix to a cause, not a reworded line. After two or three rounds with no gain, stop editing
+   and sort the remaining failures by cause: an ambiguous case, a harness error, noise, or a real failure.
+7. **Finish at the version best on test,** and say so when its gain is within the noise: "within noise, do not merge".
+   Write the result in `memory/dev/improvements.md` like any edit: the measure is the eval score with its noise, and the
+   cohorts are the training and test case counts.
+
+A score that rises while the output gets worse means the eval rewards the wrong thing. In one published case a support
+reply's score went from 62% to 91% while the answer it needed moved from the first sentence to the third paragraph,
+because the checks rewarded length. Read the outputs, not just the score.
+
+Source: Anthropic, "Automating eval design and hill climbing" (2026-12-15).

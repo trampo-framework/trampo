@@ -6,6 +6,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- The retro skill has a fifth part, measuring a change with an eval: real inputs first, a grader of yes-or-no claims judged by another model, the noise measured before any edit, a held-out test set, one goal with a floor under the rest, one change per round, and "within noise, do not merge" when the gain is smaller than the noise. It covers skill descriptions and bodies, rules, read triggers and a team's own product prompts.
+
+### Changed
+- CI runs every suite through `scripts/test.py`, one process per test class (#37).
+
 ## [0.8.0] - 2026-12-16
 
 ### Added
