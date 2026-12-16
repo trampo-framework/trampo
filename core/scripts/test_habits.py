@@ -415,9 +415,9 @@ class Release(unittest.TestCase):
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())
 
-    def test_ci_runs_every_suite_by_discovery_with_git_isolated(self):
+    def test_ci_runs_every_suite_through_the_parallel_runner_with_git_isolated(self):
         ci = (self.ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertIn("python3 -B -m unittest discover -p 'test_*.py'", ci)
+        self.assertRegex(ci, r'python3 -B scripts/test\.py\s*\n')
         self.assertIn('GIT_CONFIG_GLOBAL=/dev/null', ci)
 
     def test_setup_asks_what_each_decision_needs(self):
