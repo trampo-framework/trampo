@@ -11,8 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
       - name: every suite
-        working-directory: core/scripts
-        run: GIT_CONFIG_GLOBAL=/dev/null python3 -B -m unittest discover -p 'test_*.py'
+        run: GIT_CONFIG_GLOBAL=/dev/null python3 -B scripts/test.py
       - name: a workspace built from the seeds is healthy
         run: |
           cp -R core/seeds/. "$RUNNER_TEMP/ws"
