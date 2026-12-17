@@ -1299,11 +1299,32 @@ class Caches(DispatchWorld):
     def test_two_items_and_two_workspaces_never_share_a_cache_folder(self):
         self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(self.ws, 'W-2'))
         other = Path(self.tmp.name) / 'other' / 'ws'
+        other.mkdir(parents=True)
         self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(other, 'W-1'))
 
     def test_the_cache_folder_does_not_follow_the_callers_own_cache_variable(self):
         with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
             self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, self.caches)
+
+    def test_a_folder_that_holds_the_workers_caches_is_never_opened_to_every_worker(self):
+        for d in (self.caches.parent, self.caches, self.caches / 'x-W-2'):
+            with self.subTest(d=d):
+                with self.assertRaisesRegex(run.Refused, "workers' cache folders"):
+                    run.writable_dirs({'writable_dirs': [str(d)]}, [], self.ws)
+
+    def test_a_link_planted_at_a_workers_cache_folder_stops_dispatch(self):
+        target = Path(self.tmp.name) / 'elsewhere'
+        target.mkdir()
+        here = run.cache_dir(self.ws, 'W-1')
+        here.parent.mkdir(parents=True)
+        here.symlink_to(target)
+        self.ready()
+        self.assertIn('is a link, not a folder, or not yours', self.go(status=1))
+
+    def test_one_workspace_gets_one_cache_folder_however_its_path_is_spelled(self):
+        alias = Path(self.tmp.name) / 'alias'
+        alias.symlink_to(self.ws)
+        self.assertEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(alias, 'W-1'))
 
     def test_the_start_check_accepts_the_settings_with_the_cache(self):
         self.ready()

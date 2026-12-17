@@ -531,12 +531,29 @@ def item_hosts(run, item):
 # rebuildable tool caches (uv, pip and the rest that follow XDG_CACHE_HOME), one folder per worker; read from the home
 # folder, never from XDG_CACHE_HOME, which inside a worker already names its own cache, so the gate there computes the
 # same sandbox as dispatch did
-CACHE_ROOT = Path.home() / '.cache' / 'trampo-workers'
+CACHE_ROOT = Path(os.path.realpath(Path.home())) / '.cache' / 'trampo-workers'
 
 
 def cache_dir(ws, item):
-    tag = hashlib.sha256(os.path.realpath(ws).encode()).hexdigest()[:8]
+    """The worker's cache folder, tagged by the workspace folder's identity on disk rather than its spelling, which a
+    case-insensitive disk lets dispatch and a worker's gate write differently."""
+    st = os.stat(ws)
+    tag = hashlib.sha256(f'{st.st_dev}:{st.st_ino}'.encode()).hexdigest()[:8]
     return Path(CACHE_ROOT) / f'{tag}-{item}'
+
+
+def make_cache(ws, item):
+    """Makes the worker's cache folder, refusing one that is a link, not a folder, or not this user's: another worker
+    with writes above it could have planted it."""
+    here = cache_dir(ws, item)
+    here.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        here.mkdir()
+    except FileExistsError:
+        pass
+    st = os.lstat(here)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise Refused(f'{here} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
 
 
 def sandbox(ws, item, tree, hosts=()):
@@ -580,6 +597,10 @@ def writable_dirs(cfg, keys, ws):
         real = Path(os.path.realpath(os.path.expanduser(d)))
         if real == home or real in home.parents or real == Path(real.anchor):
             raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
+        cache = Path(os.path.realpath(CACHE_ROOT))
+        if real == cache or cache in real.parents or real in cache.parents:
+            raise Refused(f'run: writable_dirs lists {d}, which holds the workers\' cache folders or lies inside them: each '
+                          'worker may write only its own')
         if any(real == c or c in real.parents or real in c.parents for c in creds):
             raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh or a folder under run: credential_dirs')
         if real == ws or ws in real.parents or real in ws.parents:
@@ -700,7 +721,7 @@ def dispatch(run, item, brief, worktree):
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
-    cache_dir(run.ws, item).mkdir(parents=True, exist_ok=True)
+    make_cache(run.ws, item)
     record = (run.ws / 'sessions' / item).resolve()
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
