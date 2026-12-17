@@ -1347,14 +1347,28 @@ class Caches(DispatchWorld):
                 planted.unlink()
 
     def test_a_cache_that_would_land_in_the_workspace_is_refused(self):
-        with mock.patch.object(run, 'CACHE_ROOT', self.ws / 'sessions'):
+        with mock.patch.object(run, 'CACHE_ROOT', self.ws / 'sessions'), \
+                mock.patch.object(run, 'worker_config', return_value={}):
             with self.assertRaisesRegex(run.Refused, 'meets the workspace'):
                 run.make_cache(self.ws, 'W-1')
 
-    def test_a_cache_root_that_cannot_be_made_is_a_refusal_not_a_traceback(self):
+    def test_a_cache_root_that_cannot_be_made_leaves_the_worker_without_one_and_says_so(self):
         self.caches.write_text('a file')
-        with self.assertRaisesRegex(run.Refused, 'cannot be made'):
-            run.make_cache(self.ws, 'W-1')
+        self.ready()
+        said = self.go()
+        self.assertIn('the worker gets no cache folder of its own, because the cache folder', said)
+        written = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
+        self.assertNotIn('XDG_CACHE_HOME', written['env'])
+
+    def test_a_team_that_opens_the_folder_holding_the_cache_root_gets_no_per_worker_cache(self):
+        shared = Path(self.tmp.name) / 'home' / '.cache'
+        shared.mkdir(parents=True)
+        self.ready()
+        with mock.patch.object(run, 'CACHE_ROOT', shared / 'trampo-workers'), \
+                mock.patch.object(run, 'worker_config', return_value={'writable_dirs': [str(shared)]}):
+            said = self.go()
+            self.assertFalse(run.cache_dir(self.ws, 'W-1').exists())
+        self.assertIn("holds every worker's cache", said)
 
     def test_a_confirmed_items_cache_is_removed(self):
         self.ready()

@@ -540,10 +540,16 @@ def cache_dir(ws, item):
 
 
 def make_cache(ws, item):
-    """The worker's cache folder at its real path, which the sandbox matches, made if missing. Refused when the root of
-    the cache folders or the folder itself is a link, not a folder or not this user's (a worker with writes above it
-    could have planted it), or when its real path meets the workspace, the home folder, ~/.ssh or a credential folder."""
+    """(the worker's cache folder at its real path, which the sandbox matches, or None; why there is none). Made if
+    missing. None when the team opens a folder holding the cache root to every worker, which would let one worker fill
+    another's cache, or when the folder cannot be made: the worker then runs without one. Refused when the root or the
+    folder is a link, not a folder or not this user's (a worker with writes above it could have planted it), or when its
+    real path meets the workspace, the home folder, ~/.ssh or a credential folder."""
     here = cache_dir(ws, item)
+    root = Path(os.path.realpath(CACHE_ROOT))
+    for d in common.listed(worker_config(ws), 'writable_dirs'):
+        if Path(os.path.realpath(os.path.expanduser(d))) in root.parents:
+            return None, f'run: writable_dirs opens {d}, which holds every worker\'s cache, so each worker keeps the home folder\'s'
     try:
         here.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -555,7 +561,7 @@ def make_cache(ws, item):
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
                 raise Refused(f'{folder} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
     except OSError as e:
-        raise Refused(f'the cache folder {here} cannot be made ({e.strerror}): fix that folder, then dispatch {item} again')
+        return None, f'the cache folder {here} cannot be made ({e.strerror})'
     real = Path(os.path.realpath(here))
     home = Path(os.path.realpath(Path.home()))
     keep = [Path(os.path.realpath(ws)), home / '.ssh',
@@ -563,7 +569,7 @@ def make_cache(ws, item):
     if real == home or real in home.parents or any(real == k or k in real.parents or real in k.parents for k in keep):
         raise Refused(f'the cache folder {here} is really {real}, which meets the workspace, the home folder or a credential '
                       f'folder: point {CACHE_ROOT} at a folder of its own, then dispatch {item} again')
-    return str(real)
+    return str(real), None
 
 
 def drop_cache(ws, item):
@@ -732,7 +738,9 @@ def dispatch(run, item, brief, worktree):
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
-    cache = make_cache(run.ws, item)
+    cache, why = make_cache(run.ws, item)
+    if why:
+        print(f'{item}: the worker gets no cache folder of its own, because {why}', file=sys.stderr)
     ports = claims.ports(run.ws, item, f'run {run.name}') if claims.port_range(worker_config(run.ws)) else ()
     if ports is None:
         raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
