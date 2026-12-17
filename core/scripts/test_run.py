@@ -354,7 +354,8 @@ class Dispatch2(DispatchWorld):
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
         self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1',
-                                                              'XDG_CACHE_HOME': run.worker_cache(self.tree)})
+                                                              'XDG_CACHE_HOME': run.worker_cache(self.tree),
+                                                              'PIP_CACHE_DIR': run.worker_cache(self.tree) + '/pip'})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -1303,6 +1304,15 @@ class Caches(DispatchWorld):
         self.ready()
         self.go()
         self.assertIn('outside what its sandbox', self.write_as_worker(theirs / 'uv' / 'x'))
+
+    def test_pip_which_ignores_the_xdg_variable_on_macos_is_pointed_there_too(self):
+        self.ready()
+        self.go()
+        env = self.settings()['env']
+        self.assertEqual(env['PIP_CACHE_DIR'], str(Path(env['XDG_CACHE_HOME']) / 'pip'))
+
+    def test_a_main_checkout_every_worker_on_it_shares_gives_no_cache(self):
+        self.assertIsNone(run.worker_cache(self.code))
 
     def test_a_folder_git_cannot_name_gives_no_cache(self):
         self.assertIsNone(run.worker_cache(Path(self.tmp.name)))
