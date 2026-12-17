@@ -1290,11 +1290,11 @@ class Caches(DispatchWorld):
         self.go()
         written = self.settings()
         cache = Path(written['env']['XDG_CACHE_HOME'])
-        self.assertEqual(cache.parent, self.caches)
+        self.assertEqual(cache.parent, self.caches.resolve())
         self.assertTrue(cache.name.endswith('-W-1'))
         self.assertTrue(cache.is_dir())
         self.assertIn(str(cache), written['sandbox']['filesystem']['allowWrite'])
-        self.assertNotIn(str(self.caches), written['sandbox']['filesystem']['allowWrite'])
+        self.assertNotIn(str(self.caches.resolve()), written['sandbox']['filesystem']['allowWrite'])
 
     def test_two_items_and_two_workspaces_never_share_a_cache_folder(self):
         self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(self.ws, 'W-2'))
@@ -1304,7 +1304,7 @@ class Caches(DispatchWorld):
 
     def test_the_cache_folder_does_not_follow_the_callers_own_cache_variable(self):
         with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
-            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, self.caches)
+            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, self.caches.resolve())
 
     def test_a_folder_that_holds_the_workers_caches_is_never_opened_to_every_worker(self):
         for d in (self.caches.parent, self.caches, self.caches / 'x-W-2'):
@@ -1325,6 +1325,24 @@ class Caches(DispatchWorld):
         alias = Path(self.tmp.name) / 'alias'
         alias.symlink_to(self.ws)
         self.assertEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(alias, 'W-1'))
+
+    def test_a_refused_cache_folder_leaves_no_binding_and_no_ports_behind(self):
+        here = run.cache_dir(self.ws, 'W-1')
+        here.parent.mkdir(parents=True)
+        here.symlink_to(Path(self.tmp.name))
+        self.ready()
+        with mock.patch.object(run, 'bind') as bound, mock.patch.object(run.claims, 'ports') as ports:
+            self.go(status=1)
+        bound.assert_not_called()
+        ports.assert_not_called()
+
+    def test_a_linked_cache_folder_is_given_at_its_real_path(self):
+        real = Path(self.tmp.name) / 'real-cache'
+        real.mkdir()
+        link = Path(self.tmp.name) / 'linked-cache'
+        link.symlink_to(real)
+        with mock.patch.object(run, 'CACHE_ROOT', link / 'trampo-workers'):
+            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, (real / 'trampo-workers').resolve())
 
     def test_the_start_check_accepts_the_settings_with_the_cache(self):
         self.ready()

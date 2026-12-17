@@ -535,11 +535,11 @@ CACHE_ROOT = Path(os.path.realpath(Path.home())) / '.cache' / 'trampo-workers'
 
 
 def cache_dir(ws, item):
-    """The worker's cache folder, tagged by the workspace folder's identity on disk rather than its spelling, which a
-    case-insensitive disk lets dispatch and a worker's gate write differently."""
-    st = os.stat(ws)
-    tag = hashlib.sha256(f'{st.st_dev}:{st.st_ino}'.encode()).hexdigest()[:8]
-    return Path(CACHE_ROOT) / f'{tag}-{item}'
+    """The worker's cache folder at its real path, which the sandbox matches. The tag is the workspace's real path
+    folded to one case, since a case-insensitive disk lets dispatch and a worker's gate spell it differently, and it
+    stays the same across a remount, which a device number would not."""
+    tag = hashlib.sha256(os.path.realpath(ws).casefold().encode()).hexdigest()[:8]
+    return Path(os.path.realpath(CACHE_ROOT)) / f'{tag}-{item}'
 
 
 def make_cache(ws, item):
@@ -713,6 +713,7 @@ def dispatch(run, item, brief, worktree):
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
+    make_cache(run.ws, item)
     ports = claims.ports(run.ws, item, f'run {run.name}') if claims.port_range(worker_config(run.ws)) else ()
     if ports is None:
         raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
@@ -721,7 +722,6 @@ def dispatch(run, item, brief, worktree):
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
-    make_cache(run.ws, item)
     record = (run.ws / 'sessions' / item).resolve()
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
