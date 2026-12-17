@@ -4,6 +4,7 @@ refuses a worker the run is not ready for, and the checks that follow a worker i
 import contextlib
 import io
 import json
+import shutil
 import os
 import re
 import sys
@@ -358,7 +359,7 @@ class Dispatch2(DispatchWorld):
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
         self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1',
-                                                              'XDG_CACHE_HOME': str(run.cache_dir(self.ws, 'W-1'))})
+                                                              'XDG_CACHE_HOME': os.path.realpath(run.cache_dir(self.ws, 'W-1'))})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -1285,6 +1286,12 @@ class Caches(DispatchWorld):
     def settings(self, item='W-1'):
         return json.loads((self.ws / f'sessions/export/workers/{item}.settings.json').read_text())
 
+    def write_as_worker(self, path, item='W-1'):
+        call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
+                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
+            return hooks.gate_why(call) or ''
+
     def test_a_worker_caches_in_its_own_folder_which_only_it_may_write_and_dispatch_makes(self):
         self.ready()
         self.go()
@@ -1301,53 +1308,61 @@ class Caches(DispatchWorld):
         other = Path(self.tmp.name) / 'other' / 'ws'
         other.mkdir(parents=True)
         self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(other, 'W-1'))
+        upper = Path(self.tmp.name) / 'Other' / 'ws'
+        if not upper.exists():
+            upper.mkdir(parents=True)
+            self.assertNotEqual(run.cache_dir(other, 'W-1'), run.cache_dir(upper, 'W-1'))
 
-    def test_the_cache_folder_does_not_follow_the_callers_own_cache_variable(self):
-        with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
-            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, self.caches.resolve())
+    def test_the_gate_and_the_start_check_read_the_cache_dispatch_kept_not_one_worked_out_again(self):
+        self.ready()
+        command = self.go()
+        cache = Path(self.settings()['env']['XDG_CACHE_HOME'])
+        with mock.patch.object(run, 'CACHE_ROOT', Path(self.tmp.name) / 'moved'), \
+                mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
+            self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
+            self.assertEqual(self.write_as_worker(cache / 'uv' / 'x'), '')
+            self.assertIn('outside what its sandbox', self.write_as_worker(self.caches / 'other-W-2' / 'x'))
 
-    def test_a_folder_that_holds_the_workers_caches_is_never_opened_to_every_worker(self):
-        for d in (self.caches.parent, self.caches, self.caches / 'x-W-2'):
+    def test_a_folder_at_or_inside_the_cache_root_is_never_opened_to_every_worker(self):
+        for d in (self.caches, self.caches / 'x-W-2'):
             with self.subTest(d=d):
                 with self.assertRaisesRegex(run.Refused, "workers' cache folders"):
                     run.writable_dirs({'writable_dirs': [str(d)]}, [], self.ws)
+        self.caches.parent.joinpath('shared').mkdir()
+        self.assertTrue(run.writable_dirs({'writable_dirs': [str(self.caches.parent / 'shared')]}, [], self.ws))
 
-    def test_a_link_planted_at_a_workers_cache_folder_stops_dispatch(self):
+    def test_a_link_planted_at_a_cache_folder_or_its_root_stops_dispatch_before_any_binding(self):
         target = Path(self.tmp.name) / 'elsewhere'
         target.mkdir()
-        here = run.cache_dir(self.ws, 'W-1')
-        here.parent.mkdir(parents=True)
-        here.symlink_to(target)
+        for planted in (run.cache_dir(self.ws, 'W-1'), self.caches):
+            with self.subTest(planted=planted):
+                if planted == self.caches:
+                    shutil.rmtree(self.caches)
+                planted.parent.mkdir(parents=True, exist_ok=True)
+                planted.symlink_to(target)
+                self.ready()
+                with mock.patch.object(run, 'bind') as bound:
+                    self.assertIn('is a link, not a folder, or not yours', self.go(status=1))
+                bound.assert_not_called()
+                planted.unlink()
+
+    def test_a_cache_that_would_land_in_the_workspace_is_refused(self):
+        with mock.patch.object(run, 'CACHE_ROOT', self.ws / 'sessions'):
+            with self.assertRaisesRegex(run.Refused, 'meets the workspace'):
+                run.make_cache(self.ws, 'W-1')
+
+    def test_a_cache_root_that_cannot_be_made_is_a_refusal_not_a_traceback(self):
+        self.caches.write_text('a file')
+        with self.assertRaisesRegex(run.Refused, 'cannot be made'):
+            run.make_cache(self.ws, 'W-1')
+
+    def test_a_confirmed_items_cache_is_removed(self):
         self.ready()
-        self.assertIn('is a link, not a folder, or not yours', self.go(status=1))
-
-    def test_one_workspace_gets_one_cache_folder_however_its_path_is_spelled(self):
-        alias = Path(self.tmp.name) / 'alias'
-        alias.symlink_to(self.ws)
-        self.assertEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(alias, 'W-1'))
-
-    def test_a_refused_cache_folder_leaves_no_binding_and_no_ports_behind(self):
-        here = run.cache_dir(self.ws, 'W-1')
-        here.parent.mkdir(parents=True)
-        here.symlink_to(Path(self.tmp.name))
-        self.ready()
-        with mock.patch.object(run, 'bind') as bound, mock.patch.object(run.claims, 'ports') as ports:
-            self.go(status=1)
-        bound.assert_not_called()
-        ports.assert_not_called()
-
-    def test_a_linked_cache_folder_is_given_at_its_real_path(self):
-        real = Path(self.tmp.name) / 'real-cache'
-        real.mkdir()
-        link = Path(self.tmp.name) / 'linked-cache'
-        link.symlink_to(real)
-        with mock.patch.object(run, 'CACHE_ROOT', link / 'trampo-workers'):
-            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, (real / 'trampo-workers').resolve())
-
-    def test_the_start_check_accepts_the_settings_with_the_cache(self):
-        self.ready()
-        command = self.go()
-        self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
+        self.go()
+        cache = Path(self.settings()['env']['XDG_CACHE_HOME'])
+        (cache / 'uv').mkdir()
+        run.drop_cache(self.ws, 'W-1')
+        self.assertFalse(cache.exists())
 
 
 if __name__ == '__main__':

@@ -40,6 +40,7 @@ import re
 import contextlib
 import io
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -418,7 +419,7 @@ def gates_seen(ws, item, worker=None):
     return unseen
 
 
-def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
+def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None, cache=None):
     """Tie a worktree outside the workspace to it, in the machine's own folder, where no checkout can carry it. The hosts
     and the port block dispatch gave the worker go with it, so the spawn check compares a start with what dispatch
     decided."""
@@ -426,7 +427,7 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
-                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller}), encoding='utf-8')
+                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller, 'cache': cache}), encoding='utf-8')
 
 
 def worker_config(ws):
@@ -528,35 +529,53 @@ def item_hosts(run, item):
     return None
 
 
-# rebuildable tool caches (uv, pip and the rest that follow XDG_CACHE_HOME), one folder per worker; read from the home
-# folder, never from XDG_CACHE_HOME, which inside a worker already names its own cache, so the gate there computes the
-# same sandbox as dispatch did
+# rebuildable tool caches (uv, pip and the rest that follow XDG_CACHE_HOME), one folder per worker. Dispatch works the
+# path out once and keeps it in the binding, so the gate and the spawn check read it back rather than work it out again
 CACHE_ROOT = Path(os.path.realpath(Path.home())) / '.cache' / 'trampo-workers'
 
 
 def cache_dir(ws, item):
-    """The worker's cache folder at its real path, which the sandbox matches. The tag is the workspace's real path
-    folded to one case, since a case-insensitive disk lets dispatch and a worker's gate spell it differently, and it
-    stays the same across a remount, which a device number would not."""
-    tag = hashlib.sha256(os.path.realpath(ws).casefold().encode()).hexdigest()[:8]
-    return Path(os.path.realpath(CACHE_ROOT)) / f'{tag}-{item}'
+    tag = hashlib.sha256(os.path.realpath(ws).encode()).hexdigest()[:8]
+    return Path(CACHE_ROOT) / f'{tag}-{item}'
 
 
 def make_cache(ws, item):
-    """Makes the worker's cache folder, refusing one that is a link, not a folder, or not this user's: another worker
-    with writes above it could have planted it."""
+    """The worker's cache folder at its real path, which the sandbox matches, made if missing. Refused when the root of
+    the cache folders or the folder itself is a link, not a folder or not this user's (a worker with writes above it
+    could have planted it), or when its real path meets the workspace, the home folder, ~/.ssh or a credential folder."""
     here = cache_dir(ws, item)
-    here.parent.mkdir(parents=True, exist_ok=True)
     try:
-        here.mkdir()
-    except FileExistsError:
-        pass
-    st = os.lstat(here)
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise Refused(f'{here} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
+        here.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            here.mkdir()
+        except FileExistsError:
+            pass
+        for folder in (here.parent, here):
+            st = os.lstat(folder)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                raise Refused(f'{folder} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
+    except OSError as e:
+        raise Refused(f'the cache folder {here} cannot be made ({e.strerror}): fix that folder, then dispatch {item} again')
+    real = Path(os.path.realpath(here))
+    home = Path(os.path.realpath(Path.home()))
+    keep = [Path(os.path.realpath(ws)), home / '.ssh',
+            *(Path(os.path.realpath(os.path.expanduser(k))) for k in common.listed(worker_config(ws), 'credential_dirs'))]
+    if real == home or real in home.parents or any(real == k or k in real.parents or real in k.parents for k in keep):
+        raise Refused(f'the cache folder {here} is really {real}, which meets the workspace, the home folder or a credential '
+                      f'folder: point {CACHE_ROOT} at a folder of its own, then dispatch {item} again')
+    return str(real)
 
 
-def sandbox(ws, item, tree, hosts=()):
+def drop_cache(ws, item):
+    """Removes the cache of an item whose close-out passed, unless the binding is gone or names a link."""
+    bound = next((b for b in common.bindings() if b.get('item') == item and b.get('cache')
+                  and os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws)), None)
+    here = Path(str(bound['cache'])) if bound else None
+    if here and here.is_dir() and not here.is_symlink() and here.parent == Path(os.path.realpath(CACHE_ROOT)):
+        shutil.rmtree(here, ignore_errors=True)
+
+
+def sandbox(ws, item, tree, hosts=(), cache=None):
     """The sandbox a worker on this item runs in. The spawn check compares a start's settings with this, so a file
     edited after dispatch wrote it starts nothing."""
     ws, tree = Path(ws).resolve(), Path(tree)
@@ -569,7 +588,7 @@ def sandbox(ws, item, tree, hosts=()):
     state = common.state_dir(ws)
     cfg = worker_config(ws)
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
-           'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state), str(cache_dir(ws, item)),
+           'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state), *([cache] if cache else []),
                                          *writable_dirs(cfg, keys, ws)],
                           'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
@@ -598,8 +617,8 @@ def writable_dirs(cfg, keys, ws):
         if real == home or real in home.parents or real == Path(real.anchor):
             raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
         cache = Path(os.path.realpath(CACHE_ROOT))
-        if real == cache or cache in real.parents or real in cache.parents:
-            raise Refused(f'run: writable_dirs lists {d}, which holds the workers\' cache folders or lies inside them: each '
+        if real == cache or cache in real.parents:
+            raise Refused(f'run: writable_dirs lists {d}, which is the workers\' cache folders or lies inside them: each '
                           'worker may write only its own')
         if any(real == c or c in real.parents or real in c.parents for c in creds):
             raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh or a folder under run: credential_dirs')
@@ -614,15 +633,15 @@ def writable_dirs(cfg, keys, ws):
 WORKER_ENV = 'TRAMPO_WORKER'
 
 
-def settings(ws, item, tree, hosts=(), ports=(), controller=None):
+def settings(ws, item, tree, hosts=(), ports=(), controller=None, cache=None):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
-    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item, 'XDG_CACHE_HOME': str(cache_dir(ws, item))}
+    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item, **({'XDG_CACHE_HOME': cache} if cache else {})}
     # the runtime's background guard holds file writes to the workspace's checkout; the gate fences them to the
     # sandbox's own folders instead (hooks.worker_reach_why), so the worker can write its record. The runtime holds
     # messages between sessions of different permission modes, and the controller prompts while the worker does not;
     # it has no setting that accepts one sender only, so a worker with a controller to hear accepts every session's
     # (owner's decision) and its goal names the one it follows
-    out = {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
+    out = {'sandbox': sandbox(ws, item, tree, hosts, cache), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
            'worktree': {'bgIsolation': 'none'}}
     if controller:
         out['crossSessionInbound'] = 'accept'
@@ -713,12 +732,12 @@ def dispatch(run, item, brief, worktree):
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
-    make_cache(run.ws, item)
+    cache = make_cache(run.ws, item)
     ports = claims.ports(run.ws, item, f'run {run.name}') if claims.port_range(worker_config(run.ws)) else ()
     if ports is None:
         raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
     controller = dispatcher()
-    bind(tree, run.ws, run.name, item, hosts, ports, controller)
+    bind(tree, run.ws, run.name, item, hosts, ports, controller, cache)
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
@@ -726,7 +745,7 @@ def dispatch(run, item, brief, worktree):
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
         print(f'{item}: the worker gets no copy of its item, because {why}: put what it needs in the brief', file=sys.stderr)
-    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports, controller), indent=1), encoding='utf-8')
+    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports, controller, cache), indent=1), encoding='utf-8')
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
             'it, and the observable condition that resumes it. A refused command is a park: name the exact command, and never reach '
@@ -1124,6 +1143,8 @@ def main(argv=None):
         elif a.cmd == 'confirm':
             lacks = confirm(run, a.item)
             print('\n'.join(lacks) if lacks else f'{a.item}: every row of the close-out checklist is there')
+            if not lacks:
+                drop_cache(run.ws, a.item)
             return 1 if lacks else 0
         elif a.cmd == 'wait':
             if a.since and not STAMP.fullmatch(a.since):

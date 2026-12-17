@@ -671,7 +671,8 @@ def settings_why(value, ws, cwd, cmd=''):
     if folder != 'workers' or item == name or not tree:
         return wrote
     import run
-    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or [], bound.get('controller')):
+    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or [], bound.get('controller'),
+                           bound.get('cache')):
         return f'settings that are the ones dispatch wrote: {value} differs from what dispatch writes for {item}'
     # ponytail: a command-reading check; the file can still change between this read and the runtime's own
     if shellread.shell_write(cmd, [name]) or re.search(rf'(?<![\w-])(?:rm|touch|chmod|unlink)\b[^;&|\n]*{re.escape(name)}', cmd):
@@ -755,7 +756,8 @@ def worker_reach_why(ws, data, path):
         return (f'no dispatch binding for {item} names this workspace on this machine, so what its sandbox allows cannot '
                 'be worked out and its file tools write nothing: park and say so')
     try:
-        box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [])['filesystem']
+        box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [],
+                          bound.get('cache'))['filesystem']
     except run.Refused as e:
         return f'the sandbox of the worker on {item} cannot be worked out ({e}), so its file tools write nothing'
     if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
