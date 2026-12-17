@@ -39,6 +39,10 @@ class Case(unittest.TestCase):
             draft.write_text(f'title: {title}\nneeds: {needs}\n\nbody\n')
             self.slot('tracker', 'create', str(draft))
         self.tree = self.repo(self.code, top / 'code-w1')
+        self.caches = top / 'home-cache'
+        cache = mock.patch.object(run, 'CACHE_ROOT', self.caches)
+        cache.start()
+        self.addCleanup(cache.stop)
 
     def repo(self, code, tree):
         code.mkdir()
@@ -353,7 +357,8 @@ class Dispatch2(DispatchWorld):
         self.probes()
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
-        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1'})
+        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1',
+                                                              'XDG_CACHE_HOME': str(run.cache_dir(self.ws, 'W-1'))})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -1274,6 +1279,36 @@ class ReviewNamesRepository(Case):
         self.two()
         self.assertIn(self.SAID, slot.merge_refusal(self.ws, ['7']))
         self.assertNotIn(self.SAID, slot.merge_refusal(self.ws, ['code#7']))
+
+
+class Caches(DispatchWorld):
+    def settings(self, item='W-1'):
+        return json.loads((self.ws / f'sessions/export/workers/{item}.settings.json').read_text())
+
+    def test_a_worker_caches_in_its_own_folder_which_only_it_may_write_and_dispatch_makes(self):
+        self.ready()
+        self.go()
+        written = self.settings()
+        cache = Path(written['env']['XDG_CACHE_HOME'])
+        self.assertEqual(cache.parent, self.caches)
+        self.assertTrue(cache.name.endswith('-W-1'))
+        self.assertTrue(cache.is_dir())
+        self.assertIn(str(cache), written['sandbox']['filesystem']['allowWrite'])
+        self.assertNotIn(str(self.caches), written['sandbox']['filesystem']['allowWrite'])
+
+    def test_two_items_and_two_workspaces_never_share_a_cache_folder(self):
+        self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(self.ws, 'W-2'))
+        other = Path(self.tmp.name) / 'other' / 'ws'
+        self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(other, 'W-1'))
+
+    def test_the_cache_folder_does_not_follow_the_callers_own_cache_variable(self):
+        with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
+            self.assertEqual(run.cache_dir(self.ws, 'W-1').parent, self.caches)
+
+    def test_the_start_check_accepts_the_settings_with_the_cache(self):
+        self.ready()
+        command = self.go()
+        self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
 
 
 if __name__ == '__main__':

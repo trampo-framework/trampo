@@ -761,7 +761,7 @@ def worker_reach_why(ws, data, path):
     if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
-    return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/ and '
+    return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/, its cache folder and '
             'the folders under run: writable_dirs. Write there, or park with what you needed to write')
 
 

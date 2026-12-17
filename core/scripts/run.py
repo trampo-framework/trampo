@@ -528,6 +528,17 @@ def item_hosts(run, item):
     return None
 
 
+# rebuildable tool caches (uv, pip and the rest that follow XDG_CACHE_HOME), one folder per worker; read from the home
+# folder, never from XDG_CACHE_HOME, which inside a worker already names its own cache, so the gate there computes the
+# same sandbox as dispatch did
+CACHE_ROOT = Path.home() / '.cache' / 'trampo-workers'
+
+
+def cache_dir(ws, item):
+    tag = hashlib.sha256(os.path.realpath(ws).encode()).hexdigest()[:8]
+    return Path(CACHE_ROOT) / f'{tag}-{item}'
+
+
 def sandbox(ws, item, tree, hosts=()):
     """The sandbox a worker on this item runs in. The spawn check compares a start's settings with this, so a file
     edited after dispatch wrote it starts nothing."""
@@ -541,7 +552,7 @@ def sandbox(ws, item, tree, hosts=()):
     state = common.state_dir(ws)
     cfg = worker_config(ws)
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
-           'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
+           'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state), str(cache_dir(ws, item)),
                                          *writable_dirs(cfg, keys, ws)],
                           'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
@@ -584,7 +595,7 @@ WORKER_ENV = 'TRAMPO_WORKER'
 
 def settings(ws, item, tree, hosts=(), ports=(), controller=None):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
-    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
+    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item, 'XDG_CACHE_HOME': str(cache_dir(ws, item))}
     # the runtime's background guard holds file writes to the workspace's checkout; the gate fences them to the
     # sandbox's own folders instead (hooks.worker_reach_why), so the worker can write its record. The runtime holds
     # messages between sessions of different permission modes, and the controller prompts while the worker does not;
@@ -689,6 +700,7 @@ def dispatch(run, item, brief, worktree):
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
+    cache_dir(run.ws, item).mkdir(parents=True, exist_ok=True)
     record = (run.ws / 'sessions' / item).resolve()
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
