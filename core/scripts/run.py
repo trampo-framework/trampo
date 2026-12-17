@@ -534,48 +534,69 @@ def item_hosts(run, item):
 CACHE_ROOT = Path(os.path.realpath(Path.home())) / '.cache' / 'trampo-workers'
 
 
+def spelled(path):
+    """A real path in one spelling: folded to one case when its disk ignores case, so one folder gives one name there and
+    two folders that differ only by case keep two names on a disk that does not."""
+    real = os.path.realpath(path)
+    other = real.swapcase()
+    try:
+        return real.casefold() if other != real and os.path.samefile(real, other) else real
+    except OSError:
+        return real
+
+
 def cache_dir(ws, item):
-    tag = hashlib.sha256(os.path.realpath(ws).encode()).hexdigest()[:8]
-    return Path(CACHE_ROOT) / f'{tag}-{item}'
+    name = spelled(ws)
+    tag = hashlib.sha256(name.encode()).hexdigest()[:8]
+    return Path(CACHE_ROOT) / f"{tag}-{item.casefold() if name != os.path.realpath(ws) else item}"
 
 
 def make_cache(ws, item):
-    """(the worker's cache folder at its real path, which the sandbox matches, or None; why there is none). Made if
-    missing. None when the team opens a folder holding the cache root to every worker, which would let one worker fill
-    another's cache, or when the folder cannot be made: the worker then runs without one. Refused when the root or the
-    folder is a link, not a folder or not this user's (a worker with writes above it could have planted it), or when its
-    real path meets the workspace, the home folder, ~/.ssh or a credential folder."""
+    """(the worker's cache folder at its real path, which the sandbox matches, or None; why there is none). Nothing is
+    made until the checks pass. None when the team opens a folder holding the cache root to every worker, which would
+    let one worker fill another's cache, or when the folder cannot be made: the worker then runs without one. Refused
+    when the root or the folder is a link, not a folder or not this user's (a worker with writes above it could have
+    planted it), or when its real path meets the workspace, the home folder, ~/.ssh or a credential folder."""
+    cfg = worker_config(ws)
+    keys = common.listed(cfg, 'credential_dirs')
+    writable_dirs(cfg, keys, ws)
     here = cache_dir(ws, item)
     root = Path(os.path.realpath(CACHE_ROOT))
-    for d in common.listed(worker_config(ws), 'writable_dirs'):
+    for d in common.listed(cfg, 'writable_dirs'):
         if Path(os.path.realpath(os.path.expanduser(d))) in root.parents:
             return None, f'run: writable_dirs opens {d}, which holds every worker\'s cache, so each worker keeps the home folder\'s'
+    real = root / here.name
+    home = Path(os.path.realpath(Path.home()))
+    keep = [Path(os.path.realpath(ws)), home / '.ssh', *(Path(os.path.realpath(os.path.expanduser(k))) for k in keys)]
+    if real == home or real in home.parents or any(real == k or k in real.parents or real in k.parents for k in keep):
+        raise Refused(f'the cache folder {here} is really {real}, which meets the workspace, the home folder or a credential '
+                      f'folder: point {CACHE_ROOT} at a folder of its own, then dispatch {item} again')
+
+    def owned(folder):
+        st = os.lstat(folder)
+        if stat.S_ISLNK(st.st_mode) or st.st_uid != os.getuid():
+            raise Refused(f'{folder} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
+        if not stat.S_ISDIR(st.st_mode):
+            raise NotADirectoryError(20, 'not a folder')
     try:
-        here.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(CACHE_ROOT):
+            owned(CACHE_ROOT)
+        Path(CACHE_ROOT).mkdir(parents=True, exist_ok=True)
+        owned(CACHE_ROOT)
         try:
             here.mkdir()
         except FileExistsError:
             pass
-        for folder in (here.parent, here):
-            st = os.lstat(folder)
-            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-                raise Refused(f'{folder} is a link, not a folder, or not yours: remove it, then dispatch {item} again')
+        owned(here)
     except OSError as e:
         return None, f'the cache folder {here} cannot be made ({e.strerror})'
-    real = Path(os.path.realpath(here))
-    home = Path(os.path.realpath(Path.home()))
-    keep = [Path(os.path.realpath(ws)), home / '.ssh',
-            *(Path(os.path.realpath(os.path.expanduser(k))) for k in common.listed(worker_config(ws), 'credential_dirs'))]
-    if real == home or real in home.parents or any(real == k or k in real.parents or real in k.parents for k in keep):
-        raise Refused(f'the cache folder {here} is really {real}, which meets the workspace, the home folder or a credential '
-                      f'folder: point {CACHE_ROOT} at a folder of its own, then dispatch {item} again')
     return str(real), None
 
 
 def drop_cache(ws, item):
     """Removes the cache of an item whose close-out passed, unless the binding is gone or names a link."""
     bound = next((b for b in common.bindings() if b.get('item') == item and b.get('cache')
-                  and os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws)), None)
+                  and spelled(str(b.get('workspace'))) == spelled(ws)), None)
     here = Path(str(bound['cache'])) if bound else None
     if here and here.is_dir() and not here.is_symlink() and here.parent == Path(os.path.realpath(CACHE_ROOT)):
         shutil.rmtree(here, ignore_errors=True)

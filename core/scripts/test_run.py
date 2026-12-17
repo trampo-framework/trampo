@@ -1298,7 +1298,7 @@ class Caches(DispatchWorld):
         written = self.settings()
         cache = Path(written['env']['XDG_CACHE_HOME'])
         self.assertEqual(cache.parent, self.caches.resolve())
-        self.assertTrue(cache.name.endswith('-W-1'))
+        self.assertTrue(cache.name.casefold().endswith('-w-1'))
         self.assertTrue(cache.is_dir())
         self.assertIn(str(cache), written['sandbox']['filesystem']['allowWrite'])
         self.assertNotIn(str(self.caches.resolve()), written['sandbox']['filesystem']['allowWrite'])
@@ -1369,6 +1369,28 @@ class Caches(DispatchWorld):
             said = self.go()
             self.assertFalse(run.cache_dir(self.ws, 'W-1').exists())
         self.assertIn("holds every worker's cache", said)
+
+    def test_the_cache_root_opened_to_every_worker_refuses_before_any_binding_or_folder(self):
+        self.ready()
+        with mock.patch.object(run, 'worker_config', return_value={'writable_dirs': [str(self.caches)]}), \
+                mock.patch.object(run, 'bind') as bound:
+            self.assertIn("workers' cache folders", self.go(status=1))
+        bound.assert_not_called()
+        self.assertFalse(run.cache_dir(self.ws, 'W-1').exists())
+
+    def test_a_planted_root_link_gets_nothing_made_in_its_target(self):
+        target = Path(self.tmp.name) / 'target'
+        target.mkdir()
+        self.caches.symlink_to(target)
+        self.ready()
+        self.go(status=1)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_one_workspace_spelled_two_ways_on_a_disk_that_ignores_case_gets_one_folder(self):
+        upper = Path(str(self.ws).swapcase())
+        if not upper.exists() or not os.path.samefile(self.ws, upper):
+            self.skipTest('this disk tells letter case apart')
+        self.assertEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(upper, 'w-1'))
 
     def test_a_confirmed_items_cache_is_removed(self):
         self.ready()
