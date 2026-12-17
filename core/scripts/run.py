@@ -584,8 +584,8 @@ WORKER_ENV = 'TRAMPO_WORKER'
 
 def worker_cache(tree):
     """Where a worker's rebuildable tool caches go: a folder in its linked worktree's own git folder, which its sandbox
-    already lets it, and no other worker, write, and which goes when the worktree does. None for a main checkout, whose
-    git folder every worker on it shares, or when git cannot name the folder."""
+    already lets it write, and which goes when the worktree does. None for a main checkout, whose git folder every worker
+    on it shares, or when git cannot name the folder."""
     ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
     ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     if not (ok and ok2 and gitdir) or os.path.realpath(gitdir) == os.path.realpath(shared):
