@@ -4,7 +4,6 @@ refuses a worker the run is not ready for, and the checks that follow a worker i
 import contextlib
 import io
 import json
-import shutil
 import os
 import re
 import sys
@@ -40,10 +39,6 @@ class Case(unittest.TestCase):
             draft.write_text(f'title: {title}\nneeds: {needs}\n\nbody\n')
             self.slot('tracker', 'create', str(draft))
         self.tree = self.repo(self.code, top / 'code-w1')
-        self.caches = top / 'home-cache'
-        cache = mock.patch.object(run, 'CACHE_ROOT', self.caches)
-        cache.start()
-        self.addCleanup(cache.stop)
 
     def repo(self, code, tree):
         code.mkdir()
@@ -359,7 +354,7 @@ class Dispatch2(DispatchWorld):
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
         self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1',
-                                                              'XDG_CACHE_HOME': os.path.realpath(run.cache_dir(self.ws, 'W-1'))})
+                                                              'XDG_CACHE_HOME': run.worker_cache(self.tree)})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -1283,8 +1278,8 @@ class ReviewNamesRepository(Case):
 
 
 class Caches(DispatchWorld):
-    def settings(self, item='W-1'):
-        return json.loads((self.ws / f'sessions/export/workers/{item}.settings.json').read_text())
+    def settings(self):
+        return json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
 
     def write_as_worker(self, path, item='W-1'):
         call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
@@ -1292,113 +1287,25 @@ class Caches(DispatchWorld):
         with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
             return hooks.gate_why(call) or ''
 
-    def test_a_worker_caches_in_its_own_folder_which_only_it_may_write_and_dispatch_makes(self):
-        self.ready()
-        self.go()
-        written = self.settings()
-        cache = Path(written['env']['XDG_CACHE_HOME'])
-        self.assertEqual(cache.parent, self.caches.resolve())
-        self.assertTrue(cache.name.casefold().endswith('-w-1'))
-        self.assertTrue(cache.is_dir())
-        self.assertIn(str(cache), written['sandbox']['filesystem']['allowWrite'])
-        self.assertNotIn(str(self.caches.resolve()), written['sandbox']['filesystem']['allowWrite'])
-
-    def test_two_items_and_two_workspaces_never_share_a_cache_folder(self):
-        self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(self.ws, 'W-2'))
-        other = Path(self.tmp.name) / 'other' / 'ws'
-        other.mkdir(parents=True)
-        self.assertNotEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(other, 'W-1'))
-        upper = Path(self.tmp.name) / 'Other' / 'ws'
-        if not upper.exists():
-            upper.mkdir(parents=True)
-            self.assertNotEqual(run.cache_dir(other, 'W-1'), run.cache_dir(upper, 'W-1'))
-
-    def test_the_gate_and_the_start_check_read_the_cache_dispatch_kept_not_one_worked_out_again(self):
+    def test_a_worker_caches_in_its_own_worktrees_git_folder_which_its_sandbox_already_opens(self):
         self.ready()
         command = self.go()
-        cache = Path(self.settings()['env']['XDG_CACHE_HOME'])
-        with mock.patch.object(run, 'CACHE_ROOT', Path(self.tmp.name) / 'moved'), \
-                mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.tmp.name) / 'elsewhere')}):
-            self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
-            self.assertEqual(self.write_as_worker(cache / 'uv' / 'x'), '')
-            self.assertIn('outside what its sandbox', self.write_as_worker(self.caches / 'other-W-2' / 'x'))
+        written = self.settings()
+        gitdir = testenv.sh(self.tree, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        self.assertEqual(written['env']['XDG_CACHE_HOME'], str(Path(gitdir) / 'trampo-cache'))
+        self.assertIn(gitdir, written['sandbox']['filesystem']['allowWrite'])
+        self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
+        self.assertEqual(self.write_as_worker(Path(gitdir) / 'trampo-cache' / 'uv' / 'x'), '')
 
-    def test_a_folder_at_or_inside_the_cache_root_is_never_opened_to_every_worker(self):
-        for d in (self.caches, self.caches / 'x-W-2'):
-            with self.subTest(d=d):
-                with self.assertRaisesRegex(run.Refused, "workers' cache folders"):
-                    run.writable_dirs({'writable_dirs': [str(d)]}, [], self.ws)
-        self.caches.parent.joinpath('shared').mkdir()
-        self.assertTrue(run.writable_dirs({'writable_dirs': [str(self.caches.parent / 'shared')]}, [], self.ws))
-
-    def test_a_link_planted_at_a_cache_folder_or_its_root_stops_dispatch_before_any_binding(self):
-        target = Path(self.tmp.name) / 'elsewhere'
-        target.mkdir()
-        for planted in (run.cache_dir(self.ws, 'W-1'), self.caches):
-            with self.subTest(planted=planted):
-                if planted == self.caches:
-                    shutil.rmtree(self.caches)
-                planted.parent.mkdir(parents=True, exist_ok=True)
-                planted.symlink_to(target)
-                self.ready()
-                with mock.patch.object(run, 'bind') as bound:
-                    self.assertIn('is a link, not a folder, or not yours', self.go(status=1))
-                bound.assert_not_called()
-                planted.unlink()
-
-    def test_a_cache_that_would_land_in_the_workspace_is_refused(self):
-        with mock.patch.object(run, 'CACHE_ROOT', self.ws / 'sessions'), \
-                mock.patch.object(run, 'worker_config', return_value={}):
-            with self.assertRaisesRegex(run.Refused, 'meets the workspace'):
-                run.make_cache(self.ws, 'W-1')
-
-    def test_a_cache_root_that_cannot_be_made_leaves_the_worker_without_one_and_says_so(self):
-        self.caches.write_text('a file')
-        self.ready()
-        said = self.go()
-        self.assertIn('the worker gets no cache folder of its own, because the cache folder', said)
-        written = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
-        self.assertNotIn('XDG_CACHE_HOME', written['env'])
-
-    def test_a_team_that_opens_the_folder_holding_the_cache_root_gets_no_per_worker_cache(self):
-        shared = Path(self.tmp.name) / 'home' / '.cache'
-        shared.mkdir(parents=True)
-        self.ready()
-        with mock.patch.object(run, 'CACHE_ROOT', shared / 'trampo-workers'), \
-                mock.patch.object(run, 'worker_config', return_value={'writable_dirs': [str(shared)]}):
-            said = self.go()
-            self.assertFalse(run.cache_dir(self.ws, 'W-1').exists())
-        self.assertIn("holds every worker's cache", said)
-
-    def test_the_cache_root_opened_to_every_worker_refuses_before_any_binding_or_folder(self):
-        self.ready()
-        with mock.patch.object(run, 'worker_config', return_value={'writable_dirs': [str(self.caches)]}), \
-                mock.patch.object(run, 'bind') as bound:
-            self.assertIn("workers' cache folders", self.go(status=1))
-        bound.assert_not_called()
-        self.assertFalse(run.cache_dir(self.ws, 'W-1').exists())
-
-    def test_a_planted_root_link_gets_nothing_made_in_its_target(self):
-        target = Path(self.tmp.name) / 'target'
-        target.mkdir()
-        self.caches.symlink_to(target)
-        self.ready()
-        self.go(status=1)
-        self.assertEqual(list(target.iterdir()), [])
-
-    def test_one_workspace_spelled_two_ways_on_a_disk_that_ignores_case_gets_one_folder(self):
-        upper = Path(str(self.ws).swapcase())
-        if not upper.exists() or not os.path.samefile(self.ws, upper):
-            self.skipTest('this disk tells letter case apart')
-        self.assertEqual(run.cache_dir(self.ws, 'W-1'), run.cache_dir(upper, 'w-1'))
-
-    def test_a_confirmed_items_cache_is_removed(self):
+    def test_another_workers_cache_is_outside_its_sandbox(self):
+        other = self.repo(Path(self.tmp.name) / 'code2', Path(self.tmp.name) / 'code-w2')
+        theirs = Path(run.worker_cache(other))
         self.ready()
         self.go()
-        cache = Path(self.settings()['env']['XDG_CACHE_HOME'])
-        (cache / 'uv').mkdir()
-        run.drop_cache(self.ws, 'W-1')
-        self.assertFalse(cache.exists())
+        self.assertIn('outside what its sandbox', self.write_as_worker(theirs / 'uv' / 'x'))
+
+    def test_a_folder_git_cannot_name_gives_no_cache(self):
+        self.assertIsNone(run.worker_cache(Path(self.tmp.name)))
 
 
 if __name__ == '__main__':
