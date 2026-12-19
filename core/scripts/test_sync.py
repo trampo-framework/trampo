@@ -140,6 +140,23 @@ class Conflict(Case):
         self.assertTrue(self.level())
         self.assertEqual((self.ws / 'notes.md').read_text(), 'one\ntheirs\nmine\n')
 
+    def test_continue_on_a_replay_a_person_locked_refuses_before_pushing_and_then_continues(self):
+        _, text = self.sync()
+        w = Path(next(l for l in text.splitlines() if 'worktree: ' in l).split('worktree: ')[1])
+        testenv.sh(self.ws, 'git', 'worktree', 'lock', '--reason', 'resolving by hand', str(w))
+        (w / 'notes.md').write_text('one\ntheirs\nmine\n')
+        testenv.sh(w, 'git', 'add', 'notes.md')
+        origin_before = self.rev('refs/heads/main', self.origin)
+        code, text = self.sync('--continue')
+        self.assertEqual(code, 1, text)
+        self.assertIn(f'git worktree unlock {w}', text)
+        self.assertEqual(self.rev('refs/heads/main', self.origin), origin_before)
+        self.assertEqual(self.rev('HEAD'), self.before)
+        testenv.sh(self.ws, 'git', 'worktree', 'unlock', str(w))
+        code, text = self.sync('--continue')
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.level())
+
     def test_stranding_keeps_the_conflicting_commit_on_a_ref_and_still_moves_the_branch(self):
         code, text = self.sync('--strand')
         self.assertEqual(code, 0, text)
@@ -198,13 +215,23 @@ class RefusedWorktree(Case):
     """A sandbox can allow the temporary folder and the state write but refuse `git worktree add`."""
 
     def refuse_worktree(self, step=('worktree', 'add'), error=None):
-        real = sync.out
+        real_out, real_run = sync.out, sync.run
 
         def out(cwd, *args):
             if args[:len(step)] == step:
                 raise error or sync.Stop(1, f'git {step[0]} failed')
-            return real(cwd, *args)
-        return unittest.mock.patch.object(sync, 'out', out)
+            return real_out(cwd, *args)
+
+        def run(cwd, *args, binary=False):
+            if args[:len(step)] == step:
+                if error:
+                    raise error
+                return 128, ''
+            return real_run(cwd, *args, binary=binary)
+        stack = contextlib.ExitStack()
+        stack.enter_context(unittest.mock.patch.object(sync, 'out', out))
+        stack.enter_context(unittest.mock.patch.object(sync, 'run', run))
+        return stack
 
     def test_a_refused_worktree_leaves_no_waiting_replay(self):
         self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
@@ -343,6 +370,29 @@ class RefusedWorktree(Case):
         with unittest.mock.patch.object(sync, 'out', out):
             code, text = self.sync()
         self.assertEqual((code, seen), (0, [sync.SETTING_UP]), text)
+
+    def test_on_a_git_without_a_reason_for_add_the_setup_lock_still_reads_as_the_syncs_own(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        seen, refused, real_out, real_run = [], [], sync.out, sync.run
+
+        def run(cwd, *args, binary=False):
+            # git before 2.33 takes --reason only on `worktree lock`, and refuses it on `worktree add` as a usage error
+            if args[:2] == ('worktree', 'add') and '--reason' in args:
+                refused.append(args)
+                return 129, ''
+            return real_run(cwd, *args, binary=binary)
+
+        def out(cwd, *args):
+            if args[:2] == ('checkout', '-q'):
+                seen.append(sync.lock_reason(next((self.common() / 'worktrees').glob('*'))))
+            code, text = run(cwd, *args)
+            if code:
+                raise sync.Stop(1, f'git {" ".join(args[:3])} failed')
+            return text.strip()
+        with unittest.mock.patch.object(sync, 'run', run), unittest.mock.patch.object(sync, 'out', out):
+            code, text = self.sync()
+        self.assertEqual((code, seen, len(refused)), (0, [sync.SETTING_UP], 1), text)
+        self.assertTrue(self.level())
 
     def test_a_replay_a_person_settled_back_to_the_team_copy_is_kept(self):
         w = self.killed_setup('skipped by hand')

@@ -2,7 +2,8 @@
 """Bring this checkout's team branch level with origin without touching anyone's uncommitted work (storage: git).
 
   sync.py <workspace>             fetch, send local commits, move the branch to origin's
-  sync.py <workspace> --continue  after resolving a replay conflict in the folder it printed
+  sync.py <workspace> --continue  after resolving a replay conflict in the folder it printed; refused, before
+                                  anything is pushed, while a person's git worktree lock is on that folder
   sync.py <workspace> --abort     drop the replay; the branch is left as it was
   sync.py <workspace> --strand    as the default, but a commit that conflicts is skipped and kept on
                                   refs/sync/stranded/<time>; the branch still moves
@@ -450,7 +451,20 @@ class Sync:
             run(self.ws, 'worktree', 'prune')
 
     def set_up_worktree(self):
-        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock', '--reason', SETTING_UP, str(self.w), self.origin)
+        add = ('worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock')
+        code, _ = run(self.ws, *add, '--reason', SETTING_UP, str(self.w), self.origin)
+        # git before 2.33 refuses --reason on add as a usage error, and its plain --lock writes "added with --lock", which
+        # reads as a person's lock
+        if code == 129:
+            out(self.ws, *add, str(self.w), self.origin)
+            entry = self.entry_of(self.w)
+            if entry is None:
+                raise Stop(1, f'git made no worktree entry for {self.w}')
+            fd = os.open(entry / 'locked', os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(SETTING_UP + '\n')
+        elif code:
+            raise Stop(1, 'git worktree add -q failed')
         # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
@@ -509,6 +523,11 @@ class Sync:
             if mode == '--continue':
                 if not self.w or not self.w.is_dir():
                     raise Stop(1, 'no sync in progress')
+                # the replay's worktree is removed once it is pushed, and a person's lock stops that removal
+                entry = self.entry_of(self.w)
+                if entry and held(entry):
+                    raise Stop(1, f'{self.w} is locked (git worktree lock): run git worktree unlock {self.w}, then --continue; '
+                                  'nothing was pushed')
                 self.continue_replay()
             else:
                 self.start_replay()
