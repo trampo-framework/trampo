@@ -150,7 +150,7 @@ def words(cmd):
     out = []
     for seg in segments(cmd):
         try:
-            toks = shlex.split(uncommented(seg))
+            toks = shlex.split(_normalize_ansi_c(uncommented(seg)))
         except ValueError:
             toks = []
             for t in seg.split():
@@ -450,6 +450,34 @@ def heredoc_data(cmd):
     return data
 
 
+
+_ANSI_C_QUOTE = re.compile(r"\$'((?:\\.|[^'\\])*)'")
+_CURL_JOINED_O = re.compile(r'^(-[a-zA-Z]*?o)(.+)$')
+_WGET_JOINED_O = re.compile(r'^(-[a-zA-Z]*?[oO])(.+)$')
+
+
+def _normalize_ansi_c(seg):
+    """Replace bash ANSI-C $'...' strings with single-quoted text so shlex splits them as the shell does."""
+    return _ANSI_C_QUOTE.sub(lambda m: "'" + m.group(1) + "'", seg)
+
+
+def _join_write_words(toks):
+    """Join unquoted words for write checks, splitting joined -o/-O output paths on curl/wget."""
+    rest = unwrapped(toks)
+    prog = rest[0].rsplit('/', 1)[-1] if rest else ''
+    pat = _CURL_JOINED_O if prog == 'curl' else _WGET_JOINED_O if prog == 'wget' else None
+    if not pat:
+        return ' '.join(toks)
+    split_toks = []
+    for t in toks:
+        m = pat.match(t)
+        if m:
+            split_toks.extend((m.group(1), m.group(2)))
+        else:
+            split_toks.append(t)
+    return ' '.join(split_toks)
+
+
 def write_texts(cmd):
     """The command as a check on what it writes reads it: each part as typed and as the shell splits it into words,
     so a name spelled with quotes or backslashes inside it is still the name, and each heredoc body it keeps, whole.
@@ -466,12 +494,12 @@ def write_texts(cmd):
     shell.append(cmd[at:])
     line = ''.join(shell)
     if UNMODELLED.search(line) or comment_or_open_quote(line):
-        return cmd + '\n' + '\n'.join(' '.join(w) for w in words(cmd))
+        return cmd + '\n' + '\n'.join(_join_write_words(w) for w in words(cmd))
     out = []
     for seg, into_pipe in zip(segments(line), feeds_a_pipe(line)):
         if piped or into_pipe or WRITES_FILE.search(UNQUOTED(seg)) or OUTPUT_OPTION.search(seg) or not ONLY_READS.search(seg) \
                 or RUNS_INSIDE.search(seg) or RUNS_TEXT.search(seg):
-            out.extend([seg, *(' '.join(w) for w in words(seg))])
+            out.extend([seg, *(_join_write_words(w) for w in words(seg))])
     return '\n'.join(out + bodies)
 
 

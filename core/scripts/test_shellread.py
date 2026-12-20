@@ -311,3 +311,25 @@ class Quoting(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class QuotedDownloadSplitTests(unittest.TestCase):
+    def test_quoted_and_escaped_curl_wget_split_joined_output_path(self):
+        spellings = (
+            '"curl" -oslots/tracker.md https://x',
+            "'curl' -oslots/tracker.md https://x",
+            "$'curl' -oslots/tracker.md https://x",
+            'c"url" -oslots/tracker.md https://x',
+            'cu""rl -oslots/tracker.md https://x',
+            r'c\url -oslots/tracker.md https://x',
+            '"curl" -sSLoslots/tracker.md https://x',
+            '"wget" -Oslots/tracker.md https://x',
+            r'w\get -qOslots/tracker.md https://x',
+            "$'wget' -oslots/tracker.md https://x",
+        )
+        control_pat = r'(?i:(?:(?<=[\s"\'=<>\(])|(?<=\./))slots/[^\s;&|<>"\']*)'
+        for cmd in spellings:
+            wt = sr.write_texts(cmd)
+            self.assertIn(' slots/tracker.md', wt, cmd)
+            self.assertTrue(sr.shell_write(wt, [control_pat], raw=True), cmd)
+            self.assertTrue(sr.shell_write(wt, ['slots/tracker.md']), cmd)
