@@ -55,6 +55,7 @@ import approval
 import card_check
 import claims
 import common
+import instructions
 import mask
 import outward
 import reader
@@ -916,10 +917,13 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
     cfg = worker_config(ws)
+    if ws / '.claude' in Path(os.path.realpath(tree)).parents:
+        raise Refused(f'{tree} is inside {ws / ".claude"}, which no worker may write: make the worktree somewhere else')
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys, ws)],
-                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), str(common.proof_dir(ws)), *git_deny, *keys],
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), str(common.proof_dir(ws)), *git_deny, *keys,
+                                        *instructions.deny_write(ws, ws / 'sessions' / item)],
                           'denyRead': [*keys, *(g for r in secret_roots(ws, tree) for g in common.secret_globs(r))],
                           'allowRead': [g for r in secret_roots(ws, tree) for g in common.example_globs(r)]},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)},
@@ -983,7 +987,7 @@ def settings(ws, item, tree, hosts=(), ports=(), controller=None, git=None):
     # it has no setting that accepts one sender only, so a worker with a controller to hear accepts every session's
     # (owner's decision) and its goal names the one it follows
     reads = [r for root in secret_roots(ws, tree) for r in common.secret_reads(root)]
-    out = {'sandbox': sandbox(ws, item, tree, hosts, git), 'permissions': {'deny': [*outward.denied(ws), *reads]}, 'env': env,
+    out = {'sandbox': sandbox(ws, item, tree, hosts, git), 'permissions': {'deny': [*outward.denied(ws), *reads, *instructions.edit_rules(ws)]}, 'env': env,
            'worktree': {'bgIsolation': 'none'}}
     if controller:
         out['crossSessionInbound'] = 'accept'

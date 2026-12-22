@@ -11,6 +11,7 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
 import hooks  # noqa: E402
+import instructions  # noqa: E402
 import outward  # noqa: E402
 import reader  # noqa: E402
 import run  # noqa: E402
@@ -107,7 +108,7 @@ class Worker(Case):
         out = run.settings(self.ws, 'W-1', self.tree)
         ws, tree = str(self.ws.resolve()), str(self.tree)
         rules = [r for root in dict.fromkeys([tree, str(self.tree.resolve()), ws]) for r in common.secret_reads(root)]
-        self.assertEqual(out['permissions']['deny'], [*outward.denied(self.ws), *rules])
+        self.assertEqual(out['permissions']['deny'], [*outward.denied(self.ws), *rules, *instructions.edit_rules(ws)])
         self.assertIn(f'Read(/{tree}/.env)', rules)
 
     def test_the_team_credential_folders_stay_denied_alongside(self):

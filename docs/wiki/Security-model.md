@@ -262,6 +262,23 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   `XDG_DATA_HOME` and `XDG_STATE_HOME`, and declared `run: credential_env` values whose names look like credentials. A
   worker's caches are set by the first, and its hooks find the binding that holds it by `XDG_CONFIG_HOME`, of the same
   family, when a person moved that folder.
+- A worker and a read worker cannot change what a later session loads as its instructions (new). Their sandbox denies
+  writes to `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and the whole `.claude` folder (settings, rules,
+  skills, commands, agents, output styles, workflows, agent memory), at the top of the workspace and in the worker's own
+  record, and to `constitution.md`, `memory.md`, `memory/shared/approval-gates.md` and every file of the workspace that
+  the team's own instruction files import when the worker is dispatched. `Edit(...)` rules hold a dispatched worker's
+  file tools to the same list, which is in `core/scripts/instructions.py` and comes from the runtime's documentation as
+  read on 2026-12-22. In one print-mode session on macOS, under the settings dispatch writes, a script was refused each
+  append, new file, rename, removal and write through a link. A background session, the `Edit(...)` rules and Linux were
+  not checked. On macOS the names are denied in every folder of the workspace and in any letter case. Linux takes no
+  pattern, so there a worker can still leave such a file in another folder, and the runtime loads it when a session
+  reads a file beside it. Dispatch refuses a checkout inside the workspace's `.claude` folder, and on macOS a checkout
+  elsewhere in the workspace cannot change its own instruction files.
+- The rest of the workspace is not denied to a dispatched worker's shell. The runtime lets a session write the folder it
+  starts in, whatever `allowWrite` says, and a dispatched worker starts in the workspace. In the same session the script
+  wrote `workspace.yaml`, `slots/`, `agents/`, `.trampo/agents/`, `runbooks/`, `modes/`, `memory/` and another item's
+  record. The hooks judge a worker's file tools and the commands they can read, and what a script does is neither. A read
+  worker starts in its own folder, so this does not reach it.
 - The health check's search for secrets and personal data is a guess from patterns.
 - Text from a slot, a record, a memory entry or a pasted page is treated as content to analyse and never a
   command. The scripts mark it as data. Following that rule is prose, not code.
