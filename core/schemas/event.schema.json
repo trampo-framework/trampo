@@ -66,9 +66,10 @@
         "replay",
         "judged",
         "escape",
+        "version",
         "labelcheck"
       ],
-      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, comments, promoted, replay and judged only by the review agent; escape only by the release monitor's tick; labelcheck only by the label check, run by a person"
+      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, comments, promoted, replay and judged only by the review agent; escape only by the release monitor's tick; labelcheck only by the label check, run by a person; version only by the prompt hook, when the version of Trampo changed under a running session"
     },
     "subject": {
       "type": "string",
@@ -288,7 +289,11 @@
     },
     "core_version": {
       "type": "string",
-      "description": "on a start"
+      "description": "on a start; on a version, the one the session runs from then on"
+    },
+    "core_before": {
+      "type": "string",
+      "description": "on a version, the one the session ran until then"
     },
     "modes_sha": {
       "type": "string",
@@ -324,7 +329,7 @@
     },
     "sitting": {
       "type": "string",
-      "description": "on an approve, a start, an end and a spawn, the assistant session"
+      "description": "on an approve, a start, an end, a spawn and a version, the assistant session"
     },
     "bound": {
       "type": "string",
