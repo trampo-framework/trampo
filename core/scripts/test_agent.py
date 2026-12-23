@@ -224,6 +224,27 @@ class CardAgent(CardAgentWorld):
         self.assertEqual(self.tick(), 'launched')
         self.assertEqual((top / 'profile').read_text().strip(), 'worker-test')
 
+    def test_with_an_old_python3_nothing_is_claimed_or_started_and_a_person_is_told_once(self):
+        told = lambda: len([n for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'claims and starts nothing' in n['text']])
+        with testenv.python3_says(Path(self.tmp.name) / 'bin', 'echo Python 3.9.6') as fake:
+            word, notes = agent.tick(self.bot, 'card-agent')
+            self.assertNotEqual(word, 'launched')
+            self.assertTrue(any(f'left unclaimed, {agent.NO_PYTHON}' in n for n in notes), notes)
+            self.assertTrue(any(str(fake) in n['research'] for n in agent.load(self.bot, 'card-agent', 'notices').values()))
+            self.tick()
+            self.assertEqual({self.states()[i] for i in self.items}, {'open'})
+            self.assertEqual(self.sent(), [])
+            self.assertEqual(told(), 1)
+            cfg = agent.spec(self.bot, 'card-agent')
+            team = self.bot / 'workspace.yaml'
+            team.write_text(team.read_text() + 'run:\n  pool: 3\n  ports: 20000-20999\n')
+            for brief in (None, 'read it'):
+                said = agent.start(self.bot, cfg, {}, self.items[0], time.time(), lane='item', brief=brief)
+                self.assertEqual(said, (False, agent.NO_PYTHON))
+            self.assertEqual(agent.claims.shared(self.bot), [])
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.tick(), 'launched')
+
     def test_with_a_probe_that_does_not_hold_nothing_is_claimed_or_started_and_a_person_is_told_once(self):
         top = Path(self.tmp.name)
         (top / 'probe.sh').write_text('#!/bin/sh\n[ "$CLOUD_PROFILE" = "$1" ]\n')
@@ -1560,6 +1581,22 @@ class ReviewAgentWorld(World):
 
     def wrong_place(self):
         return [e['usage'] for e in common.load_events(self.bot)[0] if e.get('ev') == 'usage' and e['usage'].get('measure')]
+
+
+class OldPython(ReviewAgentWorld):
+    def test_with_an_old_python3_no_change_is_commented_on_and_the_next_tick_after_the_fix_reviews(self):
+        told = lambda: [n for n in self.notes() if 'claims and starts nothing' in n]
+        now = time.time()
+        with testenv.python3_says(Path(self.tmp.name) / 'bin', 'echo Python 3.9.6') as fake:
+            for n in range(2):
+                word, notes = review_agent.tick(self.bot, 'review-agent', now + n)
+                self.assertEqual(word, 'idle')
+                self.assertTrue(any(agent.NO_PYTHON in n for n in notes), notes)
+            self.assertEqual([self.comments(ref) for ref in self.changes], [[], []])
+            self.assertEqual(self.sent(), [])
+            self.assertEqual(len(told()), 1)
+            self.assertNotIn(str(fake.parent), told()[0])
+        self.assertEqual(self.go(now + 60), 'launched')
 
 
 class ReviewAgent(ReviewAgentWorld):
@@ -3753,6 +3790,27 @@ class ReadWorld(FindingsWorld):
         rec = {'id': fid, 'verdict': verdict, 'change': change, 'size': size, 'impact': impact, 'evidence': sha, **over}
         (own / 'verdict.json').write_text(json.dumps(rec))
         return sha
+
+
+class OldPythonFindings(ReadWorld):
+    def test_with_an_old_python3_no_finding_is_taken_up_and_the_next_tick_after_the_fix_starts_its_worker(self):
+        fid = self.found('app', 'high')
+        with testenv.python3_says(self.top / 'bin', 'echo Python 3.9.6') as fake:
+            for _ in range(2):
+                self.ftick()
+            self.assertFalse((self.top / 'launched').exists())
+            asks = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes')]
+            self.assertEqual(len([n for n in asks if 'claims and starts nothing' in n]), 1, asks)
+            self.assertFalse([n for n in asks if str(fake.parent) in n])
+        self.ftick()
+        self.assertEqual((self.top / 'launched').read_text().split(), [fid])
+
+    def test_a_path_under_credential_env_is_taken_from_a_read_worker_so_it_is_not_the_one_asked(self):
+        with testenv.python3_says(self.top / 'bin', 'echo Python 3.9.6'):
+            old = os.environ['PATH']
+        with mock.patch.object(agent, 'credential_env', lambda cfg: ({'PATH': old}, [])):
+            self.assertNotIn('PATH', agent.launch_env(self.bot, 'findings', read=True))
+            self.assertEqual(agent.launch_env(self.bot, 'findings')['PATH'], old)
 
 
 class ProofWorkerWorld(ReadWorld):

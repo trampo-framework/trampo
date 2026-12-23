@@ -218,6 +218,48 @@ class Records(Case):
         self.assertIn('Waiting review -> Coding  review: two findings on R1', self.cmd('state', 'W-1'))
         self.assertIn('at most 200', self.write({'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'x' * 300}, status=1))
 
+    def phase_log(self):
+        return run.Run(self.ws, 'export').moves()
+
+    def test_a_move_to_the_present_phase_is_left_out_with_a_line_and_the_rest_of_the_batch_is_written(self):
+        move = lambda item, to, why='tick', **more: {'op': 'move', 'item': item, 'to': to, 'why': why, **more}
+        said = self.write(move('W-1', 'Coding'), move('W-1', 'Coding', 'again'), move('W-3', 'Open'), move('W-2', 'Intake'),
+                          {'op': 'item', 'item': 'W-1', 'set': {'branch': 'w-1-export'}})
+        self.assertIn('record 2 (move) left out: W-1 is at Coding already', said)
+        self.assertIn('record 3 (move) left out: W-3 is at Open already', said)
+        self.assertIn('wrote 3 records', said)
+        self.assertEqual([(i, was, to) for _, i, was, to, _ in self.phase_log()], [('W-1', 'Open', 'Coding'), ('W-2', 'Open', 'Intake')])
+        self.assertIn('w-1-export', (self.ws / 'sessions/export/run-ledger.md').read_text())
+        said = self.write(move('W-1', 'Coding', **{'from': 'Intake'}))
+        self.assertIn('left out', said)
+        self.assertIn('wrote 0 records', said)
+        self.assertIn('at most 200', self.write(move('W-1', 'Coding', 'x' * 300), status=1))
+        self.assertNotIn('left out', self.write(move('W-1', 'Local checks'), move('W-1', 'Coding'), move('W-1', 'Local checks')))
+        self.assertEqual(len(self.phase_log()), 5)
+
+    def test_a_parked_item_parked_for_a_new_reason_is_written_and_for_the_same_one_left_out(self):
+        park = lambda why: {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': why}
+        self.write(park('waits for the login'))
+        said = self.write(park('waits for the login'), park('waits for the first merge'), park('waits for the first merge'))
+        self.assertEqual(said.count('left out: W-1 is at parked already'), 2)
+        self.assertIn('wrote 1 records', said)
+        self.assertIn('W-1: parked: waits for the first merge\n', self.cmd('state'))
+        self.assertIn('wrote 1 records', self.write(park('waits for the login')))
+        self.assertEqual(len(self.phase_log()), 3)
+
+    def test_state_shows_why_an_item_is_parked_and_only_while_it_is(self):
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'},
+                   {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'waits for the first merge'})
+        self.assertIn('W-1: parked: waits for the first merge\n', self.cmd('state'))
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'merged'},
+                   {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': f'waits for {"a long word " * 10}\nand more'})
+        line = next(l for l in self.cmd('state').splitlines() if l.startswith('W-1: '))
+        self.assertIn('W-1: parked: waits for a long word', line)
+        self.assertNotIn('first merge', line)
+        self.assertLess(len(line), 140)
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'goes on'})
+        self.assertIn('W-1: Coding\n', self.cmd('state'))
+
     def test_the_three_files_are_one_commit_and_nothing_else_is_in_it(self):
         (self.ws / 'someone-elses.md').write_text('x\n')
         self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'w-1', 'branch': 'w-1-export'}})
@@ -963,6 +1005,82 @@ class Dispatch3(DispatchWorld):
         self.assertIn('W-1: Open (worker cea107cc, gate hook seen', self.cmd('state'))
 
 
+class WorkerPython(DispatchWorld):
+    """A worker's hooks run the python3 they find, and under an old one they check nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.ready()
+        self.bin = Path(self.tmp.name).resolve() / 'bin'
+
+    def files(self):
+        return {(f, f.stat().st_mtime_ns) for top in (self.ws, common.config_dir()) for f in top.rglob('*') if f.is_file()}
+
+    def test_an_old_missing_or_broken_python3_starts_no_worker_and_nothing_is_written(self):
+        for says, words in (('echo Python 3.9.6', ('is Python 3.9.6',)), ('echo Python 3.11.9', ('is Python 3.11.9',)),
+                            ('echo Python 2.7.18 >&2', ('is Python 2.7.18',)), ('echo no developer tools >&2; exit 1', ('exit 1', 'no developer tools'))):
+            with self.subTest(says=says), testenv.python3_says(self.bin, says) as fake:
+                before = self.files()
+                said = self.go(status=1)
+                for word in (*words, str(fake), '3.12 or later'):
+                    self.assertIn(word, said)
+                self.assertEqual(len(said.splitlines()), 1)
+                self.assertEqual(self.files(), before)
+        empty = Path(self.tmp.name) / 'empty'
+        empty.mkdir()
+        before = self.files()
+        with mock.patch.dict(os.environ, {'PATH': str(empty)}):
+            self.assertIn('there is no python3 on PATH', self.go(status=1))
+        self.assertEqual(self.files(), before)
+
+    def test_a_python3_that_is_new_enough_starts_one_and_says_nothing_of_it(self):
+        for says in ('echo Python 3.12.0', 'echo Python 3.15.0a2+', 'echo a shim says hello >&2; echo Python 4.0.1'):
+            with self.subTest(says=says), testenv.python3_says(self.bin, says):
+                said = self.go()
+                self.assertIn('--bg', said)
+                self.assertNotIn('warning', said)
+
+    def test_a_version_that_cannot_be_read_in_time_warns_and_starts_one(self):
+        with testenv.python3_says(self.bin, 'exec sleep 20'), mock.patch.object(run, 'PYTHON_SECONDS', 0.3):
+            said = self.go()
+        self.assertIn('--bg', said)
+        self.assertIn('was not read (TimeoutExpired)', said)
+
+    def test_the_path_the_worker_is_given_is_the_one_asked_and_not_the_shells(self):
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            old = os.environ['PATH']
+        base = (self.ws / 'workspace.yaml').read_text()
+        self.team(f'run:\n  credential_env:\n    - PATH={old}\n')
+        said = self.go(status=1)
+        self.assertIn("is Python 3.9.6", said)
+        self.assertIn("first on the worker's PATH", said)
+        (self.ws / 'workspace.yaml').write_text(base)
+        (self.ws / '.claude').mkdir(exist_ok=True)
+        team = self.ws / '.claude' / 'settings.json'
+        team.write_text(json.dumps({'env': {'PATH': old}}))
+        self.assertIn('is Python 3.9.6', self.go(status=1))
+        team.write_text(json.dumps({'env': {'PATH': os.environ['PATH']}}))
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            self.assertIn('--bg', self.go())
+
+    def test_a_relative_path_is_asked_from_the_folder_the_worker_starts_in(self):
+        start = self.ws.resolve() / 'sessions/W-1'
+        start.mkdir(parents=True)
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            for good in (self.ws, self.tree):
+                shutil.copytree(self.bin, good / '.venv/bin')
+                (good / '.venv/bin/python3').write_text('#!/bin/sh\necho Python 3.13.0\n')
+            with mock.patch.dict(os.environ, {'PATH': f".venv/bin{os.pathsep}{os.environ['PATH']}"}):
+                self.assertIn(f'is Python 3.9.6 in {start}', self.go(status=1))
+                shutil.copytree(self.tree / '.venv', start / '.venv')
+                self.assertIn('--bg', self.go())
+
+    def test_a_python3_that_is_old_in_the_worktree_only_is_named_with_that_folder(self):
+        with testenv.python3_says(self.bin, f'[ "$(pwd -P)" = {self.tree.resolve()} ] && echo Python 3.9.6 || echo Python 3.12.1'):
+            said = self.go(status=1)
+        self.assertIn(f'is Python 3.9.6 in {self.tree}', said)
+
+
 class Wake(DispatchWorld):
     def stop(self, item, session='w9'):
         with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
@@ -1100,6 +1218,51 @@ class WorkerWorld(DispatchWorld):
 
     def spawns(self):
         return [(e['subject'], e['worker'], e['model'], e['effort'], e.get('note')) for e in common.load_events(self.ws)[0] if e['ev'] == 'spawn']
+
+
+class Ungated(WorkerWorld):
+    """A running worker in which the gate hook never ran is named on a line of its own."""
+    LINE = 'the gate hook has not run in its worker'
+
+    def started(self, n, word='busy', ago=1200):
+        self.aged(ago + 60, *common.binding_files())
+        self.listed(self.row(n, word, started=time.time() - ago, cwd=str(self.tree)))
+
+    def call(self, n):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.tree), 'session_id': sid(n)})
+
+    def test_it_is_said_whatever_phase_is_logged_with_the_session_and_what_to_do(self):
+        self.go()
+        self.started(1)
+        for phase in ('', 'Coding', 'Waiting review'):
+            if phase:
+                self.to(phase)
+            for args in (('state',), ('state', 'W-1')):
+                with self.subTest(phase=phase, args=args):
+                    line = next(l for l in self.cmd(*args).splitlines() if self.LINE in l)
+                    self.assertTrue(line.startswith('  W-1: '), line)
+                    for word in (sid(1), '20 minutes ago', f'claude logs {sid(1)}', f'claude stop {sid(1)}', '3.12 or later'):
+                        self.assertIn(word, line)
+
+    def test_it_is_not_said_of_a_worker_that_is_new_gated_ended_or_never_started(self):
+        self.go()
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1, ago=60)
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1, 'done')
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1)
+        self.assertIn(self.LINE, self.cmd('state'))
+        self.call(1)
+        self.assertNotIn(self.LINE, self.cmd('state'))
+
+    def test_an_earlier_worker_with_the_gate_hides_nothing_about_the_one_that_runs_now(self):
+        self.go()
+        self.call(1)
+        self.aged(3000, self.mark(1))
+        self.started(2)
+        self.assertIn(sid(2), next(l for l in self.cmd('state').splitlines() if self.LINE in l))
 
 
 class DeadWorker(WorkerWorld):
@@ -2727,6 +2890,67 @@ class Confirm(Case):
         common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'end', 'outcome': 'done', 'goal_met': 'the CSV downloads', **more})
         return ref
 
+    def finished(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        return ref
+
+    def line(self, sid, ev, kind='card', **more):
+        common.append(self.ws, sid, {'kind': kind, 'ev': ev, **({'subject': 'W-1'} if ev == 'start' else {}), **more})
+
+    def test_a_newest_session_that_is_open_or_parked_holds_the_item_until_it_is_closed(self):
+        self.finished()
+        self.line('w2', 'start')
+        said = self.cmd('confirm', 'W-1', status=1)
+        self.assertIn('the newest session on this item, w2, is still open', said)
+        self.assertIn('another one, never the session that reviewed the item', said)
+        self.line('w2', 'block', cause='access', note='no login')
+        self.assertIn('the newest session on this item, w2, is parked', self.cmd('confirm', 'W-1', status=1))
+        self.line('w2', 'clear')
+        self.assertIn('w2, is still open', self.cmd('confirm', 'W-1', status=1))
+        self.line('w2', 'end', outcome='done', goal_met='checked again')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        self.line('w3', 'start')
+        self.line('w3', 'end', outcome='parked')
+        self.assertIn('the newest session on this item, w3, is parked', self.cmd('confirm', 'W-1', status=1))
+
+    def test_an_earlier_parked_or_open_session_before_one_that_ended_done_holds_nothing(self):
+        for sid, ev in (('w01', 'block'), ('w02', 'touch')):
+            self.line(sid, 'start')
+            self.line(sid, ev)
+        self.finished()
+
+    def test_an_item_opened_again_through_the_script_and_closed_confirms_and_so_does_one_closed_before_a_new_dispatch(self):
+        self.finished()
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 's9'])
+            self.assertIn('is still open', self.cmd('confirm', 'W-1', status=1))
+            event.main(['close', '--ws', str(self.ws), '--session', 's9', '--outcome', 'done', '--goal-met', 'the same head'])
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        with mock.patch.object(run, 'last_dispatch', return_value=(time.time() + 60, self.tree)):
+            self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
+    def test_a_session_of_another_kind_or_on_another_item_says_nothing_about_the_items_record(self):
+        self.finished()
+        for kind in ('review', 'adhoc', 'triage', 'monitor'):
+            self.line(f'x-{kind}', 'start', kind=kind)
+        self.line('x-adhoc', 'block', kind='adhoc')
+        self.line('other', 'start', subject='W-2')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
+    def test_a_newest_ledger_that_cannot_be_read_is_named_and_not_called_open(self):
+        self.finished()
+        self.line('w2', 'start')
+        self.line('w2', 'end', outcome='done', goal_met='again')
+        f = self.ws / 'telemetry/events/w2.jsonl'
+        mend = testenv.spoil(f, 'folder')
+        with self.assertRaises(SystemExit) as cm:
+            self.cmd('confirm', 'W-1')
+        self.assertIn('w2.jsonl', str(cm.exception.code))
+        mend()
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
     def test_a_report_may_name_its_commit_by_a_full_id_of_64_characters(self):
         full = '3f9c2ab1' * 8
         self.reviewed(f'Committed {full} on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n')
@@ -3285,7 +3509,7 @@ class OwnerValidation(Case):
         self.slot('code-host', 'sim-merge', self.ref)
         self.assertEqual(self.state_of(), 'merged')
         self.assertIn('W-1: Merged', self.cmd('state'))
-        self.assertIn('W-1 Ready for release -> Merged  merged on the code host by a person',
+        self.assertIn('W-1 Ready for release -> Merged  merged on the code host, with no yes for it on record',
                       (self.ws / 'sessions/export/phase-log.md').read_text())
         self.cmd('state')
         self.assertEqual((self.ws / 'sessions/export/phase-log.md').read_text().count('-> Merged'), 1)
@@ -3321,14 +3545,14 @@ class OwnerValidation(Case):
         self.assertEqual(self.merge_slot()[0], 2)
         self.assertEqual(self.state_of(), 'open')
 
-    def test_a_hand_merge_after_a_yes_at_another_head_is_recorded_as_a_persons(self):
+    def test_a_merge_after_a_yes_at_another_head_is_recorded_with_no_yes(self):
         self.at_ready_for_release()
         self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         self.slot('code-host', 'sim-push', self.ref)
         self.slot('code-host', 'sim-merge', self.ref)
         self.cmd('state')
         log = (self.ws / 'sessions/export/phase-log.md').read_text()
-        self.assertIn('Merged  merged on the code host by a person', log)
+        self.assertIn('Merged  merged on the code host, with no yes for it on record', log)
         self.assertNotIn("Robin Vale's yes", log)
 
     def merge_slot(self):
@@ -3607,7 +3831,7 @@ class OwnerValidation(Case):
         self.slot('code-host', 'sim-merge', self.ref)
         self.assertIsNone(event.spent_merge_approver(self.ws, self.ref, self.head()))
         self.cmd('state')
-        self.assertIn('by a person', (self.ws / 'sessions/export/phase-log.md').read_text())
+        self.assertIn('with no yes for it on record', (self.ws / 'sessions/export/phase-log.md').read_text())
 
     def test_a_spend_at_the_merged_head_names_nobody_when_the_yes_was_given_at_another(self):
         self.at_ready_for_release()
@@ -4024,6 +4248,25 @@ class Unbind(DispatchWorld):
     def test_an_abandoned_item_releases_its_worktree_too(self):
         self.go()
         self.close('W-1', 'Abandoned')
+        self.assertEqual(self.bound(), [])
+
+    def test_a_batch_that_leaves_a_move_out_and_closes_an_item_says_both_also_when_the_binding_stays(self):
+        self.go()
+        batch = lambda: self.write({'op': 'move', 'item': 'W-3', 'to': 'Open', 'why': 'tick'},
+                                   {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'dropped'})
+        folder = common.config_dir() / 'bound'
+        folder.chmod(0o500)
+        try:
+            said = batch()
+        finally:
+            folder.chmod(0o700)
+        for words in ('record 1 (move) left out: W-3 is at Open already', 'wrote 1 records', 'the dispatch binding of W-1 could not be removed'):
+            self.assertIn(words, said)
+        self.assertEqual(self.bound(), ['W-1'])
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Open', 'why': 'again'})
+        said = batch()
+        for words in ('record 1 (move) left out: W-3 is at Open already', 'wrote 1 records'):
+            self.assertIn(words, said)
         self.assertEqual(self.bound(), [])
 
     def test_an_item_that_is_not_closed_keeps_its_binding(self):

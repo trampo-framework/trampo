@@ -289,6 +289,23 @@ class Recovery(RecoveryWorld):
         self.listing((full(1), 'a', 'stopped'))
         self.assertEqual(self.recover()[0], 'recovered')
 
+    def test_a_resume_held_by_an_old_python3_keeps_its_place_and_its_conversation_for_a_later_tick(self):
+        claims.update(self.bot, 'worker', f'item:{self.a}', self.a, session=full(1))
+        pool = {self.a: agent.stamp(time.time())}
+        agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({self.a: {'session': full(1)}}))
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps(pool))
+        self.listing((full(1), 'a', 'stopped'))
+        (self.top / 'prints').write_text(f'Background session {full(9)[:8]} started\n')
+        with testenv.python3_says(self.top / 'bin', 'echo Python 3.9.6'):
+            notes = self.recover()[1]
+            self.assertTrue(any(agent.NO_PYTHON in n for n in notes), notes)
+            self.recover(None)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'pool'), pool)
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[self.a]['session'], full(1))
+        self.recover(None)
+        self.assertIn(f'resume={full(1)}', self.launched.read_text())
+
     def test_a_resume_records_the_new_id_and_stops_the_session_it_replaced(self):
         item = self.a
         claims.update(self.bot, 'worker', f'item:{item}', item, session=full(1))

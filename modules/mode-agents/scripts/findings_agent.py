@@ -36,7 +36,7 @@ import records
 import severity
 import slot
 from agent import (DAY, KNOWN, NOT_A_PASS, answered, begin, day_file, day_ledger, diary, findings_answer, findings_probe, finish, item_rows,
-                   items_agent, known_issue, load, mark, measured, not_an_approver, OUTSIDE_BRIEF, outside, places, pool_sizes, prune, question, replies, room, shaped, share, stamp, start, tell,
+                   items_agent, known_issue, load, mark, measured, not_an_approver, OUTSIDE_BRIEF, outside, places, pool_sizes, proven_or_told, prune, question, replies, room, shaped, share, stamp, start, tell,
                    told_until, unranked, when, settle)
 from run import collides
 from untrusted import read_held, shown, walked
@@ -949,8 +949,9 @@ def tick(ws, name, now=None):
     if behind:
         notes.append(f"{plural(len(behind), 'finding')} from later sources {'waits' if len(behind) == 1 else 'wait'} {LATER}")
     free, left, touched = room(ws, cfg, pool), [], []
+    unproven = proven_or_told(ws, name, now, read=True) if waiting else ''
     for row, cls in waiting[:setup['cap']]:
-        why = 'no place in the worker pool is free' if free <= 0 else collides(ws, row['id'], agent=name)
+        why = unproven or ('no place in the worker pool is free' if free <= 0 else '') or collides(ws, row['id'], agent=name)
         if not why:
             brief(ws, name, setup, row, cls)
             why = cleared(ws, row['id'])
