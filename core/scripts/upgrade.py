@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -43,6 +44,8 @@ LAST_WITHOUT_FILE = (0, 11, 1)
 WORKERS_GO_ON_FROM = (0, 12, 0)
 SAY_CHARS = 600
 NEED_CHARS = 1000
+LOAD_SECONDS = 20
+FROM_ROOT = re.compile(r'\$\{?CLAUDE_PLUGIN_ROOT\}?"?/([\w./-]+)')
 
 
 class CannotTell(Exception):
@@ -288,9 +291,10 @@ def replay_waits(ws):
     return (Path(folder) / 'trampo-sync').exists()
 
 
-def no_switch(ws, link):
+def no_switch(ws, link, core):
     """Why LINK may not be moved now and what to do, or None."""
-    if ws in (Path(os.path.realpath(link.parent)), *Path(os.path.realpath(link.parent)).parents):
+    folder = Path(os.path.realpath(link.parent))
+    if common.folder_id(ws) in map(common.folder_id, (folder, *folder.parents)):
         return f'{link} is inside the workspace, where no link may be: name one outside it'
     if os.path.lexists(link) and not link.is_symlink():
         return f'{link} is no link, and it is left as it is: name the link your sessions are started from with --plugin-dir, or a new one'
@@ -298,39 +302,97 @@ def no_switch(ws, link):
         return f'{link} points to {shown(os.readlink(link), 300)}, which is no Trampo folder: name another link, or a person removes this one'
     if replay_waits(ws):
         return f'a sync replay waits in {ws}: finish it with `sync.py {ws} --continue`, or drop it with --abort, then switch'
-    return runs.old_python({**os.environ}, ws)
+    old = runs.old_python({**os.environ}, ws)
+    lacks = [] if old else not_whole(core)
+    return old or (f"this Trampo, {dotted(core)} in {ROOT}, is not whole: {'; '.join(lacks)}. Install it again, then switch" if lacks else None)
+
+
+def reads(rel, lacks):
+    """The text of a file of this Trampo, or '' with what is wrong with it in `lacks`."""
+    try:
+        return (ROOT / rel).read_text(encoding='utf-8')
+    except (OSError, ValueError) as e:
+        lacks.append(f"{rel} {'is missing' if isinstance(e, FileNotFoundError) else 'cannot be read'}")
+        return ''
+
+
+def commands_in(hooks):
+    return [h['command'] for entries in hooks['hooks'].values() for entry in entries for h in entry['hooks'] if h['type'] == 'command']
+
+
+def not_whole(core):
+    """What a session started from this folder would lack, told from the files that name it."""
+    lacks, plugin, programs = [], json.loads((ROOT / '.claude-plugin/plugin.json').read_text(encoding='utf-8')), {'core/scripts/prepush.py'}
+    if not (isinstance(plugin.get('hooks'), str) and plugin.get('skills')):
+        return ['.claude-plugin/plugin.json names no hooks or no skills']
+    try:
+        named = set(FROM_ROOT.findall('\n'.join(commands_in(json.loads(reads(plugin['hooks'].removeprefix('./'), lacks) or '{"hooks": {}}')))))
+        lacks += [] if named or lacks else [f"{plugin['hooks']} names no hook"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        named = set()
+        lacks.append(f"{plugin['hooks']} does not read as a list of hooks")
+    programs |= {rel for rel in named if rel.endswith('.py')}
+    gone = [rel for rel in sorted(named | programs) if not (ROOT / rel).is_file()]
+    lacks += [f'{rel} is missing' for rel in gone]
+    for rel in sorted(programs - set(gone)):
+        code = f'import sys; sys.path.insert(0, {str((ROOT / rel).parent)!r}); import {Path(rel).stem}'
+        try:
+            r = subprocess.run(['python3', '-I', '-B', '-c', code], capture_output=True, text=True, errors='replace', timeout=LOAD_SECONDS,
+                               stdin=subprocess.DEVNULL)
+            why = (r.stderr.strip().splitlines() or [f'exit {r.returncode}'])[-1] if r.returncode else ''
+        except subprocess.TimeoutExpired:
+            why = f'no answer in {LOAD_SECONDS} seconds'
+        lacks += [f'{rel} does not load ({shown(why, 200)})'] if why else []
+    newest = max((version for version, _ in releases()), default=None)
+    if newest != core:
+        lacks.append(f'the newest step file in core/upgrades is for {dotted(newest) if newest else "no version"}')
+    for folder in (Path(s) for s in plugin['skills']):
+        held = [d for d in (ROOT / folder).iterdir() if d.is_dir()] if (ROOT / folder).is_dir() else []
+        lacks += [f'{d.relative_to(ROOT)}/SKILL.md is missing' for d in held if not (d / 'SKILL.md').is_file()]
+        lacks += [] if held else [f'{folder} is missing or holds no skill']
+        part = folder.parent / 'module.md'
+        said = re.search(r'(?m)^version:[ \t]*(\S+)', reads(part, lacks))
+        if said and numbers(said[1]) != core:
+            lacks.append(f'{part} says version {shown(said[1], 30)}')
+    return lacks
 
 
 def point(link):
-    """In one step, so that the link leads to the old folder or to this one and never to none."""
+    """One step, though a call that opens the link in that instant may fail on some systems."""
     if not link.is_symlink():
         return os.symlink(ROOT, link)
     new = link.with_name(f'.{link.name}.{os.getpid()}.new')
+    os.symlink(ROOT, new)
     try:
-        os.symlink(ROOT, new)
         os.replace(new, link)
-    finally:
+    except OSError:
         new.unlink(missing_ok=True)
+        raise
 
 
-def switch(ws, link, was, core):
-    """Moves LINK here; the lines for the person."""
+def undo_line(ws, link, old, before):
+    """What puts LINK back to what it itself points to now."""
+    held, there = os.readlink(link), old / 'core/scripts/upgrade.py'
+    back = f'To undo it: `ln -sfn {shlex.quote(held)} {shlex.quote(str(link))}`'
+    if (link.parent / held).is_symlink():
+        return f'{back}, since it pointed to another link'
+    if there.is_file() and "'--switch'" in there.read_text(encoding='utf-8', errors='replace'):
+        return f'To undo it: `python3 -B {shlex.quote(str(there))} {shlex.quote(str(ws))} --switch {shlex.quote(str(link))}`'
+    return f'{back}, since {before} has no --switch'
+
+
+def switch_lines(ws, link, was, core):
+    """(whether LINK has to move, the lines for the person once it points here)."""
     old = Path(os.path.realpath(link)) if link.is_symlink() else None
     before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
-    if old == ROOT:
-        return [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]
-    point(link)
+    if old and common.folder_id(old) == common.folder_id(ROOT):
+        return False, [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]
     said = ['', f'{link} now points to {ROOT}, version {dotted(core)}. The hooks of every session started through it run this version from now on.']
     if numbers(before) and numbers(before) > core or was > core:
         said.append(f'This is a way back, from {before or dotted(was)} to {dotted(core)}.' + (
             f' The workspace pins {dotted(was)}: until core_version is {dotted(core)} again the health check fails, and on storage: files '
             'no memory is written.' if was > core else ''))
-    if old:
-        there = old / 'core/scripts/upgrade.py'
-        again = there.is_file() and "'--switch'" in there.read_text(encoding='utf-8', errors='replace')
-        said.append('To undo it: `' + (f'python3 -B {shlex.quote(str(there))} {shlex.quote(str(ws))} --switch {shlex.quote(str(link))}`' if again else
-                                       f'ln -sfn {shlex.quote(str(old))} {shlex.quote(str(link))}`, since {before} has no --switch'))
-    return said + reload
+    return True, said + ([undo_line(ws, link, old, before)] if old else []) + reload
 
 
 def main(argv=None):
@@ -341,29 +403,29 @@ def main(argv=None):
     a = p.parse_args(argv)
     ws, core = Path(a.workspace).resolve(), numbers(common.core_version())
     link = Path(os.path.abspath(a.switch)) if a.switch else None
+    out, count, older, said = [], 0, False, []
     try:
         was = pinned(ws)
         if link:
-            if core not in [version for version, _ in releases()]:
-                raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
-            why = no_switch(ws, link)
+            why = no_switch(ws, link, core)
             if why:
                 raise CannotTell(why)
-        if was > core and link:
-            print('\n'.join(switch(ws, link, was, core)))
-            return 0
-        if was > core:
+            moves, said = switch_lines(ws, link, was, core)
+        if was > core and not link:
             raise CannotTell(f'this workspace pins {dotted(was)}, which is newer than this Trampo, {dotted(core)}: update the plugin')
-        out, count, older = step_lines(ws, was, core)
-        if a.run is not None:
-            out += item_lines(ws, a.run, was, core)
-        print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
-        if link:
-            print('\n'.join(switch(ws, link, was, core)))
-            return 0
+        if was <= core:
+            out, count, older = step_lines(ws, was, core)
+            if a.run is not None:
+                out += item_lines(ws, a.run, was, core)
+            print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
+        if link and moves:
+            point(link)
     except (CannotTell, OSError, ValueError) as e:
         print(f"{'Not switched' if link else 'Cannot tell what to do'}: {shown(e, NEED_CHARS)}")
         return 2
+    if link:
+        print('\n'.join(said))
+        return 0
     return 1 if count else 0
 
 

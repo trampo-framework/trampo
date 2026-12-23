@@ -5,6 +5,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -611,10 +613,97 @@ class Switch(Case):
         self.assertIn('pins 99.0.0', out)
         self.assertIn(f'{newer}/core/scripts/upgrade.py', out)
 
+    def test_an_error_while_the_undo_line_is_worked_out_comes_before_the_move(self):
+        (self.old / 'core/scripts/upgrade.py').write_text('')
+        (self.old / 'core/scripts/upgrade.py').chmod(0)
+        if os.geteuid():
+            self.refused('Permission denied')
+
+    def test_an_output_that_closes_after_the_move_is_not_said_to_be_no_move(self):
+        said = []
+
+        def shut(text, **_):
+            if '/reload-plugins' in text:
+                raise BrokenPipeError(32, 'Broken pipe')
+            said.append(text)
+        with mock.patch('builtins.print', shut), self.assertRaises(BrokenPipeError):
+            upgrade.main([str(self.ws), '--switch', str(self.link)])
+        self.assertEqual(os.readlink(self.link), str(ROOT))
+        self.assertNotIn('Not switched', ' '.join(said))
+
+    def test_the_workspace_in_other_letters_is_still_the_workspace(self):
+        other = self.top / 'WS'
+        if not other.exists():
+            other.symlink_to(self.ws)
+        self.refused('inside the workspace', link=other / 'in-use')
+        self.assertFalse((self.ws / 'in-use').is_symlink())
+
+    def test_the_undo_line_names_what_the_link_itself_pointed_to(self):
+        (self.old / 'core/scripts/upgrade.py').write_text("'--switch'")
+        outer = self.top / 'outer'
+        outer.symlink_to('in use')
+        out = self.run_it('--switch', str(outer))[1]
+        self.assertIn(f"`ln -sfn 'in use' {outer}`", out)
+        self.assertEqual((os.readlink(outer), os.readlink(self.link)), (str(ROOT), str(self.old)))
+
     def test_a_move_that_fails_leaves_the_old_target(self):
         with mock.patch.object(upgrade.os, 'replace', side_effect=PermissionError(13, 'Permission denied')):
             self.refused('Permission denied')
         self.assertEqual(sorted(f.name for f in self.top.iterdir()), ['in use', 'old', 'ws'])
+
+
+class Whole(Case):
+    """A copy of this Trampo that lacks something a session needs."""
+
+    def setUp(self):
+        super().setUp()
+        self.top = Path(self.tmp.name).resolve()
+        self.pin(testenv.VERSION)
+        self.old, self.link = Switch.trampo(self, 'old', '0.13.1'), self.top / 'in use'
+        self.link.symlink_to(self.old)
+        self.new = self.top / 'new'
+        for part in ('.claude-plugin', 'core', 'modules'):
+            shutil.copytree(ROOT / part, self.new / part, ignore=shutil.ignore_patterns('__pycache__', 'test_*'))
+
+    def switched(self):
+        r = subprocess.run([sys.executable, '-B', str(self.new / 'core/scripts/upgrade.py'), str(self.ws), '--switch', str(self.link)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.stderr, '')
+        return r.returncode, r.stdout, os.readlink(self.link)
+
+    def lacking(self, *words):
+        code, out, target = self.switched()
+        self.assertEqual((code, target), (2, str(self.old)), out)
+        self.assertIn('Not switched', out)
+        for w in words:
+            self.assertIn(w, out)
+
+    def test_a_whole_copy_is_switched_to_and_nothing_is_written_in_it(self):
+        held = everything(self.new)
+        self.assertEqual(self.switched()[::2], (0, str(self.new)))
+        self.assertEqual(everything(self.new), held)
+
+    def test_each_thing_that_is_missing_is_named_and_the_link_stays(self):
+        for rel in ('core/hooks/hooks.json', 'core/scripts/hooks.py', 'core/scripts/prepush.py', 'core/skills', 'modules/mode-run',
+                    'core/skills/session/SKILL.md', 'modules/mode-card/module.md'):
+            with self.subTest(rel):
+                aside = (self.new / rel).rename(self.top / 'aside')
+                self.lacking(rel)
+                aside.rename(self.new / rel)
+        self.assertEqual(self.switched()[0], 0)
+
+    def test_what_is_there_and_does_not_work_is_named(self):
+        for rel, text, *words in (('core/hooks/hooks.json', '{', 'hooks.json'), ('core/hooks/hooks.json', '{"hooks": {}}', 'names no hook'),
+                                  ('core/scripts/pushcheck.py', 'import nowhere_at_all', 'does not load', 'nowhere_at_all'),
+                                  ('modules/mode-run/module.md', '---\nversion: 0.0.1\n---\n', 'modules/mode-run/module.md', '0.0.1'),
+                                  ('core/upgrades/99.0.0.json', '[]', '99.0.0'),
+                                  ('.claude-plugin/plugin.json', json.dumps({'name': 'trampo', 'version': testenv.VERSION}), 'plugin.json')):
+            with self.subTest(rel, text=text):
+                f = self.new / rel
+                held = f.read_text() if f.exists() else None
+                f.write_text(text)
+                self.lacking(*words)
+                f.write_text(held) if held is not None else f.unlink()
 
 
 if __name__ == '__main__':
