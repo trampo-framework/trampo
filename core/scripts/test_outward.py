@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from random import Random
 from unittest import mock
@@ -1339,7 +1340,7 @@ class ReleaseEvery(test_run.Case):
         testenv.sh(self.ws, 'git', 'commit', '-q', '--allow-empty', '-m', 'the run')
         testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'HEAD:main')
         claims.take(self.ws, 'worker', 'item:W-1', 'W-1', agents)
-        claims.update(self.ws, 'worker', 'item:W-1', 'W-1', session='0' * 8 + '-0000-4000-8000-000000000001')
+        claims.update(self.ws, 'worker', 'item:W-1', 'W-1', session=str(uuid.UUID(int=1, version=4)))
         claims.take(self.ws, 'area', 'app', 'W-1', agents)
         outward.take(self.ws, 'staging', 'W-1', agents)
         outward.deployed(self.ws, 'staging', 'W-1', 'aaa1111')

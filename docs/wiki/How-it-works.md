@@ -141,6 +141,10 @@ and names the files when something there is in no commit. What a killed sync lef
 removes a folder only when that is provably its own replay; otherwise it touches nothing and says what to type.
 `--abort` drops the replay and every conflict settled in it.
 
+Only one sync runs at a time in a checkout. A sync run by hand, `--continue` and `--abort` included, waits up to 60
+seconds for the other one, says so once, and compares with origin only after that; then it stops with exit 3. The sync of
+a session start and those an agent or `run.py publish` runs do not wait. A lock whose process is gone is taken at once.
+
 When a push fails, the sync looks whether origin moved. If it moved, the commits are replayed again. If it did not, the
 push was refused: the sync shows the refusal's own text once, removes the replay and stops, and the next sync starts over
 with any new commits. A replay that holds a conflict someone settled is not removed without `--abort`: the

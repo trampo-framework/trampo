@@ -111,7 +111,7 @@ backfill. On yes, `EV open ... --note backfilled` and carry on. On no, go to ste
 
 Everything this session wrote goes to the team's branch now, its ledger (`telemetry/events/<sid>.jsonl`) and any file a
 shell command wrote included; the stop hook names what is left. It does not see files a helper wrote: add those yourself. Commit by name (`git commit -m '<message>' -- <paths>`,
-after `git add <path>` for a new file), then the sync script the stop hook names. If it stops on a commit, tell the person which one and why. If the push is refused, settle what the text names, commit and run it again. Never `add -A`, and never pull,
+after `git add <path>` for a new file), then the sync script the stop hook names. If it stops on a commit, tell the person which one and why. If the push is refused, settle what the text names, commit and run it again. It waits up to 60 seconds for another session's sync by itself, so write no retry loop; after that it exits 3, and you run it again later. Never `add -A`, and never pull,
 stash or rebase in a shared checkout. Another session's files are not yours: touch none. When they block the share, find the owning session from the ledgers
 and tell the person its name and the age of each blocking file; an unattended agent sends that through `ask notify`
 instead. On a shared folder
