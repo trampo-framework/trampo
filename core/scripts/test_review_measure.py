@@ -180,9 +180,61 @@ class Line(unittest.TestCase):
         for gone in range(len(columns)):
             head, row = ('| ' + ' | '.join(c[:gone] + c[gone + 1:]) + ' |\n' for c in (columns, cells))
             log.write_text(head + row)
-            self.assertIn('important findings past the self review', self.line(), columns[gone])
+            said = '1 (x 1)' if columns[gone] == 'Family' else f'not counted: the table in memory/review/findings.md has no column {columns[gone]}'
+            self.assertTrue(self.line().endswith(f'important findings past the self review {said}'), self.line())
         log.write_bytes(('| ' + ' | '.join(columns) + ' |\n').encode() + b'| alpha | caf\xe9 | MAJOR | no | bound |\n| alpha |\n')
         self.assertTrue(self.line().endswith('past the self review 1 (caf\ufffd 1)'), self.line())
+
+    def logged(self, header, *rows):
+        """The end of the line for alpha and beta, both released, with a log of these lines alone."""
+        self.missed()
+        log = self.ws / 'memory' / 'review' / 'findings.md'
+        log.write_text('\n'.join(['# Review findings', '', header, '| --- ' * header.count(' | ') + '| --- |', *rows, '']))
+        return self.line().partition('past the self review ')[2]
+
+    def test_the_columns_are_found_in_any_letter_case(self):
+        row = '| alpha | page-size | MAJOR | no | bound |'
+        for header in ('| item | class | severity | caught by the self review | family |',
+                       '| ITEM | Class | SEVERITY | Caught By The Self Review | FAMILY |'):
+            self.assertEqual(self.logged(header, row, row.replace('alpha', 'beta')), '2 (bound 2 on 2 items [page-size 2])', header)
+
+    def test_a_table_without_a_column_the_count_needs_gives_the_missing_names_and_no_count(self):
+        no_count = 'not counted: the table in memory/review/findings.md has no column '
+        for header, missing in (('| Item | class | Severity | caught |', 'Caught by the self review'),
+                                ('| item | kind | sev | caught |', 'Class, Severity, Caught by the self review'),
+                                ('| what | kind | sev | caught |', 'Item, Class, Severity, Caught by the self review')):
+            for rows in ((), ('| alpha | page-size | MAJOR | no |', '| beta | class | MAJOR | no |')):
+                self.assertEqual(self.logged(header, *rows), no_count + missing, header)
+
+    def test_another_table_above_the_log_is_not_taken_for_it(self):
+        legend = ('| Class | Means |', '| --- | --- |', '| tests | a test is missing |', '')
+        self.assertEqual(self.logged('| Word | Means |', *legend, '| Item | Class | Severity | Caught by the self review |',
+                                     '| --- | --- | --- | --- |', '| alpha | tests | MAJOR | no |'), '1 (tests 1)')
+
+    def test_of_a_column_named_twice_the_exact_name_is_read_wherever_it_stands(self):
+        for header, row in (('| Item | Class | Severity | Caught by the self review | item |', '| alpha | x | MAJOR | no | 4 |'),
+                            ('| item | Item | Class | Severity | Caught by the self review |', '| 4 | alpha | x | MAJOR | no |'),
+                            ('| Item | Class | Severity | Caught by the self review | severity |', '| alpha | x | MAJOR | no | MINOR |'),
+                            ('| class | Item | Class | Severity | Caught by the self review |', '| k | alpha | x | MAJOR | no |'),
+                            ('| item | class | severity | caught by the self review | ITEM |', '| alpha | x | MAJOR | no | 4 |')):
+            self.assertEqual(self.logged(header, row), '1 (x 1)', header)
+
+    def test_the_rows_of_a_first_table_with_no_rule_under_its_header_count_too(self):
+        header, row = '| Item | Class | Severity | Caught by the self review |', '| alpha | x | MAJOR | no |'
+        log = self.ws / 'memory' / 'review' / 'findings.md'
+        for first in (header, header.casefold()):
+            self.missed()
+            log.write_text('\n'.join([first, row, row, '', first, '| --- | --- | --- | --- |', row, '']))
+            self.assertTrue(self.line().endswith('past the self review 3 (x 3)'), self.line())
+
+    def test_no_log_a_log_with_no_table_and_the_seeds_empty_table_count_none(self):
+        self.missed()
+        log = self.ws / 'memory' / 'review' / 'findings.md'
+        self.assertTrue(self.line().endswith('past the self review 0'), self.line())
+        log.write_text('# Review findings\n\nNothing yet.\n')
+        self.assertTrue(self.line().endswith('past the self review 0'), self.line())
+        log.unlink()
+        self.assertTrue(self.line().endswith('past the self review 0'), self.line())
 
     def test_an_escape_with_no_known_severity_counts_as_important_and_is_said(self):
         self.moves('alpha', TO_RELEASE)

@@ -1246,7 +1246,7 @@ class Ungated(WorkerWorld):
                 with self.subTest(phase=phase, args=args):
                     line = next(l for l in self.cmd(*args).splitlines() if self.LINE in l)
                     self.assertTrue(line.startswith('  W-1: '), line)
-                    for word in (sid(1), '20 minutes ago', f'claude logs {sid(1)}', f'claude stop {sid(1)}', '3.12 or later'):
+                    for word in (sid(1), '20 minutes ago', f'claude logs {sid(1)[:8]}`', f'claude stop {sid(1)[:8]}`', '3.12 or later'):
                         self.assertIn(word, line)
 
     def test_it_is_not_said_of_a_worker_that_is_new_gated_ended_or_never_started(self):
@@ -1448,7 +1448,7 @@ class DeadWorker(WorkerWorld):
     def stop(self, said):
         """`claude stop <id>`, as the refusal names it: the row turns to stopped and loses its process."""
         ident = re.search(r'`claude stop (\S+)`', said)[1]
-        hit = [r for r in self.rows if r['sessionId'] == ident]
+        hit = [r for r in self.rows if r.get('id') == ident]
         self.assertTrue(hit)
         for r in hit:
             r.update(state='stopped')
@@ -1542,8 +1542,8 @@ class DeadWorker(WorkerWorld):
         self.coding(1)
         self.listed((1, 'busy'))
         self.called(42)
-        self.assertEqual(run.unheard(run.Run(self.ws, 'other'), 'W-1', sid(1)), '')
-        self.assertIn(self.UNHEARD, run.unheard(run.Run(self.ws, 'export'), 'W-1', sid(1)))
+        self.assertEqual(run.unheard(run.Run(self.ws, 'other'), 'W-1', self.row(1, 'busy', session=sid(1))), '')
+        self.assertIn(self.UNHEARD, run.unheard(run.Run(self.ws, 'export'), 'W-1', self.row(1, 'busy', session=sid(1))))
 
     def test_a_controller_that_still_runs_keeps_its_worker_and_another_session_is_told_to_leave_it(self):
         self.called(41)
@@ -1563,7 +1563,7 @@ class DeadWorker(WorkerWorld):
             self.assertIsNone(outward.take(self.ws, 'staging', 'W-1', 'run export'))
             self.listed(*((i, 'failed') for i in range(1, n)), (n, word))
             said = self.refused('W-1 is at Coding', f'lists session {sid(n)} as {word}', 'without closing its record', str(self.tree.resolve()))
-            self.assertEqual(f'claude attach {sid(n)}' in said, word == 'done')
+            self.assertEqual(f'claude attach {sid(n)[:8]}`' in said, word == 'done')
             self.park(said)
             self.assertEqual([r for _, r in claims.shared(self.ws)], [])
             self.assertEqual(outward.locks(self.ws), [])
@@ -1797,7 +1797,7 @@ class DeadWorker(WorkerWorld):
         self.park(self.refused(f'lists session {sid(1)} as failed', without=['claude stop', *map(sid, (5, 6, 7, 8))]))
         self.assertNotIn('cannot be told', self.go())
         self.listed(*theirs, self.row(9, 'working', name='w-1 worker brief', cwd=str(self.ws)))
-        self.refused(f'claude stop {sid(9)}')
+        self.refused(f'claude stop {sid(9)[:8]}`')
 
     def test_two_spellings_of_one_runtime_folder_match(self):
         home = Path(self.tmp.name).resolve() / 'home'

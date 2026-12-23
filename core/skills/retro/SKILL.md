@@ -64,7 +64,8 @@ such as `bound 3 on 2 items [page-size 2, retry-cap 1]`. It covers only the impo
 items that a run's phase log moved to Ready for release in the report's window. Count the important rows it leaves out by
 hand, such as those of card sessions outside a run, by the Family column and together with the rows it covers: a family on
 two or more items is a repeat, and `other` or an empty cell never is. Propose a standard for the most common one only, and
-name the labels behind the number.
+name the labels behind the number. When the line says "not counted", the table lacks the columns it names: the count needs `Item`,
+`Class`, `Severity` and `Caught by the self review`, in any letter case. Rename them in the file, then run the report again.
 
 ## 4. The periodic review
 
