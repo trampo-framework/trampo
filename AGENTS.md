@@ -26,7 +26,8 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
 - **One plugin, one version everywhere.** The repository root is the `trampo` plugin (`.claude-plugin/plugin.json`);
   every path a skill or hook names starts at `${CLAUDE_PLUGIN_ROOT}`, the root, and `core/scripts/test_plugin.py`
   fails on one that does not exist there. The version is in that manifest, each part's `module.md`, and
-  `core/seeds/workspace.yaml`. The tests compare them.
+  `core/seeds/workspace.yaml`. The tests compare them. Each version also has `core/upgrades/<version>.json`, the steps a
+  workspace takes to reach it, or `[]` (`CONTRIBUTING.md` says how to write one).
 - Comments say why, never what. No change narration in code. Facts about how the system behaves go in `docs/`, not in
   comments.
 - No comment by default, and never a new comment or docstring over one line in a script: `test_prose_check.py` fails.
@@ -34,4 +35,4 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
 ## Layout
 
 `core/scripts/` (the engine and its tests), `core/hooks/hooks.json`, `core/seeds/` (the workspace a team starts
-from), `core/protocols/`, `core/skills/`, `modules/mode-*/`, `modules/runbooks/`, `docs/`.
+from), `core/upgrades/`, `core/protocols/`, `core/skills/`, `modules/mode-*/`, `modules/runbooks/`, `docs/`.

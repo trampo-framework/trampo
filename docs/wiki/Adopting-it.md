@@ -188,7 +188,15 @@ claude plugin marketplace update
 claude plugin update trampo@trampo
 ```
 
-Unless a changelog entry says more, upgrading means setting `core_version` in `workspace.yaml` to the new version.
+Then ask the assistant to run `core/scripts/upgrade.py <workspace>`, with `--run <run>` when a run is open. From the
+version the workspace pins to the one now installed, it lists what is to do, in order and with the file, and which steps
+wait for an approver's typed yes. For each item of the run that is not done it says the version its worker started on
+and what the item needs. It changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
+tell. Its steps start at 0.12.0; for older versions read the changelog.
+
+The last step is to set `core_version` in `workspace.yaml` to the new version: the command starts from that line,
+so afterwards it shows none of the steps above. On `storage: files` a session writes no memory file until the line is
+changed: keep a copy of the list, and change the line before the steps a session does.
 That file is a control file, so the change waits for an approver. From 0.4.6 an approver names a control folder by
 its path with the slash ("Yes, change slots/"), or by the path of the file being changed. The word "slots" alone
 no longer opens anything. `doctor` fails while the workspace pins a

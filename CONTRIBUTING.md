@@ -12,6 +12,12 @@ repository.
 3. **Keep the core small, and say what is new.** The product carries one team's proven practice. A change that adds
    to it is listed as new in `docs/decisions.md`, with the reason the proven way could not be carried over.
    Update `CHANGELOG.md` in the same change: one plain line on what changes for a team.
+   **At a release**, a maintainer writes `core/upgrades/<version>.json`: the steps a workspace takes, in order, or `[]`
+   when there are none. A step is a `text` (words in a workspace file that change), a `copy` (words the workspace's own
+   copy of a seed or template lacks) or a `person` (what no script sees, with `when`: `always`, `run` for an open run,
+   `agents` for unattended agents). When the release rewords what an older step names, change or remove that step. The
+   release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
+   not in the seed or template.
 4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`. `scripts/test.py` runs the same suites in parallel and is much faster.
    One suite fails on a new comment block or docstring over one line in a script, or an old one that grew: delete it,
    rename the code, or move the fact to `docs/`. A module docstring the script prints with `__doc__` is usage text and

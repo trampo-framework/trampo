@@ -1,0 +1,10 @@
+[
+  {"kind": "text", "file": "AGENTS.md", "from": "core/seeds/AGENTS.md", "old": "If a hook refuses a command, never reword the command to get it through", "new": ["Only a refusal by one of Trampo's hooks or scripts names an allowed way", "Never reach its effect another way."], "say": "Replace the words about refused commands under \"Gates\"."},
+  {"kind": "copy", "file": "agents/worker-prompt.md", "from": "docs/agents.md", "new": ["Only a refusal by one of Trampo's hooks or scripts names an allowed way"], "say": "Replace what it says about refused commands."},
+  {"kind": "person", "when": "always", "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over what it lacks, above all its rules on refusals, on waiting for the controller, on servers and on a leftover cherry-pick."},
+  {"kind": "copy", "file": "modes/run.md", "from": "modules/mode-run/seeds/modes/run.md", "new": ["## A process a worker left running", "Write each move when it happens, never several at the merge"], "say": "Take over the section \"A process a worker left running\" and the sentence on writing each phase move when it happens."},
+  {"kind": "person", "when": "always", "say": "Python 3.12 or later has to stand first on `PATH` where sessions, timers and git run and where workers are dispatched. Otherwise scripts stop, and pushes and dispatch are refused."},
+  {"kind": "person", "when": "always", "say": "If a sync says that a replay from before the upgrade is waiting, run `sync.py <workspace> --abort` when nobody settled a conflict in it, then sync again."},
+  {"kind": "person", "when": "always", "say": "If scripts of your own call Trampo: `run.py publish` exits 1 when a claim was not shared, and exit code 1 of `sync.py` no longer means that nothing was shared. A script with a time limit of its own calls `sync.py` with `--no-wait`."},
+  {"kind": "person", "when": "run", "say": "When `run.py confirm` names a session that is still open or parked, close that session first."}
+]

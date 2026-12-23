@@ -156,7 +156,9 @@ claude plugin marketplace update
 claude plugin update trampo@trampo
 ```
 
-`doctor` fails while the workspace pins a `core_version` other than the installed one.
+`doctor` fails while the workspace pins a `core_version` other than the installed one. `core/scripts/upgrade.py <workspace>`
+lists, in order, what the workspace changes to get there and which steps wait for an approver's typed yes. With
+`--run <run>` it also says what each item needs that is not done. It changes nothing itself.
 
 An install from before the single plugin moves once: update the marketplace, uninstall each old per-part plugin,
 install `trampo@trampo`, start a new session and run `/trampo:doctor`. The [CHANGELOG](CHANGELOG.md) entry for the
