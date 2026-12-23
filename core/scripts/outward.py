@@ -199,7 +199,8 @@ def take(ws, env, item, holder):
     finally:
         os.close(fd)
     other = claims.take(ws, 'env', env, item, holder)
-    if other:
+    # a claim still the item's under its last holder keeps this half: only the new holder's name did not go out
+    if other and not claims.holding(ws, 'env', env, item):
         unlock(ws, lambda r: r['env'] == env and r.get('item') == str(item))
     return other
 
@@ -222,9 +223,8 @@ def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS, hold=None):
 
 
 def swept(ws, closed, hours, now, dry=False):
-    """The monitor's sweep of this machine's locks: (lines, stale). This workspace's lock is freed when `closed(item)`
-    says its item is closed, or when no claim of this copy backs it once it is past taking; a line says so unless the
-    claim's own release does. Another workspace's lock on this workspace's test environment, held over `hours`, is
+    """The monitor's sweep of this machine's locks: (lines, stale). This workspace's lock is freed, and a line says
+    so, when no claim of this copy backs it and `closed(item)` says its item is closed or it is past taking. Another workspace's lock on this workspace's test environment, held over `hours`, is
     (subject, line) in stale, for a person and never freed."""
     import run
     env_here, lines, stale, gone = str(run.worker_config(ws).get('test_env') or '').strip(), [], [], set()
@@ -237,12 +237,11 @@ def swept(ws, closed, hours, now, dry=False):
         env, item = rec['env'], str(rec.get('item') or '')
         if 'unread' not in rec and rec.get('workspace') == here(ws):
             backed = claims.own(ws, 'env', item, env)
-            if closed(item) or (not backed and now - rec['since'] > TAKING_SECONDS):
+            if not backed and (closed(item) or now - rec['since'] > TAKING_SECONDS):
                 gone.add((rec['ino'], rec['since']))
-                if not backed:
-                    lines.append(f"the lock on the test environment {env} on this machine was still held for {shown(item, 60)}, "
-                                 f"with no claim of this copy behind it: {'it would be released' if dry else 'released'}. Its "
-                                 f"holder ({shown(rec.get('holder'), 60)}) missed the release at ready, park or takeover.")
+                lines.append(f"the lock on the test environment {env} on this machine was still held for {shown(item, 60)}, "
+                             f"with no claim of this copy behind it: {'it would be released' if dry else 'released'}. Its "
+                             f"holder ({shown(rec.get('holder'), 60)}) missed the release at ready, park or takeover.")
         elif env == env_here and now - rec['since'] > hours * 3600:
             stale.append((f"machine-lock:{env}:{rec['since']:.0f}",
                           f"the lock on the test environment {env} on this machine has been held by {who(ws, rec)} for over "
@@ -519,7 +518,10 @@ def area_waits(ws, item, publish, seen):
     if needs_no_area(mine, files['commit'], text):
         return None
     (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
-    if claims.holding(ws, 'area', root, item, paths, order, held):
+    claim = claims.holding(ws, 'area', root, item, paths, order, held)
+    if claim and str(claim.get('holder')).startswith('agent '):
+        what, then = f"its work area is still claimed by {shown(claim['holder'], 60)}, which frees it once it let the item go", 'claims it for this run'
+    elif claim:
         if mine.get('area') != 'asked':
             return None
         what, then = 'its work area is claimed and its worker not told yet', 'tells it'
@@ -667,25 +669,29 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         settled = needs_no_area(mine, commit, text)
         held_now = claims.holding(ws, 'area', root, item, paths)
         # any later sync can share a claim that was refused here, and its worker still has to be told
-        if not settled and (not held_now or mine.get('area') == 'asked'):
+        ours = held_now and held_now.get('holder') == holder
+        if not settled and (not ours or mine.get('area') == 'asked'):
             other = None
             if not held_now:
                 mine['area'] = 'asked'
                 save()
-                why = claims.drop(ws, claims.own(ws, 'area', item), f'claims released: {shown(item, 60)}')
+            if not ours:
+                old = set(claims.own(ws, 'area', item)) - set(claims.own(ws, 'area', item, root, paths))
+                why = claims.drop(ws, sorted(old), f'claims released: {shown(item, 60)}')
                 other = {**claims.UNSHARED, 'refused': why} if why else claims.take(ws, 'area', root, item, holder, paths)
             where = f"{shown(root, 80)}{' (' + ', '.join(shown(p, 60) for p in paths) + ')' if paths else ''}"
             if other and other.get('refused'):
                 return not_shared(item, f'the work area {where}', other, sent)
             if other:
                 return 'waiting', other.get('item'), [f'{item}: waits for the work area {where}, held by {claims.who(other)}']
-            noted(ws, item, f'the work area {where} is yours: edit there and nowhere else')
-            notes.append(f'{item}: claimed the work area {where}')
-            granted = True
-            mine['area'] = 'granted'
-            if mine.get('round') == 'over':
-                mine['round'] = 'new'
-            save()
+            if mine.get('area') == 'asked' or not held_now:
+                noted(ws, item, f'the work area {where} is yours: edit there and nowhere else')
+                notes.append(f'{item}: claimed the work area {where}')
+                granted = True
+                mine['area'] = 'granted'
+                if mine.get('round') == 'over':
+                    mine['round'] = 'new'
+                save()
     cfg = run.worker_config(ws)
     if sent is not None:
         sent['commit'] = commit
@@ -741,15 +747,19 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         if not commit:
             return 'failed', None, notes + [f'{item}: its proof names no deployed commit (no Commit: line in {REPORT}), '
                                             'so it is not posted']
-        if (holding(ws, env, item) or {}).get('commit') != commit:
+        lock = holding(ws, env, item) or {}
+        if (lock.get('commit'), lock.get('holder')) != (commit, holder):
             other = take(ws, env, item, holder)
             if other and other.get('refused'):
                 word, value, said = not_shared(item, f'the test environment {env}', other, sent, (
+                    'its commit is deployed' if lock.get('commit') == commit else
                     'its commit is shared but not deployed' if mine.get('review') is not None else 'its commit is not deployed') +
                     ', and no proof was posted')
                 return word, value, notes + said
             if other:
                 return 'waiting', other.get('item'), notes + [f'{item}: waits for the lock on {env}, held by {who(ws, other)}']
+            lock = lock and holding(ws, env, item) or {}
+        if lock.get('commit') != commit:
             say(f'{item}: deploying {commit} to {env}')
             ok, said = act(ws, 'deploy', item, commit, env)
             if not ok:

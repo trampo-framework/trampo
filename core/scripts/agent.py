@@ -1976,11 +1976,13 @@ def closed(ws, item):
 
 
 def swept(ws, cfg, now, dry):
-    """The claims sweep: released lines for claims whose item is done, and (subject, line) for each stale claim. This
-    machine's test-environment locks go first, so a done item's lock goes before its claim, whose release says it."""
+    """The claims sweep: released lines for claims whose item is done, and (subject, line) for each stale claim. A done
+    item's test-environment lock on this machine goes once its claim is released, and that line says it."""
     hours, done = float(cfg.get('claim_hours', 8)), lambda item: closed(ws, item)
     lines, stale = outward.swept(ws, done, hours, now, dry)
     more, later = claims.swept(ws, done, lambda holder: holder_ticked(ws, holder), hours, now, dry)
+    if more and not dry:
+        outward.unlock(ws, lambda r: not claims.own(ws, 'env', r.get('item'), r['env']) and done(str(r.get('item') or '')))
     gone, unclear = outward.free_gone(ws, listed(ws)[0], dry)
     return lines + more + gone, stale + later + unclear
 
