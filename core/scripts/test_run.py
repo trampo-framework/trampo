@@ -3117,6 +3117,20 @@ class Rails(Case):
         self.assertIn('recursively on a path that starts with a variable', brief)
         self.assertIn('by pattern', brief)
 
+    def test_a_server_is_run_so_that_it_can_be_stopped_and_the_controller_stops_one_that_stays_up(self):
+        root = HERE.parent.parent
+        flat = lambda rel: ' '.join((root / rel).read_text().split())
+        brief = flat('modules/mode-run/templates/brief.md')
+        for words in ('started, used and stopped in one command', "trap 'kill $pid' EXIT", 'background command, which the runtime ends',
+                      'its process id, port and folder in the report'):
+            self.assertIn(words, brief)
+        self.assertNotIn('stops every server or process it started before it returns', brief)
+        self.assertIsNone(hooks.KILL_BY_PATTERN.search("server & pid=$!; trap 'kill $pid' EXIT; curl localhost"))
+        for rel in ('modules/mode-run/seeds/modes/run.md', 'modules/mode-run/skills/controller/SKILL.md'):
+            for words in ('by its process id', 'look at what it is'):
+                self.assertIn(words, flat(rel), rel)
+        self.assertIn('a signal reaches only processes started by the same command', flat('docs/agents.md'))
+
     def test_a_worker_is_told_which_git_warning_is_no_refusal_and_never_to_filter_it(self):
         root = HERE.parent.parent
         prompt = (root / 'docs/agents.md').read_text().split('The worker prompt')[1].split('```')[1]
