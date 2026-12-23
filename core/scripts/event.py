@@ -54,6 +54,7 @@ OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", '
               'replay': 'the review agent, when a person has it replay the held-out set (review_judge.py)',
               'judged': 'the review agent, when a person has it judge a reviewer change (review_judge.py)',
               'escape': 'the release monitor, from a failed release watch or a fix within 14 days of a release (learning.py)',
+              'version': 'the prompt hook, when the version of Trampo changed under a running session (hooks.py)',
               'labelcheck': 'the label check, when a person confirms or corrects an inferred label (learning.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
