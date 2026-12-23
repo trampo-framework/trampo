@@ -468,6 +468,77 @@ def proof_gap(mine, proof):
     return 'its work area was claimed again after it was posted' if posted and mine.get('round') == 'new' else None
 
 
+def area_named(text):
+    """(root, paths) of the work area a worker wrote down; ValueError says why it is none, by line and never in its words."""
+    lines = [(n, l.strip().removeprefix('- ').strip()) for n, l in enumerate(text.splitlines(), 1) if l.strip()]
+    if not lines:
+        raise ValueError('it names no repository or folder')
+    if len(lines[0][1]) > NAME_MAX:
+        raise ValueError(f'its first line runs over {NAME_MAX} characters, and it names one repository or folder')
+    for n, path in lines[1:]:
+        try:
+            claims.paths_of([path])
+        except ValueError:
+            raise ValueError(f'line {n} is not a path inside the area') from None
+    return lines[0][1], claims.paths_of([path for _, path in lines[1:]])
+
+
+def needs_no_area(mine, commit, text):
+    """Whether the round's proof, by its digest, is posted, so the item only waits to be moved to ready."""
+    return (text is not None and text == mine.get('proof') and not mine.get('round') and commit in (None, mine.get('commit'))
+            and not proof_gap(mine, text))
+
+
+def rewritten(ws, item):
+    """Whether the area is newer than the proof: only then does an item whose proof is posted ask for a new round."""
+    try:
+        area, proof = (os.lstat(Path(ws) / 'sessions' / item / name).st_mtime_ns for name in (AREA, PROOF))
+    except OSError:
+        return True
+    return area > proof
+
+
+def area_waits(ws, item, publish, seen):
+    """What the command `publish` would do for a work area its worker waits on, or None, without writing a thing."""
+    try:
+        if handed(ws, item, only='area')['area'] is None:
+            return None
+        files, mine = handed(ws, item), progress(ws)[1].get(item) or {}
+    except Unread as e:
+        return f'whether its work area waits to be claimed cannot be told: {e}'
+    try:
+        root, paths = area_named(files['area'])
+    except ValueError as e:
+        return f'its work area cannot be claimed as written in sessions/{item}/{AREA}: {e}'
+    text = None if files['proof'] is None else proof_digest(files['proof'])
+    if text and is_posted(mine, files['proof']):
+        mine = {**mine, 'proof': text}
+    if mine.get('round') == 'over' and not rewritten(ws, item):
+        mine = {**mine, 'round': None}
+    if needs_no_area(mine, files['commit'], text):
+        return None
+    (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
+    if claims.holding(ws, 'area', root, item, paths, order, held):
+        if mine.get('area') != 'asked':
+            return None
+        what, then = 'its work area is claimed and its worker not told yet', 'tells it'
+    elif any(claims.clash(rec, want) for _, rec in order):
+        return None
+    else:
+        names = claims.own(ws, 'area', item, held=held)
+        had = [(rec.get('key'), set(rec.get('paths') or [])) for name, rec in held if name in names]
+        added = next((len(set(paths) - old) for key, old in had if key == root and old and old < set(paths)), 0)
+        if (root, set(paths)) in had:
+            what, then = 'the claim on its work area is not shared yet', 'tries again'
+        elif added:
+            what, then = f"{added} path{'s were' if added > 1 else ' was'} added to its claimed work area", 'claims the new one'
+        else:
+            what, then = f"its work area {'differs from the claimed one' if had else 'waits to be claimed'}", 'claims it'
+    if files['ask'] is not None and digest(files['ask']) != mine.get('ask'):
+        return f'{what}, and its question goes first: `{publish}` puts it to a person'
+    return f'{what}: `{publish}` {then}'
+
+
 def round_over(ws, item):
     """The item went on to ready, so a work area it claims from here on opens a new round, which needs its own proof."""
     store, done = progress(ws)
@@ -586,19 +657,13 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         return 'asked', key, [f'{item}: asked a person, as {key}']
     root, granted = None, False
     if files['area'] is not None:
-        lines = [l.strip().removeprefix('- ').strip() for l in files['area'].splitlines() if l.strip()]
         try:
-            root, paths = lines[0], claims.paths_of(lines[1:])
-        except IndexError:
-            root, paths = None, 'it names no repository or folder'
+            root, paths = area_named(files['area'])
         except ValueError as e:
             root, paths = None, str(e)
-        if root is not None and len(root) > NAME_MAX:
-            root, paths = None, f'its first line runs over {NAME_MAX} characters, and it names one repository or folder'
         if root is None:
             return 'failed', None, [f'{item}: its work area in {AREA} was not claimed: {paths}']
-        # a round whose proof is posted only waits to be moved to ready: it needs no area for that
-        settled = on_item and not mine.get('round') and commit in (None, mine.get('commit')) and not proof_gap(mine, text)
+        settled = needs_no_area(mine, commit, text)
         held_now = claims.holding(ws, 'area', root, item, paths)
         # any later sync can share a claim that was refused here, and its worker still has to be told
         if not settled and (not held_now or mine.get('area') == 'asked'):
