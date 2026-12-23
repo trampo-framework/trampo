@@ -483,22 +483,25 @@ def area_named(text):
     return lines[0][1], claims.paths_of([path for _, path in lines[1:]])
 
 
-def needs_no_area(mine, commit, text):
-    """Whether the round's proof, by its digest, is posted, so the item only waits to be moved to ready."""
-    return (text is not None and text == mine.get('proof') and not mine.get('round') and commit in (None, mine.get('commit'))
-            and not proof_gap(mine, text))
+def needs_no_area(ws, item, mine, commit, text, stages):
+    """Whether the round's proof, by its digest, is posted and, by run.stages, still stands; an agent's tick has no stages."""
+    if text is None or text != mine.get('proof') or commit not in (None, mine.get('commit')) or proof_gap(mine, text):
+        return False
+    return not mine.get('round') if stages is None else mine.get('stage') in [f'{text} {s}' for s in stages] and not rewritten(ws, item)
 
 
 def rewritten(ws, item):
     """Whether the area is newer than the proof: only then does an item whose proof is posted ask for a new round."""
     try:
         area, proof = (os.lstat(Path(ws) / 'sessions' / item / name).st_mtime_ns for name in (AREA, PROOF))
+    except FileNotFoundError:
+        return False
     except OSError:
         return True
     return area > proof
 
 
-def area_waits(ws, item, publish, seen):
+def area_waits(ws, item, publish, seen, stages=()):
     """What the command `publish` would do for a work area its worker waits on, or None, without writing a thing."""
     try:
         if handed(ws, item, only='area')['area'] is None:
@@ -513,9 +516,7 @@ def area_waits(ws, item, publish, seen):
     text = None if files['proof'] is None else proof_digest(files['proof'])
     if text and is_posted(mine, files['proof']):
         mine = {**mine, 'proof': text}
-    if mine.get('round') == 'over' and not rewritten(ws, item):
-        mine = {**mine, 'round': None}
-    if needs_no_area(mine, files['commit'], text):
+    if needs_no_area(ws, item, mine, files['commit'], text, stages):
         return None
     (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
     claim = claims.holding(ws, 'area', root, item, paths, order, held)
@@ -582,7 +583,7 @@ def not_shared(item, what, other, sent, left='nothing it left went out'):
     return 'failed', None, [f"{item}: the claim on {what} could not be shared, so {left}. The last lines of what stopped it:\n{other['refused']}"]
 
 
-def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None):
+def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None, stages=None):
     """(word, value, notes): the worker's files for the item, applied in order. `tracker(verb, *args)` is the caller's
     own gateway for one write to the item and gives (rows, why). The words:
       asked     its question went to a person (value: the ask key); the item waits and holds no claim
@@ -590,8 +591,8 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                 waits for another sync (value: None); try again later
       ready     its final proof is on the item and covers its newest shared commit (proof_gap), posted while the item held
                 the lock with that commit deployed; its claims are released
-      continue  its work area is claimed and nothing went out, or its commit is shared and deployed now, under the lock
-                (value: the review); its worker goes on
+      settled   for a run only: its proof was posted already and nothing it left is new; nothing is claimed or deployed
+      continue  its work area is claimed, or its commit shared and deployed under the lock (value: the review); it goes on
       nothing   it handed nothing new
       failed    an act failed, and the notes say which; nothing after it was done
     `sent`, when given, is filled for the caller's own steps: the commit this call validated, `held`, one value for each
@@ -659,6 +660,7 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                         'next edit')
         return 'asked', key, [f'{item}: asked a person, as {key}']
     root, granted = None, False
+    settled = needs_no_area(ws, item, mine, commit, text, stages)
     if files['area'] is not None:
         try:
             root, paths = area_named(files['area'])
@@ -666,7 +668,6 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
             root, paths = None, str(e)
         if root is None:
             return 'failed', None, [f'{item}: its work area in {AREA} was not claimed: {paths}']
-        settled = needs_no_area(mine, commit, text)
         held_now = claims.holding(ws, 'area', root, item, paths)
         # any later sync can share a claim that was refused here, and its worker still has to be told
         ours = held_now and held_now.get('holder') == holder
@@ -689,9 +690,11 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                 notes.append(f'{item}: claimed the work area {where}')
                 granted = True
                 mine['area'] = 'granted'
-                if mine.get('round') == 'over':
+                if on_item or mine.get('round') == 'over':
                     mine['round'] = 'new'
                 save()
+    if settled and stages is not None:
+        return 'settled', mine.get('review'), notes + [f'{item}: its proof is on the item already, and it handed over nothing new']
     cfg = run.worker_config(ws)
     if sent is not None:
         sent['commit'] = commit
@@ -777,7 +780,7 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
             rows, why = tracker('comment', kept_copy(ws, item, 'proof', proof))
             if why:
                 return 'failed', None, notes + [f'{item}: its proof was not posted: {why}']
-            mine['proof'] = text
+            mine.update(proof=text, stage=f'{text} {stages[-1]}' if stages else None)
             mine.pop('round', None)
             save()
             noted(ws, item, 'proof posted on the item')
