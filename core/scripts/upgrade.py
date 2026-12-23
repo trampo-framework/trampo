@@ -3,8 +3,8 @@
 
   upgrade.py WORKSPACE              the steps of each release after the version the workspace pins, in order, with the
                                     file, and which of them wait for an approver's typed yes
-  upgrade.py WORKSPACE --run RUN    the same, and for each item of the run that is not done: its phase, the version its
-                                    worker started on, and what it needs
+  upgrade.py WORKSPACE --run RUN    the same, and for each item of the run that is not done: its phase, the versions of
+                                    its card sessions, and what the change of version asks for it
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
@@ -25,7 +25,7 @@ from pathlib import Path
 import approval
 import common
 import run as runs
-from untrusted import arg, held_text, label, shown
+from untrusted import held_text, shown
 
 ROOT = common.HERE.parent.parent
 UPGRADES = ROOT / 'core' / 'upgrades'
@@ -61,7 +61,7 @@ def releases():
 
 
 def pinned(ws):
-    text, why = held_text(ws, ('workspace.yaml',))
+    text, why = read(ws, 'workspace.yaml')
     if why:
         raise CannotTell(f'{ws} has no workspace.yaml that can be read ({why})')
     said = common.config(ws, text).get('core_version')
@@ -71,18 +71,37 @@ def pinned(ws):
     return version
 
 
-def item_phases(ws, name):
-    """{item: phase} of a run, or None when it has no ledger that can be read."""
-    text, why = held_text(ws, ('sessions', name, 'run-ledger.md'))
+def read(ws, *parts):
+    """held_text, with a folder or an unreadable file as a reason too."""
+    try:
+        return held_text(ws, parts)
+    except IsADirectoryError:
+        return None, 'it is a folder'
+    except OSError as e:
+        return None, e.strerror
+
+
+def ledger_rows(ws, name):
+    """[(item, line in the run ledger, phase, line in the phase log)] of a run. CannotTell when either cannot be read."""
+    rows, why = read(ws, 'sessions', name, 'run-ledger.md')
     if why:
-        return None
-    moved = {item: to for _, item, _, to, _ in runs.held_moves(ws, name)}
-    return {item: moved.get(item, 'Open') for item in runs.ledger_of(text)}
+        raise CannotTell(f'the run ledger of {name} cannot be read: {why}')
+    log, why = read(ws, 'sessions', name, 'phase-log.md')
+    if why not in (None, 'not there'):
+        raise CannotTell(f'the phase log of {name} cannot be read: {why}')
+    moves = [(runs.MOVE.match(line), n) for n, line in enumerate((log or '').splitlines(), 1)]
+    moved = {m[2]: (m[4], n) for m, n in moves if m}
+    return [(item, n, *moved.get(item, ('Open', 0))) for n, line in enumerate(rows.splitlines(), 1) for item in runs.ledger_of(line)]
 
 
 def run_is_open(ws):
-    return any(phase not in runs.CLOSED for f in (ws / 'sessions').glob('*/run-ledger.md')
-               for phase in (item_phases(ws, f.parent.name) or {}).values())
+    for f in (ws / 'sessions').glob('*/run-ledger.md'):
+        try:
+            if any(phase not in runs.CLOSED for _, _, phase, _ in ledger_rows(ws, f.parent.name)):
+                return True
+        except CannotTell:
+            continue
+    return False
 
 
 CONDITIONS = {'always': lambda ws: True, 'run': run_is_open, 'agents': lambda ws: any((ws / 'agents').glob('*.yaml'))}
@@ -92,7 +111,7 @@ def left(ws, step):
     """What is left of a step: None when it does not apply here, '' when it is done, else the words that say it."""
     if step['kind'] == 'person':
         return step['say'] if CONDITIONS[step['when']](ws) else None
-    text, why = held_text(ws, Path(step['file']).parts)
+    text, why = read(ws, *Path(step['file']).parts)
     if why == 'not there':
         return None
     if why:
@@ -158,50 +177,50 @@ def step_lines(ws, was, core):
                   f'Already done: {done}. Not for this workspace: {absent}.', *older], len(todo), bool(older)
 
 
-def needed(run, item, phase, start, core, moving):
-    """What the item needs because of a change of version, or None."""
-    version = numbers(start.get('core_version')) if start else None
-    if version and version < WORKERS_GO_ON_FROM:
-        if phase in runs.WORKED:
-            return f'end its worker and dispatch it again: a worker from before {dotted(WORKERS_GO_ON_FROM)} does not go on under {dotted(core)}'
-        if phase == 'parked':
-            return 'when it goes on, dispatch it again and do not resume its worker'
-    if phase in runs.WORKED and not start and moving:
-        return 'dispatch it again: a start command that an older version printed is refused'
-    return runs.unproven(run, item) if phase in runs.PROVEN else None
+def needed(phase, versions, was, core):
+    """What the change of version asks for the item, or None."""
+    if was == core or phase not in ('Open', 'parked', *runs.WORKED):
+        return None
+    again = 'park the item with `run.py write` and dispatch it again'
+    if was < WORKERS_GO_ON_FROM and any(v and v < WORKERS_GO_ON_FROM for v in versions):
+        return f'if a worker from before {dotted(WORKERS_GO_ON_FROM)} still has it, end it, {again}'
+    if phase in runs.WORKED and not versions:
+        return f'if its start command was printed before the upgrade and not typed yet, {again}'
+    return None
 
 
 def item_lines(ws, name, was, core):
     try:
-        run = runs.Run(ws, name)
+        runs.Run(ws, name)
     except runs.Refused as e:
         raise CannotTell(shown(e))
-    phases = item_phases(ws, name)
-    if phases is None:
-        raise CannotTell(f'run {name} has no run ledger that can be read')
+    rows = ledger_rows(ws, name)
     events, bad = common.load_events(ws)
-    starts = {e.get('subject'): e for e in events if (e.get('ev'), e.get('kind')) == ('start', 'card')}
-    out, count = ['', f'Items of run {name} that are not done:'], 0
-    for item, phase in phases.items():
+    versions = {}
+    for e in events:
+        if (e.get('ev'), e.get('kind')) == ('start', 'card'):
+            versions.setdefault(e.get('subject'), set()).add(numbers(e.get('core_version')))
+    out = ['', f'Items of run {name} that are not done:']
+    for item, row, phase, move in rows:
         if phase in runs.CLOSED:
             continue
-        start = starts.get(item)
-        if phase == 'Open':
-            started = f'its worker starts on {dotted(core)}'
-        elif not start:
-            started = 'no worker session on record'
-        else:
-            version = numbers(start.get('core_version'))
-            started = f'its worker started on {dotted(version)}' if version else 'its worker started, version not on record'
-        need = needed(run, item, phase, start, core, was != core) if arg(item) else 'a person looks at its name in the run ledger'
-        count += bool(need)
-        out.append(f"  {label(item)}: {shown(phase, 40)}, {started}; " + (f'needs: {shown(need, NEED_CHARS)}' if need else 'needs nothing'))
+        if not runs.ITEM_ID.fullmatch(item):
+            out.append(f'  line {row} of the run ledger holds no name an item can have: a person looks at it')
+            continue
+        if phase not in (*runs.LADDER, *runs.OFF_LADDER):
+            out.append(f'  {shown(item, 60)}: line {move} of the phase log holds no known phase: a person looks at it')
+            continue
+        mine = versions.get(item, set())
+        on = [dotted(v) for v in sorted(v for v in mine if v)] + (['a version not on record'] if None in mine else [])
+        need = needed(phase, mine, was, core)
+        out.append(f'  {shown(item, 60)}: {phase}, ' + (f"card sessions on {' and '.join(on)}" if on else 'no card session on record')
+                   + (f'; {need}' if need else ''))
     if len(out) == 2:
         out.append('  none')
     if bad:
-        out.append(f"{len(bad)} part{'s' if len(bad) > 1 else ''} of the ledger could not be read, so a version may be missing or old. The health "
+        out.append(f"{len(bad)} part{'s' if len(bad) > 1 else ''} of the ledger could not be read, so a version may be missing. The health "
                    'check names each one.')
-    return out, count
+    return out + ['`run.py state` and `run.py confirm <item>` tell what an item still needs otherwise.']
 
 
 def main(argv=None):
@@ -216,12 +235,11 @@ def main(argv=None):
             raise CannotTell(f'this workspace pins {dotted(was)}, which is newer than this Trampo, {dotted(core)}: update the plugin')
         out, count, older = step_lines(ws, was, core)
         if a.run is not None:
-            lines, needing = item_lines(ws, a.run, was, core)
-            out, count = out + lines, count + needing
+            out += item_lines(ws, a.run, was, core)
     except (CannotTell, OSError, ValueError) as e:
         print(f'Cannot tell what to do: {shown(e, NEED_CHARS)}')
         return 2
-    print('\n'.join(out + ([] if count or older else ['', 'Nothing to do.'])))
+    print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
     return 1 if count else 0
 
 

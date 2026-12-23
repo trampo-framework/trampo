@@ -190,8 +190,9 @@ claude plugin update trampo@trampo
 
 Then ask the assistant to run `core/scripts/upgrade.py <workspace>`, with `--run <run>` when a run is open. From the
 version the workspace pins to the one now installed, it lists what is to do, in order and with the file, and which steps
-wait for an approver's typed yes. For each item of the run that is not done it says the version its worker started on
-and what the item needs. It changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
+wait for an approver's typed yes. For each item of the run that is not done it says the phase, the versions
+of its card sessions and what the change of version asks for it. `run.py state` and `run.py confirm <item>` tell what it
+needs otherwise. The command changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
 Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for
