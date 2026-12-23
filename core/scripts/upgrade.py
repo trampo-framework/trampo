@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""List what a workspace changes to move to the version of Trampo that runs this. It changes nothing.
+
+  upgrade.py WORKSPACE              the steps of each release after the version the workspace pins, in order, with the
+                                    file, and which of them wait for an approver's typed yes
+  upgrade.py WORKSPACE --run RUN    the same, and for each item of the run that is not done: its phase, the versions of
+                                    its card sessions, and what the change of version asks for it
+
+Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
+(words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
+already, and a file the workspace doesn't have, are no step. A `copy` with "missing": "add"
+names a file every workspace has to have, so there a missing file is one.
+
+Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
+have decided otherwise, so they don't count as something to do.
+
+Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no
+workspace or no such run, the version can't be read, or the workspace is newer than this Trampo.
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import approval
+import common
+import run as runs
+from untrusted import held_text, shown
+
+ROOT = common.HERE.parent.parent
+UPGRADES = ROOT / 'core' / 'upgrades'
+VERSION = re.compile(r'([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})')
+LAST_WITHOUT_FILE = (0, 11, 1)
+# the start check refuses the settings an older version wrote for a worker
+WORKERS_GO_ON_FROM = (0, 12, 0)
+SAY_CHARS = 600
+NEED_CHARS = 1000
+
+
+class CannotTell(Exception):
+    pass
+
+
+def numbers(version):
+    m = VERSION.fullmatch(str(version))
+    return tuple(map(int, m.groups())) if m else None
+
+
+def dotted(version):
+    return '.'.join(map(str, version))
+
+
+def flat(text):
+    return ' '.join(text.split())
+
+
+def releases():
+    """[(version, its steps)] of every release that brought a file, oldest first."""
+    return sorted(((numbers(f.stem), json.loads(f.read_text(encoding='utf-8'))) for f in UPGRADES.glob('*.json') if numbers(f.stem)),
+                  key=lambda release: release[0])
+
+
+def pinned(ws):
+    text, why = read(ws, 'workspace.yaml')
+    if why:
+        raise CannotTell(f'{ws} has no workspace.yaml that can be read ({why})')
+    said = common.config(ws, text).get('core_version')
+    version = numbers(said)
+    if not version:
+        raise CannotTell(f'the core_version in workspace.yaml is {shown(repr(said), 60)}, not a version such as {common.core_version()}')
+    return version
+
+
+def read(ws, *parts):
+    """held_text, with a folder or an unreadable file as a reason too."""
+    try:
+        return held_text(ws, parts)
+    except IsADirectoryError:
+        return None, 'it is a folder'
+    except OSError as e:
+        return None, e.strerror
+
+
+def ledger_rows(ws, name):
+    """[(item, line in the run ledger, phase, line in the phase log)] of a run. CannotTell when either cannot be read."""
+    rows, why = read(ws, 'sessions', name, 'run-ledger.md')
+    if why:
+        raise CannotTell(f'the run ledger of {name} cannot be read: {why}')
+    log, why = read(ws, 'sessions', name, 'phase-log.md')
+    if why not in (None, 'not there'):
+        raise CannotTell(f'the phase log of {name} cannot be read: {why}')
+    moves = [(runs.MOVE.match(line), n) for n, line in enumerate((log or '').splitlines(), 1)]
+    moved = {m[2]: (m[4], n) for m, n in moves if m}
+    return [(item, n, *moved.get(item, ('Open', 0))) for n, line in enumerate(rows.splitlines(), 1) for item in runs.ledger_of(line)]
+
+
+def run_is_open(ws):
+    for f in (ws / 'sessions').glob('*/run-ledger.md'):
+        try:
+            if any(phase not in runs.CLOSED for _, _, phase, _ in ledger_rows(ws, f.parent.name)):
+                return True
+        except CannotTell:
+            continue
+    return False
+
+
+CONDITIONS = {'always': lambda ws: True, 'run': run_is_open, 'agents': lambda ws: any((ws / 'agents').glob('*.yaml'))}
+
+
+def left(ws, step):
+    """What is left of a step: None when it does not apply here, '' when it is done, else the words that say it."""
+    if step['kind'] == 'person':
+        return step['say'] if CONDITIONS[step['when']](ws) else None
+    text, why = read(ws, *Path(step['file']).parts)
+    if why == 'not there':
+        return f"{step['say']} The file is not there: create it from {step['from']}." if step.get('missing') == 'add' else None
+    if why:
+        return f"{step['say']} The file could not be read here ({why}), so a person looks at it."
+    here, source = flat(text), f"Take the words from {step['from']}"
+    missing = [words for words in step['new'] if flat(words) not in here]
+    if step['kind'] == 'text' and flat(step['old']) in here:
+        return f"{step['say']} {source}; still there: \"{step['old']}\""
+    if not missing:
+        return ''
+    if step['kind'] == 'text':
+        return f"{step['say']} It holds neither the old nor the new words in full, so a person compares it with {step['from']}."
+    return f"{step['say']} {source}; not there yet: " + ', '.join(f'"{words}"' for words in missing)
+
+
+def version_step(ws, core):
+    say = (f'Set `core_version: {dotted(core)}`, last: this command starts from that line. Afterwards it no longer '
+           'shows the steps only a person can see, and lists words still missing in a part of their own.')
+    if common.storage_of(ws) == 'files':
+        say += (' On storage: files a session writes no memory file until the line is changed, so keep a copy of this list and change '
+                'the line before the steps a session does.')
+    return {'kind': 'person', 'when': 'always', 'file': 'workspace.yaml', 'say': say}
+
+
+def step_line(version, step, words):
+    """(the step as one line, the name an approver's yes carries or None)."""
+    name = approval.control_label(step['file']) if 'file' in step else None
+    head = step.get('file', '') + (f", waits for an approver's typed yes naming {name}" if name else '')
+    return f"[{dotted(version)}] {head}{': ' if head else ''}{words}", name
+
+
+def older_words(ws, was, brought):
+    lines = [step_line(version, step, words)[0] for version, steps in brought if version <= was
+             for step in steps if step['kind'] != 'person' and (words := left(ws, step))]
+    return lines and ['', f'Words that releases up to {dotted(was)} brought and this workspace lacks. Leave out what your team decided '
+                      'otherwise: this list does not count as something to do.', *(f'  - {line}' for line in lines)]
+
+
+def step_lines(ws, was, core):
+    """(the lines to print, how many steps are to do, whether words of older releases are listed)."""
+    brought = releases()
+    if core not in [version for version, _ in brought]:
+        raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
+    older = older_words(ws, was, brought)
+    where = f'Files named with core/, modules/ or docs/ in front are in {ROOT}.'
+    if was == core:
+        return [f'This workspace pins {dotted(core)}, the version that runs this.', *([where] if older else []), *older], 0, bool(older)
+    todo, waiting, done, absent = [], [], 0, 0
+    for version, step in [(v, s) for v, steps in brought if was < v <= core for s in steps] + [(core, version_step(ws, core))]:
+        words = left(ws, step)
+        done, absent = done + (words == ''), absent + (words is None)
+        if not words:
+            continue
+        line, name = step_line(version, step, words)
+        todo.append(f'{len(todo) + 1:>3}. {line}')
+        waiting += [str(len(todo))] if name else []
+    out = [f'This workspace pins {dotted(was)}, and this Trampo is {dotted(core)}. This command changes nothing.', where]
+    if was < LAST_WITHOUT_FILE:
+        out.append(f'The steps of the versions after {dotted(was)} up to {dotted(LAST_WITHOUT_FILE)} are not listed here: read their '
+                   'upgrade notes in CHANGELOG.md first.')
+    return out + ['', 'To do, in this order:', *todo, '',
+                  f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}.",
+                  f'Already done: {done}. Not for this workspace: {absent}.', *older], len(todo), bool(older)
+
+
+def needed(phase, versions, was, core):
+    """What the change of version asks for the item, or None."""
+    if was == core or phase not in ('Open', 'parked', *runs.WORKED):
+        return None
+    again = 'park the item with `run.py write` and dispatch it again'
+    if was < WORKERS_GO_ON_FROM and any(v and v < WORKERS_GO_ON_FROM for v in versions):
+        return f'if a worker from before {dotted(WORKERS_GO_ON_FROM)} still has it, end it, {again}'
+    if phase in runs.WORKED and not versions:
+        return f'if its start command was printed before the upgrade and not typed yet, {again}'
+    return None
+
+
+def item_lines(ws, name, was, core):
+    try:
+        runs.Run(ws, name)
+    except runs.Refused as e:
+        raise CannotTell(shown(e))
+    rows = ledger_rows(ws, name)
+    events, bad = common.load_events(ws)
+    versions = {}
+    for e in events:
+        if (e.get('ev'), e.get('kind')) == ('start', 'card'):
+            versions.setdefault(e.get('subject'), set()).add(numbers(e.get('core_version')))
+    out = ['', f'Items of run {name} that are not done, with the versions their card sessions were first opened on:']
+    for item, row, phase, move in rows:
+        if phase in runs.CLOSED:
+            continue
+        if not runs.ITEM_ID.fullmatch(item):
+            out.append(f'  line {row} of the run ledger holds no name an item can have: a person looks at it')
+            continue
+        if phase not in (*runs.LADDER, *runs.OFF_LADDER):
+            out.append(f'  {shown(item, 60)}: line {move} of the phase log holds no known phase: a person looks at it')
+            continue
+        mine = versions.get(item, set())
+        on = [dotted(v) for v in sorted(v for v in mine if v)] + (['a version not on record'] if None in mine else [])
+        need = needed(phase, mine, was, core)
+        out.append(f'  {shown(item, 60)}: {phase}, ' + (f"card sessions on {' and '.join(on)}" if on else 'no card session on record')
+                   + (f'; {need}' if need else ''))
+    if len(out) == 2:
+        out.append('  none')
+    if bad:
+        out.append(f"{len(bad)} part{'s' if len(bad) > 1 else ''} of the ledger could not be read, so a version may be missing. The health "
+                   'check names each one.')
+    return out + ['`run.py state` and `run.py confirm <item>` tell what an item still needs otherwise.']
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    p.add_argument('workspace')
+    p.add_argument('--run')
+    a = p.parse_args(argv)
+    ws, core = Path(a.workspace).resolve(), numbers(common.core_version())
+    try:
+        was = pinned(ws)
+        if was > core:
+            raise CannotTell(f'this workspace pins {dotted(was)}, which is newer than this Trampo, {dotted(core)}: update the plugin')
+        out, count, older = step_lines(ws, was, core)
+        if a.run is not None:
+            out += item_lines(ws, a.run, was, core)
+    except (CannotTell, OSError, ValueError) as e:
+        print(f'Cannot tell what to do: {shown(e, NEED_CHARS)}')
+        return 2
+    print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
+    return 1 if count else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

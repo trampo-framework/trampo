@@ -1,0 +1,4 @@
+[
+  {"kind": "person", "when": "always", "say": "If two installs stand side by side during the move, start every session with the new one until you are done. Versions up to 0.13.0 put their own push check back without a word."},
+  {"kind": "copy", "file": "agents/worker-prompt.md", "from": "docs/agents.md", "new": ["If git still reports a cherry-pick after a rebase or pick that finished"], "say": "Add the lines on a leftover cherry-pick."}
+]
