@@ -34,6 +34,8 @@ DIR = 'sessions/agents/claims'
 KINDS = ('area', 'ports', 'env', 'worker', 'browser')
 PLAIN = re.compile(r'[\w#][\w.#:+-]{0,79}')
 UNSHARED = {'item': None, 'unshared': True}
+ANOTHER_SYNC_RUNS = 3
+SAID_LINES, SAID_CHARS = 15, 2000
 CLAIM_MAX = 64 * 1024
 # ponytail: a fixed block size; a team setting when a worker runs more local services than this
 BLOCK = 10
@@ -210,13 +212,15 @@ def put(ws, rec):
 
 def take(ws, kind, key, item, holder, paths=()):
     """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
-    caller waits on, or UNSHARED while this copy's claim is not in the store yet."""
+    caller waits on, or UNSHARED while this copy's claim is not in the store, plus `refused`, what a failed sync said last."""
+    import agent
+    code, said = 0, ''
     want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
             'copy': copy_of(ws)}
     name = next(iter(own(ws, kind, want['item'], want['key'], want['paths'])), None)
     order = shared(ws)
     if name is None or standing(ws, name, order) is UNSHARED:
-        level(ws)
+        code, said = agent.synced(ws)
         order = shared(ws)
     if name is None:
         over = next((r for _, r in order if clash(r, want)), None)
@@ -224,11 +228,12 @@ def take(ws, kind, key, item, holder, paths=()):
             return over
         name = put(ws, {**want, 'holder': str(holder), 'workspace': str(common.config(ws).get('team') or Path(ws).resolve().name),
                         'at': stamp()})
-        level(ws)
+        code, said = agent.synced(ws)
         order = shared(ws)
     over = standing(ws, name, order)
     if over is UNSHARED:
-        return UNSHARED
+        last = '\n'.join(said.strip().splitlines()[-SAID_LINES:])[-SAID_CHARS:]
+        return UNSHARED if code in (0, ANOTHER_SYNC_RUNS) else {**UNSHARED, 'refused': last}
     if over:
         drop(ws, [name], f'claim: {kind} {shown(key, 60)} lost to {who(over)}')
     return over
