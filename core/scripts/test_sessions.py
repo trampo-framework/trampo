@@ -36,7 +36,8 @@ def person(n, **more):
 
 
 class StandIn(World):
-    """A `claude` first on PATH: `agents --json` prints list.json, `logs ID` prints log-ID, `stop ID` is written down."""
+    """A `claude` first on PATH: `agents --json` prints list.json, `logs ID` prints log-ID, `stop ID` is written down.
+    As the real one does, it finds a session by its short id only."""
 
     def setUp(self):
         super().setUp()
@@ -46,7 +47,8 @@ class StandIn(World):
         script = self.fake / 'bin' / 'claude'
         script.write_text(f'#!/bin/sh\nd={self.fake}\necho "$1 $2" >> $d/calls\ncase "$1" in\n'
                           f'  agents) [ -f $d/unreadable ] && exit 1; cat $d/list.json ;;\n'
-                          f'  logs) cat "$d/log-$2" ;;\n  stop) echo "$2" >> $d/stopped ;;\n  *) exit 1 ;;\nesac\n')
+                          f'  logs|stop) [ ${{#2}} = 8 ] || {{ echo "No session matching $2" >&2; exit 1; }} ;;\n  *) exit 1 ;;\nesac\n'
+                          f'case "$1" in\n  logs) cat "$d/log-$2" ;;\n  stop) echo "$2" >> $d/stopped ;;\nesac\n')
         script.chmod(0o755)
         patch = mock.patch.dict(os.environ, {'PATH': f'{self.fake / "bin"}:{os.environ["PATH"]}'})
         patch.start()
@@ -67,7 +69,7 @@ class StandIn(World):
         (self.fake / 'list.json').write_text(json.dumps(rows))
 
     def say(self, session, text):
-        (self.fake / f'log-{session}').write_text(text)
+        (self.fake / f'log-{session[:8]}').write_text(text)
 
     def calls(self):
         f = self.fake / 'calls'
@@ -155,6 +157,16 @@ class Adapter(StandIn):
         self.assertIn('no list of background sessions', why)
         self.assertEqual(self.calls(), [])
 
+    def test_the_runtimes_commands_get_the_id_of_the_row_and_without_one_the_start_of_the_full_id(self):
+        cleared = {**worker(1, 'working'), 'sessionId': full(8)}
+        self.raw(cleared, person(9))
+        for rows in (runtime.sessions()[0], runtime.listing()[0]):
+            self.assertEqual([runtime.short(r['session'], r) for r in rows], [full(1)[:8], full(9)[:8]])
+        self.assertEqual([runtime.short(full(2)), runtime.short(full(2)[:8])], [full(2)[:8]] * 2)
+        self.say(full(1), 'here')
+        self.assertEqual([runtime.log(i)[0] for i in (full(1), full(1)[:8])], [None, 'here'])
+        self.assertEqual([runtime.stop(i)[0] for i in (full(1), full(1)[:8])], [False, True])
+
     def test_a_recorded_id_names_one_session_by_full_id_short_id_or_prefix_and_never_by_a_guess(self):
         self.listing((full(1), 'a', 'busy'), (full(2), 'b', 'busy'), ('0000000f-0000-4000-8000-0000000000a1', 'c', 'busy'),
                      ('0000000f-0000-4000-8000-0000000000a2', 'd', 'busy'))
@@ -172,8 +184,8 @@ class Waiting(StandIn):
         self.say(full(1), 'working\nDo you want to delete the staging database? (y/n)\n')
         launched = self.sent()
         word, notes = agent.tick(self.bot, 'card-agent')
-        self.assertEqual(self.stopped(), [full(1)])
-        self.assertLess(self.calls().index(f'logs {full(1)}'), self.calls().index(f'stop {full(1)}'))
+        self.assertEqual(self.stopped(), [full(1)[:8]])
+        self.assertLess(self.calls().index(f'logs {full(1)[:8]}'), self.calls().index(f'stop {full(1)[:8]}'))
         self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'pool'))
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'waits'))
         text = self.blockers()
@@ -192,7 +204,7 @@ class Waiting(StandIn):
         self.listing((full(1), 'worker', 'blocked'))
         self.say(full(1), 'the rate limit resets in 10 minutes\n')
         word, notes = agent.tick(self.bot, 'card-agent')
-        self.assertIn(f'logs {full(1)}', self.calls())
+        self.assertIn(f'logs {full(1)[:8]}', self.calls())
         self.assertEqual(self.stopped(), [])
         self.assertEqual(self.ledger(), [])
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
@@ -325,7 +337,7 @@ class Recovery(RecoveryWorld):
         self.assertEqual(word, 'recovered')
         last = self.launched.read_text().splitlines()[-1]
         self.assertIn(f'{item} resume={full(1)} said=interrupted: running the unit tests for the export route', last)
-        self.assertEqual(self.stopped(), [full(1)])
+        self.assertEqual(self.stopped(), [full(1)[:8]])
         mine = [r for _, r in claims.shared(self.bot) if r.get('kind') == 'worker' and r.get('item') == item]
         self.assertEqual([r.get('session') for r in mine], [full(9)])
         self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[item]['session'], full(9))
@@ -347,7 +359,7 @@ class Recovery(RecoveryWorld):
         with mock.patch.object(runtime, 'sessions', listed):
             word, notes = self.recover()
         self.assertEqual(word, 'recovered')
-        self.assertEqual(self.stopped(), [full(1)])
+        self.assertEqual(self.stopped(), [full(1)[:8]])
 
 
 class Recovery2(RecoveryWorld):
@@ -771,9 +783,9 @@ class PersonsSession(RecoveryWorld):
         with mock.patch.object(runtime, 'sessions', listed):
             self.recover()
         said = [n['research'].split('`')[1] for f in agent.kept(self.bot).glob('agent-*.notices') for n in json.loads(f.read_text()).values()]
-        self.assertEqual((said, self.stopped()), ([f'claude stop {full(1)}'], []))
+        self.assertEqual((said, self.stopped()), ([f'claude stop {full(1)[:8]}'], []))
         subprocess.run(said[0].split(), check=True)
-        self.assertEqual(self.stopped(), [full(1)])
+        self.assertEqual(self.stopped(), [full(1)[:8]])
 
     def test_a_claim_is_not_released_while_a_person_has_its_holders_session_open(self):
         rec = {'kind': 'env', 'key': 'staging', 'item': self.a, 'copy': claims.copy_of(self.bot), 'session': full(1)}
@@ -883,7 +895,7 @@ class AnyList(StandIn):
                 if len(session) < 36:
                     self.assertTrue([r for r in rows if session in (r.get('id'), str(r.get('sessionId'))[:8])], (verb, session, rows))
                 if part == 1 and verb == 'stop':
-                    self.assertEqual([r['state'] for r in rows if r.get('sessionId') == session], ['waiting'])
+                    self.assertEqual([r['state'] for r in rows if r.get('id') == session], ['waiting'])
         self.assertGreater(done, self.CASES // 5)
         self.assertEqual(acted, set(range(5)))
 

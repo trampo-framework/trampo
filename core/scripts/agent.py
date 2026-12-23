@@ -1712,7 +1712,7 @@ def prompts(ws, name, cfg, pool, waits, now):
         row = runtime.find(rows, ident)
         if not row or row['state'] not in ('waiting', 'blocked'):
             continue
-        turn = last_turn(ws, row['session'])
+        turn = last_turn(ws, runtime.short(row['session'], row))
         if row['state'] == 'blocked':
             notes.append(f'{unit}: its worker is blocked, not waiting, and was left running. Its last turn: {turn or "not readable"}')
             tell(ws, name, [f'blocked:{unit}'], f'{unit}: its worker is blocked and was left running. Its last turn is in the research '
@@ -1730,7 +1730,7 @@ def prompts(ws, name, cfg, pool, waits, now):
         del pool[unit]
         mark(ws, name, 'blockers', json.dumps(blockers))
         wrote += records.write(ws, name, {'blockers.md': records.blockers(blockers, name)})
-        ok, said = runtime.stop(row['session'], rt)
+        ok, said = runtime.stop(runtime.short(row['session'], row), rt)
         notes.append(f'{unit}: its worker waited on a prompt and was {"stopped" if ok else "not stopped (" + shown(said, 120) + ")"}. '
                      'Its brief must be fixed before it resumes.')
         tell(ws, name, [key], f'{unit}: its worker waited on a prompt nobody can answer'
@@ -1784,7 +1784,7 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     from the unit's records."""
     if python_or_told(ws, name, now):
         return Held(f'{unit}: not resumed yet, as {NO_PYTHON}. It keeps its place and the next tick tries again.')
-    turn = last_turn(ws, old)
+    turn = last_turn(ws, runtime.short(old))
     said = f'interrupted: {turn or "its worker was running when the controller stopped"}'
     ports = claims.ports(ws, unit, f'agent {name}') if claims.port_range(worker_config(ws)) else ()
     why = not_resumed(ws, name, unit, old, now)
@@ -1820,9 +1820,9 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     if answer == 'yes' and replaced and before['state'] == 'working':
         answer, why = 'unsure', 'its old session works again beside the new one, and a person may have started it'
     if answer != 'yes':
-        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, f'claude stop {old}')}"
+        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, f'claude stop {runtime.short(old, before)}')}"
     elif replaced and before['state'] in runtime.LIVE:
-        runtime.stop(before['session'], runtime.of(worker_config(ws)))
+        runtime.stop(runtime.short(before['session'], before), runtime.of(worker_config(ws)))
         how += ', and the replaced session was stopped'
     return f'{unit}: {how}'
 
