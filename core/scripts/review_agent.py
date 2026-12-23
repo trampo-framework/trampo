@@ -1148,7 +1148,7 @@ def checked(ws, rec, findings, diff, labels, now, hold=False):
                f"{len(rows) - duplicates} findings.{holding} {' '.join(unchecked + passed + unlinked + lens_said)} This is not an approval.")
     lensed = lambda f: f" Lens: {', '.join(f.get('lenses') or [f['lens']])}." if rec.get('reviewer') == 'lens' and f.get('lens') else ''
     also = lambda f: f" Also reported as: {'; '.join(shown(t, 160) for t in f['also_titles'])}." if f.get('also_titles') else ''
-        # `other` in front of a title that reads as a family keeps the title from naming one for a finding that has none
+    # `other` in front of a title that reads as a family keeps the title from naming one for a finding that has none
     steers = lambda f: 'other' if FAMILY_IN_NOTE.match(f": {shown(f.get('title'), 160)}") else None
     familied = lambda f: f'[{family}] ' if (family := review_check.family_of(f.get('family')) or steers(f)) else ''
     paragraphs = [f"severity: {said(f)}\n{shown(f.get('category'), 30).replace('[', '(')}: {familied(f)}{shown(f.get('title'), 160)}. "
