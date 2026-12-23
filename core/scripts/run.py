@@ -33,7 +33,8 @@ A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record 
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
                                                   worker is its session's id, or gone when it is known that none runs
 Nothing is written unless the whole batch passes. A move to the phase the item is at already passes the same
-checks and is then left out, with a line that says so. The clock stamps every line.
+checks and is then left out, with a line that says so; one that parks a parked item for a new reason is written. The
+clock stamps every line.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -295,13 +296,13 @@ def owner_gate(ws):
     return not (said == 'off' and str(decisions.get('owner_validation') or '').strip()), None
 
 
-def apply(run, batch, left=None):
-    """The three files after the batch, or Refused naming the first record that does not pass. `left` gets the moves left out."""
+def apply(run, batch, skipped=None):
+    """The three files after the batch, or Refused naming the first record that fails. `skipped` gets the moves left out."""
     if not isinstance(batch, dict) or not str(batch.get('message') or '').strip() or not isinstance(batch.get('records'), list):
         raise Refused('a batch is {"message": "<commit subject>", "records": [...]}')
     ledger, register = run.ledger(), run.blockers()
     log = [l for l in run.text('phase-log').splitlines() if MOVE.match(l)]
-    phases = run.phases()
+    phases, reasons = run.phases(), {item: why for _, item, _, _, why in run.moves()}
     gated = owner_gate(run.ws)[0]
     for n, r in enumerate(batch['records'], 1):
         op = r.get('op') if isinstance(r, dict) else None
@@ -357,12 +358,12 @@ def apply(run, batch, left=None):
                     raise Refused(f'{where}: the owner validation gate is on, so {item} moves to Ready for release only on an '
                                   + (f'approver\'s yes naming the review request {review}: have them type it, then run run.py validate {review}'
                                      if review else 'approver\'s yes naming its review request, and the run ledger names none: set it with an item record'))
-            if to == (phases.get(item) or 'Open'):
-                if left is not None:
-                    left.append(f'{where} left out: {item} is at {to} already')
+            if to == (phases.get(item) or 'Open') and (to != 'parked' or why == reasons.get(item)):
+                if skipped is not None:
+                    skipped.append(f'{where} left out: {item} is at {to} already')
                 continue
             log.append(line)
-            phases[item] = to
+            phases[item], reasons[item] = to, why
             if to == 'Ready' and gated:
                 log.append(f'{stamp()} {item} Ready -> Owner review  owner validation gate on')
                 phases[item] = 'Owner review'
@@ -1952,7 +1953,8 @@ def confirm(run, item):
     if sid and (left.get('ev') != 'end' or left.get('outcome') == 'parked'):
         lacks.append(f"the newest session on this item, {sid}, is {'parked' if left.get('ev') in ('block', 'end') else 'still open'}: what is "
                      'left is done, or shown to be done, and the session that did it closes the record (event.py close); if that session is '
-                     'gone, another opens the item again and closes it')
+                     'gone, another one, never the session that reviewed the item, since its review would then not count, opens the item '
+                     'again and closes it')
     import event
     qa = event.qa_problem(run.ws, item)
     if qa:
@@ -2127,8 +2129,8 @@ def main(argv=None):
                 batch = json.loads(raw)
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
-            left = []
-            if not run.save(*apply(run, batch, left), str(batch['message'])):
+            skipped = []
+            if not run.save(*apply(run, batch, skipped), str(batch['message'])):
                 raise Refused('the files were written but the commit was refused: commit them by path')
             for r in batch['records']:
                 if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
@@ -2142,7 +2144,7 @@ def main(argv=None):
                         print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
                     for f in unread:
                         print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
-            print('\n'.join([*left, f"wrote {len(batch['records']) - len(left)} records to sessions/{run.name}/"]))
+            print('\n'.join([*skipped, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':

@@ -237,6 +237,16 @@ class Records(Case):
         self.assertNotIn('left out', self.write(move('W-1', 'Local checks'), move('W-1', 'Coding'), move('W-1', 'Local checks')))
         self.assertEqual(len(self.phase_log()), 5)
 
+    def test_a_parked_item_parked_for_a_new_reason_is_written_and_for_the_same_one_left_out(self):
+        park = lambda why: {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': why}
+        self.write(park('waits for the login'))
+        said = self.write(park('waits for the login'), park('waits for the first merge'), park('waits for the first merge'))
+        self.assertEqual(said.count('left out: W-1 is at parked already'), 2)
+        self.assertIn('wrote 1 records', said)
+        self.assertIn('W-1: parked: waits for the first merge\n', self.cmd('state'))
+        self.assertIn('wrote 1 records', self.write(park('waits for the login')))
+        self.assertEqual(len(self.phase_log()), 3)
+
     def test_state_shows_why_an_item_is_parked_and_only_while_it_is(self):
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'},
                    {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'waits for the first merge'})
@@ -2771,7 +2781,9 @@ class Confirm(Case):
     def test_a_newest_session_that_is_open_or_parked_holds_the_item_until_it_is_closed(self):
         self.finished()
         self.line('w2', 'start')
-        self.assertIn('the newest session on this item, w2, is still open', self.cmd('confirm', 'W-1', status=1))
+        said = self.cmd('confirm', 'W-1', status=1)
+        self.assertIn('the newest session on this item, w2, is still open', said)
+        self.assertIn('another one, never the session that reviewed the item', said)
         self.line('w2', 'block', cause='access', note='no login')
         self.assertIn('the newest session on this item, w2, is parked', self.cmd('confirm', 'W-1', status=1))
         self.line('w2', 'clear')
@@ -4115,6 +4127,25 @@ class Unbind(DispatchWorld):
     def test_an_abandoned_item_releases_its_worktree_too(self):
         self.go()
         self.close('W-1', 'Abandoned')
+        self.assertEqual(self.bound(), [])
+
+    def test_a_batch_that_leaves_a_move_out_and_closes_an_item_says_both_also_when_the_binding_stays(self):
+        self.go()
+        batch = lambda: self.write({'op': 'move', 'item': 'W-3', 'to': 'Open', 'why': 'tick'},
+                                   {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'dropped'})
+        folder = common.config_dir() / 'bound'
+        folder.chmod(0o500)
+        try:
+            said = batch()
+        finally:
+            folder.chmod(0o700)
+        for words in ('record 1 (move) left out: W-3 is at Open already', 'wrote 1 records', 'the dispatch binding of W-1 could not be removed'):
+            self.assertIn(words, said)
+        self.assertEqual(self.bound(), ['W-1'])
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Open', 'why': 'again'})
+        said = batch()
+        for words in ('record 1 (move) left out: W-3 is at Open already', 'wrote 1 records'):
+            self.assertIn(words, said)
         self.assertEqual(self.bound(), [])
 
     def test_an_item_that_is_not_closed_keeps_its_binding(self):
