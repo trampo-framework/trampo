@@ -226,7 +226,16 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `--dereference-recursive`, `-d recurse`, `-drecurse` or `--directories=recurse` (and `--directories recurse`), and
   follows links for `-R` and `--dereference-recursive`; rg always walks, and counts a hidden file only with
   `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). rg's `-L` follows links and prints
-  matches, so it is not read as grep's quiet `-L`. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a
+  matches, so it is not read as grep's quiet `-L`. The walk, and nothing else, leaves out a worker's settings file that
+  holds only what dispatch writes itself: `sessions/<run>/workers/<item>.settings.json` in a workspace, a regular file
+  that no link leads to, spelled as dispatch spells it. Its variables may be the port block, `TRAMPO_WORKER`, the two
+  cache folders and git's rebase setting, each in the form dispatch gives it. Its other parts may be the sandbox and
+  deny rules, with texts from `run:` in `workspace.yaml`. A file with anything else counts as secret: a variable from
+  `run: credential_env`, or anything the team's shared settings brought (a variable, a hook, a deny rule, a helper, a
+  server) but the switch `failIfUnavailable`. So does one that can't be read, and any `*.settings.json` in another place. Reading a worker's file by name
+  stays refused, and no worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
+  tracks, with three patterns that leave out names starting with a dot, what lies in such folders, and every `.json`
+  file, since the check does not look at which files `git grep` reads. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a
   `( )` or `{ }` group, a loop, a function, `eval`, a substitution or a `bash -c`), each command after the change is judged
   in the start folder and in every folder the change may lead to, whether or not the shell is still there. A recursive
   search after a change to a folder the text does not tell (`cd "$X"`, `cd $(...)`, a first `cd -`) is refused, and so is a
@@ -278,6 +287,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   - a link swapped between the check and the run, as for every file check;
   - a shell search over more than 5000 folders, judged by what the walk saw (the Grep tool still refuses past the
     limit). With `--include`, a secret file past the limit with an unusual name (`.env.ts` for `*.ts`) is not seen;
+  - `git grep` where git tracks a secret file: `git grep x` prints a tracked `.env` or worker's settings file. The form
+    the refusal names leaves them out;
   - a folder an option names: `env -C ../c grep -rn x .`, `git -C .. grep --no-index x`, `make -C ../c`;
   - a `cd` between escaped quotes inside a quoted program: `bash -c "cd \"../c\" && grep -rn x ."`;
   - a `cd` in a script, a sourced file, or a function or alias defined elsewhere;

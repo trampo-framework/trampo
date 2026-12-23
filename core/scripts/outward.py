@@ -61,16 +61,22 @@ class Unread(ValueError):
     """A worker's file that is not read, said without quoting the worker."""
 
 
+def rails():
+    slots = [r for slot, verbs in WRITES.items() for verb in verbs
+             for r in (f'Bash(*slot.py * {slot} {verb}*)', f'Bash(*slots/{slot} {verb}*)')]
+    return [*slots, 'Bash(git push*)', 'Bash(* git push*)', 'Bash(git * push*)']
+
+
+def programs(cfg):
+    return [f'Bash(*{cfg[k]}*)' for k in ('publish', 'deploy') if isinstance(cfg.get(k), str) and cfg[k].strip()]
+
+
 def denied(ws):
     """What a worker's start denies: every slot verb that writes outward, a push, the team's publish and deploy programs
     and the team's own outward tools. A rail the runtime keeps; the backstop is the credential the worker never holds."""
     import run
     cfg = run.worker_config(ws)
-    rails = [r for slot, verbs in WRITES.items() for verb in verbs
-             for r in (f'Bash(*slot.py * {slot} {verb}*)', f'Bash(*slots/{slot} {verb}*)')]
-    rails += ['Bash(git push*)', 'Bash(* git push*)', 'Bash(git * push*)']
-    rails += [f'Bash(*{cfg[k]}*)' for k in ('publish', 'deploy') if isinstance(cfg.get(k), str) and cfg[k].strip()]
-    return rails + [t.strip() for t in common.listed(cfg, 'outward_tools') if t.strip()]
+    return [*rails(), *programs(cfg)] + [t.strip() for t in common.listed(cfg, 'outward_tools') if t.strip()]
 
 
 def stamp():

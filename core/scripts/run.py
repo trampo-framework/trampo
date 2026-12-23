@@ -955,10 +955,6 @@ def git_folders(tree, git=common.git):
     return [gitdir, shared]
 
 
-# what a person's later git in a clone reads and runs: its config and hooks, its submodules' git folders, and pointers
-CLONE_GIT_DENIED = ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree', 'modules')
-
-
 def worker_config(ws):
     """`run:` in the team's agreed copy of workspace.yaml: what every worker, a run's or an agent's, is started under."""
     cfg = approval.approved_config(ws).get('run')
@@ -1317,7 +1313,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     # what a person's later git in the checkout reads and runs stays theirs: a clone's config, hooks and info and any
     # worktree added to it later, and a linked worktree's pointers to its git folders
     if gitdir and gitdir == shared:
-        git_deny = [f'{shared}/{f}' for f in CLONE_GIT_DENIED]
+        git_deny = [f'{shared}/{f}' for f in common.CLONE_GIT_DENIED]
     else:
         git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read

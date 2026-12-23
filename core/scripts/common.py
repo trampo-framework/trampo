@@ -371,6 +371,9 @@ def credential_like(name):
     return bool(CREDENTIAL_WORDS & set(name.upper().split('_'))) and not NOT_CREDENTIALS.fullmatch(name)
 
 
+# what a person's later git in a clone reads and runs: its config and hooks, its submodules' git folders, and pointers
+CLONE_GIT_DENIED = ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree', 'modules')
+
 # the files hooks.secret_path calls secret, as sandbox globs; test_secretsandbox keeps the two in step
 SECRET_GLOBS = ('.env', '.env.*', '*.settings.json', '.claude/settings.json', '.claude/settings.local.json',
                 '.claude/**/settings.json', '.claude/**/settings.local.json', '.pi/settings.json', '.pi/settings.local.json',
