@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- A mutation proof written as a list item counts (issue #358) (new). An item that needs one could not close or be pushed when the QA report had the line as `- Mutation: ...`, though the proof was whole. One `- ` or `* ` at the start of the line is now read as if it weren't there, by the close and by the push check. The rest is as strict as before: all five fields, `applied: yes`, `failed`, no placeholder, and not in a code fence, a comment or a quote. **Upgrade:** nothing to set.
+
 ## [0.15.0] - 2026-12-23
 
 ### Added

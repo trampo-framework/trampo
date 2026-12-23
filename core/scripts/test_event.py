@@ -2222,8 +2222,17 @@ class MutationProof(Case):
             self.assertIn('Touches: personal-data', self.close(mutation=wrapped) or '', wrapped)
 
     def test_a_mutation_line_must_start_its_line(self):
-        for bad in ('see ' + self.LINE, '- ' + self.LINE, '> ' + self.LINE, ' ' + self.LINE):
+        for bad in ('see ' + self.LINE, '> ' + self.LINE, ' ' + self.LINE, '- see ' + self.LINE, '> - ' + self.LINE, '- > ' + self.LINE,
+                    '- - ' + self.LINE, ' - ' + self.LINE, '-' + self.LINE, '-  ' + self.LINE, '+ ' + self.LINE, '-\n ' + self.LINE):
             self.assertIn('Touches: personal-data', self.close(mutation=bad) or '', bad)
+
+    def test_one_list_mark_in_front_changes_nothing_else_about_the_line(self):
+        for mark in ('- ', '* '):
+            line = mark + self.LINE
+            self.assertIsNone(self.close(mutation=line), line)
+            for bad in (line.replace('applied: yes', 'applied: no'), line.replace('| failed', '| passed'), line.replace('app/filter.py', '<file>'),
+                        line.replace(' | test_filter_redacts', ''), f'```\n{line}\n```', f'<!--\n{line}\n-->'):
+                self.assertIn('Touches: personal-data', self.close(mutation=bad) or '', bad)
 
     def test_inline_code_does_not_open_a_comment_or_a_fence(self):
         prose = 'I checked that `<!--` is not in the file and that ```` ``` ```` is not either.'

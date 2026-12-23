@@ -445,7 +445,7 @@ NO_FINDINGS = re.compile(r'(?i)(?:pass|none|nothing|(?:not applicable|n/a)\b.*?)
 SELF_REVIEW_CAP = 4 * 1024 * 1024
 SelfReview = collections.namedtuple('SelfReview', 'head unanswered fixed')
 BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
-MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
+MUTATION = re.compile(r'(?mi)^(?:[-*] )?Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
 
 
 FENCE_LINE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
