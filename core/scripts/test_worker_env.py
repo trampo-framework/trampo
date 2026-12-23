@@ -239,12 +239,13 @@ class OnePattern(unittest.TestCase):
 
 class Warned(DispatchWorld):
     HELD = {'TEAM_DEPLOY_TOKEN': 'v-one', 'team_db_password': 'v-two', 'VENDOR_API_KEY': 'v-three', 'PORTAL_SESSION': 'v-four',
-            'DB_PASS': 'v-five', 'CLAUDE_OTHER_TOKEN': 'v-six', 'TRAMPO_DEPLOY_TOKEN': 'v-seven'}
+            'DB_PASS': 'v-five', 'CLAUDE_OTHER_TOKEN': 'v-six', 'TRAMPO_DEPLOY_TOKEN': 'v-seven',
+            'CLAUDE_CODE_ATTENDED_SESSION': 'v-eight', 'CLAUDE_CODE_SESSION_TOKEN': 'v-nine'}
     QUIET = {'GITHUB_TOKEN': 'v-fixed', 'TEAM_VAULT_SECRET': 'v-listed', 'CLOUD_KEY': 'v-given', 'CLAUDE_CODE_SESSION_ID': 'v-runtime',
              'TRAMPO_SESSION_ID': 'v-trampo', 'GIT_CONFIG_KEY_7': 'v-git', 'TERM_SESSION_ID': 'v-terminal', 'KEYBOARD': 'v-word',
              'MONKEY_NAME': 'v-word', 'TOKENIZERS_PARALLELISM': 'v-word', 'PWD': '/v-folder', 'BAD-NAME_TOKEN': 'v-shape', 'BYPASS_CACHE': 'v-word',
              'CLAUDE_CODE_MESSAGING_TOKEN': 'v-inbox', 'CLAUDE_CODE_CHILD_SESSION': 'v-child', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS': 'v-limit',
-             'CLAUDE_CODE_REMOTE_SESSION_ID': 'v-remote', 'MAX_THINKING_TOKENS': 'v-limit'}
+             'CLAUDE_CODE_REMOTE_SESSION_ID': 'v-remote', 'CLAUDE_CODE_SESSION_ATTENDED': 'v-flag', 'MAX_THINKING_TOKENS': 'v-limit'}
 
     def setUp(self):
         super().setUp()

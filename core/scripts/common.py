@@ -364,7 +364,7 @@ CREDENTIAL_WORDS = {'TOKEN', 'TOKENS', 'SECRET', 'SECRETS', 'PASS', 'PASSWORD', 
                     'SESSION', 'CREDENTIAL', 'CREDENTIALS', 'AUTH', 'PAT'}
 # credential-like in name only: git's settings, a terminal's or a desktop's session, the runtime's limits and switches
 NOT_CREDENTIALS = re.compile(r'GIT_CONFIG_\w+|(?:TERM|ITERM|DESKTOP|DBUS)_SESSION\w*|DESKTOP_SESSION|(?:\w+_)?MAX_(?:\w+_)?TOKENS|'
-                             r'CLAUDE_CODE_(?:(?:MAX|SKIP|DISABLE|EMIT|FORCE)_\w+|(?:\w+_)?SESSION_ID)')
+                             r'CLAUDE_CODE_(?:(?:MAX|SKIP|DISABLE|EMIT|FORCE)_\w+|(?:\w+_)?SESSION_ID|SESSION_ATTENDED)')
 
 
 def credential_like(name):
