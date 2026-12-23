@@ -149,7 +149,7 @@ Status: 0.14.0. The core, the person-run modes, epic runs, unattended agents, re
 colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot. Not yet
 published. Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
-To upgrade, update the marketplace and the plugin, then start a new session:
+To upgrade, update the marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
 
 ```bash
 claude plugin marketplace update
@@ -160,6 +160,9 @@ claude plugin update trampo@trampo
 lists, in order, what the workspace changes to get there and which steps wait for an approver's typed yes. With
 `--run <run>` it also lists the items that are not done, with the versions of their sessions. Words of
 earlier releases that the workspace still lacks come in a part of their own. It changes nothing itself.
+
+A running session keeps its conversation and its address. At its next prompt it says the version before and after, puts
+in the new version's push check, and records the change in its ledger. `upgrade.py --run <run>` shows the versions a run ran on.
 
 An install from before the single plugin moves once: update the marketplace, uninstall each old per-part plugin,
 install `trampo@trampo`, start a new session and run `/trampo:doctor`. The [CHANGELOG](CHANGELOG.md) entry for the

@@ -4,7 +4,8 @@
   upgrade.py WORKSPACE              the steps of each release after the version the workspace pins, in order, with the
                                     file, and which of them wait for an approver's typed yes
   upgrade.py WORKSPACE --run RUN    the same, and for each item of the run that is not done: its phase, the versions of
-                                    its card sessions, and what the change of version asks for it
+                                    its card sessions, and what the change of version asks for it. And the versions the run
+                                    itself ran on, with the times, the sessions and the commit that carries the yes
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
@@ -190,6 +191,45 @@ def needed(phase, versions, was, core):
     return None
 
 
+def yes_for(ws, version):
+    """The commit that last set this version, and its yes: a later one may have changed only a comment there."""
+    if common.storage_of(ws) != 'git':
+        return 'on storage: files no commit says who approved it'
+    ok, found = common.git(ws, 'log', '--format=%H', '-G', '^core_version:', '--', 'workspace.yaml')
+    if not ok:
+        return 'git could not say which commit approved it'
+    by = None
+    for commit in found.split():
+        ok, text = common.git(ws, 'show', f'{commit}:./workspace.yaml')
+        if ok and numbers(common.config(ws, text).get('core_version')) == version:
+            by = commit
+        elif by:
+            break
+    if by:
+        yes = approval.TRAILER.findall(common.git(ws, 'show', '-s', '--format=%B', by)[1])
+        return f'commit {by[:10]} set core_version, ' + (f"Approved-by: {shown('; '.join(yes), 200)}" if yes else 'with no Approved-by line')
+    return 'no commit in this checkout sets core_version to it, so no yes is on record'
+
+
+def version_lines(ws, name, events):
+    """The start of the run, each change a session noticed, and each later start on another version."""
+    out, last = ['', f'Versions run {name} ran on, with the time in UTC at which a session recorded each:'], None
+    for e in events:
+        now = numbers(e.get('core_version'))
+        if e.get('subject') != name or e.get('kind') not in ('run', None) or e.get('ev') not in ('start', 'version') or not now:
+            continue
+        if e['ev'] == 'start' and now == last:
+            continue
+        said = f"  {shown(e.get('ts'), 30)}  {dotted(now)}, session {shown(e.get('sitting') or e.get('sid'), 60)} "
+        if e['ev'] == 'version':
+            said += f"went on under it, after {shown(e.get('core_before'), 30)}"
+        else:
+            said += 'opened the run' + (' again' if last else '')
+        out.append(said + (f'; {yes_for(ws, now)}' if last else ''))
+        last = now
+    return out if last else [*out, '  none on record']
+
+
 def item_lines(ws, name, was, core):
     try:
         runs.Run(ws, name)
@@ -221,7 +261,7 @@ def item_lines(ws, name, was, core):
     if bad:
         out.append(f"{len(bad)} part{'s' if len(bad) > 1 else ''} of the ledger could not be read, so a version may be missing. The health "
                    'check names each one.')
-    return out + ['`run.py state` and `run.py confirm <item>` tell what an item still needs otherwise.']
+    return out + ['`run.py state` and `run.py confirm <item>` tell what an item still needs otherwise.', *version_lines(ws, name, events)]
 
 
 def main(argv=None):
