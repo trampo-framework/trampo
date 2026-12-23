@@ -224,6 +224,24 @@ class CardAgent(CardAgentWorld):
         self.assertEqual(self.tick(), 'launched')
         self.assertEqual((top / 'profile').read_text().strip(), 'worker-test')
 
+    def test_with_an_old_python3_nothing_is_claimed_or_started_and_a_person_is_told_once(self):
+        told = lambda: len([n for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'claims and starts nothing' in n['text']])
+        with testenv.python3_says(Path(self.tmp.name) / 'bin', 'echo Python 3.9.6') as fake:
+            word, notes = agent.tick(self.bot, 'card-agent')
+            self.assertNotEqual(word, 'launched')
+            self.assertTrue(any(f'left unclaimed, {fake} is Python 3.9.6' in n for n in notes), notes)
+            self.tick()
+            self.assertEqual({self.states()[i] for i in self.items}, {'open'})
+            self.assertEqual(self.sent(), [])
+            self.assertEqual(told(), 1)
+            cfg = agent.spec(self.bot, 'card-agent')
+            for brief in (None, 'read it'):
+                ok, said = agent.launch(self.bot, cfg, self.items[0], brief=brief)
+                self.assertFalse(ok)
+                self.assertIn('3.12 or later', said)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.tick(), 'launched')
+
     def test_with_a_probe_that_does_not_hold_nothing_is_claimed_or_started_and_a_person_is_told_once(self):
         top = Path(self.tmp.name)
         (top / 'probe.sh').write_text('#!/bin/sh\n[ "$CLOUD_PROFILE" = "$1" ]\n')

@@ -90,7 +90,7 @@ import prepush
 import records
 import runtime
 import severity
-from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
+from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, old_python, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -347,11 +347,15 @@ def launch(ws, cfg, item, ports=(), brief=None, extra=None):
     gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds. `extra`
     is more variables for a worker that is not a read worker: a resume's id and its interrupted line."""
     if brief is None:
-        return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports),
-                                                     AGENT_ENV: cfg['name'], **(extra or {})})
+        env = {**os.environ, **credential_env(worker_config(ws))[0], **ported(ports), AGENT_ENV: cfg['name'], **(extra or {})}
+        old = old_python(env, ws)
+        return (False, old) if old else program(ws, cfg, 'launch', item, env=env)
     import reader
     scoped = credential_env(worker_config(ws))[0]
     env = {**{k: v for k, v in os.environ.items() if k not in scoped}, AGENT_ENV: cfg['name']}
+    old = old_python(env, ws)
+    if old:
+        return False, old
     ok, said = program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
     return ok, said if ok else reader.refusal(said)
 
@@ -834,15 +838,18 @@ def place(ws, cfg, unit, lane):
         f'its place in the worker pool is held by {claims.who(over)}'
 
 
-UNPROVEN = 'credentials-unproven'
+UNPROVEN, OLD_PYTHON = 'credentials-unproven', 'old-python'
 
 
 def proven_or_told(ws, name, now):
-    """Why the worker credentials are not proven, told to a person once until the probes hold again; empty when they hold."""
+    """Why no worker may be claimed for now, each reason told to a person once until it no longer holds; empty when none does."""
     unproven = credentials_unproven(ws)
     told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven, as '
                f'{len(unproven)} credential check{"s" * (len(unproven) != 1)} failed', now, research='; '.join(unproven))
-    return unproven
+    old = old_python({**os.environ, **credential_env(worker_config(ws))[0]}, ws)
+    told_until(ws, name, OLD_PYTHON, old and f'{name} claims and starts nothing until its workers\' hooks find Python 3.12 or later', now,
+               research=old or '')
+    return 'the worker credentials are not proven' if unproven else old or ''
 
 
 def told_until(ws, name, key, text, now, research=''):
@@ -1625,7 +1632,7 @@ def tick(ws, name, now=None):
             continue
         unproven = proven_or_told(ws, name, now) if unproven is None else unproven
         if unproven:
-            notes.append(f'{item}: left unclaimed, the worker credentials are not proven')
+            notes.append(f'{item}: left unclaimed, {unproven}')
             continue
         why = written(ws, cfg, 'claim', item)[1] if state == 'open' else not_ours(ws, cfg['assignee'], item)
         if why:

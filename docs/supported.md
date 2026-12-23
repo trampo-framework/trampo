@@ -24,6 +24,20 @@ nothing is added for them, and only its security is reviewed.
 | git's pre-push hook | Refuses every push with the line. It keeps the Python it was installed with, so after an upgrade start a session with 3.12 or later first on `PATH`, or run `prepush.py install <workspace>` with it |
 | git's prepare-commit-msg hook | Prints the line and lets the commit go on |
 
+**No worker is started under an older Python**, because nobody at a prompt would read the notice. `run.py dispatch` and an
+agent's tick ask the `python3` a worker's hooks would run for its version. Older than 3.12, not there or not able to start, they
+refuse with one line that names the path and the version; dispatch writes nothing before that, and a card agent claims nothing
+and tells a person once. A `python3` that doesn't answer within 10 seconds is a warning and no refusal.
+
+- **Where they look.** The `PATH` that `run: credential_env` sets, else (for a dispatched worker) the one under `env` in the
+  workspace's `.claude/settings.json`, else the one of the shell or timer that runs the command. Dispatch looks from the
+  workspace and from the worktree, since a version manager can choose by folder; a tick looks from the workspace.
+- **What they can't see.** The runtime's background service starts the worker. By the runtime's documentation it hands on the
+  `PATH` of the shell the start line is typed in, which may be another one than dispatch ran in, and no script here can read
+  what the service really gave. A `PATH` in the person's own runtime settings, and one that a team's launch program sets,
+  aren't read either. For a run's worker `run.py state` covers this: when a running worker's gate hook hasn't run 10
+  minutes after its start, it says so on a line of its own, with what to do. For an agent's worker nothing says it.
+
 A review judges a change against this page: an edge case that cannot happen on a supported setup is a note for an
 issue, not a finding to fix in that change. The page narrows portability and edge-case findings only. A security
 finding is judged as before, since crafted input reaches every setup, and an existing guard, the PowerShell ones
