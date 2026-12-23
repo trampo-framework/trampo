@@ -563,11 +563,12 @@ class Held(str):
 
 
 def left(ws, name, unit, act, why, now, research='', command=''):
-    """Tell a person, once a day, that the unit's worker was left alone, why, and what settles it."""
+    """Tell a person, once a day, that the unit's worker was left alone, why, and what settles it, unless `command` is None."""
     ends = 'Close that session and the agent goes on.' if why == runtime.OPEN else (
+        'The id that would stop it may be that of the worker that goes on, so no command is given.' if command is None else
         'If that worker is over, the command in the research line settles it.')
     text = f'{unit}: {why}, so its worker was not {act}. {ends}'
-    command = '' if why == runtime.OPEN else f"`{command or f'agent.py --ws <workspace> let-go {name} {unit}'}` "
+    command = '' if why == runtime.OPEN or command is None else f"`{command or f'agent.py --ws <workspace> let-go {name} {unit}'}` "
     tell(ws, name, [f'left:{act}:{unit}'], text, now, research=f'{command}(session: {research or "unknown"})')
     return Held(text)
 
@@ -1712,7 +1713,7 @@ def prompts(ws, name, cfg, pool, waits, now):
         row = runtime.find(rows, ident)
         if not row or row['state'] not in ('waiting', 'blocked'):
             continue
-        turn = last_turn(ws, row['session'])
+        turn = last_turn(ws, runtime.short(row['session'], row))
         if row['state'] == 'blocked':
             notes.append(f'{unit}: its worker is blocked, not waiting, and was left running. Its last turn: {turn or "not readable"}')
             tell(ws, name, [f'blocked:{unit}'], f'{unit}: its worker is blocked and was left running. Its last turn is in the research '
@@ -1730,7 +1731,7 @@ def prompts(ws, name, cfg, pool, waits, now):
         del pool[unit]
         mark(ws, name, 'blockers', json.dumps(blockers))
         wrote += records.write(ws, name, {'blockers.md': records.blockers(blockers, name)})
-        ok, said = runtime.stop(row['session'], rt)
+        ok, said = runtime.stop(runtime.short(row['session'], row), rt)
         notes.append(f'{unit}: its worker waited on a prompt and was {"stopped" if ok else "not stopped (" + shown(said, 120) + ")"}. '
                      'Its brief must be fixed before it resumes.')
         tell(ws, name, [key], f'{unit}: its worker waited on a prompt nobody can answer'
@@ -1784,7 +1785,7 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     from the unit's records."""
     if python_or_told(ws, name, now):
         return Held(f'{unit}: not resumed yet, as {NO_PYTHON}. It keeps its place and the next tick tries again.')
-    turn = last_turn(ws, old)
+    turn = last_turn(ws, runtime.short(old))
     said = f'interrupted: {turn or "its worker was running when the controller stopped"}'
     ports = claims.ports(ws, unit, f'agent {name}') if claims.port_range(worker_config(ws)) else ()
     why = not_resumed(ws, name, unit, old, now)
@@ -1819,11 +1820,16 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     replaced = before and after and before['session'] != after['session']
     if answer == 'yes' and replaced and before['state'] == 'working':
         answer, why = 'unsure', 'its old session works again beside the new one, and a person may have started it'
+    ident = runtime.short(old, before)
+    on = [after] if after else [r for r in rows or () if r is not before]
+    taken = ident in {runtime.short(r['session'], r) for r in on} or new and ident == runtime.short(new)
+    if answer == 'yes' and replaced and before['state'] in runtime.LIVE:
+        ok, said = (False, 'its id is also that of the new one') if taken else runtime.stop(ident, runtime.of(worker_config(ws)))
+        if ok:
+            return f'{unit}: {how}, and the replaced session was stopped'
+        answer, why = 'unsure', f'its old session goes on beside the new one ({shown(said, 120)})'
     if answer != 'yes':
-        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, f'claude stop {old}')}"
-    elif replaced and before['state'] in runtime.LIVE:
-        runtime.stop(before['session'], runtime.of(worker_config(ws)))
-        how += ', and the replaced session was stopped'
+        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, None if taken else f'claude stop {ident}')}"
     return f'{unit}: {how}'
 
 
