@@ -84,7 +84,7 @@ and on a refused file type git would take. The session that sees a warning fixes
   it too, once every file of the conflict is added there; while one is still open it drops the replay, unless an earlier
   `--continue` took a settled conflict over. Commits that land during a sync are sent
   by the same call, in up to 4 rounds, unless it settled a conflict or set a commit aside: then run it again. A sync run by hand waits up to 60 seconds for another one to end and says so
-  once; the ones a session start or an agent runs do not wait. Exit 3 means that the other one still runs: run it again later. Exit 1 means not finished: the text says why, and what was shared before that. The sync resets or removes only a folder that is provably its own replay; any other it leaves
+  once; the ones a session start or an agent runs do not wait. Exit 3 means that the other one still runs: run it again later. Its text names the lock folder, which a person removes when no sync runs. Exit 1 means not finished: the text says why, and what was shared before that. The sync resets or removes only a folder that is provably its own replay; any other it leaves
   alone, and says what to type. The sync at a session start sets
   such a commit aside, names it and shares the rest. When a waiting replay's folder is no longer provably its own, it leaves
   that folder alone and replays in a new one. The next session start names the folder, and says when the last sync failed. An append-only ledger keeps each line once. In any other file, text

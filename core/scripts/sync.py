@@ -43,7 +43,7 @@ import common
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
-WAIT_SECONDS, POLL = 60, .5
+WAIT_SECONDS, GUARD_SECONDS, POLL = 60, 2, .5
 REFUSAL_MAX = 4000
 # the session start's own --abort: it leaves a replay that holds what a person settled
 DROP_UNSETTLED = '--drop-unsettled'
@@ -179,8 +179,6 @@ def vacant(folder):
 class Sync:
     def __init__(self, ws, strand=False):
         self.ws = Path(ws).resolve()
-        self.branch = common.branch_of(self.ws)
-        self.origin = common.team_ref(self.ws)
         self.strand = strand
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME
@@ -192,7 +190,6 @@ class Sync:
         self.set_aside, self.pushed, self.by_hand = [], '', False
         self.carry, self.keep, self.picking = None, None, False
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
-        self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
     def fetch(self):
@@ -204,10 +201,18 @@ class Sync:
 
     @contextlib.contextmanager
     def one_at_a_time(self):
-        with self.lock.with_suffix('.guard').open('a') as f:
-            # a file system without locks still has the lock folder
+        guard, until = self.lock.with_suffix('.guard'), time.monotonic() + GUARD_SECONDS
+        with contextlib.ExitStack() as stack:
+            # a file system without locks, or another user's guard, still leaves the lock folder
             with contextlib.suppress(OSError):
-                fcntl.flock(f, fcntl.LOCK_EX)
+                f = stack.enter_context(guard.open('a'))
+                while True:
+                    with contextlib.suppress(BlockingIOError):
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    if time.monotonic() >= until:
+                        raise Stop(3, f'another sync is running and holds {guard}; nothing changed')
+                    time.sleep(.02)
             yield
 
     def running(self):
@@ -215,7 +220,8 @@ class Sync:
         with self.one_at_a_time():
             with contextlib.suppress(OSError, ValueError):
                 owner = int((self.lock / 'pid').read_text().strip())
-                os.kill(owner, 0)
+                with contextlib.suppress(PermissionError):
+                    os.kill(owner, 0)
                 return owner
             shutil.rmtree(self.lock, ignore_errors=True)
             try:
@@ -228,14 +234,15 @@ class Sync:
         until, told = time.monotonic() + seconds, False
         while owner := self.running():
             if time.monotonic() >= until:
-                raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
+                raise Stop(3, f'another sync is running (pid {owner}); nothing changed. If no sync runs, remove {self.lock}')
             if not told:
                 say(f'waits up to {seconds} seconds for another sync to end (pid {owner})')
                 told = True
             time.sleep(POLL)
 
     def release_lock(self):
-        with self.one_at_a_time():
+        # a lock left here is free once this process ends
+        with contextlib.suppress(Stop), self.one_at_a_time():
             shutil.rmtree(self.lock, ignore_errors=True)
 
     def read_state(self):
@@ -841,6 +848,8 @@ class Sync:
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
         self.take_lock(WAIT_SECONDS if mode in ('', '--continue', '--abort') else 0)
         try:
+            self.branch, self.origin = common.branch_of(self.ws), common.team_ref(self.ws)
+            self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
                 raise Stop(1, f'checkout is not on {self.branch}')
             self.read_state()

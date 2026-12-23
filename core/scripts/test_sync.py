@@ -2,6 +2,7 @@
 """The sync for storage: git: local commits reach origin through a throwaway worktree, the checkout moves without
 losing anyone's uncommitted work, and a conflict stops, waits or is stranded. Slow: every case builds two clones."""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -1315,7 +1316,7 @@ class Waits(Case):
                 p = self.start(mode, wait=1)
                 text = p.communicate(timeout=30)[0]
                 self.assertEqual((p.returncode, text.count('waits')), (3, 1), text)
-                self.assertTrue(text.endswith(f'another sync is running (pid {os.getpid()}); nothing changed\n'), text)
+                self.assertIn(f'another sync is running (pid {os.getpid()}); nothing changed', text)
 
     def test_a_sync_a_hook_or_an_agent_starts_does_not_wait(self):
         import agent
@@ -1326,6 +1327,47 @@ class Waits(Case):
                 self.assertEqual(('another sync is running' in text, 'waits' in text), (True, False), text)
         code, text = agent.synced(self.ws)
         self.assertEqual((code, 'waits' in text), (3, False), text)
+
+    def test_a_guard_somebody_holds_ends_the_sync_as_a_running_one_does(self):
+        with (self.ws / '.git' / 'trampo-sync.guard').open('a') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            p = self.start('--no-wait')
+            try:
+                text = p.communicate(timeout=4.5)[0]
+            except subprocess.TimeoutExpired:
+                self.fail('it hangs')
+        self.assertEqual((p.returncode, (self.ws / '.git' / 'trampo-sync.lock').exists()), (3, False), text)
+
+    def test_a_guard_nobody_may_write_does_not_stop_the_sync(self):
+        guard = self.ws / '.git' / 'trampo-sync.guard'
+        guard.mkdir()
+        code, text = self.sync()
+        self.assertEqual((code, self.level()), (0, True), text)
+
+    def test_settings_the_awaited_sync_brings_count_for_the_one_that_waited(self):
+        self.held()
+        real = os.kill
+
+        def ended(pid, sig):
+            real(pid, sig)
+            self.theirs('settings', **{'workspace.yaml': (self.other / 'workspace.yaml').read_text() + 'append_only:\n  - log.txt\n'})
+            testenv.sh(self.ws, 'git', 'pull', '-q')
+            (self.ws / '.git' / 'trampo-sync.lock' / 'pid').write_text('999999999')
+            os.kill = real
+        made = []
+        init = sync.Sync.__init__
+        with unittest.mock.patch.object(sync.Sync, '__init__', lambda s, *a, **k: (init(s, *a, **k), made.append(s))[0]), \
+                unittest.mock.patch.object(sync, 'POLL', .01), unittest.mock.patch.object(os, 'kill', ended):
+            code, text = self.sync()
+        self.assertEqual((code, 'waits' in text), (0, True), text)
+        self.assertIn('log.txt', made[0].append_only)
+
+    def test_an_owner_of_another_user_is_a_running_sync_and_the_text_says_how_to_free_its_lock(self):
+        lock = self.held()
+        with unittest.mock.patch.object(os, 'kill', side_effect=PermissionError):
+            code, text = self.sync('--no-wait')
+        self.assertEqual((code, lock.is_dir()), (3, True), text)
+        self.assertIn(f'remove {lock.resolve()}', text)
 
     def test_a_lock_whose_owner_is_gone_is_taken_at_once(self):
         for pid in (999999999, 'half writ'):
