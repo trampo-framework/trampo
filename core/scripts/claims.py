@@ -24,6 +24,7 @@ import os
 import posixpath
 import re
 import secrets
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,6 +35,8 @@ DIR = 'sessions/agents/claims'
 KINDS = ('area', 'ports', 'env', 'worker', 'browser')
 PLAIN = re.compile(r'[\w#][\w.#:+-]{0,79}')
 UNSHARED = {'item': None, 'unshared': True}
+ANOTHER_SYNC_RUNS = 3
+SAID_LINES, SAID_CHARS = 15, 2000
 CLAIM_MAX = 64 * 1024
 # ponytail: a fixed block size; a team setting when a worker runs more local services than this
 BLOCK = 10
@@ -180,17 +183,36 @@ def committed(ws, rels, message):
             level(ws)
 
 
+def last_lines(text):
+    return '\n'.join(text.strip().splitlines()[-SAID_LINES:])[-SAID_CHARS:]
+
+
+def sent(ws, name, rec):
+    """(exit code, last lines) of committing this copy's claim, unless it is committed, and one sync."""
+    import agent
+    rel = f'{DIR}/{name}'
+    if on_git(ws) and not common.git(ws, 'cat-file', '-e', f'HEAD:{rel}')[0]:
+        message = f"claim: {rec['kind']} {shown(rec['key'], 60)} for {shown(rec['item'], 60)}"
+        common.git(ws, 'add', '--', rel)
+        try:
+            r = subprocess.run([*common.GIT, '-C', str(ws), 'commit', '-q', '-m', message, '--', rel], capture_output=True, text=True,
+                               errors='replace', timeout=agent.COMMIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return 1, f'git did not commit the claim in {agent.COMMIT_SECONDS} seconds'
+        if r.returncode:
+            return 1, f'git did not commit the claim:\n{last_lines(r.stdout + r.stderr)}'
+    code, said = agent.synced(ws)
+    return code, last_lines(said) or f'sync.py ended with code {code} and said nothing'
+
+
 def put(ws, rec):
-    """Write the claim into this copy: a commit on git, an exclusive create in the shared folder. The name."""
+    """Write the claim into this copy: a file `sent` commits on git, an exclusive create in the shared folder. The name."""
     d = Path(ws) / DIR
     d.mkdir(parents=True, exist_ok=True)
     text = json.dumps(rec, indent=1, sort_keys=True) + '\n'
     if on_git(ws):
         name = f'{secrets.token_hex(8)}.json'
         (d / name).write_text(text, encoding='utf-8')
-        common.git(ws, 'add', '--', f'{DIR}/{name}')
-        common.git(ws, 'commit', '-q', '-m', f"claim: {rec['kind']} {shown(rec['key'], 60)} for {shown(rec['item'], 60)}", '--',
-                   f'{DIR}/{name}')
         return name
     # ponytail: the create is ordered by the folder that takes it, which a mounted share does for every machine; a sync
     # client that copies files later cannot order two creates, so two machines there can both hold until it settles
@@ -210,13 +232,17 @@ def put(ws, rec):
 
 def take(ws, kind, key, item, holder, paths=()):
     """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
-    caller waits on, or UNSHARED while this copy's claim is not in the store yet."""
+    caller waits on, or UNSHARED while this copy's claim is not in the store, plus `refused`, what stopped it said last."""
+    code, said = 0, ''
     want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
             'copy': copy_of(ws)}
     name = next(iter(own(ws, kind, want['item'], want['key'], want['paths'])), None)
     order = shared(ws)
     if name is None or standing(ws, name, order) is UNSHARED:
-        level(ws)
+        if name is None:
+            level(ws)
+        else:
+            code, said = sent(ws, name, want)
         order = shared(ws)
     if name is None:
         over = next((r for _, r in order if clash(r, want)), None)
@@ -224,11 +250,11 @@ def take(ws, kind, key, item, holder, paths=()):
             return over
         name = put(ws, {**want, 'holder': str(holder), 'workspace': str(common.config(ws).get('team') or Path(ws).resolve().name),
                         'at': stamp()})
-        level(ws)
+        code, said = sent(ws, name, want)
         order = shared(ws)
     over = standing(ws, name, order)
     if over is UNSHARED:
-        return UNSHARED
+        return UNSHARED if code in (0, ANOTHER_SYNC_RUNS) else {**UNSHARED, 'refused': said}
     if over:
         drop(ws, [name], f'claim: {kind} {shown(key, 60)} lost to {who(over)}')
     return over

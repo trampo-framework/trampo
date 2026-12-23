@@ -1995,7 +1995,7 @@ def publish(run, item):
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
                  f'run {run.name}: {item} shared as {cell(value)}')
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
-            'waiting': 'run publish again once the item it waits on releases its claim: nothing else it left goes out until then',
+            'waiting': f'run publish again{" once the item it waits on releases its claim" if value else ""}: nothing else it left goes out until then',
             'ready': 'move it on to Ready with run.py write',
             'continue': f'send the worker on, from its record: sessions/{item}/outward.md says what was done',
             'nothing': 'read its report: it handed over nothing new',

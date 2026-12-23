@@ -120,6 +120,7 @@ DAY = 24 * 3600
 # an idle agent shares its beat this often: each share is a commit, and a tick comes every few minutes
 BEAT_SHARED = 3600
 SYNC = Path(__file__).resolve().parent / 'sync.py'
+SYNC_SECONDS = 300
 
 
 def spec(ws, name):
@@ -231,14 +232,20 @@ def shared(ws, name):
     return f, state if isinstance(state, dict) else {}
 
 
+def synced(ws):
+    """(sync.py's exit code, what it printed): 0 with nothing to sync with, None when it ran out of time."""
+    if common.storage_of(ws) != 'git' or not common.git(ws, 'remote', 'get-url', 'origin')[0]:
+        return 0, ''
+    try:
+        r = subprocess.run([sys.executable, '-B', str(SYNC), str(ws)], capture_output=True, text=True, errors='replace', timeout=SYNC_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, f'sync.py gave no answer in {SYNC_SECONDS} seconds'
+    return r.returncode, r.stdout + r.stderr
+
+
 def level(ws):
     """Bring this clone level with the team's copy, when it has one. A failure is the caller's to mention, never to stop on."""
-    if common.storage_of(ws) != 'git' or not common.git(ws, 'remote', 'get-url', 'origin')[0]:
-        return True
-    try:
-        return subprocess.run([sys.executable, '-B', str(SYNC), str(ws)], capture_output=True, text=True, timeout=300).returncode == 0
-    except subprocess.TimeoutExpired:
-        return False
+    return synced(ws)[0] == 0
 
 
 COMMIT_SECONDS = 60
@@ -836,7 +843,7 @@ def place(ws, cfg, unit, lane):
     over = claims.take(ws, 'worker', key, unit, f"agent {cfg['name']}")
     if over is None:
         return None
-    return 'its place in the worker pool is not shared yet' if over is claims.UNSHARED else \
+    return 'its place in the worker pool is not shared yet' if over.get('unshared') else \
         f'its place in the worker pool is held by {claims.who(over)}'
 
 
@@ -1875,6 +1882,10 @@ def handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
         return True
     word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args), now, sent)
     notes += said
+    if sent.get('unshared'):
+        tell(ws, name, [f'unshared-claim:{item}'], f'{item}: a claim its handover needs could not be shared, so '
+             f'{sent["unshared"]}; each tick tries again.', now, research=said[-1])
+        return False
     if word == 'waiting':
         return False
     if word == 'asked':
