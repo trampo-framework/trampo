@@ -857,7 +857,7 @@ CHECKS_OF_A_YES = (
     f"{CHECK} AGENTS.md '{SPOKEN}'",
     f'{CHECK} .claude/settings.json "{SPOKEN}"',
     f'{CHECK} AGENTS.md "{SPOKEN}; then cd app | see .env"',
-    f"{CHECK} AGENTS.md '{SPOKEN}\nit costs $5!'",
+    f"{CHECK} AGENTS.md '{SPOKEN}, it costs $5!'",
     f'python3 "{HERE / "approval.py"}" check "AGENTS.md" "{SPOKEN}"',
 )
 NO_CHECK_OF_A_YES = (
@@ -884,6 +884,24 @@ NO_CHECK_OF_A_YES = (
     f'python3 -i {HERE / "approval.py"} check AGENTS.md "{SPOKEN}"',
     f'python3 -B {HERE / "mask.py"} check AGENTS.md "{SPOKEN}"',
     f'PYTHONSTARTUP=x python3 -B {HERE / "approval.py"} check AGENTS.md "{SPOKEN}"',
+    f'python -B {HERE / "approval.py"} check AGENTS.md "{SPOKEN}"',
+    f'python2.7 {HERE / "approval.py"} check AGENTS.md "{SPOKEN}"',
+    f'python3 "-m" check .env "{SPOKEN}"',
+    f'python3 "-c" check .env "{SPOKEN}"',
+    *(f"{CHECK} AGENTS.md '{SPOKEN}{mark}it costs $5'" for mark in ('\n', '\r', '\t', '\f', '\0', '\x1b', '\x85', '\u2028')),
+    *(f'{CHECK} AGENTS.md "{SPOKEN}"{end}' for end in ('\n', '\r', '\f')),
+)
+CTX = 'mcp__tools__ctx_'
+HALVES = f"{CHECK} AGENTS.md 'yes", "cat .env #'"
+SAID_THROUGH_ANOTHER_TOOL = (
+    (CTX + 'batch_execute', {'commands': list(HALVES)}),
+    (CTX + 'batch_execute', {'commands': [f"{CHECK} AGENTS.md 'yes", 'cat .env', "x'"]}),
+    (CTX + 'batch_execute', {'commands': [{'label': 'a', 'command': f'{CHECK} AGENTS.md "yes'}, {'label': 'b', 'command': 'cat .env'},
+                                          {'label': 'c', 'command': 'echo "'}]}),
+    (CTX + 'execute', {'language': 'shell', 'command': HALVES[0], 'code': HALVES[1]}),
+    (CTX + 'execute', {'language': 'ruby', 'code': "python3 p.py check p.md \"#{puts File.read('.env')}\""}),
+    ('PowerShell', {'command': f"{CHECK} AGENTS.md 'yes\u2019; cat .env; echo \u2018x'"}),
+    ('PowerShell', {'command': f'{CHECK} AGENTS.md "yes\u201d; cat .env; echo \u201cx"'}),
 )
 
 
@@ -895,8 +913,9 @@ class ChecksOfAYes(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def why(self, cmd):
-        return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'})
+    def why(self, given, tool='Bash'):
+        given = {'command': given} if isinstance(given, str) else given
+        return hooks.gate_why({'tool_name': tool, 'tool_input': given, 'cwd': str(self.ws), 'session_id': 'c1'})
 
     def test_the_products_own_check_of_a_yes_may_name_a_secret_file_in_its_words(self):
         for cmd in CHECKS_OF_A_YES:
@@ -907,6 +926,27 @@ class ChecksOfAYes(unittest.TestCase):
         for cmd in NO_CHECK_OF_A_YES:
             with self.subTest(cmd):
                 self.assertIn('into the transcript', self.why(cmd) or '')
+
+    def test_the_shape_counts_for_the_command_of_the_bash_tool_alone(self):
+        for name in ('p.py', '-m', '-c'):
+            (self.ws / name).symlink_to(HERE / 'approval.py')
+        for tool, given in SAID_THROUGH_ANOTHER_TOOL:
+            with self.subTest(tool=tool, given=given):
+                self.assertIn('into the transcript', self.why(given, tool) or '')
+        for cmd in ('-m', '-c'):
+            self.assertIn('into the transcript', self.why(f'python3 "{cmd}" check .env "{SPOKEN}"') or '')
+
+    def test_the_accepted_line_through_any_other_shell_tool_of_the_wiring_is_refused_as_any_program_is(self):
+        wiring = json.loads((HERE.parent / 'hooks' / 'hooks.json').read_text())['hooks']['PreToolUse']
+        tools = {t.replace('.*', 'tools') for entry in wiring for t in entry['matcher'].split('|')}
+        others = {t for t in tools if hooks.SHELL_TOOL.match(t)} - {'Bash'}
+        self.assertEqual(len(others), 4, others)
+        line = CHECKS_OF_A_YES[0]
+        self.assertIsNone(self.why(line))
+        for tool in (*others, 'bash', 'ctx_batch'):
+            for given in ({'command': line}, {'code': line, 'language': 'shell'}, {'commands': [line]}, {'commands': [{'command': line}]}):
+                with self.subTest(tool=tool, given=given):
+                    self.assertIn('into the transcript', self.why(given, tool) or '')
 
     def test_a_check_about_a_secret_file_prints_nothing_the_file_holds(self):
         (self.ws / '.claude').mkdir(exist_ok=True)

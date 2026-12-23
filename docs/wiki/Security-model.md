@@ -258,8 +258,11 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   (`settings.local.json`, `*.settings.json`), and is otherwise matched against `.env` files only, so a broad glob such
   as `*.json` can reach a settings file; a Read or shell command naming one is still refused. Trampo's own check of a yes may
   name one, since it prints nothing of any file: `python3 -B <core>/scripts/approval.py check <file> "<the person's words>"`,
-  alone in its command, with the words as one quoted argument that holds nothing for the shell to work out (in double
-  quotes no `$`, backtick, backslash or `!`). A script of that name in another folder is judged like any other program. A command substitution
+  as the whole `command` of the Bash tool, with `python3` or `python3.<digits>` and the words as one quoted argument that
+  holds nothing for the shell to work out (in double quotes no `$`, backtick, backslash or `!`). The line holds no line
+  break, no control character and no space but the plain one, so words of several lines are refused as before. Every other
+  tool and language, a script of that name in another folder and one whose name starts with `-` are judged like any other
+  program. A command substitution
   inside a heredoc body that is data (a quoted delimiter, fed to `cat`, `tee` or a commit message, on a line where
   nothing else runs text) is not read as one, since bash never expands it. It reads the call's text, never its output,
   so it narrows the commonest leaks and is not a sandbox: a program that reads the file itself, or a variable whose

@@ -1390,7 +1390,7 @@ ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'
 IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)')
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
-CHECK_OF_A_YES = re.compile(rf'python[\d.]*(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
+CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
 TOP_SECONDS = 2.0
 SECRET_NAMES = (*SECRET_EXAMPLES, 'settings.json', 'settings.local.json', 'worker.settings.json',
                 *(f'.env.{end}' for end in ('development', 'dev', 'production', 'prod', 'staging', 'stage', 'test', 'qa', 'uat', 'ci',
@@ -1600,10 +1600,12 @@ def safe_sink(stage, cwd):
         os.path.realpath(normal_path(script, cwd) or '') == os.path.realpath(MASK)
 
 
-def one_check_of_a_yes(cmd, cwd):
-    """Whether the whole line is the product's own approval.py check with its words in one plain quoted argument."""
-    m = CHECK_OF_A_YES.fullmatch(cmd.strip(' \n'))
-    return bool(m) and os.path.realpath(os.path.join(cwd, shellread.split_words(m['script'])[0])) == os.path.realpath(APPROVAL)
+def one_check_of_a_yes(tool, given, cwd):
+    """Whether the Bash tool's command is the product's own approval.py check with the words in one plain argument."""
+    cmd = given.get('command') if tool == 'Bash' else None
+    m = CHECK_OF_A_YES.fullmatch(cmd) if isinstance(cmd, str) and cmd.isprintable() else None
+    script = shellread.split_words(m['script'])[0] if m else '-'
+    return not script.startswith('-') and os.path.realpath(os.path.join(cwd, script)) == os.path.realpath(APPROVAL)
 
 
 def glob_takes(glob, rel):
@@ -1827,8 +1829,10 @@ def secret_what(tool, given, cwd):
     if cmd:
         for read in (secrets_under, stage_leak):
             read.cache_clear()
+        if one_check_of_a_yes(tool, given, cwd):
+            return None
         cmd = unbracketed(cmd)
-        if one_clean_search(cmd, cwd) or one_check_of_a_yes(cmd, cwd):
+        if one_clean_search(cmd, cwd):
             return None
         cmd = data_bodies_muted(cmd)
         return shell_leak(cmd, cwd) or (leak_after_a_move(cmd, [cwd], set()) if MOVE.search(cmd) else None)
