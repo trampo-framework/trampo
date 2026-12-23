@@ -8,13 +8,14 @@
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
-already, and a file the workspace doesn't have, are no step.
+already, and a file the workspace doesn't have, are no step. A `copy` with "missing": "add"
+names a file every workspace has to have, so there a missing file is one.
 
 Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
 have decided otherwise, so they don't count as something to do.
 
-Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no workspace or no such run, the version
-can't be read, or the workspace is newer than this Trampo.
+Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no
+workspace or no such run, the version can't be read, or the workspace is newer than this Trampo.
 """
 import argparse
 import json
@@ -113,7 +114,7 @@ def left(ws, step):
         return step['say'] if CONDITIONS[step['when']](ws) else None
     text, why = read(ws, *Path(step['file']).parts)
     if why == 'not there':
-        return None
+        return f"{step['say']} The file is not there: create it from {step['from']}." if step.get('missing') == 'add' else None
     if why:
         return f"{step['say']} The file could not be read here ({why}), so a person looks at it."
     here, source = flat(text), f"Take the words from {step['from']}"

@@ -19,8 +19,11 @@ import upgrade  # noqa: E402
 
 ROOT = HERE.parent.parent
 SEEDS = ROOT / 'core' / 'seeds'
+SETTINGS = '.claude/settings.json'
 OLD_RULE = 'If a hook refuses a command, never reword the command to get it through: do what the\nrefusal says.\n'
 FIELDS = {'text': {'kind', 'file', 'from', 'old', 'new', 'say'}, 'copy': {'kind', 'file', 'from', 'new', 'say'}, 'person': {'kind', 'when', 'say'}}
+
+OPTIONAL = {'person': {'file'}, 'copy': {'missing'}}
 
 
 def everything(top):
@@ -45,7 +48,8 @@ class Files(unittest.TestCase):
             for step in steps:
                 with self.subTest(version=version, step=step):
                     self.assertIn(step['kind'], FIELDS)
-                    self.assertEqual(set(step) - ({'file'} if step['kind'] == 'person' else set()), FIELDS[step['kind']])
+                    self.assertEqual(set(step) - OPTIONAL.get(step['kind'], set()), FIELDS[step['kind']])
+                    self.assertIn(step.get('missing', 'add'), ('add',))
                     self.assertEqual(upgrade.shown(step['say'], upgrade.SAY_CHARS), step['say'])
                     if step['kind'] == 'person':
                         self.assertIn(step['when'], upgrade.CONDITIONS)
@@ -78,6 +82,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
         self.pin('0.13.1')
+        self.put(SETTINGS, (SEEDS / SETTINGS).read_text())
 
     def pin(self, version):
         self.put('workspace.yaml', f'storage: git\ncore_version: {version}\napprovers:\n  - Robin Vale\n')
@@ -231,6 +236,43 @@ class OlderWords(Case):
         self.assertIn('[0.13.0] modes/review.md', older)
         self.assertNotIn('[0.14.0]', older)
         self.assertNotIn('health check', out)
+
+class FileThatHasToBeThere(Case):
+    def said(self, version):
+        self.pin(version)
+        code, out = self.run_it()
+        todo, _, older = out.partition('Words that releases')
+        return code, next((l for l in todo.splitlines() if 'claudeMdExcludes' in l), ''), older
+
+    def test_no_file_is_to_do_and_is_made_from_the_seed_whatever_the_version_line_says(self):
+        (self.ws / SETTINGS).unlink()
+        words = f"{SETTINGS}, waits for an approver's typed yes naming {SETTINGS}: "
+        made = f'The file is not there: create it from core/seeds/{SETTINGS}.'
+        code, todo, older = self.said('0.11.1')
+        self.assertEqual(code, 1)
+        self.assertIn(words, todo)
+        self.assertIn(made, todo)
+        code, todo, older = self.said(testenv.VERSION)
+        self.assertEqual((code, todo), (0, ''))
+        self.assertIn(words, older)
+        self.assertIn(made, older)
+
+    def test_a_file_without_the_line_or_with_part_of_it_is_open_under_both_versions(self):
+        for text in ('{}', '{"claudeMdExcludes": ["**/sessions/**"]}'):
+            with self.subTest(text=text):
+                self.put(SETTINGS, text)
+                self.assertIn('not there yet', self.said('0.11.1')[1])
+                self.assertIn('claudeMdExcludes', self.said(testenv.VERSION)[2])
+
+    def test_a_file_with_the_line_in_any_layout_is_done_under_both_versions(self):
+        folders = json.loads((SEEDS / SETTINGS).read_text())['claudeMdExcludes']
+        for conf in ({'claudeMdExcludes': folders}, {'env': {}, 'claudeMdExcludes': ['**/old/**', *reversed(folders)]}):
+            for indent in (None, 4):
+                with self.subTest(conf=conf, indent=indent):
+                    self.put(SETTINGS, json.dumps(conf, indent=indent))
+                    self.assertEqual(self.said('0.11.1')[1], '')
+                    self.assertEqual(self.said(testenv.VERSION), (0, '', ''))
+
 
 class Folders(Case):
     def test_a_folder_in_place_of_a_ledger_does_not_stop_the_search_for_open_runs(self):
