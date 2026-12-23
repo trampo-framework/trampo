@@ -46,6 +46,8 @@ The files to read before anything else: the item's session record, `modes/card.m
   (`server & pid=$!; trap 'kill $pid' EXIT; <the checks>`), or it runs as the runtime's own background command, which
   the runtime ends. One that stays up all the same is no park: name its process id, port and folder in the report, for
   the controller to stop. A helper's brief says all this, and its digest names what stayed up.
+- Every helper's brief carries the lines above on refusals word for word, and its digest names each refusal it met and
+  what it did.
 - Fetch before reading. Delegate wide reads to a helper and keep only its digest.
 - Name a model and an effort for every helper you start: those under `run:` in `workspace.yaml`, or model `opus` and
   effort `medium` when it names none. A helper that is not told takes over yours.

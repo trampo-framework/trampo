@@ -8,6 +8,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 - `run.py publish` of an item whose proof is posted claims nothing again (issue #344). One more `publish` claimed its work area a second time, took the test environment's lock on a further one, and told the controller to send the worker on, so another item could wait for an area nobody worked in. It now claims and deploys nothing, says that nothing is new and names the next step for the phase the item is in. `publish` and `run.py state` now decide with the same test when an item needs an area: an `area.md` written after the posted proof, or a newer commit, still gets it. **Upgrade:** nothing to set. For a second round in a run the worker writes `area.md` anew, also when the area is the same. A claim an earlier extra `publish` left is freed at the item's next move to Ready or later.
+- A worker's helpers are told what to do after a refusal (issue #343) (new). A helper starts with only what its brief holds, so it didn't know the rule its worker has, and one that met a refused command could reach the same result another way. The run mode's brief template and the worker prompt in `docs/agents.md` now say that every helper's brief carries the lines on refusals word for word, and that its digest names each refusal it met and what it did. **Upgrade:** add that sentence to your own `agents/worker-prompt.md`, if you have one, after its lines on refusals. An approver says yes to that change. The brief template comes with the plugin.
 
 ## [0.14.0] - 2026-12-23
 
