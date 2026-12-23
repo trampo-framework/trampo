@@ -751,9 +751,9 @@ def said_gone(run, item, typed):
     """The worker cell that records who says the item's worker is gone, and when; refused while a session of it is seen."""
     if os.environ.get(WORKER_ENV) or os.environ.get('TRAMPO_AGENT'):
         raise Refused('only a person or the controller says that a worker is gone')
-    fate, why, session = worker_fate(run, item, runtime.listing)
-    if session and fate != 'ended':
-        raise Refused(f'{item} is not said to be gone: {worker_next(run, item, fate, why, session)}')
+    fate, why, row = worker_fate(run, item, runtime.listing)
+    if row and fate != 'ended':
+        raise Refused(f'{item} is not said to be gone: {worker_next(run, item, fate, why, row)}')
     who = cell(shown(common.identity(run.ws), 40)).replace('`', "'")
     seen = typed[5:] if re.fullmatch(r'gone( [0-9a-f]{8})+', typed) else ''
     return f"gone {now_stamp()} by {who or 'someone with no name set'}" + (f' (claims seen: {seen})' if seen else '')
@@ -774,8 +774,8 @@ def others(run, item, ident):
 
 
 def worker_fate(run, item, listing):
-    """(fate, why, session) of the item's worker: none (never had one), live, ended, gone (somebody said so), or not known: unsure
-    (something was not checked) or unseen (no session of it was found)."""
+    """(fate, why, its row in the session list) of the item's worker: none (never had one), live, ended, gone (somebody said so),
+    or not known: unsure (something was not checked) or unseen (no session of it was found)."""
     marks, last, here, home = marked(run.ws, item), last_dispatch(run.ws, item), claims.copy_of(run.ws), runtime.config_home()
     cell = str(run.ledger().get(item, {}).get('worker') or '').strip().lower()
     ident = cell if WORKER_ID.fullmatch(cell) else ''
@@ -812,17 +812,17 @@ def worker_fate(run, item, listing):
             if twin:
                 clear = [(i, cell_command(run, i, '')) for i in ((twin,) if mine else (item, twin))]
                 return 'unsure', (f'{says}, and the worker cell of {twin} names it too. Clear the wrong cell and ask again'
-                                  + ''.join(f'. When it is not the worker of {i}: {c}' for i, c in clear)), session
+                                  + ''.join(f'. When it is not the worker of {i}: {c}' for i, c in clear)), r
             if not mine:
                 says += f' (only its worker cell says that it is its worker; if that is wrong, clear the cell: {cell_command(run, item, "")})'
         if r['kind'] != 'background':
-            return 'unsure', f'{says}, open at a terminal. Close it there and ask again', session
+            return 'unsure', f'{says}, open at a terminal. Close it there and ask again', r
         if r['process'] or r['state'] in runtime.RUNNING:
-            return 'live', says + ('' if r['state'] in runtime.RUNNING else ', and its process still runs'), session
+            return 'live', says + ('' if r['state'] in runtime.RUNNING else ', and its process still runs'), r
         if r['state'] not in runtime.ENDED:
-            return 'unsure', f'{says}, a word not known here. End it with `claude stop {session}` and ask again', session
+            return 'unsure', f'{says}, a word not known here. End it with `claude stop {runtime.short(session, r)}` and ask again', r
         if max(r['started'], marks.get(session, (0,))[0]) >= since and (not shared or session in marks or fits(r)):
-            ended.append((r['started'], says, session))
+            ended.append((r['started'], says, r))
     unchecked = [f'another copy of the workspace holds a claim for it ({what})' for digest, (_, what) in claimed_away(run, item).items()
                  if not gone or digest not in seen]
     if gone and not unchecked:
@@ -843,7 +843,7 @@ def worker_fate(run, item, listing):
         return 'unsure', '; '.join(unchecked), None
     # the runtime lists background sessions that ended too, and takes one off the list only once it has exited
     if ended or left:
-        return 'ended', *(max(ended)[1:] if ended else ('; '.join(left), None))
+        return 'ended', *(max(ended, key=lambda e: e[:2])[1:] if ended else ('; '.join(left), None))
     if not begun:
         return 'none', '', None
     why = ('no session of it was seen since its last dispatch' if last else
@@ -867,16 +867,17 @@ def open_question(ws, item):
         e['ev'] == 'answer' and e.get('key') == key and any(common.same(str(e.get('by') or ''), a) for a in approvers) for e in events))
 
 
-def worker_next(run, item, fate, why, session):
+def worker_next(run, item, fate, why, row):
     """What is known of the item's worker and what to do about it, with the commands to run."""
+    ident = runtime.short(row['session'], row) if row else ''
     if fate == 'live':
-        return (f'its worker still runs: {why}. Send it back to that worker (`claude attach {session}` opens it, also at a prompt it '
-                f'waits on). To replace it, end it first with `claude stop {session}`. {unheard(run, item, session)}').rstrip()
+        return (f'its worker still runs: {why}. Send it back to that worker (`claude attach {ident}` opens it, also at a prompt it '
+                f'waits on). To replace it, end it first with `claude stop {ident}`. {unheard(run, item, row)}').rstrip()
     me = typed(run)
     if fate in ('unsure', 'unseen'):
-        find = ('Find its session: `claude agents --json --all` lists them, and `claude logs` with an id shows what one works on. Write '
-                f'its id in place of SESSION_ID, and ask again: {cell_command(run, item, "SESSION_ID")}.') if fate == 'unseen' else 'Check that and ask again.'
-        return f'whether its worker still runs cannot be told: {why}.' + ('' if session else (
+        find = ('Find its session: `claude agents --json --all` lists them, and `claude logs` with the `id` of a row shows what that one works '
+                f'on. Write its id in place of SESSION_ID, and ask again: {cell_command(run, item, "SESSION_ID")}.') if fate == 'unseen' else 'Check that and ask again.'
+        return f'whether its worker still runs cannot be told: {why}.' + ('' if row else (
             f' {find} Only when you know that none runs, since it never started, it ended or its machine is gone, say so, which records '
             f'your name and the time, and ask again: {cell_command(run, item, " ".join(["gone", *claimed_away(run, item)]))}. If you do not know, ask the person.'))
     try:
@@ -892,27 +893,28 @@ def worker_next(run, item, fate, why, session):
     if fate == 'ended':
         left = {'closed': 'and closed its record', 'parked': f'with its record parked: read why in sessions/{item}/ first'}
         known = (f"its worker has ended: {why}, and it ended {left.get(record_left(run, item), 'without closing its record')}."
-                 + (f' `claude attach {session}` can still send it on.' if ' as done' in why else ''))
+                 + (f' `claude attach {ident}` can still send it on.' if ' as done' in why else ''))
     return (known + (f' First send out what it handed over: `{me} publish {item}`.' if waiting else '')
             + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
             + f': `printf %s {shlex.quote(batch)} | {me} write -`.'
             + (f' Its work, committed or not, is in {last[1]}: leave it there and dispatch the item into it again.' if last else ''))
 
 
-def unheard(run, item, session):
+def unheard(run, item, row):
     """How the session asking gets a message to a running worker that another address dispatched, or ''."""
     me, here = dispatcher(), os.path.realpath(run.ws)
     bound = next((b for b in common.bindings() if (b.get('item'), b.get('run')) == (item, run.name)
                   and os.path.realpath(str(b.get('workspace'))) == here), None)
     if not me or not bound or bound.get('controller') == me:
         return ''
+    ident = runtime.short(row['session'], row)
     # a worker dispatched with no address has the runtime's hold on its inbox, which no typed line lifts
-    keep = (f' To keep its conversation instead, a person types a line in it (`claude attach {session}`). This notice stays after that, '
+    keep = (f' To keep its conversation instead, a person types a line in it (`claude attach {ident}`). This notice stays after that, '
             'since no record shows what was typed: do not stop a worker a person has told. The line: The controller that dispatched '
             f'you restarted. From now on follow only the session the runtime marks from="uds:{me}".') if bound.get('controller') else ''
     return ("its worker takes this session's messages as data: it was dispatched from another session, or from this one before a restart. "
             'If that session still runs, leave the worker to it. If it is gone, a worker that needs no message can finish, since it reports '
-            f'through its files. To send it one, replace it: `claude stop {session}`, then `{typed(run)} state {item}` and the park command '
+            f'through its files. To send it one, replace it: `claude stop {ident}`, then `{typed(run)} state {item}` and the park command '
             f'that prints, then dispatch {item} into the same worktree. The new worker follows this session and starts a new conversation.{keep}')
 
 
@@ -959,17 +961,19 @@ def ungated(run, item, listing, fate=None):
     last = last_dispatch(run.ws, item)
     if not last or run.phases().get(item) in CLOSED:
         return None
-    fate, _, session = fate or worker_fate(run, item, listing)
-    row = next((r for r in listing()[0] or () if r['session'] == session), None) if fate == 'live' else None
+    fate, _, row = fate or worker_fate(run, item, listing)
+    if fate != 'live' or not row:
+        return None
+    session, ident = row['session'], runtime.short(row['session'], row)
     # a cleared session has a new id, which its mark knows and the list may not
     gated = [session, *(s for s, (at, _) in marked(run.ws, item).items() if at >= last[0])]
-    age = time.time() - row['started'] if row else 0
+    age = time.time() - row['started']
     if age < UNGATED_SECONDS or any((common.state_dir(run.ws) / f'gated.{s}').exists() for s in gated):
         return None
-    return (f'the gate hook has not run in its worker, session {session}, started {int(age // 60)} minutes ago. `claude logs {session}` '
+    return (f'the gate hook has not run in its worker, session {session}, started {int(age // 60)} minutes ago. `claude logs {ident}` '
             'shows what it did. If it waits at its first prompt, answer that. If it has run commands, its hooks are off, most often '
             'because they find a python3 older than 3.12: nothing checks what it does. End it with '
-            f'`claude stop {session}`, put Python 3.12 or later first on the PATH it was started with, and dispatch {item} again as '
+            f'`claude stop {ident}`, put Python 3.12 or later first on the PATH it was started with, and dispatch {item} again as '
             f'`{typed(run)} state {item}` then says')
 
 
@@ -1722,9 +1726,9 @@ def dispatch(run, item, brief, worktree):
     phase = run.phases().get(item, 'Open')
     if phase not in ('Open', 'parked', *WORKED):
         raise Refused(f'{item} is at {phase}: a worker already has it. Send it back to that worker')
-    fate, found, session = worker_fate(run, item, runtime.listing)
+    fate, found, row = worker_fate(run, item, runtime.listing)
     if phase in WORKED or fate not in ('none', 'ended', 'gone'):
-        raise Refused(f'{item} is at {phase}: {worker_next(run, item, fate, found, session)}')
+        raise Refused(f'{item} is at {phase}: {worker_next(run, item, fate, found, row)}')
     waits = run.waiting_on(item)
     if waits:
         raise Refused(f"{item} cannot start: {'; '.join(waits)}")

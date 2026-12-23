@@ -42,6 +42,10 @@ on any of these. Fill each row with what was observed, not what the docs say.
   gave them, and as `cwd` the workspace a worker was started from, not its worktree. The list covers one config folder: with `CLAUDE_CONFIG_DIR` set to another it was
   empty while sessions ran. `claude stop` fails for a session that is not listed. Whether a session resumed in print mode
   is listed was not tested (Claude Code 2.1.354 on macOS, 2026-12-22).
+- `claude attach`, `claude stop` and `claude logs` find a background session by its short id, the first two also by its
+  name, and none by its full id: that gives "No session matching ...", and after `stop` (exit 1) the session goes on.
+  `claude agents --json` lists both, the short one as `id` and the full one as
+  `sessionId`, and the short one was the first eight characters of the full one (Claude Code 2.1.357, 2026-12-23).
 
 ## From the plan review, not yet re-checked here
 

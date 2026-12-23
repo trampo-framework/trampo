@@ -197,7 +197,7 @@ class Publish(test_run.Case):
             area(self.ws, item, f'app\n{item}\n')
             self.wakes(item)
         for call in (['state'], ['wait', '--since', '2020-01-01T00:00:00.000000Z', '--minutes', '0']):
-            with (mock.patch.object(run, 'worker_fate', return_value=('live', '', 'w9')),
+            with (mock.patch.object(run, 'worker_fate', return_value=('live', '', {'session': 'w9', 'started': time.time()})),
                   mock.patch.object(claims, 'shared', wraps=claims.shared) as read,
                   mock.patch.object(claims, 'local', wraps=claims.local) as here):
                 said = self.cmd(*call)

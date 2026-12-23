@@ -115,6 +115,11 @@ def find(rows, ident):
     return found[0] if len(found) == 1 else None
 
 
+def short(session, row=None):
+    """The id the runtime's own commands take: the row's, which a cleared session keeps, else the start of the full one."""
+    return (row or {}).get('id') or str(session)[:8]
+
+
 def named(row, ident):
     """Whether the row may be of the recorded session, looser than `hits`: a cleared session's row keeps its old short id."""
     return any(x == ident or PREFIX.fullmatch(ident) and x.startswith(ident) or PREFIX.fullmatch(x) and ident.startswith(x)
