@@ -8,7 +8,12 @@
   sync.py <workspace> --strand    as the default, but a commit that cannot be replayed is skipped and kept on
                                   refs/sync/stranded/<time>; the branch still moves
 
-Exit: 0 level or a dispatched worker, 1 refused (nothing changed), 2 a conflict is waiting, 3 another sync is running.
+Exit: 0 level or a dispatched worker, 1 not finished: the text says why, and what was shared before that, 2 a replay is
+waiting for a person, 3 another sync is running.
+
+A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
+settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
+Commits that land on the branch during a sync are sent by the same call, up to 4 rounds.
 
 Local commits are replayed onto origin's branch in a throwaway worktree and pushed from there, so the checkout
 itself is never pulled, stashed or rebased: several sessions share it, and each of those would move or hide another
@@ -31,6 +36,10 @@ from pathlib import Path
 import common
 
 PUSH_ATTEMPTS = 3
+ROUNDS = 4
+REFUSAL_MAX = 4000
+# the session start's own --abort: it leaves a replay that holds what a person settled
+DROP_UNSETTLED = '--drop-unsettled'
 EVENT_LOGS = 'telemetry/events/*.jsonl'
 LINE_LOGS = ('.jsonl', '.tsv')
 NAME = 'trampo-sync'
@@ -172,7 +181,9 @@ class Sync:
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         # the session start hook says both to the person, each once
         self.left, self.failed = (self.common_dir / f'{NAME}-{kind}.txt' for kind in ('left', 'failed'))
+        self.sent_file = self.common_dir / f'{NAME}-sent.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
+        self.set_aside, self.reported, self.done, self.pushed, self.by_hand = [], 0, None, False, False
         self.carry, self.keep, self.picking = None, None, False
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
         self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
@@ -208,11 +219,13 @@ class Sync:
             self.picking = pairs.get('picking') == 'yes'
             self.todo, self.at = pairs['todo'].split() if 'todo' in pairs else None, pairs.get('at', '')
             self.asked, self.stranding = pairs.get('asked', ''), pairs.get('strand') == 'yes'
+            # an older sync did not record it, and what may be a person's is kept
+            self.by_hand = pairs.get('by_hand', 'no' if self.stranding else 'yes') == 'yes'
 
     def save(self):
         new = self.state.with_name(f'{NAME}.new')
         new.write_text(f'worktree={self.w}\nhead={self.start}\npicking=yes\nat={self.at}\ntodo={" ".join(self.todo)}\n'
-                       f'asked={self.asked}\nstrand={"yes" if self.strand else "no"}\n')
+                       f'asked={self.asked}\nstrand={"yes" if self.strand else "no"}\nby_hand={"yes" if self.by_hand else "no"}\n')
         os.replace(new, self.state)
 
     def remove_worktree(self):
@@ -284,8 +297,9 @@ class Sync:
 
     def to_send(self, tip):
         """The commits of tip to replay, oldest first; each other one is named."""
+        done = self.done_before(tip)
         theirs, mine = ([l.split() for l in out(self.ws, 'rev-list', '--reverse', '--topo-order', '--parents', '--cherry-mark', side,
-                                                f'{self.origin}...{tip}').splitlines()] for side in ('--left-only', '--right-only'))
+                                                f'{self.origin}...{tip}', *done).splitlines()] for side in ('--left-only', '--right-only'))
         shared, send = [self.patch(c[1:]) for c, *_ in theirs if c[0] == '='], []
         self.moved = self.moved_since({p for _, *ps in mine for p in ps} - {c[1:] for c, *_ in mine})
         for mark, c, parents in ((c[0], c[1:], ps) for c, *ps in mine):
@@ -298,6 +312,22 @@ class Sync:
             else:
                 send.append(c)
         return send
+
+    def is_in(self, commit, tip):
+        return ok(self.ws, 'merge-base', '--is-ancestor', commit, tip)
+
+    def done_before(self, tip):
+        """The rev-list argument that leaves out the commits of tip this or an earlier sync shared: a second replay could conflict."""
+        if self.done:
+            return [f'^{self.done}'] if self.is_in(self.done, tip) else []
+        try:
+            start, pushed = self.sent_file.read_text(encoding='utf-8').split()
+        except (OSError, ValueError):
+            return []
+        if not self.is_in(start, tip) or not self.is_in(pushed, self.origin):
+            return []
+        say(f'skipped, shared by an earlier sync: everything up to {self.row(start)}')
+        return [f'^{start}']
 
     def moved_since(self, starts):
         """The paths origin changed since the oldest commit the local ones start from, or None when there is no such commit."""
@@ -452,7 +482,11 @@ class Sync:
         elif found != 'dropped':
             if found == 'added':
                 self.commit(c)
+            self.by_hand = True
             self.settled()
+        elif not c and self.head(self.w) != self.at:
+            self.by_hand, self.at = True, self.head(self.w)
+            self.save()
 
     def pick(self, c, merge):
         """Replay c, or skip and name it; raises when a person or git has to settle something first."""
@@ -497,23 +531,68 @@ class Sync:
 
     def push_worktree(self):
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True, text=True)
+            head = self.head(self.w)
+            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True)
             if r.returncode == 0:
                 return
+            text = (r.stderr + r.stdout).decode('utf-8', 'replace').strip()[:REFUSAL_MAX]
+            try:
+                self.fetch()
+            except Stop as e:
+                raise Stop(1, f'push failed, and then the {e}, so it is not known whether origin has these commits:\n{text}\n'
+                              f'The replay is kept in {self.w}: run sync.py {self.ws} --continue once origin answers')
+            if self.is_in(head, self.origin):
+                return
+            if self.is_in(self.origin, head):
+                self.stop_on_refusal(f'push rejected, and {self.origin} had not moved', text)
             if attempt == PUSH_ATTEMPTS:
-                raise Stop(1, f'push rejected {attempt} times; worktree kept at {self.w}\n{r.stderr.strip()[:1500]}')
-            say(f'origin moved or refused the push; replaying again (attempt {attempt + 1})')
-            self.fetch()
+                self.stop_on_refusal(f'push rejected {attempt} times, and {self.origin} moved each time', text)
+            say(f'origin moved during the push; replaying again (attempt {attempt + 1})')
             # after --continue the worktree's commits hold what a person settled; the local ones do not
             self.begin(self.to_send(self.start if self.local else self.head(self.w)))
 
+    def stop_on_refusal(self, why, text):
+        text = f'{why}:\n{text}\nThe commits of this replay were not shared. '
+        if self.by_hand or self.head(self.w) != self.at:
+            w = shlex.quote(str(self.w))
+            raise Stop(1, f'{text}A conflict someone settled is in it, so it is kept in {self.w}. Settle what is named above in a commit '
+                          f"there ('git -C {w} cherry-pick <commit>' takes one from the branch), then: sync.py {self.ws} --continue  "
+                          '(--abort drops the settled conflict too)')
+        self.remove_worktree()
+        raise Stop(1, f'{text}They are still on the branch. Settle what is named above, commit, then run sync.py {self.ws} again')
+
+    def send(self):
+        """Push the replay, see it on origin, and record that before the replay is removed."""
+        self.push_worktree()
+        head = self.head(self.w)
+        # git moved its copy of origin's branch with the push, so a fetch that fails now leaves nothing unknown
+        with contextlib.suppress(Stop):
+            self.fetch()
+        if not self.is_in(head, self.origin):
+            raise Stop(1, f'pushed {head} is not on {self.origin}; worktree kept at {self.w}')
+        self.pushed, self.done = True, self.start
+        self.set_aside += self.stranded
+        self.stranded = []
+        if not self.set_aside:
+            self.sent_file.write_text(f'{self.start} {head}\n', encoding='utf-8')
+        self.remove_worktree()
+
+    def shared_so_far(self):
+        if not self.pushed:
+            return ''
+        but = f', but for {len(self.set_aside)} that could not be replayed and are still on the branch' if self.set_aside else ''
+        return f'\nBefore that, this sync shared the commits up to {self.row(self.done)}{but}'
+
     def report_stranded(self):
-        if not self.stranded:
+        if not self.set_aside:
             self.list.unlink(missing_ok=True)
             return
+        if len(self.set_aside) == self.reported:
+            return
+        self.reported = len(self.set_aside)
         ref = f"refs/sync/stranded/{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         out(self.ws, 'update-ref', ref, self.start)
-        rows = [out(self.ws, 'log', '-1', '--format=%H %s', c) for c in self.stranded]
+        rows = [out(self.ws, 'log', '-1', '--format=%H %s', c) for c in self.set_aside]
         self.list.write_text(''.join(r + '\n' for r in rows), encoding='utf-8')
         say(f'stranded {len(rows)} local commit(s) that could not be replayed onto {self.origin}; kept on {ref}:')
         for r in rows:
@@ -521,7 +600,9 @@ class Sync:
         say(f'inspect: git log --oneline {self.origin}..{ref}')
 
     def aside(self, kind):
-        return self.common_dir / f'{NAME}-{kind}' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        top = self.common_dir / f'{NAME}-{kind}' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        # two rounds of one sync can fall in one second
+        return next(p for p in (top, *(top.with_name(f'{top.name}-{n}') for n in range(2, 100))) if not p.exists())
 
     # A dirty path that origin also changed blocks `reset --keep`. It is set aside only when nothing in it can be
     # lost: origin holds every byte or every line of it, or what origin lacks is copied under the git folder and put
@@ -610,29 +691,31 @@ class Sync:
                     with dest.open('ab') as fh:
                         fh.write(f.read_bytes())
             say(f'{verb}: {top}')
+        self.keep = self.carry = None
 
     # Another session can commit to this checkout at any point of a sync, and the reset would drop that commit. The
     # branch moves only while HEAD is still the one whose commits origin was checked to hold, and a commit that lands
     # inside the reset itself is put back.
     def align(self, expected):
-        gained = f'the branch gained commits during the sync; run sync.py {self.ws} again to send them'
+        """Whether the branch is level now; False when it gained commits that are still to be sent."""
         self.fetch()
         if self.head() == out(self.ws, 'rev-parse', self.origin):
-            return
+            return True
         if self.head() != expected:
-            raise Stop(1, gained)
+            return False
         self.clear_overlaps()
         if self.head() != expected:
             self.restore_carried()
-            raise Stop(1, gained)
+            return False
         out(self.ws, 'reset', '-q', '--keep', self.origin)
         before = out(self.ws, 'rev-parse', 'ORIG_HEAD')
         if before != expected:
             if self.head() != out(self.ws, 'rev-parse', self.origin) or not ok(self.ws, 'reset', '-q', '--keep', before):
                 raise Stop(1, f'a commit landed during the reset; the branch is at {self.head()[:10]}, the commit is {before}')
             self.restore_carried()
-            raise Stop(1, gained)
+            return False
         self.restore_carried()
+        return True
 
     def abandoned(self, folder):
         """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree that
@@ -716,14 +799,19 @@ class Sync:
             self.remove_worktree()
             say(f'cleared the record of a replay that never started: {gone}')
         if self.w:
-            raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort')
+            settled = ', which drops the conflict someone settled in it too' if self.todo is not None and self.by_hand else ''
+            raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort{settled}')
         self.fetch()
         if not ok(self.ws, 'rev-parse', '-q', '--verify', self.origin):
             raise Stop(1, f"the team's copy has no {self.branch} yet: the first share of a new workspace is made by setup "
                           '(setup.py <workspace> share), which needs no command from a person')
-        self.start = self.head()
+        self.replay_local()
+
+    def replay_local(self):
+        self.start, self.by_hand = self.head(), False
         self.local = self.to_send(self.start)
         if not self.local:
+            self.done = self.start
             return
         self.w = Path(tempfile.mkdtemp(prefix=f'{NAME}.'))
         try:
@@ -731,11 +819,17 @@ class Sync:
         except BaseException:
             self.remove_worktree()
             raise
-        self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
+        self.state.write_text(f'worktree={self.w}\nhead={self.start}\nby_hand=no\n')
         out(self.ws, 'worktree', 'unlock', str(self.w))
         say(f'replaying {len(self.local)} local commit(s) onto {self.origin}')
         # past this line a person may settle a pick by hand, even back to the team's copy, so the record is never cleared
         self.begin(self.local)
+
+    def holds_settled(self):
+        """Whether the waiting replay holds what a person settled, taken over by a --continue or not yet."""
+        if self.todo is None or vacant(self.w) or not self.own(self.w):
+            return False
+        return self.by_hand or self.found() in ('added', 'committed', 'uncommitted')
 
     def go(self, mode):
         if out(self.ws, 'rev-parse', '--path-format=absolute', '--git-dir') != str(self.common_dir):
@@ -745,9 +839,12 @@ class Sync:
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
                 raise Stop(1, f'checkout is not on {self.branch}')
             self.read_state()
-            if mode == '--abort':
+            if mode in ('--abort', DROP_UNSETTLED):
                 if not self.w:
                     raise Stop(1, 'no sync in progress')
+                if mode == DROP_UNSETTLED and self.holds_settled():
+                    say(f'left as it is, because someone settled a conflict in it: {self.w}')
+                    return
                 self.remove_worktree()
                 if self.failed.is_file():
                     with self.failed.open('a', encoding='utf-8') as f:
@@ -776,21 +873,22 @@ class Sync:
                     self.replay()
             else:
                 self.start_replay()
-            if self.w:
-                self.push_worktree()
-                pushed = self.head(self.w)
-                self.fetch()
-                if not ok(self.ws, 'merge-base', '--is-ancestor', pushed, self.origin):
-                    raise Stop(1, f'pushed {pushed} is not on {self.origin}; worktree kept at {self.w}')
-                self.remove_worktree()
-                if self.head() != self.start:
-                    raise Stop(1, f'the branch gained commits during the replay; run sync.py {self.ws} again to send them')
-            if self.strand:
-                self.report_stranded()
-            self.align(self.start)
+            for turn in range(ROUNDS):
+                if turn:
+                    self.replay_local()
+                if self.w:
+                    self.send()
+                if self.strand:
+                    self.report_stranded()
+                if self.align(self.start):
+                    break
+            else:
+                raise Stop(1, f'the branch gained commits in each of {ROUNDS} rounds; run sync.py {self.ws} again to send the last ones')
+            self.sent_file.unlink(missing_ok=True)
             self.failed.unlink(missing_ok=True)
             say(f"{self.branch} = {self.origin} = {self.row('HEAD')}")
         except Stop as e:
+            e = Stop(e.code, f'{e}{self.shared_so_far()}', e.settle)
             if self.strand:
                 with contextlib.suppress(OSError):
                     self.failed.write_text(f'Trampo sync: the last unattended sync did not finish, so local commits may not be '
@@ -800,7 +898,7 @@ class Sync:
                 self.remove_worktree()
             elif self.w and self.todo and self.asked != self.todo[0]:
                 raise Stop(e.code, f'{e}\nkeep nothing of yours in {self.w}: a sync stopped half-way there, and --continue does it again')
-            raise
+            raise e
         finally:
             shutil.rmtree(self.lock, ignore_errors=True)
 
@@ -813,10 +911,10 @@ def main(argv=None):
         print(f"== {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}", flush=True)
         code = main([argv[0], '--strand'])
         if code == 2:
-            main([argv[0], '--abort'])
+            main([argv[0], DROP_UNSETTLED])
         print(f'exit={code}', flush=True)
         return code
-    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand'):
+    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', DROP_UNSETTLED):
         print(__doc__)
         return 1
     item = workers_item(argv[0])
