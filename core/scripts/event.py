@@ -1302,6 +1302,8 @@ def green_line(events, since=None, until=None):
 
 
 FINDINGS = Path('memory') / 'review' / 'findings.md'
+FINDINGS_COLUMNS = ('Item', 'Class', 'Severity', 'Caught by the self review')
+TABLE_RULE = re.compile(r':?-+:?')
 TICK_CATEGORY = 'verification'
 LABELS_SHOWN, LABEL_CHARS = 12, 60
 
@@ -1343,25 +1345,36 @@ def pushes(moves):
 
 
 def escapes(ws, items):
-    """([(label, family, item)], how many had no known severity) of the rows of memory/review/findings.md on these items that the
-    self review did not catch and whose severity ranks critical or high. A severity the scale does not know ranks critical."""
+    """([(label, family, item)], how many had no known severity, the columns its table lacks) of the rows of
+    memory/review/findings.md on these items that the self review did not catch and whose severity ranks critical or high. A
+    severity the scale does not know ranks critical."""
     import review_check
     f = Path(ws) / FINDINGS
     lines = f.read_text(encoding='utf-8', errors='replace').splitlines() if f.is_file() else []
     cells = [[c.strip() for c in l.strip().strip('|').split('|')] for l in lines if l.startswith('|')]
-    head = next((c for c in cells if 'Class' in c), None)
-    if not head:
-        return [], 0
+    if not cells:
+        return [], 0, []
+    item, label, grade, caught = needed = [c.casefold() for c in FINDINGS_COLUMNS]
+
+    def like_the_header(n):
+        found = len({c.casefold() for c in cells[n]} & set(needed))
+        ruled = n + 1 < len(cells) and all(TABLE_RULE.fullmatch(c) for c in cells[n + 1])
+        return found == len(needed), ruled, found
+    at = max(range(len(cells)), key=like_the_header)
+    head = [c.casefold() for c in cells[at]]
+    missing = [c for c in FINDINGS_COLUMNS if c.casefold() not in head]
+    if missing:
+        return [], 0, missing
     table, got, unknown = severity.table(ws, review_check.CODE), [], 0
-    for row in cells[cells.index(head) + 1:]:
+    for row in cells[at + 1:]:
         r = dict(zip(head, row))
-        if r.get('Item') not in items or not r.get('Caught by the self review', '').casefold().startswith('no'):
+        if r.get(item) not in items or not r.get(caught, '').casefold().startswith('no'):
             continue
         unranked = set()
-        if severity.rank(r.get('Severity', ''), table, unranked) < 2:
-            got.append((shown(r.get('Class', ''), LABEL_CHARS) or 'no class', review_check.family_of(r.get('Family')), r['Item']))
+        if severity.rank(r.get(grade, ''), table, unranked) < 2:
+            got.append((shown(r.get(label, ''), LABEL_CHARS) or 'no class', review_check.family_of(r.get('family')), r[item]))
             unknown += bool(unranked)
-    return got, unknown
+    return got, unknown, []
 
 
 def labels_text(labels):
@@ -1400,10 +1413,11 @@ def review_line(ws, since=None, until=None):
              if unread else '')
     if not rounds:
         return 'review: none in this window' + left
-    got, unknown = escapes(ws, rounds)
+    got, unknown, missing = escapes(ws, rounds)
     note = f'; {unknown} with no known severity, counted as important' if unknown else ''
     return (f'review: items {len(rounds)}, rounds after the first push median {statistics.median(rounds.values()):g}, '
-            f'most {max(rounds.values())}, important findings past the self review {len(got)}'
+            f'most {max(rounds.values())}, important findings past the self review '
+            + (f"not counted: the table in {FINDINGS.as_posix()} has no column {', '.join(missing)}" if missing else str(len(got)))
             + (f' ({by_family(got)}{note})' if got else '') + left)
 
 
