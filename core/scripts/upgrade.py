@@ -201,7 +201,7 @@ def item_lines(ws, name, was, core):
     for e in events:
         if (e.get('ev'), e.get('kind')) == ('start', 'card'):
             versions.setdefault(e.get('subject'), set()).add(numbers(e.get('core_version')))
-    out = ['', f'Items of run {name} that are not done:']
+    out = ['', f'Items of run {name} that are not done, with the versions their card sessions were first opened on:']
     for item, row, phase, move in rows:
         if phase in runs.CLOSED:
             continue

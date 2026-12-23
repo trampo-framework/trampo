@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -20,10 +21,29 @@ import upgrade  # noqa: E402
 ROOT = HERE.parent.parent
 SEEDS = ROOT / 'core' / 'seeds'
 SETTINGS = '.claude/settings.json'
+NAMED = {f.relative_to(top).as_posix() for top in (SEEDS, *ROOT.glob('modules/*/seeds')) for f in top.rglob('*') if f.is_file()}
+NAMED |= set(re.findall(r'`(agents/[\w.-]+)`', (ROOT / 'docs/agents.md').read_text()))
 OLD_RULE = 'If a hook refuses a command, never reword the command to get it through: do what the\nrefusal says.\n'
 FIELDS = {'text': {'kind', 'file', 'from', 'old', 'new', 'say'}, 'copy': {'kind', 'file', 'from', 'new', 'say'}, 'person': {'kind', 'when', 'say'}}
 
 OPTIONAL = {'person': {'file'}, 'copy': {'missing'}}
+
+
+
+def fault(step):
+    """What is wrong with a step of a release's file, or None."""
+    kind = step.get('kind')
+    if kind not in FIELDS or set(step) - OPTIONAL.get(kind, set()) != FIELDS[kind]:
+        return 'its kind or its fields'
+    if 'file' in step and step['file'] not in NAMED:
+        return 'its file is none that the seeds or docs/agents.md name'
+    if upgrade.shown(step['say'], upgrade.SAY_CHARS) != step['say']:
+        return 'say is not one short line'
+    if kind == 'person':
+        return None if step['when'] in upgrade.CONDITIONS else 'its condition'
+    if not (isinstance(step['new'], list) and step['new'] and all(isinstance(w, str) and w.strip() for w in step['new'])):
+        return 'new is not a list of words'
+    return None if step.get('missing', 'add') == 'add' else 'missing says only add'
 
 
 def everything(top):
@@ -46,15 +66,17 @@ class Files(unittest.TestCase):
         for version, steps in upgrade.releases():
             self.assertIsInstance(steps, list)
             for step in steps:
-                with self.subTest(version=version, step=step):
-                    self.assertIn(step['kind'], FIELDS)
-                    self.assertEqual(set(step) - OPTIONAL.get(step['kind'], set()), FIELDS[step['kind']])
-                    self.assertIn(step.get('missing', 'add'), ('add',))
-                    self.assertEqual(upgrade.shown(step['say'], upgrade.SAY_CHARS), step['say'])
-                    if step['kind'] == 'person':
-                        self.assertIn(step['when'], upgrade.CONDITIONS)
-                    else:
-                        self.assertTrue(step['new'] and all(isinstance(w, str) and w.strip() for w in step['new']))
+                self.assertIsNone(fault(step), f'{upgrade.dotted(version)}: {step}')
+
+    def test_a_step_with_a_fault_is_named(self):
+        good = {'kind': 'copy', 'file': 'modes/run.md', 'from': 'x', 'new': ['words'], 'say': 'Do it.'}
+        person = {'kind': 'person', 'when': 'always', 'say': 'Do it.'}
+        for step in (good, person, {**good, 'file': 'agents/worker-prompt.md'}, {**good, 'missing': 'add'}, {**person, 'file': 'workspace.yaml'}):
+            self.assertIsNone(fault(step), step)
+        for step in ({**good, 'file': 'modes/runs.md'}, {**person, 'file': 'workspace.yml'}, {**good, 'file': 'Modes/run.md'}, {**good, 'file': ''},
+                     {**good, 'new': 'words'}, {**good, 'new': []}, {**good, 'new': [' ']}, {**good, 'new': [1]}, {**person, 'fiel': 'AGENTS.md'},
+                     {**good, 'missing': 'skip'}, {**person, 'missing': 'add'}, {**person, 'when': 'never'}, {**good, 'kind': 'move'}):
+            self.assertIsNotNone(fault(step), step)
 
     def test_the_releases_come_in_the_order_of_their_numbers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -350,6 +372,7 @@ class Items(Case):
         self.cards('W-3', '0.13.0')
         out = self.run_it('--run', 'tide')[1]
         self.assertEqual(self.line(out, 'W-1'), '  W-1: Open, no card session on record')
+        self.assertIn('Items of run tide that are not done, with the versions their card sessions were first opened on:', out)
         self.assertEqual(self.line(out, 'W-2'), '  W-2: Coding, card sessions on 0.11.1 and 0.13.0')
         self.assertEqual(self.line(out, 'W-3'), '  W-3: Merged, card sessions on 0.13.0')
         self.assertNotIn('W-4: ', out)
