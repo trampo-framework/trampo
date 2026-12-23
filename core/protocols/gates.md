@@ -428,7 +428,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   say, each gets a share of that time, and one that overruns it is logged as `workspace`. It reads each
   shell command of the session once, however many files changed.
 - Under Python 3.10 and older the gate can't load, so no gate asks and no secret file is guarded. The person is told once a session,
-  at their first prompt. The pre-push hook refuses every push under any Python before 3.12
+  at their first prompt. A background worker has nobody to tell, so dispatch and an agent's tick start none there.
+  The pre-push hook refuses every push under any Python before 3.12
   ([what is supported](../../docs/supported.md)).
 - Setup reads the founding yes only from the transcript the session start pinned for its sitting. Anything that can
   run the hook with a payload of its own before that sitting's first hook ran could pin a file of its own choosing; the

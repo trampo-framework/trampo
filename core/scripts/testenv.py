@@ -61,6 +61,20 @@ os.environ['PATH'] = STAND_IN + os.pathsep + os.environ['PATH']
 VERSION = json.loads((Path(__file__).resolve().parent.parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
 
+@contextlib.contextmanager
+def python3_says(folder, says):
+    """A made-up python3 first on PATH that runs this line of shell when asked for its version, and is a real one otherwise."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    fake, was = Path(folder) / 'python3', os.environ['PATH']
+    fake.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then {says}; exit; fi\nexec "{sys.executable}" "$@"\n')
+    fake.chmod(0o755)
+    os.environ['PATH'] = f'{folder}{os.pathsep}{was}'
+    try:
+        yield fake
+    finally:
+        os.environ['PATH'] = was
+
+
 def sh(cwd, *args):
     r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
     if r.returncode:
