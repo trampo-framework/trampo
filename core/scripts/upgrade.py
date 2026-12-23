@@ -10,7 +10,10 @@ Each release brings its steps in core/upgrades/<version>.json: `text` (words in 
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
 already, and a file the workspace doesn't have, are no step.
 
-Exit 0: nothing to do. 1: something to do. 2: it can't tell, because there is no workspace or no such run, the version
+Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
+have decided otherwise, so they don't count as something to do.
+
+Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no workspace or no such run, the version
 can't be read, or the workspace is newer than this Trampo.
 """
 import argparse
@@ -106,37 +109,53 @@ def left(ws, step):
 
 
 def version_step(ws, core):
-    say = f'Set `core_version: {dotted(core)}`, last: this command starts from that line, so afterwards it shows none of the steps above.'
+    say = (f'Set `core_version: {dotted(core)}`, last: this command starts from that line. Afterwards it no longer '
+           'shows the steps only a person can see, and lists words still missing in a part of their own.')
     if common.storage_of(ws) == 'files':
         say += (' On storage: files a session writes no memory file until the line is changed, so keep a copy of this list and change '
                 'the line before the steps a session does.')
     return {'kind': 'person', 'when': 'always', 'file': 'workspace.yaml', 'say': say}
 
 
+def step_line(version, step, words):
+    """(the step as one line, the name an approver's yes carries or None)."""
+    name = approval.control_label(step['file']) if 'file' in step else None
+    head = step.get('file', '') + (f", waits for an approver's typed yes naming {name}" if name else '')
+    return f"[{dotted(version)}] {head}{': ' if head else ''}{words}", name
+
+
+def older_words(ws, was, brought):
+    lines = [step_line(version, step, words)[0] for version, steps in brought if version <= was
+             for step in steps if step['kind'] != 'person' and (words := left(ws, step))]
+    return lines and ['', f'Words that releases up to {dotted(was)} brought and this workspace lacks. Leave out what your team decided '
+                      'otherwise: this list does not count as something to do.', *(f'  - {line}' for line in lines)]
+
+
 def step_lines(ws, was, core):
-    if was == core:
-        return [f'This workspace pins {dotted(core)}, the version that runs this. No step is left.'], 0
+    """(the lines to print, how many steps are to do, whether words of older releases are listed)."""
     brought = releases()
     if core not in [version for version, _ in brought]:
         raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
+    older = older_words(ws, was, brought)
+    where = f'Files named with core/, modules/ or docs/ in front are in {ROOT}.'
+    if was == core:
+        return [f'This workspace pins {dotted(core)}, the version that runs this.', *([where] if older else []), *older], 0, bool(older)
     todo, waiting, done, absent = [], [], 0, 0
     for version, step in [(v, s) for v, steps in brought if was < v <= core for s in steps] + [(core, version_step(ws, core))]:
         words = left(ws, step)
         done, absent = done + (words == ''), absent + (words is None)
         if not words:
             continue
-        name = approval.control_label(step['file']) if 'file' in step else None
-        waiting += [str(len(todo) + 1)] if name else []
-        head = step.get('file', '') + (f", waits for an approver's typed yes naming {name}" if name else '')
-        todo.append(f"{len(todo) + 1:>3}. [{dotted(version)}] {head}{': ' if head else ''}{words}")
-    out = [f'This workspace pins {dotted(was)}, and this Trampo is {dotted(core)}. This command changes nothing.',
-           f'Files named with core/, modules/ or docs/ in front are in {ROOT}.']
+        line, name = step_line(version, step, words)
+        todo.append(f'{len(todo) + 1:>3}. {line}')
+        waiting += [str(len(todo))] if name else []
+    out = [f'This workspace pins {dotted(was)}, and this Trampo is {dotted(core)}. This command changes nothing.', where]
     if was < LAST_WITHOUT_FILE:
         out.append(f'The steps of the versions after {dotted(was)} up to {dotted(LAST_WITHOUT_FILE)} are not listed here: read their '
                    'upgrade notes in CHANGELOG.md first.')
     return out + ['', 'To do, in this order:', *todo, '',
                   f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}.",
-                  f'Already done: {done}. Not for this workspace: {absent}.'], len(todo)
+                  f'Already done: {done}. Not for this workspace: {absent}.', *older], len(todo), bool(older)
 
 
 def needed(run, item, phase, start, core, moving):
@@ -195,14 +214,14 @@ def main(argv=None):
         was = pinned(ws)
         if was > core:
             raise CannotTell(f'this workspace pins {dotted(was)}, which is newer than this Trampo, {dotted(core)}: update the plugin')
-        out, count = step_lines(ws, was, core)
+        out, count, older = step_lines(ws, was, core)
         if a.run is not None:
             lines, needing = item_lines(ws, a.run, was, core)
             out, count = out + lines, count + needing
     except (CannotTell, OSError, ValueError) as e:
         print(f'Cannot tell what to do: {shown(e, NEED_CHARS)}')
         return 2
-    print('\n'.join(out + ([] if count else ['', 'Nothing to do.'])))
+    print('\n'.join(out + ([] if count or older else ['', 'Nothing to do.'])))
     return 1 if count else 0
 
 

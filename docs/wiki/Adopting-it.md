@@ -194,8 +194,12 @@ wait for an approver's typed yes. For each item of the run that is not done it s
 and what the item needs. It changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
+Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for
+example when `core_version` was changed first. Leave out what your team decided otherwise: that part doesn't count as
+something to do, so the exit code stays 0 when nothing else is left.
+
 The last step is to set `core_version` in `workspace.yaml` to the new version: the command starts from that line,
-so afterwards it shows none of the steps above. On `storage: files` a session writes no memory file until the line is
+so afterwards it no longer shows the steps only a person can see, and lists missing words only in that part. On `storage: files` a session writes no memory file until the line is
 changed: keep a copy of the list, and change the line before the steps a session does.
 That file is a control file, so the change waits for an approver. From 0.4.6 an approver names a control folder by
 its path with the slash ("Yes, change slots/"), or by the path of the file being changed. The word "slots" alone

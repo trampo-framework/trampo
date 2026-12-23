@@ -194,6 +194,55 @@ class Steps(Case):
         self.assertIn('could not be read here (is a link)', out)
 
 
+class OlderWords(Case):
+    HEADING = 'Words that releases up to {} brought and this workspace lacks.'
+
+    def test_the_running_version_with_words_missing_lists_them_and_still_exits_0(self):
+        self.pin(testenv.VERSION)
+        self.put('AGENTS.md', OLD_RULE)
+        self.put('modes/review.md', 'ours\n')
+        code, out = self.run_it()
+        self.assertEqual(code, 0, out)
+        part = out[out.index(self.HEADING.format(testenv.VERSION)):]
+        self.assertIn('[0.13.0] modes/review.md: ', part)
+        self.assertIn("[0.14.0] AGENTS.md, waits for an approver's typed yes naming AGENTS.md: ", part)
+        self.assertIn('Leave out what your team decided otherwise', part)
+        self.assertNotIn('Nothing to do', out)
+        self.assertNotIn('health check', out)
+
+    def test_the_running_version_with_no_words_missing_has_no_such_part(self):
+        self.pin(testenv.VERSION)
+        for name in ('AGENTS.md', 'CLAUDE.md'):
+            self.put(name, (SEEDS / name).read_text())
+        code, out = self.run_it()
+        self.assertEqual(code, 0)
+        self.assertNotIn('Words that releases', out)
+        self.assertIn('Nothing to do.', out)
+
+    def test_a_pin_in_between_parts_older_words_from_the_steps_to_do(self):
+        self.pin('0.13.0')
+        self.put('modes/run.md', 'ours\n')
+        self.put('modes/review.md', 'ours\n')
+        code, out = self.run_it()
+        self.assertEqual(code, 1)
+        todo, older = out.split(self.HEADING.format('0.13.0'))
+        self.assertIn('[0.14.0] modes/run.md', todo)
+        self.assertNotIn('modes/review.md', todo)
+        self.assertIn('[0.12.0] modes/run.md', older)
+        self.assertIn('[0.13.0] modes/review.md', older)
+        self.assertNotIn('[0.14.0]', older)
+        self.assertNotIn('health check', out)
+
+    def test_an_item_in_need_still_exits_1_beside_older_words(self):
+        self.pin(testenv.VERSION)
+        self.put('modes/review.md', 'ours\n')
+        self.put_run({'W-1': 'Coding'})
+        self.start('W-1', '0.11.1')
+        code, out = self.run_it('--run', 'tide')
+        self.assertEqual(code, 1)
+        self.assertLess(out.index('Words that releases'), out.index('Items of run'))
+
+
 class CannotTell(Case):
     def test_no_workspace_and_a_version_it_cannot_read_exit_2(self):
         for text in (None, 'storage: git\n', 'core_version:\n', 'core_version: latest\n', 'core_version: 0.13\n', 'core_version: 0.13.0-beta\n',
