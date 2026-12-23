@@ -99,7 +99,7 @@ backfill. On yes, `EV open ... --note backfilled` and carry on. On no, go to ste
   purpose), `intake` (first clarification, nothing corrected), `other`. A wrong or stale memory entry behind a touch
   adds `--subtag stale-memory`. Prompts from a loop, another agent or a notification are counted and need no cause.
 - **Park** when the work waits on a person: `EV close --ws . --park --cause <cause> [--ask <class>] --note "<what it
-  waits on>"`. No end is written: the ledger stays open and reopens on the reply. The block it writes is what
+  waits on>"`. A note has at most 140 characters: the rest goes in the record. No end is written: the ledger stays open and reopens on the reply. The block it writes is what
   `EV waiting --ws .` lists for the team.
 - **End** otherwise: `EV close --ws . --outcome <outcome>`. A `done` end needs `--goal-met "<how the requester's goal
   was checked>"`: if the work delivered less, park it and say what remains, or the requester narrows the goal on the
