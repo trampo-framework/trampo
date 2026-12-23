@@ -47,7 +47,7 @@ import learning
 import run
 import review_check
 import severity
-from agent import (DAY, NOT_A_PASS, answered, begin, candidate, day_ledger, findings_answer, finish, forget, heard, ledger, load, mark, memory_text, outside, prune, quiet_for, restart_held, say, settle,
+from agent import (DAY, NOT_A_PASS, answered, begin, candidate, day_ledger, findings_answer, finish, forget, heard, ledger, load, mark, memory_text, outside, proven_or_told, prune, quiet_for, restart_held, say, settle,
                    share, spec, stamp, start, tell, unranked, when)
 import common
 from common import load_events, same
@@ -688,7 +688,7 @@ def tick(ws, name, now=None):
             touched.append(log(ws, rec, 'end', outcome='done' if done else 'abandoned',
                                goal_met='reviewed, and every finding left with the people' if done else None))
             del recs[ref]
-    paused = mark(ws, name, 'pause').exists()
+    paused, unproven = mark(ws, name, 'pause').exists(), None
     for row in rows:
         ref, head = str(row.get('review')), str(row.get('head') or '')
         rec = recs.get(ref)
@@ -714,6 +714,10 @@ def tick(ws, name, now=None):
         why = rec and restart_held(ws, cfg, ref, now)
         if why:
             notes.append(why)
+            continue
+        unproven = proven_or_told(ws, name, now) if unproven is None else unproven
+        if unproven:
+            notes.append(f'{ref}: no review started, {unproven}')
             continue
         if not rec:
             subject = subject_of(ref)

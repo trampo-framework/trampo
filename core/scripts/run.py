@@ -1653,7 +1653,9 @@ def dispatch(run, item, brief, worktree):
     if why:
         raise Refused(why)
     sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
-    old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, run.ws, *([worktree] if os.path.isdir(worktree) else []))
+    record = run.ws.resolve() / 'sessions' / item
+    starts = next(p for p in (record, *record.parents) if p.is_dir())
+    old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, starts, *([worktree] if os.path.isdir(worktree) else []))
     if old:
         raise Refused(f'{item} is not dispatched: {old}')
     card_check.snapshot(run.ws, item)

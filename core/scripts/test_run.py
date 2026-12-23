@@ -1021,6 +1021,18 @@ class WorkerPython(DispatchWorld):
         with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
             self.assertIn('--bg', self.go())
 
+    def test_a_relative_path_is_asked_from_the_folder_the_worker_starts_in(self):
+        start = self.ws.resolve() / 'sessions/W-1'
+        start.mkdir(parents=True)
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            for good in (self.ws, self.tree):
+                shutil.copytree(self.bin, good / '.venv/bin')
+                (good / '.venv/bin/python3').write_text('#!/bin/sh\necho Python 3.13.0\n')
+            with mock.patch.dict(os.environ, {'PATH': f".venv/bin{os.pathsep}{os.environ['PATH']}"}):
+                self.assertIn(f'is Python 3.9.6 in {start}', self.go(status=1))
+                shutil.copytree(self.tree / '.venv', start / '.venv')
+                self.assertIn('--bg', self.go())
+
     def test_a_python3_that_is_old_in_the_worktree_only_is_named_with_that_folder(self):
         with testenv.python3_says(self.bin, f'[ "$(pwd -P)" = {self.tree.resolve()} ] && echo Python 3.9.6 || echo Python 3.12.1'):
             said = self.go(status=1)

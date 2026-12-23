@@ -26,12 +26,17 @@ nothing is added for them, and only its security is reviewed.
 
 **No worker is started under an older Python**, because nobody at a prompt would read the notice. `run.py dispatch` and an
 agent's tick ask the `python3` a worker's hooks would run for its version. Older than 3.12, not there or not able to start, they
-refuse with one line that names the path and the version; dispatch writes nothing before that, and a card agent claims nothing
-and tells a person once. A `python3` that doesn't answer within 10 seconds is a warning and no refusal.
+start none. Dispatch refuses with one line that names the path and the version, and writes nothing before that. An agent claims
+nothing, writes nothing on a change request, keeps the place of a worker it would have resumed, and tells a person once
+(`agent.py questions <name>` shows the path); the first tick after the fix goes on. The findings agent still asks a person about
+each finding it could not start a worker for. A `python3` that doesn't answer within 10 seconds is a warning and no refusal.
 
 - **Where they look.** The `PATH` that `run: credential_env` sets, else (for a dispatched worker) the one under `env` in the
-  workspace's `.claude/settings.json`, else the one of the shell or timer that runs the command. Dispatch looks from the
-  workspace and from the worktree, since a version manager can choose by folder; a tick looks from the workspace.
+  workspace's `.claude/settings.json`, else the one of the shell or timer that runs the command. A read worker, which the
+  findings agent starts, gets no variable of `run: credential_env`: a `PATH` set there is taken away from it and not used, so
+  its `python3` is looked for on the system's default path. Dispatch looks from `sessions/<item>/`, where the worker starts
+  (its nearest folder that is there), and from the worktree, since a version manager or a relative `PATH` entry can choose by
+  folder; a tick looks from the workspace.
 - **What they can't see.** The runtime's background service starts the worker. By the runtime's documentation it hands on the
   `PATH` of the shell the start line is typed in, which may be another one than dispatch ran in, and no script here can read
   what the service really gave. A `PATH` in the person's own runtime settings, and one that a team's launch program sets,
