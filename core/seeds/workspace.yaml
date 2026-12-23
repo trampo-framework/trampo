@@ -4,7 +4,7 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.13.1
+core_version: 0.14.0
 telemetry: off
 
 # People hours: when asks, sign-off requests and pings go to a person. days is a range such as mon-fri or a list such as
