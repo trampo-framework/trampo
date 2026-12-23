@@ -94,8 +94,9 @@ Production writes are a separate gate.
 ## Gates
 
 A hook is a check against a confused assistant, not a wall. Each gated action also has a backstop outside the hook,
-named in `workspace.yaml`. If a hook refuses a command, never reword the command to get it through: do what the
-refusal says, or put it in "Needs you".
+named in `workspace.yaml`. After a refusal, do the allowed way its own text names, exactly and once, and note it
+in the record. When it names none, asks for a person's yes, is about a control file, or that way is refused too, put the
+exact command in "Needs you"; an unattended worker parks. Never reach its effect another way.
 
 - An irreversible or outward action waits for an approver: draft, show, wait. The yes is their own typed message
   naming the subject, their bare yes through the ask-a-person slot, or a standing grant in `memory/shared/grants.md`.

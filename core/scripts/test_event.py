@@ -2250,6 +2250,14 @@ class MutationProof(Case):
         (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | task |'))
         self.assertIn('bug item', event.qa_problem(self.ws, 'item-12'))
 
+    def test_the_note_limit_is_named_before_a_close_is_refused_for_it(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            event.main(['close', '--help'])
+        skill = (Path(event.__file__).resolve().parents[1] / 'skills/session/SKILL.md').read_text()
+        for text in (out.getvalue(), skill):
+            self.assertIn(f'at most {event.NOTE_CAP} characters', ' '.join(text.split()))
+
     def test_an_unknown_word_is_a_reason_that_goes_when_it_is_fixed(self):
         self.assertIn('Touches: pii is not a known word', self.close('pii'))
         self.assertIsNone(self.close('none'))

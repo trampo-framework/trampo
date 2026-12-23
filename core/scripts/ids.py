@@ -48,13 +48,28 @@ def plain(label, text):
         raise Refused(f'a reservation needs a {label}')
 
 
+KINDS = {'<secret>': 'a key or another secret', '<email>': 'an email address', '<phone>': 'a phone number', '<address>': 'a street address',
+         '<repo>': 'a repository address', '<url>': 'a web address', '<path>': 'a path'}
+
+
+def found(title):
+    """What the mask takes out of the title, by kind. Only an item id is named, and only when no other rule took one out."""
+    masked = mask.mask(title)
+    kinds = [said for mark, said in KINDS.items() if masked.count(mark) > title.count(mark)]
+    named = [m.group(0) for m in mask.KEY.finditer(title) if m.group(1) not in mask.NOT_KEYS]
+    taken = masked.count('<key>') - title.count('<key>')
+    if taken > 0:
+        kinds.append('an item id' + (f" ({', '.join(dict.fromkeys(named))})" if taken == len(named) else ''))
+    return ', '.join(kinds) or 'personal data'
+
+
 def check(prefix, title, who):
     if not PREFIX.fullmatch(prefix):
         raise Refused(f'the prefix {prefix[:20]!r} is a lower-case word of letters and digits, such as issue')
     plain('title', title)
     plain('name', who)
     if mask.mask(title) != title:
-        raise Refused('the title holds personal data (an address, a number, a key or a path): say what failed, not who or where')
+        raise Refused(f'the title holds {found(title)}: say what failed, not who or where')
 
 
 def taken_numbers(ws, prefix):

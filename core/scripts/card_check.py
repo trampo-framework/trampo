@@ -178,6 +178,13 @@ def facts(ws, card):
     return touch_words(secs), ([w for k in kinds for w in k] if any(kinds) else [] if kinds else None)
 
 
+def unknown(words):
+    """The first unknown word of the Touches field, named unless the mask takes something out of the field."""
+    import mask
+    word, text = next(w for w in words if w not in KNOWN), ' '.join(words)
+    return f'{q(word, 40) if mask.mask(text) == text else "a word in the field"} is not a known word'
+
+
 def reason_of(touches, kind):
     """The reason Touches and Kind give: `Touches: <word>` for a word that is money, personal-data or a security surface,
     `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect), `Kind is not set`
@@ -187,7 +194,7 @@ def reason_of(touches, kind):
             return f'Touches: {word}'
     for word in touches or []:
         if word not in KNOWN:
-            return f'Touches: {word} is not a known word'
+            return f'Touches: {unknown(touches)} ({", ".join(KNOWN)})'
     if any(w.startswith('bug') or w == 'defect' for w in kind or []):
         return 'bug item'
     return 'Kind is not set' if kind == [] else None
@@ -327,9 +334,10 @@ def gaps_of(text):
     for req in dict.fromkeys(wanted):
         if re.sub(r'\s+', ' ', req.lower()) not in proved:
             gap('no-test', f'Requirement-to-test map, requirement "{q(req, 40)}"', f'Which test proves requirement "{q(req)}"?')
-    needs = touches(secs)
+    needs, words = touches(secs), touch_words(secs)
     if needs is None:
         gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check, untrusted input, money or personal data? '
+            + (f'{unknown(words)}. ' if words else '') +
             f'Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}, {", ".join(PROVED)}).')
     elif needs:
         misuse = secs.get('misuse table')
