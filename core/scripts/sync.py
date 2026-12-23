@@ -5,14 +5,15 @@
   sync.py <workspace> --continue  after resolving a replay conflict in the folder it printed; refused, before
                                   anything is pushed, while a person's git worktree lock is on that folder
   sync.py <workspace> --abort     drop the replay and every conflict settled in it; the branch is left as it was
+  sync.py <workspace> --no-wait   as the default, for a script with a time limit of its own
   sync.py <workspace> --strand    as the default, but a commit that cannot be replayed is skipped and kept on
                                   refs/sync/stranded/<time>; the branch still moves
 
 Exit: 0 level or a dispatched worker, 1 not finished: the text says why, and what was shared before that, 2 a replay is
 waiting for a person, 3 another sync is still running.
 
-While another sync runs, this one waits up to 60 seconds for it to end, says so once and then goes on. --strand does not
-wait, and TRAMPO_SYNC_WAIT sets other seconds (0: no wait).
+While another sync runs, this one waits up to 60 seconds for it to end, says so once and then goes on. --strand and
+--no-wait do not wait.
 
 A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
 settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
@@ -42,7 +43,7 @@ import common
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
-WAIT_ENV, WAIT_SECONDS, POLL = 'TRAMPO_SYNC_WAIT', 60, .5
+WAIT_SECONDS, POLL = 60, .5
 REFUSAL_MAX = 4000
 # the session start's own --abort: it leaves a replay that holds what a person settled
 DROP_UNSETTLED = '--drop-unsettled'
@@ -838,7 +839,7 @@ class Sync:
     def go(self, mode):
         if out(self.ws, 'rev-parse', '--path-format=absolute', '--git-dir') != str(self.common_dir):
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
-        self.take_lock(wait_seconds() if mode in ('', '--continue', '--abort') else 0)
+        self.take_lock(WAIT_SECONDS if mode in ('', '--continue', '--abort') else 0)
         try:
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
                 raise Stop(1, f'checkout is not on {self.branch}')
@@ -910,11 +911,6 @@ class Sync:
             self.release_lock()
 
 
-def wait_seconds():
-    given = os.environ.get(WAIT_ENV, '')
-    return int(given) if given.isdecimal() else WAIT_SECONDS
-
-
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[1] if len(argv) > 1 else ''
@@ -926,7 +922,7 @@ def main(argv=None):
             main([argv[0], DROP_UNSETTLED])
         print(f'exit={code}', flush=True)
         return code
-    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', DROP_UNSETTLED):
+    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', '--no-wait', DROP_UNSETTLED):
         print(__doc__)
         return 1
     item = workers_item(argv[0])

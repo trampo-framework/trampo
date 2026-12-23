@@ -114,7 +114,7 @@ class Plain(Case):
         lock = self.ws / '.git' / 'trampo-sync.lock'
         lock.mkdir()
         (lock / 'pid').write_text(str(os.getpid()))
-        with unittest.mock.patch.dict(os.environ, {'TRAMPO_SYNC_WAIT': '0'}):
+        with unittest.mock.patch.object(sync, 'WAIT_SECONDS', 0):
             self.assertEqual(self.sync()[0], 3)
         (lock / 'pid').write_text('999999999')
         self.assertEqual(self.sync()[0], 0)
@@ -1271,10 +1271,10 @@ class Push(Case):
 class Waits(Case):
     """A sync that finds another one running, each in a process of its own."""
     HAND = ('', '--continue', '--abort')
+    WITH_WAIT = f'import sys; sys.path.insert(0, {str(HERE)!r}); import sync; sync.WAIT_SECONDS = int(sys.argv[1]); sys.exit(sync.main(sys.argv[2:]))'
 
-    def start(self, *mode, wait='30'):
-        env = {**os.environ, 'TRAMPO_SYNC_WAIT': wait}
-        p = subprocess.Popen([sys.executable, '-B', str(HERE / 'sync.py'), str(self.ws), *filter(None, mode)], env=env, text=True,
+    def start(self, *mode, wait=30):
+        p = subprocess.Popen([sys.executable, '-B', '-c', self.WITH_WAIT, str(wait), str(self.ws), *filter(None, mode)], text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
@@ -1312,7 +1312,7 @@ class Waits(Case):
         self.held()
         for mode in self.HAND:
             with self.subTest(mode):
-                p = self.start(mode, wait='1')
+                p = self.start(mode, wait=1)
                 text = p.communicate(timeout=30)[0]
                 self.assertEqual((p.returncode, text.count('waits')), (3, 1), text)
                 self.assertTrue(text.endswith(f'another sync is running (pid {os.getpid()}); nothing changed\n'), text)
@@ -1320,7 +1320,7 @@ class Waits(Case):
     def test_a_sync_a_hook_or_an_agent_starts_does_not_wait(self):
         import agent
         self.held()
-        for mode in ('--strand', '--session'):
+        for mode in ('--strand', '--session', '--no-wait'):
             with self.subTest(mode):
                 text = self.start(mode).communicate(timeout=20)[0]
                 self.assertEqual(('another sync is running' in text, 'waits' in text), (True, False), text)
