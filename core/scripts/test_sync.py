@@ -1026,6 +1026,19 @@ class Push(Case):
                 self.hook('')
                 self.share('--continue')
 
+    def test_a_session_start_with_origin_out_of_reach_names_no_folder_it_removed(self):
+        away = self.origin.with_name('away.git')
+        self.mine('b.md', 'b\n')
+        self.hook(f'mv "{self.origin}" "{away}"; exit 1')
+        with unittest.mock.patch.object(sync.time, 'sleep'):
+            code, text = self.sync('--session')
+        self.assertEqual((code, self.waiting()), (1, False), text)
+        self.assertNotIn('--continue', text)
+        self.assertIn('not known whether', text)
+        away.rename(self.origin)
+        self.hook('')
+        self.share()
+
     def test_a_push_killed_after_origin_took_it_is_shared(self):
         self.mine('b.md', 'b\n')
         with self.pushes(-9):
@@ -1143,6 +1156,83 @@ class Push(Case):
         self.commit(self.ws, 'after', **{'after.md': 'a\n'})
         self.share()
         self.assertEqual((self.ws / 'notes.md').read_text(), 'both\n')
+
+    def toggled(self, *texts, start='off'):
+        """Local commits that set status.md to each text in turn, over a file the team shares."""
+        self.theirs('status', **{'status.md': f'{start}\n'})
+        self.assertEqual(self.sync()[0], 0)
+        for n, text in enumerate(texts):
+            self.commit(self.ws, f'{text} {n}', **{'status.md': f'{text}\n'})
+
+    def lands_text(self, text, then=''):
+        once = self.ws / '.git' / 'once'
+        self.hook(f'[ -e "{once}" ] || {{ touch "{once}"; echo {text} > "{self.ws}/status.md"; '
+                  f'git -C "{self.ws}" commit -q -m "{text} for good" -- status.md; {then}\n}}')
+
+    def stands(self, text, *mode):
+        code, said = self.sync(*mode)
+        shown = testenv.sh(self.origin, 'git', 'show', 'main:status.md')
+        self.assertEqual((code, self.level(), shown.strip(), (self.ws / 'status.md').read_text()), (0, True, text, f'{text}\n'), said)
+        return said
+
+    def test_a_toggle_that_lands_during_the_push_stands(self):
+        for texts, last in ((('on', 'off'), 'on'), (('on', 'off', 'on'), 'off'), (('on',), 'off')):
+            for mode in ((), ('--strand',)):
+                with self.subTest(texts, mode=mode):
+                    self.tearDown()
+                    self.setUp()
+                    self.toggled(*texts)
+                    self.theirs('theirs', **{'t.md': 't\n'})
+                    self.lands_text(last)
+                    self.stands(last, *mode)
+
+    def test_a_toggle_committed_after_a_sync_that_shared_and_stopped_stands(self):
+        for texts, last in ((('on', 'off'), 'on'), (('on', 'off', 'on'), 'off')):
+            with self.subTest(texts):
+                self.tearDown()
+                self.setUp()
+                self.toggled(*texts)
+                self.theirs('theirs', **{'notes.md': 'theirs\n'})
+                (self.ws / 'notes.md').write_text('mine, not committed\n')
+                os.utime(self.ws / 'notes.md', (time.time() + 60,) * 2)
+                self.assertEqual(self.sync()[0], 1)
+                testenv.sh(self.ws, 'git', 'checkout', '--', 'notes.md')
+                self.commit(self.ws, 'for good', **{'status.md': f'{last}\n'})
+                self.stands(last)
+
+    def test_a_revert_of_a_revert_that_lands_during_the_push_stands(self):
+        self.toggled('on')
+        testenv.sh(self.ws, 'git', 'revert', '--no-edit', 'HEAD')
+        once = self.ws / '.git' / 'once'
+        self.hook(f'[ -e "{once}" ] || {{ touch "{once}"; git -C "{self.ws}" revert --no-edit HEAD >/dev/null; }}')
+        self.stands('on')
+
+    def test_a_colleagues_same_change_before_the_push_does_not_stand_in_for_a_later_one(self):
+        self.toggled('on', 'off')
+        self.theirs('their on', **{'status.md': 'on\n'})
+        self.lands_text('on')
+        self.assertIn('already shared', self.stands('on'))
+
+    def test_a_colleagues_same_change_after_the_push_stands_for_the_one_that_landed(self):
+        self.toggled('on', 'off')
+        once = self.ws / '.git' / 'theirs'
+        self.lands_text('on')
+        real = sync.Sync.send
+
+        def send(s):
+            real(s)
+            if not once.exists():
+                once.write_text('')
+                self.theirs('their on', **{'status.md': 'on\n'})
+        with unittest.mock.patch.object(sync.Sync, 'send', send):
+            self.stands('on')
+        self.assertEqual(self.subjects()[0], 'their on')
+
+    def test_a_shared_copy_older_than_what_the_commit_undoes_does_not_stand_in_for_it(self):
+        self.toggled('off', 'on', start='on')
+        self.theirs('their off and more', **{'status.md': 'off\n', 'more.md': 'more\n'})
+        self.theirs('their on', **{'status.md': 'on\n'})
+        self.stands('on')
 
     def test_what_an_earlier_sync_shared_is_sent_again_only_when_origin_lost_it(self):
         self.hook(self.lands('landed.md', once=False))
