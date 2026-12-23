@@ -173,7 +173,28 @@ class Refusals(Case):
         self.refuse('a | b', 'separator')
 
     def test_a_title_with_personal_data(self):
-        self.refuse('mail robin.vale@example.com about it', 'personal data')
+        self.refuse('mail robin.vale@example.com about it', 'an email address')
+
+    def test_a_title_with_an_item_id_names_the_id(self):
+        self.refuse('the export of A1-12 fails', 'an item id (A1-12)')
+
+    def test_a_title_with_a_standard_in_the_shape_of_an_id_is_taken(self):
+        self.assertEqual(ids.reserve(self.ws, 'issue', 'the export is not UTF-8'), 'issue-1')
+
+    def test_a_long_number_behind_capitals_is_not_named(self):
+        for title, number in (('call TEL-07123456789', '07123456789'), ('the row of SSN-123456789', '123456789')):
+            with self.assertRaises(ids.Refused) as e:
+                ids.reserve(self.ws, 'issue', title)
+            self.assertIn('an item id', str(e.exception))
+            self.assertNotIn(number, str(e.exception))
+        self.refuse('A1-123456 fails', 'an item id (A1-123456)')
+
+    def test_what_the_mask_found_is_never_printed_but_for_an_item_id(self):
+        for title, secret in (('mail A1-12@example.com about C3-3', 'A1-12'), ('password: A1-12', 'A1-12'), ('call +61 400 000 111', '400'),
+                              ('see /Users/robin/notes', 'robin')):
+            with self.assertRaises(ids.Refused) as e:
+                ids.reserve(self.ws, 'issue', title)
+            self.assertNotIn(secret, str(e.exception), title)
 
     def test_an_empty_title(self):
         self.refuse('  ', 'needs a title')

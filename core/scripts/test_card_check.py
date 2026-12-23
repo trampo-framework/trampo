@@ -261,7 +261,17 @@ class Round2(Case):
             self.assertEqual([], self.gaps(record(touches)), touches)
 
     def test_an_unknown_touches_word_is_a_reason(self):
-        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+        self.assertEqual(f'Touches: pii is not a known word ({", ".join(card_check.KNOWN)})', self.reason('pii'))
+
+    def test_the_gap_names_the_unknown_word_and_the_known_ones(self):
+        said = json.dumps(self.run_check(record('none, pii')).gaps)
+        self.assertIn('pii is not a known word', said)
+        self.assertIn(', '.join(card_check.SURFACES + card_check.PROVED), said)
+
+    def test_a_word_the_mask_would_take_out_is_not_printed(self):
+        for touches, secret in (('robin.vale@example.com', 'robin'), ('call +61 400 000 111', '400')):
+            self.assertNotIn(secret, json.dumps(self.run_check(record(touches)).gaps))
+            self.assertNotIn(secret, card_check.reason_of(card_check.words_of(touches), None))
 
     def test_a_bug_is_any_kind_word_that_starts_with_bug_or_is_defect(self):
         for kind in ('bug', 'Bug', '**bug**', '`bug`', 'bug, task', 'bugfix', 'defect', 'a bug'):
@@ -420,7 +430,7 @@ class Round2(Case):
         self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
 
     def test_an_unknown_word_is_not_recorded(self):
-        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+        self.assertEqual(f'Touches: pii is not a known word ({", ".join(card_check.KNOWN)})', self.reason('pii'))
         self.assertIsNone(self.reason('none'))
 
     def test_an_expected_size_is_one_plain_integer_of_at_least_one(self):

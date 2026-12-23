@@ -148,9 +148,8 @@ fix goes into a commit in its folder, then `--continue`. A session start counts 
 it is added there. While one is still open it drops the replay with the files settled so far, unless an earlier
 `--continue` took a settled conflict over. When origin can't be reached after a failed push, nobody knows
 whether it took the commits, so the replay is kept for `--continue`. Commits that other sessions make during a sync are
-sent by the same call, in up to 4 rounds. If it stops after some commits were shared, it names the last of them, and the
-next sync does not send those again. A commit counts as already shared only when the team's copy of the same change came
-after every local change to those files before it, so turning something on, off and on again ends as on.
+sent by the same call, in up to 4 rounds, unless a conflict was settled or a commit set aside in it: then it stops and the
+next sync sends them. If it stops after some commits were shared, it names the last of them.
 
 The sync at a session start does not wait for a person there:
 when such a folder is no longer provably its own (the workspace was moved, or a cleaner deleted files in it), it leaves

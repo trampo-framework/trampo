@@ -890,7 +890,6 @@ class Push(Case):
         code, text = self.sync(*mode)
         self.assertEqual((code, self.level()), (0, True), text)
         self.assertEqual(len(self.subjects()), len(set(self.subjects())), 'a commit was sent twice')
-        self.assertEqual((self.ws / '.git' / f'{sync.NAME}-sent.txt').exists(), False)
         return text
 
     def waiting(self):
@@ -984,6 +983,14 @@ class Push(Case):
         self.assertIn('already waiting', self.session()[0])
         self.assertEqual((self.sync('--continue')[0], w.is_dir()), (1, True))
         testenv.sh(w, 'git', 'cherry-pick', self.rev('HEAD'))
+        code, text = self.sync('--continue')
+        self.assertEqual((code, self.subjects()[:2]), (1, ['FIX b', 'BAD mine']), text)
+        self.assertRegex(text, 'Before that, this sync shared the commits up to .*BAD mine')
+        code, text = self.sync()
+        self.assertEqual(code, 2, text)
+        w = self.replay_folder(text)
+        (w / 'notes.md').write_text('both\n')
+        testenv.sh(w, 'git', 'add', 'notes.md')
         self.share('--continue')
         self.assertEqual((self.ws / 'notes.md').read_text(), 'both\n')
         self.assertEqual(self.subjects()[:2], ['FIX b', 'BAD mine'])
@@ -1053,7 +1060,22 @@ class Push(Case):
         self.assertEqual((code, self.level()), (1, False), text)
         self.assertNotIn('Before that', text)
 
-    def test_a_sync_killed_right_after_its_push_asks_nothing_again(self):
+    def test_a_commit_that_lands_during_the_push_is_sent_by_the_same_sync(self):
+        self.hook(self.lands('landed.md'))
+        self.mine('b.md', 'b\n')
+        self.share()
+        self.assertRegex(' '.join(self.subjects()[:2]), r'^landed \d+ mine 1$')
+
+    def test_commits_that_land_while_a_settled_conflict_is_shared_wait_for_the_next_sync(self):
+        self.hook(self.lands('landed.md'))
+        self.conflict()
+        code, text = self.sync('--continue')
+        self.assertEqual((code, self.times(), self.waiting(), self.subjects()[0]), (1, 1, False, 'BAD mine'), text)
+        self.assertIn('run sync.py', text)
+        self.assertRegex(text, 'Before that, this sync shared the commits up to .*BAD mine')
+        self.assertRegex(testenv.sh(self.ws, 'git', 'log', '-1', '--format=%s'), 'landed')
+
+    def test_a_sync_killed_right_after_its_push_sends_nothing_twice(self):
         for settled in (False, True):
             with self.subTest(settled=settled):
                 self.tearDown()
@@ -1062,31 +1084,39 @@ class Push(Case):
                 with self.pushes(KeyboardInterrupt()), self.assertRaises(KeyboardInterrupt):
                     self.sync(*['--continue'] * settled)
                 self.theirs('late', **{'late.md': 'late\n'})
-                self.commit(self.ws, 'landed since', **{'since.md': 'since\n'})
                 self.share('--continue')
-                self.assertEqual(self.subjects()[:2], ['landed since', 'late'])
+                self.assertEqual(self.subjects()[0], 'late')
 
-    def test_a_sync_killed_before_it_removes_the_replay_it_shared_asks_nothing_again(self):
-        self.conflict()
-        with unittest.mock.patch.object(sync.Sync, 'remove_worktree', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            self.sync('--continue')
-        self.commit(self.ws, 'landed since', **{'notes.md': 'mine\nsince\n'})
-        self.sync('--abort')
-        code, text = self.sync()
-        self.assertEqual(code, 2, text)
-        self.assertRegex(text, 'commit: .*landed since')
-
-    def test_a_commit_that_lands_during_the_push_is_sent_by_the_same_sync(self):
+    def test_a_commit_set_aside_is_kept_and_starts_no_other_round(self):
         self.hook(self.lands('landed.md'))
-        self.mine('b.md', 'b\n')
-        self.share()
-        self.assertRegex(' '.join(self.subjects()[:2]), r'^landed \d+ mine 1$')
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+        self.mine('notes.md', 'mine\n')
+        self.commit(self.ws, 'after it', **{'fine.md': 'fine\n'})
+        stranded = self.rev('HEAD~1')
+        code, text = self.sync('--strand')
+        self.assertEqual((code, self.times(), self.subjects()[0]), (1, 1, 'after it'), text)
+        self.assertIn('but for 1 that could not be replayed', text)
+        self.share('--strand')
+        refs = testenv.sh(self.ws, 'git', 'for-each-ref', '--sort=refname', '--format=%(refname)', 'refs/sync/stranded/').split()
+        testenv.sh(self.ws, 'git', 'merge-base', '--is-ancestor', stranded, refs[-1])
+        self.assertIn('mine 1', (self.ws / '.git' / 'trampo-sync-stranded.txt').read_text())
+        self.assertNotIn('mine 1', self.subjects())
 
-    def test_a_commit_that_lands_during_the_push_of_a_settled_conflict_does_not_ask_again(self):
-        self.hook(self.lands('landed.md'))
-        self.conflict()
-        self.share('--continue')
-        self.assertEqual((self.ws / 'notes.md').read_text(), 'both\n')
+    def test_a_shared_change_a_colleague_took_back_or_went_on_with_is_not_sent_again(self):
+        rows = [f'line {n}' for n in range(12)]
+        text = lambda first='line 0', last='line 11': '\n'.join([first, *rows[1:-1], last]) + '\n'
+        for then in ('line 11', 'further'):
+            with self.subTest(then):
+                self.tearDown()
+                self.setUp()
+                self.theirs('base', **{'f.md': text()})
+                self.assertEqual(self.sync()[0], 0)
+                self.commit(self.ws, 'first line', **{'f.md': text('mine')})
+                self.commit(self.ws, 'last line', **{'f.md': text('mine', 'same')})
+                self.theirs('last line, theirs', **{'f.md': text(last='same')})
+                self.theirs('then', **{'f.md': text(last=then)})
+                self.share()
+                self.assertEqual((self.ws / 'f.md').read_text(), text('mine', then))
 
     def test_commits_that_land_during_every_push_stop_after_a_few_rounds_and_say_what_was_shared(self):
         self.hook(self.lands('landed.md', once=False))
@@ -1096,7 +1126,7 @@ class Push(Case):
         self.assertRegex(text, 'Before that, this sync shared the commits up to .*landed')
         self.assertIn('mine 1', self.subjects())
         self.hook('')
-        self.assertIn('shared by an earlier sync', self.share())
+        self.share()
 
     def test_a_commit_that_lands_and_is_refused_is_told_apart_from_what_was_shared(self):
         self.hook(f'{self.REFUSE}\n' + self.lands('landed.md').replace('"landed $n"', '"BAD landed"'))
@@ -1143,19 +1173,6 @@ class Push(Case):
                         self.share(*mode)
                     self.assertEqual(self.subjects()[:3], ['landed', 'mine 1', 'theirs'])
                     self.assertEqual((self.ws / 'telemetry/events/s1.jsonl').read_text(), '{"n": 1}\n{"n": 2}\n{"n": 3}\n')
-
-    def test_a_settled_conflict_is_not_asked_again_when_only_the_branch_could_not_move(self):
-        self.conflict()
-        self.theirs('late', **{'late.md': 'late\n'})
-        (self.ws / 'late.md').write_text('other, not committed\n')
-        os.utime(self.ws / 'late.md', (time.time() + 60,) * 2)
-        code, text = self.sync('--continue')
-        self.assertEqual((code, self.subjects()[0]), (1, 'BAD mine'), text)
-        self.assertRegex(text, 'Before that, this sync shared the commits up to .*BAD mine')
-        (self.ws / 'late.md').unlink()
-        self.commit(self.ws, 'after', **{'after.md': 'a\n'})
-        self.share()
-        self.assertEqual((self.ws / 'notes.md').read_text(), 'both\n')
 
     def toggled(self, *texts, start='off'):
         """Local commits that set status.md to each text in turn, over a file the team shares."""
@@ -1228,22 +1245,6 @@ class Push(Case):
             self.stands('on')
         self.assertEqual(self.subjects()[0], 'their on')
 
-    def test_a_shared_copy_older_than_what_the_commit_undoes_does_not_stand_in_for_it(self):
-        self.toggled('off', 'on', start='on')
-        self.theirs('their off and more', **{'status.md': 'off\n', 'more.md': 'more\n'})
-        self.theirs('their on', **{'status.md': 'on\n'})
-        self.stands('on')
-
-    def test_what_an_earlier_sync_shared_is_sent_again_only_when_origin_lost_it(self):
-        self.hook(self.lands('landed.md', once=False))
-        old = self.rev('refs/heads/main', self.origin)
-        self.mine('b.md', 'b\n')
-        self.sync()
-        self.hook('')
-        testenv.sh(self.origin, 'git', 'update-ref', 'refs/heads/main', old)
-        self.share()
-        self.assertIn('mine 1', self.subjects())
-
     def test_a_refused_push_at_a_session_start_leaves_nothing_waiting_and_is_told_at_the_next(self):
         self.hook(self.REFUSE)
         self.commit(self.ws, 'BAD b', **{'b.md': 'b\n'})
@@ -1251,19 +1252,6 @@ class Push(Case):
         self.commit(self.ws, 'FIX b', **{'c.md': 'c\n'})
         text, code = self.session()
         self.assertEqual((code, text.count(self.REFUSAL), self.level()), (0, 1, True), text)
-
-    def test_a_stranded_commit_is_kept_when_a_commit_lands_during_the_push(self):
-        self.hook(self.lands('landed.md'))
-        self.theirs('theirs', **{'notes.md': 'theirs\n'})
-        self.mine('notes.md', 'mine\n')
-        self.commit(self.ws, 'after it', **{'fine.md': 'fine\n'})
-        stranded = self.rev('HEAD~1')
-        text = self.share('--strand')
-        refs = testenv.sh(self.ws, 'git', 'for-each-ref', '--format=%(refname)', 'refs/sync/stranded/').split()
-        self.assertEqual(len(refs), 1, text)
-        testenv.sh(self.ws, 'git', 'merge-base', '--is-ancestor', stranded, refs[0])
-        self.assertIn('mine 1', (self.ws / '.git' / 'trampo-sync-stranded.txt').read_text())
-        self.assertNotIn('mine 1', self.subjects())
 
     def test_a_stranded_commit_the_branch_still_holds_is_no_part_of_what_was_shared(self):
         self.hook(self.lands('landed.md', once=False))
