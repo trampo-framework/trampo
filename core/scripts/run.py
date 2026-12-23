@@ -3,10 +3,12 @@
 
   run.py --ws W --run R plan ITEM...            read each item from the tracker slot, write the run ledger, print the lanes
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
-                                                worker has ended, with what to do about it, and the finished worktrees
+                                                worker has ended or runs without the gate hook, with what to do about
+                                                it, and the finished worktrees
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
-                                                check the item may start, bind its worktree, write its sandbox
+                                                check the item may start and that its hooks would find
+                                                Python 3.12 or later, bind its worktree, write its sandbox
                                                 settings, print the command that starts its worker; refused while a
                                                 worker of the item runs, or may
   run.py --ws W --run R publish ITEM            every outward act from the files the item's worker left: share its commit,
@@ -537,9 +539,10 @@ def state(run, item=None):
         lines += [f'  waits: {w}' for w in run.waiting_on(item)]
         old = phases.get(item) in PROVEN and outdated(run, item)
         lines += [f'  {item}: {old}'] if old else []
-        if phases.get(item) in WORKED:
-            lines.append('  ' + worker_next(run, item, *worker_fate(run, item, listing)))
-        return lines
+        fate = worker_fate(run, item, listing) if phases.get(item) in WORKED else None
+        lines += ['  ' + worker_next(run, item, *fate)] if fate else []
+        blind = ungated(run, item, listing, fate)
+        return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
     lines.append(f'open blockers: {len(opened)}')
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
@@ -555,6 +558,8 @@ def state(run, item=None):
             lines.append(f'  {i}: {worker_next(run, i, *fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
+        blind = ungated(run, i, listing, fate if phase in WORKED else None)
+        lines += [f'  {i}: {blind}'] if blind else []
         old = phase in PROVEN and outdated(run, i)
         lines += [f'  {i}: {old}'] if old else []
     return lines + finished_worktrees(run, listing)
@@ -912,6 +917,28 @@ def gates_seen(ws, item, worker=None):
     return unseen
 
 
+UNGATED_SECONDS = 600
+
+
+def ungated(run, item, listing, fate=None):
+    """What to do about a running worker of the item in which the gate hook has not run for a while, or None."""
+    last = last_dispatch(run.ws, item)
+    if not last or run.phases().get(item) in CLOSED:
+        return None
+    fate, _, session = fate or worker_fate(run, item, listing)
+    row = next((r for r in listing()[0] or () if r['session'] == session), None) if fate == 'live' else None
+    # a cleared session has a new id, which its mark knows and the list may not
+    gated = [session, *(s for s, (at, _) in marked(run.ws, item).items() if at >= last[0])]
+    age = time.time() - row['started'] if row else 0
+    if age < UNGATED_SECONDS or any((common.state_dir(run.ws) / f'gated.{s}').exists() for s in gated):
+        return None
+    return (f'the gate hook has not run in its worker, session {session}, started {int(age // 60)} minutes ago. `claude logs {session}` '
+            'shows what it did. If it waits at its first prompt, answer that. If it has run commands, its hooks are off, most often '
+            'because they find a python3 older than 3.12: nothing checks what it does. End it with '
+            f'`claude stop {session}`, put Python 3.12 or later first on the PATH it was started with, and dispatch {item} again as '
+            f'`{typed(run)} state {item}` then says')
+
+
 def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None, model=None, effort=None):
     """Tie a worktree outside the workspace to it, in the machine's own folder, where no checkout can carry it. The hosts,
     port block, model and effort dispatch gave the worker go with it, so the spawn check compares a start with what dispatch
@@ -1142,6 +1169,33 @@ def credentials_unproven(ws):
             if (code == 0) != (key == 'probe_must_pass'):
                 bad.append(f'{meaning}: the probe "{shown(probe, 80)}" under run: {key} exited {code}')
     return bad
+
+
+PYTHON_SECONDS = 10
+PYTHON_ASKED = ('/bin/sh', '-c', 'command -v python3 && exec python3 --version')
+
+
+def old_python(env, *folders):
+    """Why no worker may start on the python3 its hooks would find in these folders, or None, also when it did not answer."""
+    where = "the worker's PATH" if env.get('PATH') != os.environ.get('PATH') else 'PATH'
+    need = f'a worker\'s hooks need Python 3.12 or later, or its gates may check nothing: put one first on {where}'
+    for folder in folders:
+        try:
+            r = subprocess.run(PYTHON_ASKED, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors='replace', timeout=PYTHON_SECONDS, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f'warning: the version of the python3 a worker\'s hooks would run in {folder} was not read ({type(e).__name__}), and '
+                  'they need 3.12 or later. `run.py state` says so when the gate does not run in the worker', file=sys.stderr)
+            continue
+        path, _, said = r.stdout.strip().partition('\n')
+        if not path:
+            return f'there is no python3 on {where} in {folder}: {need}'
+        version = re.search(r'^Python ((\d+)\.(\d+)\S*)', said, re.M)
+        if not version:
+            return f'{shown(path, 200)} does not start in {folder} (exit {r.returncode}: {shown(said, 160)}): {need}'
+        if (int(version[2]), int(version[3])) < (3, 12):
+            return f'{shown(path, 200)} is Python {shown(version[1], 40)} in {folder}: {need}'
+    return None
 
 
 HOSTS = '## Hosts'
@@ -1614,6 +1668,12 @@ def dispatch(run, item, brief, worktree):
     why = unready(run, item) or domain_problem(run, item)
     if why:
         raise Refused(why)
+    sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
+    record = run.ws.resolve() / 'sessions' / item
+    starts = next(p for p in (record, *record.parents) if p.is_dir())
+    old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, starts, *([worktree] if os.path.isdir(worktree) else []))
+    if old:
+        raise Refused(f'{item} is not dispatched: {old}')
     card_check.snapshot(run.ws, item)
     if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
         why = card_check.refusal(run.ws, item)

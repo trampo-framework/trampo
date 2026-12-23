@@ -1005,6 +1005,82 @@ class Dispatch3(DispatchWorld):
         self.assertIn('W-1: Open (worker cea107cc, gate hook seen', self.cmd('state'))
 
 
+class WorkerPython(DispatchWorld):
+    """A worker's hooks run the python3 they find, and under an old one they check nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.ready()
+        self.bin = Path(self.tmp.name).resolve() / 'bin'
+
+    def files(self):
+        return {(f, f.stat().st_mtime_ns) for top in (self.ws, common.config_dir()) for f in top.rglob('*') if f.is_file()}
+
+    def test_an_old_missing_or_broken_python3_starts_no_worker_and_nothing_is_written(self):
+        for says, words in (('echo Python 3.9.6', ('is Python 3.9.6',)), ('echo Python 3.11.9', ('is Python 3.11.9',)),
+                            ('echo Python 2.7.18 >&2', ('is Python 2.7.18',)), ('echo no developer tools >&2; exit 1', ('exit 1', 'no developer tools'))):
+            with self.subTest(says=says), testenv.python3_says(self.bin, says) as fake:
+                before = self.files()
+                said = self.go(status=1)
+                for word in (*words, str(fake), '3.12 or later'):
+                    self.assertIn(word, said)
+                self.assertEqual(len(said.splitlines()), 1)
+                self.assertEqual(self.files(), before)
+        empty = Path(self.tmp.name) / 'empty'
+        empty.mkdir()
+        before = self.files()
+        with mock.patch.dict(os.environ, {'PATH': str(empty)}):
+            self.assertIn('there is no python3 on PATH', self.go(status=1))
+        self.assertEqual(self.files(), before)
+
+    def test_a_python3_that_is_new_enough_starts_one_and_says_nothing_of_it(self):
+        for says in ('echo Python 3.12.0', 'echo Python 3.15.0a2+', 'echo a shim says hello >&2; echo Python 4.0.1'):
+            with self.subTest(says=says), testenv.python3_says(self.bin, says):
+                said = self.go()
+                self.assertIn('--bg', said)
+                self.assertNotIn('warning', said)
+
+    def test_a_version_that_cannot_be_read_in_time_warns_and_starts_one(self):
+        with testenv.python3_says(self.bin, 'exec sleep 20'), mock.patch.object(run, 'PYTHON_SECONDS', 0.3):
+            said = self.go()
+        self.assertIn('--bg', said)
+        self.assertIn('was not read (TimeoutExpired)', said)
+
+    def test_the_path_the_worker_is_given_is_the_one_asked_and_not_the_shells(self):
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            old = os.environ['PATH']
+        base = (self.ws / 'workspace.yaml').read_text()
+        self.team(f'run:\n  credential_env:\n    - PATH={old}\n')
+        said = self.go(status=1)
+        self.assertIn("is Python 3.9.6", said)
+        self.assertIn("first on the worker's PATH", said)
+        (self.ws / 'workspace.yaml').write_text(base)
+        (self.ws / '.claude').mkdir(exist_ok=True)
+        team = self.ws / '.claude' / 'settings.json'
+        team.write_text(json.dumps({'env': {'PATH': old}}))
+        self.assertIn('is Python 3.9.6', self.go(status=1))
+        team.write_text(json.dumps({'env': {'PATH': os.environ['PATH']}}))
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            self.assertIn('--bg', self.go())
+
+    def test_a_relative_path_is_asked_from_the_folder_the_worker_starts_in(self):
+        start = self.ws.resolve() / 'sessions/W-1'
+        start.mkdir(parents=True)
+        with testenv.python3_says(self.bin, 'echo Python 3.9.6'):
+            for good in (self.ws, self.tree):
+                shutil.copytree(self.bin, good / '.venv/bin')
+                (good / '.venv/bin/python3').write_text('#!/bin/sh\necho Python 3.13.0\n')
+            with mock.patch.dict(os.environ, {'PATH': f".venv/bin{os.pathsep}{os.environ['PATH']}"}):
+                self.assertIn(f'is Python 3.9.6 in {start}', self.go(status=1))
+                shutil.copytree(self.tree / '.venv', start / '.venv')
+                self.assertIn('--bg', self.go())
+
+    def test_a_python3_that_is_old_in_the_worktree_only_is_named_with_that_folder(self):
+        with testenv.python3_says(self.bin, f'[ "$(pwd -P)" = {self.tree.resolve()} ] && echo Python 3.9.6 || echo Python 3.12.1'):
+            said = self.go(status=1)
+        self.assertIn(f'is Python 3.9.6 in {self.tree}', said)
+
+
 class Wake(DispatchWorld):
     def stop(self, item, session='w9'):
         with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
@@ -1142,6 +1218,51 @@ class WorkerWorld(DispatchWorld):
 
     def spawns(self):
         return [(e['subject'], e['worker'], e['model'], e['effort'], e.get('note')) for e in common.load_events(self.ws)[0] if e['ev'] == 'spawn']
+
+
+class Ungated(WorkerWorld):
+    """A running worker in which the gate hook never ran is named on a line of its own."""
+    LINE = 'the gate hook has not run in its worker'
+
+    def started(self, n, word='busy', ago=1200):
+        self.aged(ago + 60, *common.binding_files())
+        self.listed(self.row(n, word, started=time.time() - ago, cwd=str(self.tree)))
+
+    def call(self, n):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.tree), 'session_id': sid(n)})
+
+    def test_it_is_said_whatever_phase_is_logged_with_the_session_and_what_to_do(self):
+        self.go()
+        self.started(1)
+        for phase in ('', 'Coding', 'Waiting review'):
+            if phase:
+                self.to(phase)
+            for args in (('state',), ('state', 'W-1')):
+                with self.subTest(phase=phase, args=args):
+                    line = next(l for l in self.cmd(*args).splitlines() if self.LINE in l)
+                    self.assertTrue(line.startswith('  W-1: '), line)
+                    for word in (sid(1), '20 minutes ago', f'claude logs {sid(1)}', f'claude stop {sid(1)}', '3.12 or later'):
+                        self.assertIn(word, line)
+
+    def test_it_is_not_said_of_a_worker_that_is_new_gated_ended_or_never_started(self):
+        self.go()
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1, ago=60)
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1, 'done')
+        self.assertNotIn(self.LINE, self.cmd('state'))
+        self.started(1)
+        self.assertIn(self.LINE, self.cmd('state'))
+        self.call(1)
+        self.assertNotIn(self.LINE, self.cmd('state'))
+
+    def test_an_earlier_worker_with_the_gate_hides_nothing_about_the_one_that_runs_now(self):
+        self.go()
+        self.call(1)
+        self.aged(3000, self.mark(1))
+        self.started(2)
+        self.assertIn(sid(2), next(l for l in self.cmd('state').splitlines() if self.LINE in l))
 
 
 class DeadWorker(WorkerWorld):
