@@ -97,12 +97,6 @@ class LeftOut(World):
         self.go()
         self.assertEqual(self.found(), [])
 
-    def test_the_switch_that_starts_no_worker_without_a_sandbox_is_known(self):
-        self.team_settings({'sandbox': {'failIfUnavailable': True}})
-        self.go()
-        self.assertIs(self.data()['sandbox']['failIfUnavailable'], True)
-        self.assertEqual(self.found(), [])
-
     def test_a_copy_of_the_workspace_in_another_folder_knows_it(self):
         self.go()
         self.ws = self.ws.rename(self.ws.with_name('elsewhere'))
@@ -126,6 +120,7 @@ class Counted(World):
         hook = {'PreToolUse': [{'hooks': [{'type': 'command', 'command': 'check --key abc'}]}]}
         for given in ({'env': {'TEAM_X': 'abc'}}, {'env': {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': 'X: abc'}},
                       {'hooks': hook}, {'apiKeyHelper': 'print abc'}, {'mcpServers': {'x': {'headers': {'X': 'abc'}}}}, {'model': 'opus'},
+                      {'sandbox': {'failIfUnavailable': True}},
                       {'permissions': {'deny': ['Bash(send abc*)']}}, {'permissions': {'ask': ['Bash(send abc*)']}},
                       {'claudeMdExcludes': ['/abc/**']}, {'sandbox': {'filesystem': {'denyRead': ['/abc']}}},
                       {'sandbox': {'filesystem': {'denyWrite': ['/abc']}}}, {'sandbox': {'filesystem': {'allowRead': ['/abc']}}},

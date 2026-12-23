@@ -232,7 +232,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   cache folders and git's rebase setting, each in the form dispatch gives it. Its other parts may be the sandbox and
   deny rules, with texts from `run:` in `workspace.yaml`. A file with anything else counts as secret: a variable from
   `run: credential_env`, or anything the team's shared settings brought (a variable, a hook, a deny rule, a helper, a
-  server) but the switch `failIfUnavailable`. So does one that can't be read, and any `*.settings.json` in another place. Reading a worker's file by name
+  server, a sandbox setting). So does one that can't be read, and any `*.settings.json` in another place. Reading a worker's file by name
   stays refused, and no worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
   tracks, with three patterns that leave out names starting with a dot, what lies in such folders, and every `.json`
   file, since the check does not look at which files `git grep` reads. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a

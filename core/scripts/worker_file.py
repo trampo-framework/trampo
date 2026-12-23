@@ -11,7 +11,6 @@ import outward
 PLACE = re.compile(r'(/.*)/sessions/[^/]+/workers/([^/]+)\.settings\.json')
 CAP = 256 * 1024
 PORTS = re.compile(r'\d{1,5}-\d{1,5}', re.ASCII)
-SWITCHES = {'failIfUnavailable', 'enableWeakerNetworkIsolation'}
 
 
 def plain(path, top):
@@ -50,7 +49,7 @@ def own(said, ws, item):
                          'network': {'strictAllowlist': True, 'allowLocalBinding': True,
                                      **{k: net[k] for k in ('allowedDomains', 'allowUnixSockets') if k in net}},
                          'credentials': {'envVars': [{'name': c['name'], 'mode': 'deny'} for c in box['credentials']['envVars']]},
-                         **{k: True for k in SWITCHES & box.keys()}},
+                         **({'enableWeakerNetworkIsolation': True} if 'enableWeakerNetworkIsolation' in box else {})},
              'permissions': {'deny': said['permissions']['deny']}, 'env': env, 'worktree': {'bgIsolation': 'none'},
              **({'crossSessionInbound': 'accept'} if 'crossSessionInbound' in said else {}), 'claudeMdExcludes': instructions.excludes(top)}
     if json.dumps(said, sort_keys=True) != json.dumps(whole, sort_keys=True):
