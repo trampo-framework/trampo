@@ -233,6 +233,7 @@ class Records(Case):
         said = self.write(move('W-1', 'Coding', **{'from': 'Intake'}))
         self.assertIn('left out', said)
         self.assertIn('wrote 0 records', said)
+        self.assertIn('at most 200', self.write(move('W-1', 'Coding', 'x' * 300), status=1))
         self.assertNotIn('left out', self.write(move('W-1', 'Local checks'), move('W-1', 'Coding'), move('W-1', 'Local checks')))
         self.assertEqual(len(self.phase_log()), 5)
 

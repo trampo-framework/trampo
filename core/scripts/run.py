@@ -32,8 +32,8 @@ A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record 
   {"op": "move", "item": "W-4", "to": "Coding", "why": .., "from": ..}                "from" defaults to the last move
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
                                                   worker is its session's id, or gone when it is known that none runs
-Nothing is written unless the whole batch passes. A move to the phase the item is at already is left out, with a line
-that says so. The clock stamps every line.
+Nothing is written unless the whole batch passes. A move to the phase the item is at already passes the same
+checks and is then left out, with a line that says so. The clock stamps every line.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -340,10 +340,6 @@ def apply(run, batch, left=None):
                               f"{', '.join(OFF_LADDER)}")
             if not why:
                 raise Refused(f'{where}: a move says why')
-            if to == (phases.get(item) or 'Open'):
-                if left is not None:
-                    left.append(f'{where} left out: {item} is at {to} already')
-                continue
             back = to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
             if back and not CAUSE.match(why):
                 raise Refused(f'{where}: a move back to {to} from {was} opens its why with a cause token: ci: review: qa: po: reopen: '
@@ -361,6 +357,10 @@ def apply(run, batch, left=None):
                     raise Refused(f'{where}: the owner validation gate is on, so {item} moves to Ready for release only on an '
                                   + (f'approver\'s yes naming the review request {review}: have them type it, then run run.py validate {review}'
                                      if review else 'approver\'s yes naming its review request, and the run ledger names none: set it with an item record'))
+            if to == (phases.get(item) or 'Open'):
+                if left is not None:
+                    left.append(f'{where} left out: {item} is at {to} already')
+                continue
             log.append(line)
             phases[item] = to
             if to == 'Ready' and gated:
