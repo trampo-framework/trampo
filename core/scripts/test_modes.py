@@ -481,7 +481,7 @@ class HardenedSeeds(unittest.TestCase):
         self.assertNotIn('Workers commit and report', run)
         self.assertIn("you commit the worker's records under `sessions/<item>/`", run)
         brief = self.text('modules/mode-run/templates/brief.md')
-        self.assertIn('stops every server or process it started before it returns', brief)
+        self.assertIn('A helper'"'"'s brief says all this, and its digest names what stayed up', ' '.join(brief.split()))
 
     def test_the_qa_skip_is_worded_for_any_kind_of_work_wherever_it_is_taught(self):
         wiki = {f.relative_to(ROOT).as_posix(): f.read_text() for f in (ROOT / 'docs/wiki').glob('*.md')}
