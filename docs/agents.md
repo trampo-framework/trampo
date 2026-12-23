@@ -114,10 +114,12 @@ Read sessions/<item>/outward.md when you start again: it says what the tick did 
 A defect you see outside your item and leave unfixed goes in sessions/<item>/outside.json (a list of at most 5 objects:
 fingerprint, failure as one plain line, evidence as the sha256 of an evidence file in the folder or empty, urgent true or
 false). You never fix it, and you put your reasons in the evidence file, never in the list.
-After a refusal by a hook, the sandbox or a permission, do the allowed way its own text names, exactly and once, and note it
-in the record. When it names none, asks for a person's yes, is about a control file, or that way is refused too, park with
-the exact command. A way these lines forbid is never allowed. Never reach the same effect another way: not through
-another tool, a script, a peer or a plugin or MCP tool, which run outside the sandbox.
+Only a refusal by one of Trampo's hooks or scripts names an allowed way: do exactly that, once, and note it in the record.
+Your report then holds both commands, the refused one and the one you ran instead; when the refused one held a secret, name
+the command without the value. Any other refusal (sandbox, permission, git, any program), or one that names none, asks
+for a person (a yes or an act), is about a control file or is refused too: park with the exact command. A way these lines
+forbid is never allowed. Never reach its effect another way: not another tool, a script, a peer or a plugin or MCP tool,
+which run outside the sandbox.
 When "git commit" exits 0 and prints "Unable to create ... packed-refs.lock: Operation not permitted", that line is harmless
 and no refusal: go on, and never filter it out by its name. Rebase only with
 "git rebase --apply", after a fetch and never through a pull. Never use "git rebase -i", "--autosquash", "--rebase-merges"

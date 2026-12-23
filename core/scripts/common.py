@@ -432,7 +432,8 @@ def review_unnamed(cfg, ref):
         return None
     found = REVIEW_ID.fullmatch(str(ref))
     if not (found and found[1] in repository_names(cfg)):
-        return f"{UNNAMED_REVIEW}, the repository one of: {', '.join(sorted(repository_names(cfg)))}"
+        taken = sorted(n for n in repository_names(cfg) - set(shared_names(cfg)) if REVIEW_ID.fullmatch(f'{n}#0'))
+        return UNNAMED_REVIEW + (f", the repository one of: {', '.join(taken)}" if taken else '')
     if found[1] in shared_names(cfg):
         return (f'two declared repositories are named {found[1]}, so {found[1]}#<number> could name a review in either: '
                 'a person gives one of them a distinct name in repositories:')

@@ -181,6 +181,14 @@ class Refusals(Case):
     def test_a_title_with_a_standard_in_the_shape_of_an_id_is_taken(self):
         self.assertEqual(ids.reserve(self.ws, 'issue', 'the export is not UTF-8'), 'issue-1')
 
+    def test_a_long_number_behind_capitals_is_not_named(self):
+        for title, number in (('call TEL-07123456789', '07123456789'), ('the row of SSN-123456789', '123456789')):
+            with self.assertRaises(ids.Refused) as e:
+                ids.reserve(self.ws, 'issue', title)
+            self.assertIn('an item id', str(e.exception))
+            self.assertNotIn(number, str(e.exception))
+        self.refuse('AB-123456 fails', 'an item id (AB-123456)')
+
     def test_what_the_mask_found_is_never_printed_but_for_an_item_id(self):
         for title, secret in (('mail AB-12@example.com about CD-3', 'AB-12'), ('password: AB-12', 'AB-12'), ('call +61 400 000 111', '400'),
                               ('see /Users/robin/notes', 'robin')):

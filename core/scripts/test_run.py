@@ -3098,7 +3098,9 @@ class Rails(Case):
                   **{f: (root / f).read_text() for f in ('modules/mode-run/templates/brief.md', 'core/seeds/AGENTS.md')}}
         for name, text in places.items():
             text = ' '.join(text.split())
-            for words in ('its own text', 'exactly', 'once', 'note it', "a person's yes", 'control file', 'refused too', 'the exact command', 'another way'):
+            for words in ("Only a refusal by one of Trampo's hooks or scripts names an allowed way: do exactly that, once, and note it in", 'control file or is refused too',
+                          'Any other refusal (sandbox, permission, git, any program), or one that names none, asks for a person (a yes or an act), is about a',
+                          'the exact command', 'Never reach its effect another way'):
                 self.assertIn(words, text, name)
             for old in ('A refusal stops the item', 'A refused command', 'do what the refusal says'):
                 self.assertNotIn(old, text, name)
@@ -3108,12 +3110,10 @@ class Rails(Case):
         prompt = (root / 'docs/agents.md').read_text().split('The worker prompt')[1].split('```')[1]
         for name, text in (('brief', (root / 'modules/mode-run/templates/brief.md').read_text()), ('worker prompt', prompt)):
             text = ' '.join(text.split())
-            for words in ('the exact command', 'another tool, a script, a peer', 'plugin or MCP tool',
+            for words in ('the exact command', 'both commands, the refused one and the one you ran instead', 'name the command without the value', 'another tool, a script, a peer', 'plugin or MCP tool',
                           'outside the sandbox', 'never read production', 'an ask in your report'):
                 self.assertIn(words, text, name)
         brief = ' '.join((root / 'modules/mode-run/templates/brief.md').read_text().split())
-        self.assertIn('both commands, the refused one and the one you ran instead', brief)
-        self.assertIn('name the command without the value', brief)
         self.assertIn('recursively on a path that starts with a variable', brief)
         self.assertIn('by pattern', brief)
 
@@ -3909,17 +3909,20 @@ class OwnerValidation(Case):
 class BatchedMoves(Case):
     move = staticmethod(lambda to, why='tick', item='W-1': {'op': 'move', 'item': item, 'to': to, 'why': why})
 
-    def test_a_batch_that_moves_an_item_over_more_than_one_step_says_so(self):
+    def test_a_batch_that_moves_an_item_more_than_once_says_so(self):
         said = self.write(*map(self.move, ('Coding', 'Local checks', 'Review request')), self.move('Coding', item='W-3'))
-        self.assertIn('W-1 moved over 3 steps in one batch', said)
+        self.assertIn('W-1 moved 3 times in one batch', said)
         self.assertIn('write each move when it happens', said)
         self.assertNotIn('W-3 moved', said)
-        self.assertIn('W-1 moved over 5 steps', self.write(self.move('Reading build')) + self.write(self.move('Test checks')))
+        self.assertIn('W-1 moved 2 times', self.write(self.move('parked', 'waits'), self.move('Evidence on item')))
 
-    def test_one_step_a_first_dispatch_a_park_a_move_back_and_the_owner_gates_own_move_say_nothing(self):
-        for to, why in (('Coding', 'dispatched'), ('Local checks', 'x'), ('parked', 'waits'), ('Evidence on item', 'goes on'), ('Ready', 'proved'),
-                        ('Coding', 'po: again')):
+    def test_one_move_of_an_item_says_nothing_with_the_owner_gates_own_move_or_without_the_gate(self):
+        for to, why in (('Coding', 'dispatched'), ('Waiting review', 'x'), ('parked', 'waits'), ('Evidence on item', 'goes on'), ('Ready', 'proved')):
             self.assertNotIn('in one batch', self.write(self.move(to, why)), to)
+        self.write(self.move('Coding', 'po: again'))
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: the owner looks at the release\n')
+        for to in ('Ready', 'Ready for release'):
+            self.assertNotIn('in one batch', self.write(self.move(to)), to)
 
 
 class ReviewNamesRepository(Case):
@@ -3945,6 +3948,9 @@ class ReviewNamesRepository(Case):
         self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], '')
         self.review('code#7')
         self.review('docs#12')
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('team/docs.git\n', 'team/docs.git\n  - git@host.invalid:other/docs.git\n'))
+        self.assertIn(f'{self.SAID}, the repository one of: code\n', self.review('7', status=1))
         self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], 'docs#12')
 
     def test_one_repository_takes_a_bare_id_as_before(self):

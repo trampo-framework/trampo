@@ -51,15 +51,19 @@ def plain(label, text):
 KINDS = {'<secret>': 'a key or another secret', '<email>': 'an email address', '<phone>': 'a phone number', '<address>': 'a street address',
          '<repo>': 'a repository address', '<url>': 'a web address', '<path>': 'a path'}
 
+# a longer number can be a person's: a phone or an insurance number behind a few capitals
+ID_DIGITS = 6
+
 
 def found(title):
-    """What the mask takes out of the title, by kind. Only an item id is named, and only when no other rule took one out."""
+    """What the mask takes out of the title, by kind. Only a short item id is named, and only when no other rule took one out."""
     masked = mask.mask(title)
     kinds = [said for mark, said in KINDS.items() if masked.count(mark) > title.count(mark)]
     named = [m.group(0) for m in mask.KEY.finditer(title) if m.group(1) not in mask.NOT_KEYS]
     taken = masked.count('<key>') - title.count('<key>')
     if taken > 0:
-        kinds.append('an item id' + (f" ({', '.join(dict.fromkeys(named))})" if taken == len(named) else ''))
+        short = [i for i in dict.fromkeys(named) if taken == len(named) and len(i.split('-')[1]) <= ID_DIGITS]
+        kinds.append('an item id' + (f" ({', '.join(short)})" if short else ''))
     return ', '.join(kinds) or 'personal data'
 
 
