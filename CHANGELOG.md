@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 ### Added
 
 - `core/scripts/upgrade.py <workspace>` lists what a workspace changes to get from the version it pins to the installed one: the steps of each release in between, in order and with the file, which of them wait for an approver's typed yes, and how many are done already (issue #341, first part) (new). With `--run <run>` it also shows, for each item that is not done, its phase, the versions of its card sessions and what the change of version asks for it. Words that releases up to the pinned version brought and the workspace lacks come in a part of their own, which doesn't count as something to do. It changes nothing and exits 0 when nothing is to do, 1 when something is and 2 when it can't tell. The steps come with each release in `core/upgrades/<version>.json`, from 0.12.0 on; a release without that file fails the tests. The health check names the command when the versions differ. **Upgrade:** nothing to set.
