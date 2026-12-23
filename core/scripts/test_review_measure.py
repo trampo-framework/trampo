@@ -211,6 +211,22 @@ class Line(unittest.TestCase):
         self.assertEqual(self.logged('| Word | Means |', *legend, '| Item | Class | Severity | Caught by the self review |',
                                      '| --- | --- | --- | --- |', '| alpha | tests | MAJOR | no |'), '1 (tests 1)')
 
+    def test_of_a_column_named_twice_the_exact_name_is_read_wherever_it_stands(self):
+        for header, row in (('| Item | Class | Severity | Caught by the self review | item |', '| alpha | x | MAJOR | no | 4 |'),
+                            ('| item | Item | Class | Severity | Caught by the self review |', '| 4 | alpha | x | MAJOR | no |'),
+                            ('| Item | Class | Severity | Caught by the self review | severity |', '| alpha | x | MAJOR | no | MINOR |'),
+                            ('| class | Item | Class | Severity | Caught by the self review |', '| k | alpha | x | MAJOR | no |'),
+                            ('| item | class | severity | caught by the self review | ITEM |', '| alpha | x | MAJOR | no | 4 |')):
+            self.assertEqual(self.logged(header, row), '1 (x 1)', header)
+
+    def test_the_rows_of_a_first_table_with_no_rule_under_its_header_count_too(self):
+        header, row = '| Item | Class | Severity | Caught by the self review |', '| alpha | x | MAJOR | no |'
+        log = self.ws / 'memory' / 'review' / 'findings.md'
+        for first in (header, header.casefold()):
+            self.missed()
+            log.write_text('\n'.join([first, row, row, '', first, '| --- | --- | --- | --- |', row, '']))
+            self.assertTrue(self.line().endswith('past the self review 3 (x 3)'), self.line())
+
     def test_no_log_a_log_with_no_table_and_the_seeds_empty_table_count_none(self):
         self.missed()
         log = self.ws / 'memory' / 'review' / 'findings.md'

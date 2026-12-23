@@ -1355,15 +1355,19 @@ def escapes(ws, items):
     cells = [[c.strip() for c in l.strip().strip('|').split('|')] for l in lines if l.startswith('|')]
     if not cells:
         return [], 0, []
-    item, label, grade, caught = needed = [c.casefold() for c in FINDINGS_COLUMNS]
+
+    def column(head, name):
+        return name if name in head else next((c for c in head if c.casefold() == name.casefold()), None)
 
     def like_the_header(n):
-        found = len({c.casefold() for c in cells[n]} & set(needed))
+        found = sum(column(cells[n], c) is not None for c in FINDINGS_COLUMNS)
+        whole = found == len(FINDINGS_COLUMNS)
         ruled = n + 1 < len(cells) and all(TABLE_RULE.fullmatch(c) for c in cells[n + 1])
-        return found == len(needed), ruled, found
+        return whole and set(FINDINGS_COLUMNS) <= set(cells[n]), whole, not whole and ruled, found
     at = max(range(len(cells)), key=like_the_header)
-    head = [c.casefold() for c in cells[at]]
-    missing = [c for c in FINDINGS_COLUMNS if c.casefold() not in head]
+    head = cells[at]
+    item, label, grade, caught, family = (column(head, c) for c in (*FINDINGS_COLUMNS, 'Family'))
+    missing = [c for c in FINDINGS_COLUMNS if column(head, c) is None]
     if missing:
         return [], 0, missing
     table, got, unknown = severity.table(ws, review_check.CODE), [], 0
@@ -1373,7 +1377,7 @@ def escapes(ws, items):
             continue
         unranked = set()
         if severity.rank(r.get(grade, ''), table, unranked) < 2:
-            got.append((shown(r.get(label, ''), LABEL_CHARS) or 'no class', review_check.family_of(r.get('family')), r[item]))
+            got.append((shown(r.get(label, ''), LABEL_CHARS) or 'no class', review_check.family_of(r.get(family)), r[item]))
             unknown += bool(unranked)
     return got, unknown, []
 
