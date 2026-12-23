@@ -830,6 +830,18 @@ class Unread(Case):
 
 
 
+class FileTools(Case):
+    def test_a_file_write_in_a_card_session_leaves_no_error_line_and_a_push_is_still_checked(self):
+        for tool, given in (('Write', {'content': 'x'}), ('Edit', {'old_string': 'x', 'new_string': 'y'})):
+            path = str(self.ws / 'sessions' / 'refund-letter' / 'plan.md')
+            self.assertIsNone(hooks.gate({'tool_name': tool, 'tool_input': {'file_path': path, **given}, 'cwd': str(self.ws), 'session_id': 'c1'}))
+        log = self.ws / '.trampo' / 'state' / 'hook-log.jsonl'
+        self.assertNotIn('push-check', log.read_text() if log.exists() else '')
+        self.commit('app/a.py', 'y = 2\n')
+        self.push()
+        self.assertIn('with no passing check on record', self.log())
+
+
 class Delete(Case):
     def test_a_colon_delete_is_skipped_like_delete_whatever_is_unpushed(self):
         f = self.ws / 'workspace.yaml'

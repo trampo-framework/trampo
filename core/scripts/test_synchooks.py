@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
 import prepush  # noqa: E402
+import shellread  # noqa: E402
 import test_wiring as wiring  # noqa: E402
 
 
@@ -149,6 +151,32 @@ class StopGate(Case):
         found = self.stop(self.ran(edit))
         self.assertIn('notes/brief.md (written by a shell command)', found['block'])
         self.assertNotIn('notes/report.md', found['block'])
+
+    def test_a_command_is_read_once_however_many_files_changed(self):
+        (self.ws / 'notes').mkdir()
+        for n in range(12):
+            (self.ws / f'notes/{n}.md').write_text('x\n')
+        # more commands than the reader keeps in memory
+        cmds = [f'git log -{n} > /tmp/{n}' for n in range(40)] + ['echo x > notes/3.md', "sed -i '' s/a/b/ notes/7.md"]
+        with mock.patch.object(shellread, 'joined_outputs_split', wraps=shellread.joined_outputs_split) as read:
+            found = self.stop(*map(self.ran, cmds))['block']
+        self.assertEqual(re.findall(r'notes/(\d+)\.md \(written by a shell command\)', found), ['3', '7'])
+        self.assertLessEqual(read.call_count, len(cmds))
+
+    def rows(self):
+        log = self.ws / '.trampo/state/hook-log.jsonl'
+        return [json.loads(l) for l in log.read_text().splitlines()] if log.is_file() else []
+
+    def test_a_check_out_of_time_lets_the_turn_end_and_logs_one_line(self):
+        (self.ws / 'a.md').write_text('x\n')
+        for slow in ('scripted', 'worker_stopped'):
+            with self.subTest(slow), mock.patch.object(hooks, 'TURN_SECONDS', 0.3), mock.patch.object(hooks, slow, lambda *_: time.sleep(20)):
+                before, began = len(self.rows()), time.monotonic()
+                self.assertIsNone(self.stop('a.md'))
+                self.assertLess(time.monotonic() - began, 5)
+                self.assertEqual([(r['hook'], r['session'], r['error']) for r in self.rows()[before:]], [('sync-gate', 'c1', 'OutOfTime')])
+        self.assertIn('a.md', self.stop('a.md')['block'])
+        self.assertNotIn('error', self.rows()[-1])
 
     def test_a_shared_folder_has_no_commit_to_wait_for(self):
         files = testenv.workspace(Path(self.tmp.name) / 'files', 'files')

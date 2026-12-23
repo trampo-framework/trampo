@@ -201,7 +201,7 @@ def transcript_of(data):
 
 
 # with the longest wait of each hook these stay under its limit in hooks.json
-MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS = 1.0, 2.5, 6.0, 4.0, 6.0
+MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SECONDS = 1.0, 2.5, 6.0, 4.0, 6.0, 15.0
 # a second reading that is not done by then is dropped, so that the push check still runs
 JOINED_BY = 10.0
 MOST_WORKSPACES = 5
@@ -2081,7 +2081,8 @@ def answer_of(ws, data, cmd, path, cwd, unreadable, away):
     if reach:
         return reach
     cfg = approval.approved_config(ws)
-    PENDING.append((ws, data, cmd, cwd))
+    if cmd:
+        PENDING.append((ws, data, cmd, cwd))
     try:
         flagged = guard_why(ws, data, cmd, path)
     except Exception as e:  # the guard only advises; a failure in it must never skip the gate checks below
@@ -2279,9 +2280,13 @@ def scripted(ws, transcript, session):
     cmds = [c for c in (shell_text(call['tool_name'], call['tool_input']) for call in calls) if c]
     if cmds:
         ok, ahead = common.git(ws, 'diff', '--name-only', '-z', f'{common.team_ref(ws)}...HEAD')
-        for rel in dict.fromkeys(changed(ws) + (ahead.split('\0') if ok else [])):
-            if rel and rel not in out and not HOOK_APPENDED.match(rel) and any(shellread.shell_write(c, [rel], by_target=True) for c in cmds):
-                out[rel] = 'written by a shell command'
+        paths = [rel for rel in dict.fromkeys(changed(ws) + (ahead.split('\0') if ok else []))
+                 if rel and rel not in out and not HOOK_APPENDED.match(rel)]
+        wrote = set()
+        # shellread keeps its reading of the last few commands only, so all files are asked of one command before the next
+        for c in dict.fromkeys(cmds):
+            wrote.update(rel for rel in paths if rel not in wrote and shellread.shell_write(c, [rel], by_target=True))
+        out.update((rel, 'written by a shell command') for rel in paths if rel in wrote)
     return out
 
 
@@ -2326,13 +2331,29 @@ def asked_in_folder(data, seconds, ask):
 def sync_gate(data):
     """Stop: a session does not end a turn with files it wrote itself left uncommitted or, for a person's session,
     committed but not on origin. A spawned worker is logged only: whoever spawned it commits and pushes for it."""
+    def check():
+        try:
+            worker_stopped(data)
+        except Exception:
+            pass
+        if data.get('stop_hook_active'):
+            return None
+        return asked_in_folder(data, 2 * STOP_SECONDS, lambda ws: unshared(ws, data))
     try:
-        worker_stopped(data)
-    except Exception:
-        pass
-    if data.get('stop_hook_active'):
-        return None
-    return asked_in_folder(data, 2 * STOP_SECONDS, lambda ws: unshared(ws, data))
+        return limited(TURN_SECONDS, check)
+    except OutOfTime:
+        try:
+            limited(1, lambda: out_of_time(data))
+        except (Exception, OutOfTime):
+            pass
+    return None
+
+
+def out_of_time(data):
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd)
+    if ws:
+        common.hook_log(ws, {'hook': 'sync-gate', 'session': data.get('session_id'), 'error': OutOfTime.__name__})
 
 
 def unshared(ws, data):

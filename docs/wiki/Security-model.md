@@ -401,6 +401,9 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   refuse. The skip is logged by name in the workspace's `.trampo/state/hook-log.jsonl` when the call is in a workspace
   the hook can find; outside one, nothing is logged.
   The one check that refuses when unsure is git's pre-push hook.
+- The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
+  turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in that log. Where several workspaces have a
+  say, each gets a share of that time, and one that overruns it is logged as `workspace`.
 - A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, each with its
   own settings and records, so a second file adds refusals and removes none. What stays open:
   - A session that moves to an unrelated folder with a `workspace.yaml` answers to that file, as between two workspaces
