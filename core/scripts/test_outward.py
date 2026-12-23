@@ -249,14 +249,14 @@ class Publish(test_run.Case):
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
         self.assertIn('its work area waits to be claimed', self.cmd('state'))
 
-    def proved(self, text='app\nsrc\n'):
+    def proved(self, proof='**W-1: works**\n'):
         """W-1 with its proof posted and its claims released, not moved yet."""
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
-        area(self.ws, 'W-1', text)
+        area(self.ws, 'W-1', 'app\nsrc\n')
         self.cmd('publish', 'W-1')
         hand(self.ws, 'W-1', 'aaa1111')
         self.cmd('publish', 'W-1')
-        hand(self.ws, 'W-1', 'aaa1111', proof='**W-1: works**\n')
+        hand(self.ws, 'W-1', 'aaa1111', proof=proof)
         self.assertIn('proof posted', self.cmd('publish', 'W-1'))
         self.assertEqual((claims.shared(self.ws), machine()), ([], []))
 
@@ -331,33 +331,44 @@ class Publish(test_run.Case):
         self.moved('Coding')
         self.opened()
 
-    def test_a_park_and_a_return_without_ready_open_no_round(self):
+    def test_a_move_on_or_a_park_and_a_return_to_the_same_phase_opens_no_round(self):
         self.proved()
-        self.moved('parked', 'Coding')
-        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
-        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        for to in ('parked', 'Coding', 'Local checks', 'Waiting review', 'parked', 'Waiting review', 'Evidence on item'):
+            self.moved(to)
+            self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'), to)
+            self.assertIn('nothing new', self.cmd('publish', 'W-1'), to)
         self.assertEqual(claims.shared(self.ws), [])
 
-    def test_a_record_of_an_earlier_version_opens_a_round_only_when_the_phase_log_shows_the_way_back(self):
-        self.proved()
-        self.record('stage')
-        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
-        self.moved('Ready', 'Coding')
-        self.opened()
+    def test_a_move_back_before_ready_opens_a_round_too(self):
+        for way in (('Evidence on item', 'Coding'), ('Waiting review', 'Local checks'), ('Review request', 'parked', 'Coding')):
+            with self.subTest(way=way):
+                self.proved(f'**W-1: works, {way}**\n')
+                self.moved(*way)
+                self.opened()
+                outward.release(self.ws, item='W-1')
 
-    def test_a_run_that_takes_over_an_item_another_holder_proved_claims_its_area_at_the_first_publish(self):
+    def test_a_proof_whose_place_in_this_runs_log_is_not_on_record_claims_the_area_again(self):
         self.proved()
-        for stage in ('agent card-agent', 'other 0'):
+        stage = outward.progress(self.ws)[1]['W-1'].get('stage', '')
+        for name, fields in (('an agent or an earlier version posted it', {}), ('another run', {'stage': stage.replace('export', 'other')}),
+                             ('another proof', {'stage': 'x' + stage}), ('a place the log never had', {'stage': stage + '0'})):
             for gone in ((), ('round',)):
-                with self.subTest(stage=stage, gone=gone):
-                    self.record(*gone, stage=stage, **({} if gone else {'round': 'over'}))
+                with self.subTest(name, gone=gone):
+                    self.record('stage', *gone)
+                    self.record(**fields, **({} if gone else {'round': 'over'}))
                     self.opened()
                     outward.release(self.ws, item='W-1')
 
-    def test_a_new_area_is_claimed_at_the_first_publish_when_the_round_before_was_never_closed(self):
+    def test_a_phase_log_that_lost_lines_claims_the_area_again_also_once_it_grew_past_the_place(self):
         self.proved()
-        self.record('round', 'stage')
-        area(self.ws, 'W-1', 'app\nsrc\n')
+        self.moved('Ready', 'Coding')
+        log = self.ws / 'sessions/export/phase-log.md'
+        kept = [l for l in log.read_text().splitlines() if not run.MOVE.match(l)] + [run.Run(self.ws, 'export').text('phase-log').splitlines()[-1]]
+        log.write_text('\n'.join(kept) + '\n')
+        self.opened()
+        outward.release(self.ws, item='W-1')
+        self.record(round='over')
+        self.moved('Local checks', 'Waiting review')
         self.opened()
 
     def test_a_publish_with_nothing_new_frees_no_claim_of_the_items_worker_or_of_an_agent(self):

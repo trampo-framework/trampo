@@ -79,7 +79,6 @@ LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build',
           'Triaging findings', 'Deploy to test', 'Waiting test deploy', 'Test checks', 'Evidence on item', 'Ready',
           'Peer review', 'Owner review', 'Ready for release', 'Merged', 'Released', 'Done')
 WORKED = LADDER[:LADDER.index('Ready')]
-UNPROVEN = ('Open', *WORKED)
 # where an item stands on its posted proof until a person merges it
 PROVEN = LADDER[LADDER.index('Ready'):LADDER.index('Merged')]
 OFF_LADDER = ('parked', 'Open', 'Abandoned')
@@ -344,8 +343,7 @@ def apply(run, batch, skipped=None):
                               f"{', '.join(OFF_LADDER)}")
             if not why:
                 raise Refused(f'{where}: a move says why')
-            back = to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
-            if back and not CAUSE.match(why):
+            if went_back(was, to) and not CAUSE.match(why):
                 raise Refused(f'{where}: a move back to {to} from {was} opens its why with a cause token: ci: review: qa: po: reopen: '
                               'ext: scope:')
             line = f'{stamp()} {item} {was} -> {to}  {why}'
@@ -521,16 +519,22 @@ def typed(run):
 
 def area_note(run, item, phase, seen):
     """What the worker's work area waits for from the controller, or None. Parking and Ready release it on purpose."""
-    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stage(run, item)) if phase in UNPROVEN else None
+    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stages(run, item)) if phase in ('Open', *WORKED) else None
 
 
-def stage(run, item):
-    """This run and how often the item came back from Ready or later in it, or None while no one works on the item."""
-    backs, proven, to = 0, False, 'Open'
-    for to in (to for _, i, _, to, _ in run.moves() if i == item):
-        if to != 'parked':
-            backs, proven = backs + (proven and to in UNPROVEN), to not in UNPROVEN
-    return f'{run.name} {backs}' if to in UNPROVEN else None
+def went_back(was, to):
+    return to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
+
+
+def stages(run, item):
+    """The places in the phase log where a proof posted then still stands, the present one last; none when lines are missing."""
+    places, at, ladder = [f'{run.name} 0'], 'Open', 'Open'
+    for n, (was, to) in enumerate(((was, to) for _, i, was, to, _ in run.moves() if i == item), 1):
+        if was != at:
+            return []
+        places = [*([] if went_back(ladder, to) else places), f'{run.name} {n}']
+        at, ladder = to, to if to in LADDER else ladder
+    return places
 
 
 def claims_once(run):
@@ -2011,7 +2015,7 @@ def publish(run, item):
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
     word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True),
-                                        stage=stage(run, item))
+                                        stages=stages(run, item))
     if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
     if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
@@ -2023,7 +2027,7 @@ def publish(run, item):
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
             'waiting': f'run publish again{" once the item it waits on releases its claim" if value else ""}: nothing else it left goes out until then',
             'ready': onward,
-            'settled': onward if phase in (None, *UNPROVEN) else 'there is nothing to do for it here',
+            'settled': onward if phase in (None, 'Open', *WORKED) else 'there is nothing to do for it here',
             'continue': f'send the worker on, from its record: sessions/{item}/outward.md says what was done',
             'nothing': 'read its report: it handed over nothing new',
             'failed': 'fix what the line above says, or ask its owner'}[word]
