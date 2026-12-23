@@ -452,5 +452,60 @@ class Doctor(Case):
         self.assertTrue(any('core version mismatch' in f and 'upgrade.py .' in f for f in doctor.check(self.ws)[0]))
 
 
+class Versions(Case):
+    def ran(self, *rows):
+        self.put_run({'A-1': 'Done'})
+        self.put('telemetry/events/tide-1.jsonl', ''.join(json.dumps(
+            {'ts': f'2026-12-20T{n + 9:02d}:00:00Z', 'sid': 'tide-1', 'subject': 'tide', 'kind': 'run', 'sitting': 'c1', **row}) + '\n'
+            for n, row in enumerate(rows)))
+
+    def lines(self):
+        out = self.run_it('--run', 'tide')[1]
+        return out.split('Versions run tide ran on')[1].split('\n\n')[0].splitlines()[1:]
+
+    def commit(self, version, message):
+        self.pin(version)
+        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml')
+        testenv.sh(self.ws, 'git', 'commit', '-qm', message)
+        return testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD')[:10]
+
+    def test_the_start_and_each_change_come_with_time_session_and_the_commit_of_the_yes(self):
+        self.commit('0.13.0', 'Set up')
+        moved = self.commit('0.13.1', 'Move on\n\nApproved-by: Robin Vale typed-7')
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text() + 'language: en\n')
+        testenv.sh(self.ws, 'git', 'commit', '-qam', 'Another line')
+        silent = self.commit('0.14.0', 'Move on again')
+        self.ran({'ev': 'start', 'core_version': '0.13.0'}, {'ev': 'touch'},
+                 {'ev': 'version', 'core_before': '0.13.0', 'core_version': '0.13.1'},
+                 {'ev': 'start', 'core_version': '0.13.1', 'sitting': 'c2'},
+                 {'ev': 'start', 'core_version': '0.14.0', 'sitting': 'c3'},
+                 {'ev': 'version', 'core_before': '0.14.0', 'core_version': '0.99.0', 'sitting': 'c3'},
+                 {'ev': 'version', 'core_before': '0.13.0', 'core_version': '0.13.1', 'subject': 'other'})
+        self.assertEqual(self.lines(), [
+            '  2026-12-20T09:00:00Z  0.13.0, session c1 opened the run',
+            f'  2026-12-20T11:00:00Z  0.13.1, session c1 went on under it, after 0.13.0; commit {moved} set core_version, Approved-by: Robin Vale typed-7',
+            f'  2026-12-20T13:00:00Z  0.14.0, session c3 opened the run again; commit {silent} set core_version, with no Approved-by line',
+            '  2026-12-20T14:00:00Z  0.99.0, session c3 went on under it, after 0.14.0; no commit in this checkout sets core_version to it, so no yes is on record'])
+
+    def test_a_comment_on_the_line_is_no_yes_and_a_version_set_again_counts_from_then(self):
+        self.commit('0.13.0', 'Set up')
+        first = self.commit('0.13.1', 'Move on\n\nApproved-by: Robin Vale typed-7')
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text().replace('0.13.1', '0.13.1 # the version we run'))
+        testenv.sh(self.ws, 'git', 'commit', '-qam', 'A comment')
+        self.assertIn(f'commit {first} set core_version, Approved-by: Robin Vale typed-7', upgrade.yes_for(self.ws, (0, 13, 1)))
+        self.commit('0.13.0', 'Back')
+        again = self.commit('0.13.1', 'Move on again')
+        self.assertIn(f'commit {again} set core_version, with no', upgrade.yes_for(self.ws, (0, 13, 1)))
+
+    def test_a_run_with_no_version_on_record_says_so(self):
+        self.ran({'ev': 'start'})
+        self.assertEqual(self.lines(), ['  none on record'])
+
+    def test_with_no_git_no_commit_is_named(self):
+        self.put('workspace.yaml', 'storage: files\ncore_version: 0.13.1\napprovers:\n  - Robin Vale\n')
+        self.ran({'ev': 'start', 'core_version': '0.13.0'}, {'ev': 'version', 'core_before': '0.13.0', 'core_version': '0.13.1'})
+        self.assertIn('storage: files no commit', self.lines()[1])
+
+
 if __name__ == '__main__':
     unittest.main()
