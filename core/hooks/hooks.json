@@ -31,7 +31,7 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py index",
-            "timeout": 5
+            "timeout": 20
           }
         ]
       },
