@@ -66,7 +66,7 @@ class LeftOut(World):
         self.assertTrue(self.said('Grep', pattern='foo', path=str(self.ws), glob='*.settings.json', output_mode='content'))
         self.assertIn(f'{self.ws.resolve()}/**/*.settings.json', self.data()['sandbox']['filesystem']['denyRead'])
 
-    def test_every_setting_a_team_writes_in_workspace_yaml_is_known(self):
+    def test_a_dispatch_with_every_setting_under_run_is_known(self):
         (self.ws / 'sessions/export/readiness.md').write_text(
             (self.ws / 'sessions/export/readiness.md').read_text().replace('- W-1: none', '- W-1: test.example.invalid', 1))
         self.team('run:\n  credential_dirs:\n    - ~/.cloud-keys\n  allowed_domains:\n    - Test.example.invalid\n  writable_dirs:\n'
@@ -103,6 +103,34 @@ class LeftOut(World):
         self.assertEqual(self.found(), [])
 
 
+    def test_a_file_in_the_shape_of_an_older_version_is_known(self):
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        top, git = str(self.ws.resolve()), '/w/code/.git'
+        box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
+               'filesystem': {'allowWrite': ['/w/tree', f'{top}/sessions/W-1', f'{git}/worktrees/tree', f'{git}/objects'],
+                              'denyWrite': ['~/.ssh', f'{top}/.trampo/state/ask', '~/.cloud-keys'], 'denyRead': []},
+               'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': []}}
+        cache = f'{git}/worktrees/tree/trampo-cache'
+        deny = {'deny': ['Bash(*slot.py * tracker move*)', 'Bash(git push*)', 'mcp__chat__post']}
+        for shape in ({'sandbox': box, 'permissions': deny, 'env': {'TRAMPO_PORTS': '20000-20009', 'TRAMPO_WORKER': 'W-1', 'XDG_CACHE_HOME': cache,
+                                                                    'PIP_CACHE_DIR': f'{cache}/pip'},
+                       'worktree': {'bgIsolation': 'none'}, 'crossSessionInbound': 'accept'},
+                      {'sandbox': box, 'permissions': deny, 'env': {'TRAMPO_WORKER': '1'}}, {'sandbox': box}):
+            self.put(shape)
+            self.assertEqual(self.found(), [], shape)
+            self.assertIsNone(self.shell('grep -rn foo sessions'))
+            self.put({**shape, 'env': {**shape.get('env', {}), 'CLOUD_PROFILE': 'abc'}})
+            self.assertTrue(self.found(), shape)
+
+    def test_a_deny_rule_a_path_or_a_host_of_the_teams_is_known(self):
+        self.team_settings({'permissions': {'deny': ['Bash(send abc*)']}, 'claudeMdExcludes': ['/abc/**'],
+                            'sandbox': {'failIfUnavailable': True, 'filesystem': {'denyRead': ['/abc'], 'denyWrite': ['/abc'], 'allowRead': ['/abc']},
+                                        'network': {'deniedDomains': ['abc.example.invalid']},
+                                        'credentials': {'envVars': [{'name': 'ABC', 'mode': 'deny'}], 'files': [{'path': '/abc', 'mode': 'deny'}]}}})
+        self.go()
+        self.assertEqual(self.found(), [])
+
+
 class Counted(World):
     def counts(self, why, top='sessions', follow=False):
         self.assertTrue(self.found(top, follow), why)
@@ -116,18 +144,16 @@ class Counted(World):
         for cmd in SEARCHES[:4]:
             self.assertTrue(self.shell(cmd), cmd)
 
-    def test_anything_a_teams_shared_settings_bring_counts(self):
+    def test_a_variable_a_program_or_a_secret_from_the_teams_shared_settings_counts(self):
         hook = {'PreToolUse': [{'hooks': [{'type': 'command', 'command': 'check --key abc'}]}]}
         for given in ({'env': {'TEAM_X': 'abc'}}, {'env': {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': 'X: abc'}},
                       {'hooks': hook}, {'apiKeyHelper': 'print abc'}, {'mcpServers': {'x': {'headers': {'X': 'abc'}}}}, {'model': 'opus'},
-                      {'sandbox': {'failIfUnavailable': True}},
-                      {'permissions': {'deny': ['Bash(send abc*)']}}, {'permissions': {'ask': ['Bash(send abc*)']}},
-                      {'claudeMdExcludes': ['/abc/**']}, {'sandbox': {'filesystem': {'denyRead': ['/abc']}}},
-                      {'sandbox': {'filesystem': {'denyWrite': ['/abc']}}}, {'sandbox': {'filesystem': {'allowRead': ['/abc']}}},
-                      {'sandbox': {'network': {'deniedDomains': ['abc.example.invalid']}}},
-                      {'sandbox': {'credentials': {'envVars': [{'name': 'ABC', 'mode': 'deny'}]}}},
-                      {'sandbox': {'credentials': {'envVars': [{'name': 'NPM_TOKEN', 'mode': 'deny', 'note': 'abc'}]}}},
-                      {'sandbox': {'credentials': {'files': [{'path': '/abc', 'mode': 'deny'}]}}}):
+                      {'env': {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.abbrev', 'GIT_CONFIG_VALUE_0': '9'}},
+                      {'permissions': {'ask': ['Bash(send abc*)']}}, {'permissions': {'deny': ['Bash(send --token=abc123*)']}},
+                      {'permissions': {'deny': ['Bash(send -H "Authorization: Bearer abc"*)']}}, {'claudeMdExcludes': ['/sk-abcdefghij0123456789/**']},
+                      {'sandbox': {'filesystem': {'denyRead': ['/password=abc123']}}},
+                      {'sandbox': {'network': {'deniedDomains': ['https://me:abc@example.invalid']}}},
+                      {'sandbox': {'credentials': {'envVars': [{'name': 'NPM_TOKEN', 'mode': 'deny', 'value': 'abc'}]}}}):
             with self.subTest(given):
                 self.team_settings(given)
                 self.go()
@@ -137,13 +163,13 @@ class Counted(World):
         self.go()
         good = self.data()
         for name, value in (('TOKEN_X', 'abc'), ('TRAMPO_PORTS', 'abc'), ('TRAMPO_PORTS', '1-2\n'), ('TRAMPO_PORTS', 7), ('TRAMPO_WORKER', 'W-2'),
-                            ('TRAMPO_WORKER', 'w-1'), ('XDG_CACHE_HOME', '/abc'), ('PIP_CACHE_DIR', '/abc'), ('GIT_CONFIG_COUNT', '2'),
+                            ('TRAMPO_WORKER', 'w-1'), ('XDG_CACHE_HOME', '/abc'), ('PIP_CACHE_DIR', '/abc'), ('GIT_CONFIG_COUNT', 'abc'), ('XDG_CACHE_HOME', '/token=abc123/trampo-cache'),
                             ('GIT_CONFIG_KEY_0', 'http.extraHeader'), ('GIT_CONFIG_VALUE_0', 'abc'), ('GIT_CONFIG_KEY_1', 'x.y'),
                             ('git_config_count', '1')):
             with self.subTest(name=name, value=value):
                 self.put({**good, 'env': {**good['env'], name: value}})
                 self.counts(name)
-        for env in ({}, [], 'abc', None):
+        for env in ([], 'abc', None):
             self.put({**good, 'env': env})
             self.counts(env)
         self.put(good)
@@ -163,13 +189,14 @@ class Counted(World):
                 holder = holder[key]
             last = ('top', *way)[-1]
             was = holder[last]
-            odd = [{**was, 'x': 'abc'}] if isinstance(was, dict) else [[*was, 'abc'], [*was, {'x': 'abc'}]] if isinstance(was, list) else ['abc', {'x': 'abc'}]
+            odd = [{**was, 'x': 'abc'}] if isinstance(was, dict) else \
+                [[*was, 'token=abc123'], [*was, {'x': 'abc'}], [*was, 7]] if isinstance(was, list) else ['token=abc123', {'x': 'abc'}, 7]
             for new in odd:
                 holder[last] = new
                 self.put(data['top'])
                 self.assertTrue(self.found(), (way, new))
 
-    def test_a_file_that_is_not_as_dispatch_writes_it_counts(self):
+    def test_a_file_that_is_no_plain_json_object_counts(self):
         self.go()
         text = self.file.read_text()
         twice = text.replace('{\n', '{\n "env": {"TOKEN_X": "abc"},\n', 1)

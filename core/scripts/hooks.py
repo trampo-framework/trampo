@@ -1199,7 +1199,7 @@ def worker_reach_why(ws, data, path):
         mine, theirs = ([p.casefold() for p in Path(os.path.realpath(x)).parts] for x in (path, top))
         return inside(path, top) or mine[:len(theirs)] == theirs
     if own == shared:
-        in_git = any(under(os.path.join(shared, f)) for f in common.CLONE_GIT_DENIED)
+        in_git = any(under(os.path.join(shared, f)) for f in run.CLONE_GIT_DENIED)
     else:
         tree = str(bound['worktree'])
         in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or \

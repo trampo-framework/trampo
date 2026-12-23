@@ -226,14 +226,17 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `--dereference-recursive`, `-d recurse`, `-drecurse` or `--directories=recurse` (and `--directories recurse`), and
   follows links for `-R` and `--dereference-recursive`; rg always walks, and counts a hidden file only with
   `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). rg's `-L` follows links and prints
-  matches, so it is not read as grep's quiet `-L`. The walk, and nothing else, leaves out a worker's settings file that
-  holds only what dispatch writes itself: `sessions/<run>/workers/<item>.settings.json` in a workspace, a regular file
-  that no link leads to, spelled as dispatch spells it. Its variables may be the port block, `TRAMPO_WORKER`, the two
-  cache folders and git's rebase setting, each in the form dispatch gives it. Its other parts may be the sandbox and
-  deny rules, with texts from `run:` in `workspace.yaml`. A file with anything else counts as secret: a variable from
-  `run: credential_env`, or anything the team's shared settings brought (a variable, a hook, a deny rule, a helper, a
-  server, a sandbox setting). So does one that can't be read, and any `*.settings.json` in another place. Reading a worker's file by name
-  stays refused, and no worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
+  matches, so it is not read as grep's quiet `-L`. The walk, and nothing else, leaves out a worker's settings file in
+  which it finds none, whichever version wrote it: `sessions/<run>/workers/<item>.settings.json` in a workspace, a regular
+  file of at most 256 KiB that no link leads to. Its variables may only be Trampo's own, each in its expected form (the
+  port block, `TRAMPO_WORKER`, the two cache folders and git's rebase setting). Beside them it may only hold `permissions`
+  with deny rules, `worktree`, `crossSessionInbound`, `claudeMdExcludes`, and in `sandbox` switches, paths, hosts, sockets
+  and the names of denied variables. A pattern search for common secret shapes must find nothing in any of these texts.
+  So a deny rule, a path or a host the team wrote is printed by a search, unless one of those patterns finds a secret in
+  it: a secret in another shape there, such as `Bash(send abc123*)`, is not noticed. A file with any other variable
+  (`run: credential_env`), an ask rule, a hook, a helper, a server or any other key counts as secret. So does one that
+  can't be read, and any `*.settings.json` in another place. Reading a worker's file by name stays refused, and no
+  worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
   tracks, with three patterns that leave out names starting with a dot, what lies in such folders, and every `.json`
   file, since the check does not look at which files `git grep` reads. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a
   `( )` or `{ }` group, a loop, a function, `eval`, a substitution or a `bash -c`), each command after the change is judged

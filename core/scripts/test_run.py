@@ -3827,7 +3827,7 @@ class GitFolders(Caches):
         self.assertEqual(self.write_as_worker(lone / 'src' / 'app.py', item='W-3'), '')
         self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / 'worktrees' / 'x' / 'HEAD', item='W-3'))
         box = json.loads((self.ws / 'sessions/export/workers/W-3.settings.json').read_text())
-        for rel in common.CLONE_GIT_DENIED:
+        for rel in run.CLONE_GIT_DENIED:
             self.assertIn(f'{(lone / ".git").resolve()}/{rel}', box['sandbox']['filesystem']['denyWrite'])
         self.assertEqual(box['env']['XDG_CACHE_HOME'], f'{(lone / ".git").resolve()}/trampo-cache')
 
