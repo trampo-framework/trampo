@@ -273,21 +273,36 @@ def put(ws, rec):
 def take(ws, kind, key, item, holder, paths=()):
     """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
     caller waits on, or UNSHARED while this copy's claim is not in the store, plus `refused`, what stopped it said last."""
-    code, said = 0, ''
+    import agent
+    code, said, old = 0, '', None
     want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
             'copy': copy_of(ws)}
-    held = dict(local(ws))
-    name = next(iter(own(ws, kind, want['item'], want['key'], want['paths'], held.items())), None)
-    if name and held[name].get('holder') != str(holder):
+
+    def mine():
+        held = local(ws)
+        return next(((n, r) for n, r in held if n in own(ws, kind, want['item'], want['key'], want['paths'], held)), (None, {}))
+    name, rec = mine()
+    if name and rec.get('holder') != str(holder):
+        # another copy may have freed it already, and a change to a file origin deleted stops every later sync
+        code, said = agent.synced(ws)
+        if code != 0:
+            return UNSHARED if code == ANOTHER_SYNC_RUNS else {**UNSHARED, 'refused': last_lines(said)}
+        name, rec = mine()
+    f = Path(ws) / DIR / str(name)
+    if name and rec.get('holder') != str(holder):
+        old = f.read_text(encoding='utf-8')
         # the holder before this one frees its claims by its own name, and its session says nothing of the new one
-        rec = {**{k: v for k, v in held[name].items() if k != 'session'}, 'holder': str(holder), 'at': stamp()}
-        (Path(ws) / DIR / name).write_text(json.dumps(rec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+        rec = {**{k: v for k, v in rec.items() if k != 'session'}, 'holder': str(holder), 'at': stamp()}
+        f.write_text(json.dumps(rec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     order = shared(ws)
     if name is None or dict(order).get(name, {}).get('holder') != str(holder):
         if name is None:
             level(ws)
         else:
             code, said = sent(ws, name, want)
+            if code != 0 and old and not landed(ws, [f'{DIR}/{name}']):
+                f.write_text(old, encoding='utf-8')
+                ran(ws, 'restore the claim', 'reset', '-q', '--', f'{DIR}/{name}')
         order = shared(ws)
     if name is None:
         over = next((r for _, r in order if clash(r, want)), None)
