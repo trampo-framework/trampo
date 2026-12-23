@@ -39,7 +39,8 @@ proof without that last line is interim and is not posted: `publish` says so, an
 ready, parked or taken over, each of which `run.py write` releases. A proof goes out only while its item holds the
 lock with its commit deployed: after a release, `publish` deploys the commit again and sends the worker back to its
 checks. A work area the worker left in `sessions/<item>/area.md` is claimed first: send the worker on once `publish`
-claims it, and one held by another item waits like the lock. The `publish` that claims a work area sends nothing out:
+claims it, and one held by another item waits like the lock. While its worker waits for that claim, or added paths to a
+claimed area, `run.py state` and the line `run.py wait` ends with say so and print the `publish` command: run it at once. The `publish` that claims a work area sends nothing out:
 a commit or a final proof left beside it goes out at the next `publish`, and the output says so. A posted
 proof moves its item to Ready only while it covers the newest shared commit: after a newer commit, or a work area claimed
 for a second round, `publish` keeps the claims and says the worker writes its proof anew, and `run.py write` refuses the

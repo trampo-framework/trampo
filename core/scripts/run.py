@@ -3,8 +3,8 @@
 
   run.py --ws W --run R plan ITEM...            read each item from the tracker slot, write the run ledger, print the lanes
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
-                                                worker has ended or runs without the gate hook, with what to do about
-                                                it, and the finished worktrees
+                                                worker has ended, runs without the gate hook or waits for its work
+                                                area to be claimed, with what to do about it, and the finished worktrees
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start and that its hooks would find
@@ -508,6 +508,11 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
+def area_note(run, item, phase):
+    """What the worker's work area waits for from the controller, or None. Parking and Ready release it on purpose."""
+    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}') if phase in ('Open', *WORKED) else None
+
+
 def unproven(run, item):
     """Why the item may not stand at Ready on its proof, or None."""
     return outward.old_proof(run.ws, item, publish=f'{typed(run)} publish {item}')
@@ -541,6 +546,8 @@ def state(run, item=None):
         lines += [f'  {item}: {old}'] if old else []
         fate = worker_fate(run, item, listing) if phases.get(item) in WORKED else None
         lines += ['  ' + worker_next(run, item, *fate)] if fate else []
+        area = area_note(run, item, phases.get(item, 'Open'))
+        lines += [f'  {item}: {area}'] if area else []
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
@@ -558,6 +565,8 @@ def state(run, item=None):
             lines.append(f'  {i}: {worker_next(run, i, *fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
+        area = area_note(run, i, phase)
+        lines += [f'  {i}: {area}'] if area else []
         blind = ungated(run, i, listing, fate if phase in WORKED else None)
         lines += [f'  {i}: {blind}'] if blind else []
         old = phase in PROVEN and outdated(run, i)
@@ -2143,8 +2152,13 @@ def wait(run, since, minutes):
         time.sleep(WAIT_POLL_SECONDS)
     if not stops:
         return [f'no worker turn ended in {minutes} minutes: run.py state, then wait again']
-    return [f"{item}: its worker's turn ended at {at} (session {session or 'unknown'}): read sessions/{item}/ and "
-            f'run.py state, then wait again with --since {at}' for item, at, session in stops]
+    phases, said = run.phases(), []
+    for item, at, session in stops:
+        said.append(f"{item}: its worker's turn ended at {at} (session {session or 'unknown'}): read sessions/{item}/ and "
+                    f'run.py state, then wait again with --since {at}')
+        area = area_note(run, item, phases.get(item, 'Open'))
+        said += [f'{item}: {area}'] if area else []
+    return said
 
 
 def main(argv=None):

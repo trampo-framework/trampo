@@ -124,6 +124,70 @@ class Publish(test_run.Case):
         self.team(TEAM)
         self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
 
+    def kept(self):
+        top = self.ws / 'sessions'
+        return [sorted((str(f), f.read_bytes()) for f in top.rglob('*') if f.is_file()), testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD')]
+
+    def wakes(self, item):
+        mark = common.state_dir(self.ws) / f'worker-stop.{item}'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(json.dumps({'at': run.now_stamp(), 'session': 'w9'}))
+        return self.cmd('wait', '--since', '2020-01-01T00:00:00.000000Z', '--minutes', '0')
+
+    def test_a_work_area_that_waits_to_be_claimed_is_said_by_state_and_wait_with_the_command_and_nothing_changes(self):
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
+        self.assertNotIn('work area', self.cmd('state') + self.cmd('state', 'W-1') + self.wakes('W-1'))
+        area(self.ws, 'W-1', 'app\nsrc/export\n')
+        before = self.kept()
+        for said in (self.cmd('state'), self.cmd('state', 'W-1'), self.wakes('W-1')):
+            self.assertIn('its work area waits to be claimed', said)
+            self.assertIn('--run export publish W-1`', said)
+        self.assertEqual(self.kept(), before)
+        self.cmd('publish', 'W-1')
+        self.assertNotIn('work area', self.cmd('state') + self.cmd('state', 'W-1') + self.wakes('W-1'))
+        area(self.ws, 'W-1', 'app\nsrc/export\nsrc/menu\n')
+        for said in (self.cmd('state'), self.wakes('W-1')):
+            self.assertIn('1 path was added to its claimed work area', said)
+            self.assertIn('publish W-1`', said)
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'waits'})
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+
+    def test_a_work_area_held_by_another_item_is_not_said_to_wait_for_the_controller_until_it_is_free(self):
+        self.write(*({'op': 'move', 'item': i, 'to': 'Coding', 'why': 'dispatched'} for i in ('W-1', 'W-3')))
+        area(self.ws, 'W-1', 'app\nsrc\n')
+        area(self.ws, 'W-3', 'app\nsrc/export\n')
+        self.cmd('publish', 'W-1')
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-3'))
+        claims.release(self.ws, item='W-1')
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'waits'})
+        self.assertIn('W-3: its work area waits to be claimed', self.cmd('state'))
+
+    def test_a_work_area_that_cannot_be_read_or_claimed_is_said_to_be_so(self):
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
+        area(self.ws, 'W-1', 'app\n../other\n')
+        self.assertIn('its work area cannot be claimed as written in sessions/W-1/area.md: ../other is not a path inside the area', self.cmd('state'))
+        f = self.ws / 'sessions/W-1/area.md'
+        f.unlink()
+        f.symlink_to(self.top / 'elsewhere')
+        for said in (self.cmd('state'), self.wakes('W-1')):
+            self.assertIn('whether its work area waits to be claimed cannot be told: sessions/W-1/area.md', said)
+
+    def test_an_item_whose_proof_is_posted_needs_no_area_so_none_is_said_to_wait(self):
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
+        area(self.ws, 'W-1', 'app\n')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111', proof='**W-1: works**\n')
+        self.assertIn('move it on to Ready', self.cmd('publish', 'W-1'))
+        self.assertEqual([r for _, r in claims.shared(self.ws) if r['kind'] == 'area'], [])
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'proved'})
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        area(self.ws, 'W-1', 'app\n')
+        self.assertIn('its work area waits to be claimed', self.cmd('state'))
+
     def test_the_controller_shares_deploys_under_the_lock_and_posts_the_proof_from_the_workers_files(self):
         hand(self.ws, 'W-1', 'aaa1111')
         hand(self.ws, 'W-3', 'ccc3333')
