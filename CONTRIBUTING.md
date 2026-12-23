@@ -19,6 +19,9 @@ repository.
    only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. The
    release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
    not in the seed or template.
+   **A hook command is not renamed or removed within one release**: a running session keeps the old list of hooks until a
+   person reloads it, while the scripts are the new version's already. `test_change_version.py` holds the commands of the
+   last release; at a release, put the new ones there.
 4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`. `scripts/test.py` runs the same suites in parallel and is much faster.
    One suite fails on a new comment block or docstring over one line in a script, or an old one that grew: delete it,
    rename the code, or move the fact to `docs/`. A module docstring the script prints with `__doc__` is usage text and

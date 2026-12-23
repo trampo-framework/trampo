@@ -11,6 +11,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -319,7 +320,7 @@ def declared_why(cmd, path):
         return said
     if cmd and (DECLARES.search(shellread.live(cmd)) or shellread.shell_write(cmd, DECLARED_FILES)
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
-                or shellread.shell_write(cmd, [r'trampo/pinned(?:/[^\s;&|<>"\']*)?'], raw=True)):
+                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions)(?:/[^\s;&|<>"\']*)?'], raw=True)):
         return said
     if cmd and (shellread.sets_git_name(cmd) or shellread.shell_write(cmd, GIT_CONFIG_FILES, raw=True)):
         return ('who is at the keyboard is the git user name, declared by a person: the assistant never changes it, in the '
@@ -2410,7 +2411,7 @@ def _git_main_dir(ws):
     return common_dir
 
 
-def install_hooks(ws, beside, data):
+def install_hooks(ws, beside, data, when='session start'):
     """Puts git's own hooks in place for this workspace and those beside it in its repository, and returns what to say of it."""
     import prepush
     # the runtime's own word for where its transcripts are, not a variable a later command could set
@@ -2421,9 +2422,85 @@ def install_hooks(ws, beside, data):
     said = [f'Trampo: {prepush.kept_note(prepush.hooks_dir(ws), kept)}. Tell the person.'] if kept else []
     if other:
         back = ' To put the other one back, start a session that loads the plugin from that folder.' if os.path.isdir(other) else ''
-        said.append(f"Trampo: this session start replaced git's pre-push check {prepush.named_install(other)} with the one "
+        said.append(f"Trampo: this {when} replaced git's pre-push check {prepush.named_install(other)} with the one "
                     f'{prepush.named_install(prepush.HERE)}.{back} Tell the person.')
     return said
+
+
+def install_checks(ws, cwd, data, seconds=STOP_SECONDS, when='session start'):
+    """Git's own hooks for every workspace a session in `cwd` belongs to, and what to say of it."""
+    said, repositories = [], {}
+
+    def sort(w):
+        home = _git_main_dir(w) if common.storage_of(w) == 'git' else None
+        if home:
+            repositories.setdefault(common.folder_id(home), []).append(w)
+    in_turn(seconds, ws, also_asked(ws, cwd), sort)
+    for w, *beside in repositories.values():
+        try:
+            said.extend(install_hooks(w, beside, data, when))
+        except Exception as e:
+            said.append(f'Trampo: the git hooks could not be installed ({e}); pushes from here are not checked. Tell the person.')
+    return said
+
+
+# with the prompt's own work these stay under the five seconds the prompt hook has
+CHANGE_SECONDS, CHANGE_TRIES = 2.5, 3
+LAST_RAN = re.compile(r'([0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]{1,20})?)(?: ([0-9]))?')
+
+
+def version_file(data):
+    name = re.sub(r'[^\w-]', '', str(data.get('session_id') or ''))
+    return common.config_dir() / 'versions' / name if name else None
+
+
+def keep_version(data):
+    """Not after a compaction: a newer version may run by then, and the next prompt has to see that."""
+    f = version_file(data)
+    if f and data.get('source') != 'compact' and not f.exists():
+        common.write_record(f, common.core_version())
+
+
+def version_changed(data):
+    """At the first prompt after the core changed under a running session: what its start does for a version, once."""
+    f, now = version_file(data), common.core_version()
+    held = common.read_record(f) if f else now
+    if held == now:
+        return None
+    cwd, session = data.get('cwd') or os.getcwd(), data.get('session_id')
+    ws, here = filed_under(data)
+    if held is None and here:
+        held = next((str(e.get('core_version')) for e in reversed(common.session_events(ws, here[0]))
+                     if e.get('ev') == 'start' and e.get('sitting') == session), None)
+    known = LAST_RAN.fullmatch(held or '')
+    was, tries = (known[1], int(known[2] or 0)) if known else (now, 0)
+    if was == now or tries >= CHANGE_TRIES or not (ws or also_asked(ws, cwd)):
+        common.write_record(f, now)
+        return None
+    # counted before the work, so that a hook stopped halfway tries again and not for ever
+    if not common.write_record(f, f'{was} {tries + 1}'):
+        return None
+    try:
+        said = limited(CHANGE_SECONDS, lambda: install_checks(ws, cwd, data, CHANGE_SECONDS, 'change of version'))
+    except OutOfTime:
+        if tries + 1 < CHANGE_TRIES:
+            return None
+        said = [f"Trampo: git's pre-push check of version {now} was not put in within the time. Start a new session, which puts it in. Tell the person."]
+    common.write_record(f, now)
+    subject = subject_of(ws, here[0]) if here else ''
+    run = f' --run {subject}' if here and here[1] == 'run' and subject else ''
+    lost = ''
+    if here:
+        try:
+            common.append(ws, here[0], {'kind': here[1], 'ev': 'version', 'subject': subject or None, 'sitting': session,
+                                        'core_before': was, 'core_version': now})
+        except (OSError, SystemExit) as e:
+            lost = f' The change is not on record ({shown(e, 200)}).'
+    listed = f'python3 -B {shlex.quote(str(common.HERE / "upgrade.py"))} {shlex.quote(str(ws)) if ws else "<workspace>"}{run}'
+    return {'say': '\n'.join([
+        f'Trampo: this session ran version {was} and now runs {now}.{lost} `{listed}` lists what is left to do'
+        + (', and `run.py state` comes next' if run else '') + '. Unless this session was restarted, its skills and its list of hooks change once a '
+        'person types /reload-plugins: if nobody has, ask for it.', *said])}
 
 
 def start(data):
@@ -2431,18 +2508,7 @@ def start(data):
     checkout level with origin in the background so the session never waits on a fetch."""
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
-    said, repositories = [], {}
-
-    def sort(w):
-        home = _git_main_dir(w) if common.storage_of(w) == 'git' else None
-        if home:
-            repositories.setdefault(common.folder_id(home), []).append(w)
-    in_turn(STOP_SECONDS, ws, also_asked(ws, cwd), sort)
-    for w, *beside in repositories.values():
-        try:
-            said.extend(install_hooks(w, beside, data))
-        except Exception as e:
-            said.append(f'Trampo: the git hooks could not be installed ({e}); pushes from here are not checked. Tell the person.')
+    said = install_checks(ws, cwd, data)
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
     common_dir = _git_main_dir(ws)
@@ -2547,19 +2613,25 @@ NO_RECORD = ('Trampo: no record is open for this sitting. If the person gives yo
              'to use the assistant needs none.')
 
 
+def filed_under(data):
+    """(the workspace, (sid, kind) of the ledger this session files under there or None)."""
+    cwd, session = data.get('cwd') or os.getcwd(), data.get('session_id')
+    ws = common.find_workspace(cwd)
+    here = ws and common.active(ws, session)
+    if not here:
+        # its record may be in a workspace around this one
+        ws = in_turn(MARK_SECONDS, None, also_asked(ws, cwd), lambda w: common.active(w, session) and w) or ws
+        here = ws and common.active(ws, session)
+    return ws, here
+
+
 def touch(data):
     """UserPromptSubmit: every prompt that reaches a session with an open ledger is one touch, untagged until the close
     gives it a cause. Counted here because a count typed at the close is a count forgotten. It never blocks a prompt.
-    What this event prints is added to what the assistant reads, so it prints one thing only: that a sitting has no
+    What this event prints is added to what the assistant reads, so this step prints one thing only: that a sitting has no
     record yet, until it has had one."""
     guarded(None, 'mark_worker', lambda: mark_worker(data, prompted=True))
-    cwd = data.get('cwd') or os.getcwd()
-    ws = common.find_workspace(cwd)
-    here = ws and common.active(ws, data.get('session_id'))
-    if not here:
-        # its record may be in a workspace around this one
-        ws = in_turn(MARK_SECONDS, None, also_asked(ws, cwd), lambda w: common.active(w, data.get('session_id')) and w) or ws
-        here = ws and common.active(ws, data.get('session_id'))
+    ws, here = filed_under(data)
     if not here:
         had = ws and (common.state_dir(ws) / ('filed.' + re.sub(r'[^\w-]', '', str(data.get('session_id'))))).exists()
         return {'say': NO_RECORD} if ws and not had else None
@@ -2775,7 +2847,7 @@ def post_tool(data):
 
 
 HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
-         'touch': touch, 'needs-you': needs_you, 'index': index}
+         'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index}
 
 
 def pin(data):
@@ -2800,10 +2872,14 @@ def main(argv=None):
             steps = ['index', *steps]
         if '--with-needs-you' in argv[1:]:
             steps = ['needs-you', *steps]
+        if argv[0] == 'touch':
+            steps.append('version')
     except Exception:  # a hook that cannot tell must not stop the work; the boundary check is the one that fails closed
         return None
     try:
         pin(payload)
+        if argv[0] in ('index', 'start'):
+            keep_version(payload)
     except Exception:
         pass
     found = {'say': [], 'block': [], 'refuse': []}

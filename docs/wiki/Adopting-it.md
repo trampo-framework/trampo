@@ -181,18 +181,28 @@ has opened for it" until the worker has opened its session.
 ## Upgrading later
 
 An installed plugin can keep running an older copy after its source has moved on. After every upgrade update the
-marketplace and the plugin, then start a new session:
+marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
 
 ```bash
 claude plugin marketplace update
 claude plugin update trampo@trampo
 ```
 
+A running session keeps its conversation, its process and its address. A reload runs no start hook, so the session's next prompt
+does what a start does for a version: it puts in the new version's push check in git, says the version before and after, and
+writes one `version` line in the session's ledger. That needs the version the session ran on before: every session
+started on a release after 0.14.0 keeps it. One started on 0.14.0 or earlier is told only when it opened its own record itself;
+in any other, start a new session, which puts the push check in.
+
+Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
+every hook command of the one before it, so update one release at a time or start a new session.
+
 Then ask the assistant to run `core/scripts/upgrade.py <workspace>`, with `--run <run>` when a run is open. From the
 version the workspace pins to the one now installed, it lists what is to do, in order and with the file, and which steps
 wait for an approver's typed yes. For each item of the run that is not done it says the phase, the versions
 of its card sessions and what the change of version asks for it. `run.py state` and `run.py confirm <item>` tell what it
-needs otherwise. The command changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
+needs otherwise. It also shows the versions the run ran on, with the time and the session of each change, and the commit
+that set `core_version` with its `Approved-by:` line, or that there is none. The command changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
 Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for

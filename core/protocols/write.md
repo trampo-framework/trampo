@@ -52,6 +52,9 @@ it by file and line until a person removes it.
   the command says why in one line, answers as it would have, and the next `state` tries again.
 - The prompt hook writes one `touch` per prompt, `cause: untagged`, with `prompt_origin` (`human`, `loop`, `peer`,
   `notification`). At close the session emits one tagged touch per prompt from a person that changed the work.
+- When the version of Trampo changed under a running session, the prompt hook writes one `version` line in the session's
+  ledger, with the version before (`core_before`) and after (`core_version`). It does so at the first prompt after the
+  change, so its time is when the session noticed. A session with no open record gets no line.
 - `--fp <system>:<failure-class>` and `--prior found|missed|none` type a failure so a repeat is found by its class.
 - A block that is an ask to the owner carries `--ask-kind` (`concept`, `access`, `merge`, `framework`, `process`), what the
   question is about, beside `--ask`, what it asks the person for.

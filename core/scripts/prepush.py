@@ -664,6 +664,19 @@ def chain_mark(name):
     return 'TRAMPO_PASS_' + name.upper().replace('-', '_')
 
 
+def put_stub(hook, body):
+    """In one step, so that a push never meets half a check, also when two sessions put it in at once or one is stopped."""
+    if hook.exists() and hook.read_text(encoding='utf-8', errors='replace') == body and os.access(hook, os.X_OK):
+        return
+    new = hook.with_name(f'.{hook.name}.{os.getpid()}.tmp')
+    try:
+        new.write_text(body, encoding='utf-8')
+        new.chmod(new.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.replace(new, hook)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def pass_through(home, outside, kept):
     """One stub in the repository's folder for each of the machine's other hooks, so they still run for this
     repository now that git looks here. A hook a person put here themselves stays and is named in kept."""
@@ -687,9 +700,7 @@ def pass_through(home, outside, kept):
                 'try:\n    text = open(hook, encoding="utf-8", errors="replace").read()\nexcept OSError:\n    sys.exit(0)\n'
                 f'if any(m in text for m in {OUR_MARKS!r}) or not os.access(hook, os.X_OK):\n    sys.exit(0)\n'
                 f'sys.exit(subprocess.run([hook, *sys.argv[1:]], env={{**os.environ, {mark!r}: "1"}}).returncode)\n')
-        if not ours or hook.read_text(encoding='utf-8') != body:
-            hook.write_text(body, encoding='utf-8')
-        hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        put_stub(hook, body)
     return kept
 
 
@@ -762,9 +773,7 @@ def install(ws, transcripts=None, kept=None, beside=()):
                 f'prepush.TRANSCRIPTS = {str(transcripts or approval.transcripts_dir())!r}\n'
                 f'sys.exit(prepush.main([{command!r}, {str(Path(ws).resolve())!r}, *sys.argv[1:]]'
                 f'{f", {others!r}" if others and command == "run" else ""}))\n')
-        if not hook.exists() or hook.read_text(encoding='utf-8') != body:
-            hook.write_text(body, encoding='utf-8')
-        hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        put_stub(hook, body)
     return hooks_dir(ws) / 'pre-push'
 
 
