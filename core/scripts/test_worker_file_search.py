@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -122,8 +123,13 @@ class LeftOut(World):
             self.put({**shape, 'env': {**shape.get('env', {}), 'CLOUD_PROFILE': 'abc'}})
             self.assertTrue(self.found(), shape)
 
+    def test_a_search_that_starts_at_a_link_to_the_folder_is_judged_at_the_folder(self):
+        self.go()
+        (self.ws / 'short').symlink_to(self.ws / 'sessions')
+        self.assertIsNone(self.shell('grep -rn foo short/'))
+
     def test_a_deny_rule_a_path_or_a_host_of_the_teams_is_known(self):
-        self.team_settings({'permissions': {'deny': ['Bash(send abc*)']}, 'claudeMdExcludes': ['/abc/**'],
+        self.team_settings({'permissions': {'deny': ['Bash(send abc*)', 'Read(./secrets/**)', 'Read(~/w-1-token-refresh/a.key)', 'WebFetch(domain:abc.example.invalid)']}, 'claudeMdExcludes': ['/abc/**'],
                             'sandbox': {'failIfUnavailable': True, 'filesystem': {'denyRead': ['/abc'], 'denyWrite': ['/abc'], 'allowRead': ['/abc']},
                                         'network': {'deniedDomains': ['abc.example.invalid']},
                                         'credentials': {'envVars': [{'name': 'ABC', 'mode': 'deny'}], 'files': [{'path': '/abc', 'mode': 'deny'}]}}})
@@ -158,6 +164,35 @@ class Counted(World):
                 self.team_settings(given)
                 self.go()
                 self.counts(given)
+
+    def test_a_common_secret_shape_in_a_deny_rule_a_path_or_a_host_counts(self):
+        self.go()
+        good, tail = self.data(), 'abc123DEF456ghi789JKL0'
+        shapes = ('curl -u me:hunter2pw *', 'curl -ume:hunter2pw', "curl --user 'me:hunter2pw'", 'curl --proxy-user=me:hunter2pw', 'x --token abc123def456',
+                  'x --password y', 'x --api-key y', "x --api-key 'y'", 'x -token y', 'x --auth-key=y', 'ACCESS_KEY=abc', 'AWS_SECRET_ACCESS_KEY=abc',
+                  'signing_key: abc', 'passphrase abc', 'me:abc@proxy', 'https://abc@proxy',
+                  *(start + tail for start in ('glpat-', 'github_' + 'pat_', 'xox' + 'b-', 'AI' + 'za', 'npm_', 'sk_' + 'live_')))
+        for shape in shapes:
+            for way, text in ((('permissions', 'deny'), f'Bash({shape})'), (('sandbox', 'filesystem', 'denyRead'), f'/w/{shape}'),
+                              (('sandbox', 'network', 'allowedDomains'), shape)):
+                data = json.loads(json.dumps(good))
+                holder = data
+                for key in way:
+                    holder = holder[key]
+                holder.append(text)
+                self.put(data)
+                self.assertTrue(self.found(), text)
+
+    def test_a_text_too_long_to_match_in_time_counts_before_a_pattern_runs(self):
+        self.go()
+        good = self.data()
+        for size, kept in ((1000, True), (1001, False), (55000, False)):
+            data = json.loads(json.dumps(good))
+            data['permissions']['deny'].append('a' * size)
+            self.put(data)
+            began = time.monotonic()
+            self.assertEqual(self.found() == [], kept, size)
+            self.assertLess(time.monotonic() - began, 2)
 
     def test_an_unknown_variable_or_an_odd_value_counts(self):
         self.go()

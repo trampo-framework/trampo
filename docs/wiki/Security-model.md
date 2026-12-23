@@ -228,12 +228,15 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). rg's `-L` follows links and prints
   matches, so it is not read as grep's quiet `-L`. The walk, and nothing else, leaves out a worker's settings file in
   which it finds none, whichever version wrote it: `sessions/<run>/workers/<item>.settings.json` in a workspace, a regular
-  file of at most 256 KiB that no link leads to. Its variables may only be Trampo's own, each in its expected form (the
+  file of at most 256 KiB, with no second hard link and no link between it and the folder the search starts at (a search
+  that starts at a link to the folder is judged at the real folder, so it passes). Its variables may only be Trampo's own, each in its expected form (the
   port block, `TRAMPO_WORKER`, the two cache folders and git's rebase setting). Beside them it may only hold `permissions`
   with deny rules, `worktree`, `crossSessionInbound`, `claudeMdExcludes`, and in `sandbox` switches, paths, hosts, sockets
-  and the names of denied variables. A pattern search for common secret shapes must find nothing in any of these texts.
-  So a deny rule, a path or a host the team wrote is printed by a search, unless one of those patterns finds a secret in
-  it: a secret in another shape there, such as `Bash(send abc123*)`, is not noticed. A file with any other variable
+  and the names of denied variables. No text may be
+  longer than 1,000 characters, and a pattern search must find no common secret shape in any: a name such as `token`,
+  `password` or `access_key` or such a flag with a value after it, a login (`-u me:pw`, `me:pw@host`), an authorization
+  header, or the known start of an issued token. So a search prints a deny rule, a path or a host the team wrote. What is
+  still missed there is a secret with no known shape and no telling name before it, such as `Bash(send abc123*)`. A file with any other variable
   (`run: credential_env`), an ask rule, a hook, a helper, a server or any other key counts as secret. So does one that
   can't be read, and any `*.settings.json` in another place. Reading a worker's file by name stays refused, and no
   worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
@@ -288,6 +291,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   - `rg -L` following a link that sits inside a walked folder, which the walk does not follow;
   - a secret file under `node_modules` or `.git`, which the walk skips;
   - a link swapped between the check and the run, as for every file check;
+  - a worker's settings file the line itself writes before it searches: `run.py dispatch W-1 && grep -rn x sessions`;
   - a shell search over more than 5000 folders, judged by what the walk saw (the Grep tool still refuses past the
     limit). With `--include`, a secret file past the limit with an unusual name (`.env.ts` for `*.ts`) is not seen;
   - `git grep` where git tracks a secret file: `git grep x` prints a tracked `.env` or worker's settings file. The form

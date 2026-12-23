@@ -21,7 +21,12 @@ TEXTS = {**dict.fromkeys([*LISTS, '.permissions.deny[]', '.claudeMdExcludes[]', 
          f'{BOX}.credentials.envVars[].name': re.compile(r'[A-Za-z_]\w*', re.ASCII), '.worktree.bgIsolation': re.compile('none'),
          **dict.fromkeys([f'{BOX}.credentials.{k}[].mode' for k in ('envVars', 'files')], re.compile('deny')), '.crossSessionInbound': re.compile('accept')}
 HOLDERS = {key[:m.start()] for key in (*TEXTS, *SWITCHES) for m in re.finditer(r'\.|\[', key)}
-SECRETS = (*(rx for _, rx in mask.SECRET_PATTERNS), mask.LABELLED, mask.AUTHORIZATION, mask.JWT, re.compile(r'://[^/\s]*@'))
+TEXT_MAX = 1000
+NAMED = re.compile(rf'''(?i)(?:{mask.SECRET_WORDS}|(?:access|signing)[_-]?key|passphrase)[\w-]*["']?[\s:=]+[^\s:=]''')
+FLAG = re.compile(r'(?i)(?<!\S)--?[\w-]*(?:pass|pwd|auth|key|cred)[\w-]*[\s=]+\S')
+LOGIN = re.compile(r'(?<!\S)(?:-u|--(?:proxy-)?user)[\s=]*[^\s:]+:\S|[^\s/:@]+:[^\s/]*@|://[^/\s]*@')
+ISSUED = re.compile(r'\b(?:(?:glpat-|github_pat_|xox[a-z]-|xapp-|AIza|npm_|[sr]k_(?:live|test)_)[\w-]{6}|ASIA[0-9A-Z]{16})')
+SECRETS = (*(rx for _, rx in mask.SECRET_PATTERNS), mask.LABELLED, mask.AUTHORIZATION, mask.JWT, NAMED, FLAG, LOGIN, ISSUED)
 
 
 def plain(path, top):
@@ -50,7 +55,7 @@ def once(pairs):
 
 @functools.lru_cache(maxsize=None)
 def harmless(text, form):
-    return bool(form.fullmatch(text)) and not any(rx.search(text) for rx in SECRETS)
+    return len(text) <= TEXT_MAX and bool(form.fullmatch(text)) and not any(rx.search(text) for rx in SECRETS)
 
 
 def known(node, at=''):
