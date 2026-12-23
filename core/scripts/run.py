@@ -520,7 +520,18 @@ def typed(run):
 
 def area_note(run, item, phase, seen):
     """What the worker's work area waits for from the controller, or None. Parking and Ready release it on purpose."""
-    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen) if phase in ('Open', *WORKED) else None
+    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stages(run, item)) if phase in ('Open', *WORKED) else None
+
+
+def stages(run, item):
+    """The places in the phase log where a proof posted then still stands, the present one last; none when lines are missing."""
+    places, at = [f'{run.name} 0'], 'Open'
+    for n, (was, to) in enumerate(((was, to) for _, i, was, to, _ in run.moves() if i == item), 1):
+        if was != at:
+            return []
+        on = was in LADDER and to in LADDER[LADDER.index(was) + 1:]
+        places, at = [*(places if on else []), f'{run.name} {n}'], to
+    return places
 
 
 def claims_once(run):
@@ -2000,20 +2011,23 @@ def publish(run, item):
             return None, f'"{gate}" is a gated action and this session holds no recorded yes for it'
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
-    word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True))
-    if word == 'ready':
+    word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True),
+                                        stages=stages(run, item))
+    if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
-    if word in ('continue', 'ready') and value and ledger[item].get('review') != value:
+    if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
         ledger[item]['review'] = cell(value)
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
                  f'run {run.name}: {item} shared as {cell(value)}')
+    phase = run.phases().get(item)
+    onward = 'move it on to Ready with run.py write'
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
             'waiting': f'run publish again{" once the item it waits on releases its claim" if value else ""}: nothing else it left goes out until then',
-            'ready': 'move it on to Ready with run.py write',
+            'ready': onward,
+            'settled': onward if phase in (None, 'Open', *WORKED) else 'there is nothing to do for it here',
             'continue': f'send the worker on, from its record: sessions/{item}/outward.md says what was done',
             'nothing': 'read its report: it handed over nothing new',
             'failed': 'fix what the line above says, or ask its owner'}[word]
-    phase = run.phases().get(item)
     old = phase in PROVEN and outdated(run, item)
     return word, notes + ([f'{item}: at {phase}, and {old}'] if old else []) + [f'{item}: {then}']
 
