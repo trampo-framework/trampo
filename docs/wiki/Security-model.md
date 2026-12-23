@@ -245,8 +245,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `( )` or `{ }` group, a loop, a function, `eval`, a substitution or a `bash -c`), each command after the change is judged
   in the start folder and in every folder the change may lead to, whether or not the shell is still there. A recursive
   search after a change to a folder the text does not tell (`cd "$X"`, `cd $(...)`, a first `cd -`) is refused, and so is a
-  search on a line with more than 16 folders or 1000 commands to judge. A refusal is lifted for one shape only, matched
-  whole: one `grep`, `egrep` or `fgrep` with literal words, after nothing, after `cd <existing folder> &&` or after
+  search on a line with more than 16 folders or 1000 commands to judge. A refusal of a search is lifted for one shape only,
+  matched whole: one `grep`, `egrep` or `fgrep` with literal words, after nothing, after `cd <existing folder> &&` or after
   `cd "$(git rev-parse --show-toplevel)" &&` spelled exactly so, then nothing
   or `head`, `tail`, `wc`, `sort` or `uniq`, with no redirect but `2>/dev/null` and `2>&1`. For the second `cd` the check
   asks git itself for the top folder, waits at most 2 seconds, and never runs text from the line; with no answer, as
@@ -256,7 +256,13 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `--include=<pattern>` it runs beside secret files when no pattern takes the name of one: a pattern is a literal name, or
   `*` and a literal ending. Only `-r` recurses there, since `-R` and the macOS `-S` follow links. A Grep glob is refused when it names a `.env` or settings file
   (`settings.local.json`, `*.settings.json`), and is otherwise matched against `.env` files only, so a broad glob such
-  as `*.json` can reach a settings file; a Read or shell command naming one is still refused. A command substitution
+  as `*.json` can reach a settings file; a Read or shell command naming one is still refused. Trampo's own check of a yes may
+  name one, since it prints nothing of any file: `python3 -B <core>/scripts/approval.py check <file> "<the person's words>"`,
+  as the whole `command` of the Bash tool, with `python3` or `python3.<digits>` and the words as one quoted argument that
+  holds nothing for the shell to work out (in double quotes no `$`, backtick, backslash or `!`). The line holds no line
+  break, no control character and no space but the plain one, so words of several lines are refused as before. Every other
+  tool and language, a script of that name in another folder and one whose name starts with `-` are judged like any other
+  program. A command substitution
   inside a heredoc body that is data (a quoted delimiter, fed to `cat`, `tee` or a commit message, on a line where
   nothing else runs text) is not read as one, since bash never expands it. It reads the call's text, never its output,
   so it narrows the commonest leaks and is not a sandbox: a program that reads the file itself, or a variable whose
@@ -313,7 +319,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. The way around: search with the Grep tool, give the pattern after `-e` in quotes or in a pattern file, and
+  read. The one call it does tell is Trampo's own check of a yes, described above. The way around: search with the Grep tool, give the pattern after `-e` in quotes or in a pattern file, and
   write a script that names the file with the file tool.
 - False refusals the check keeps around folders: a search in a clean folder after `cd <folder>;`, two `cd`s or a group
   other than `(cd <folder> && <search>)`, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
