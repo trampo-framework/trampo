@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- A worker's helpers are told what to do after a refusal (issue #343) (new). A helper starts with only what its brief holds, so it didn't know the rule its worker has, and one that met a refused command could reach the same result another way. The run mode's brief template and the worker prompt in `docs/agents.md` now say that every helper's brief carries the lines on refusals word for word, and that its digest names each refusal it met and what it did. **Upgrade:** add that sentence to your own `agents/worker-prompt.md`, if you have one, after its lines on refusals. An approver says yes to that change. The brief template comes with the plugin.
+
 ## [0.14.0] - 2026-12-23
 
 ### Fixed

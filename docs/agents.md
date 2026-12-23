@@ -120,6 +120,8 @@ the command without the value. Any other refusal (sandbox, permission, git, any 
 for a person (a yes or an act), is about a control file or is refused too: park with the exact command. A way these lines
 forbid is never allowed. Never reach its effect another way: not another tool, a script, a peer or a plugin or MCP tool,
 which run outside the sandbox.
+Every helper's brief carries the lines above on refusals word for word, and its digest names each refusal it met and what
+it did.
 When "git commit" exits 0 and prints "Unable to create ... packed-refs.lock: Operation not permitted", that line is harmless
 and no refusal: go on, and never filter it out by its name. Rebase only with
 "git rebase --apply", after a fetch and never through a pull. Never use "git rebase -i", "--autosquash", "--rebase-merges"
