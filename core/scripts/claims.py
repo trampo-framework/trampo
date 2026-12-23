@@ -67,7 +67,7 @@ def paths_of(paths):
     for p in paths:
         p = posixpath.normpath(str(p).strip())
         if p.startswith('/') or p == '..' or p.startswith('../'):
-            raise ValueError(f'{shown(p, 80)} is not a path inside the area')
+            raise ValueError('a path is not inside the area')
         if p != '.':
             out.add(p)
     return sorted(out)
@@ -93,7 +93,10 @@ def parsed(text):
         rec = json.loads(text)
     except ValueError:
         return None
-    return rec if isinstance(rec, dict) and rec.get('kind') in KINDS else None
+    if not (isinstance(rec, dict) and rec.get('kind') in KINDS):
+        return None
+    paths = rec.get('paths') or []
+    return rec if isinstance(paths, list) and all(isinstance(p, str) for p in paths) else None
 
 
 def on_git(ws):
@@ -132,11 +135,24 @@ def shared(ws):
     names = [p for p in common.git(ws, 'ls-tree', '-r', '--name-only', at, '--', f'{DIR}/')[1].splitlines() if p.endswith('.json')]
     added = common.git(ws, 'log', '--topo-order', '--diff-filter=A', '--name-only', '--format=', at, '--', f'{DIR}/')[1].split()
     rank = {p: n for n, p in reversed(list(enumerate(added)))}
+    names.sort(key=lambda p: (-rank.get(p, -1), p))
+    return [(posixpath.basename(p), rec) for p, text in zip(names, blobs(ws, [f'{at}:{p}' for p in names])) if (rec := parsed(text))]
+
+
+def blobs(ws, names):
+    """The text of each object git names so, in order, from one git call; '' for one it cannot give."""
+    try:
+        left = subprocess.run([*common.GIT, '-C', str(ws), 'cat-file', '--batch'], input='\n'.join(names).encode(), capture_output=True,
+                              timeout=30).stdout if names else b''
+    except (OSError, subprocess.SubprocessError):
+        left = b''
     out = []
-    for p in sorted(names, key=lambda p: (-rank.get(p, -1), p)):
-        rec = parsed(common.git(ws, 'show', f'{at}:{p}')[1])
-        if rec:
-            out.append((posixpath.basename(p), rec))
+    for _ in names:
+        head, _, left = left.partition(b'\n')
+        given = re.fullmatch(rb'[0-9a-f]+ ([a-z]+) ([0-9]+)', head)
+        size = int(given[2]) if given else 0
+        out.append(left[:size].decode('utf-8', errors='replace') if given and given[1] == b'blob' else '')
+        left = left[size + 1:] if given else left
     return out
 
 
@@ -169,10 +185,10 @@ def holder_state(ws, rec, rows, order=None):
     return 'live' if row['state'] in runtime.RUNNING else 'gone'
 
 
-def own(ws, kind, item, key=None, paths=None):
+def own(ws, kind, item, key=None, paths=None, held=None):
     """This copy's claim files of the item, of the kind, and of the key and paths when given."""
     me = copy_of(ws)
-    return [n for n, r in local(ws) if r.get('copy') == me and r.get('item') == item and r.get('kind') == kind
+    return [n for n, r in (local(ws) if held is None else held) if r.get('copy') == me and r.get('item') == item and r.get('kind') == kind
             and (key is None or r.get('key') == key) and (paths is None or (r.get('paths') or []) == paths)]
 
 
@@ -283,10 +299,10 @@ def browser(ws, name, item, holder):
     return take(ws, 'browser', name, item, holder)
 
 
-def holding(ws, kind, key, item, paths=None):
+def holding(ws, kind, key, item, paths=None, order=None, held=None):
     """This copy's claim of the item while it holds, as the store last read says; else None."""
-    order = shared(ws)
-    for name in own(ws, kind, str(item), str(key), None if paths is None else paths_of(paths)):
+    order = shared(ws) if order is None else order
+    for name in own(ws, kind, str(item), str(key), None if paths is None else paths_of(paths), held):
         if standing(ws, name, order) is None:
             return dict(order)[name]
     return None

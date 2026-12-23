@@ -13,7 +13,8 @@ waiting for a person, 3 another sync is running.
 
 A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
 settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
-Commits that land on the branch during a sync are sent by the same call, up to 4 rounds.
+Commits that land on the branch during a sync are sent by the same call, up to 4 rounds, unless it settled a conflict or
+set a commit aside: then it names what it shared and exits 1, and the next sync sends the rest.
 
 Local commits are replayed onto origin's branch in a throwaway worktree and pushed from there, so the checkout
 itself is never pulled, stashed or rebased: several sessions share it, and each of those would move or hide another
@@ -181,9 +182,8 @@ class Sync:
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         # the session start hook says both to the person, each once
         self.left, self.failed = (self.common_dir / f'{NAME}-{kind}.txt' for kind in ('left', 'failed'))
-        self.sent_file = self.common_dir / f'{NAME}-sent.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
-        self.set_aside, self.reported, self.done, self.pushed, self.by_hand = [], 0, None, False, False
+        self.set_aside, self.pushed, self.by_hand = [], '', False
         self.carry, self.keep, self.picking = None, None, False
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
         self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
@@ -297,43 +297,23 @@ class Sync:
 
     def to_send(self, tip):
         """The commits of tip to replay, oldest first; each other one is named."""
-        done = self.done_before(tip)
         theirs, mine = ([l.split() for l in out(self.ws, 'rev-list', '--reverse', '--topo-order', '--parents', '--cherry-mark', side,
-                                                f'{self.origin}...{tip}', *done).splitlines()] for side in ('--left-only', '--right-only'))
-        shared, send = [(n, self.patch(c[1:])) for n, (c, *_) in enumerate(theirs) if c[0] == '='], []
-        # a shared copy stands in for a local commit only when it came after every local change it could undo
-        newest = {}
+                                                f'{self.origin}...{tip}').splitlines()] for side in ('--left-only', '--right-only'))
+        shared, send = [self.patch(c[1:]) for c, *_ in theirs if c[0] == '='], []
         self.moved = self.moved_since({p for _, *ps in mine for p in ps} - {c[1:] for c, *_ in mine})
         for mark, c, parents in ((c[0], c[1:], ps) for c, *ps in mine):
-            patch, paths = self.patch(c) if mark == '=' else None, self.paths_of(c)
-            after = max((newest.get(p, -1) for p in paths), default=-1)
-            copy = next((s for s in shared if s[0] > after and s[1] == patch), None)
-            if copy:
-                shared.remove(copy)
-                newest.update(dict.fromkeys(paths, copy[0]))
+            patch = self.patch(c) if mark == '=' else None
+            if patch in shared:
+                shared.remove(patch)
                 say(f'skipped, already shared: {self.row(c)}')
             elif len(parents) > 1 and not raw(self.ws, 'diff-tree', '--cc', '--no-commit-id', c):
                 say(f'skipped, it changes nothing of its own: {self.row(c)}')
             else:
                 send.append(c)
-                newest.update(dict.fromkeys(paths, len(theirs)))
         return send
 
     def is_in(self, commit, tip):
         return ok(self.ws, 'merge-base', '--is-ancestor', commit, tip)
-
-    def done_before(self, tip):
-        """rev-list arguments that leave out the commits of tip an earlier push shared, and all that push put on origin."""
-        if self.done:
-            return [f'^{c}' for c in self.done] if self.is_in(self.done[0], tip) else []
-        try:
-            start, pushed = self.sent_file.read_text(encoding='utf-8').split()
-        except (OSError, ValueError):
-            return []
-        if not self.is_in(start, tip) or not self.is_in(pushed, self.origin):
-            return []
-        say(f'skipped, shared by an earlier sync: everything up to {self.row(start)}')
-        return [f'^{start}', f'^{pushed}']
 
     def moved_since(self, starts):
         """The paths origin changed since the oldest commit the local ones start from, or None when there is no such commit."""
@@ -569,7 +549,7 @@ class Sync:
         raise Stop(1, f'{text}They are still on the branch. Settle what is named above, commit, then run sync.py {self.ws} again')
 
     def send(self):
-        """Push the replay, see it on origin, and record that before the replay is removed."""
+        """Push the replay, see it on origin, and remove it."""
         self.push_worktree()
         head = self.head(self.w)
         # git moved its copy of origin's branch with the push, so a fetch that fails now leaves nothing unknown
@@ -577,29 +557,22 @@ class Sync:
             self.fetch()
         if not self.is_in(head, self.origin):
             raise Stop(1, f'pushed {head} is not on {self.origin}; worktree kept at {self.w}')
-        self.pushed, self.done = True, (self.start, head)
-        self.set_aside += self.stranded
-        self.stranded = []
-        if not self.set_aside:
-            self.sent_file.write_text(f'{self.start} {head}\n', encoding='utf-8')
+        self.pushed, self.set_aside = self.start, self.stranded
         self.remove_worktree()
 
     def shared_so_far(self):
         if not self.pushed:
             return ''
         but = f', but for {len(self.set_aside)} that could not be replayed and are still on the branch' if self.set_aside else ''
-        return f'\nBefore that, this sync shared the commits up to {self.row(self.done[0])}{but}'
+        return f'\nBefore that, this sync shared the commits up to {self.row(self.pushed)}{but}'
 
     def report_stranded(self):
-        if not self.set_aside:
+        if not self.stranded:
             self.list.unlink(missing_ok=True)
             return
-        if len(self.set_aside) == self.reported:
-            return
-        self.reported = len(self.set_aside)
         ref = f"refs/sync/stranded/{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         out(self.ws, 'update-ref', ref, self.start)
-        rows = [out(self.ws, 'log', '-1', '--format=%H %s', c) for c in self.set_aside]
+        rows = [out(self.ws, 'log', '-1', '--format=%H %s', c) for c in self.stranded]
         self.list.write_text(''.join(r + '\n' for r in rows), encoding='utf-8')
         say(f'stranded {len(rows)} local commit(s) that could not be replayed onto {self.origin}; kept on {ref}:')
         for r in rows:
@@ -888,9 +861,12 @@ class Sync:
                     self.report_stranded()
                 if self.align(self.start):
                     break
+                # another round compares every local commit with origin again, and one that conflicted can conflict anew
+                if self.by_hand or self.set_aside:
+                    raise Stop(1, f'the branch gained commits during the sync; run sync.py {self.ws} again to send them. It can ask about '
+                                  'the same conflict once more')
             else:
                 raise Stop(1, f'the branch gained commits in each of {ROUNDS} rounds; run sync.py {self.ws} again to send the last ones')
-            self.sent_file.unlink(missing_ok=True)
             self.failed.unlink(missing_ok=True)
             say(f"{self.branch} = {self.origin} = {self.row('HEAD')}")
         except Stop as e:

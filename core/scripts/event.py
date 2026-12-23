@@ -1728,7 +1728,7 @@ def main(argv=None):
         s.add_argument('--parent')
         s.add_argument('--source', choices=SOURCES)
     for s in (e, o, c):
-        s.add_argument('--note')
+        s.add_argument('--note', help=f'at most {NOTE_CAP} characters; the detail belongs in the session record')
     for s in (o, c):
         s.add_argument('--session', default=common.runtime_session_id() or None,
                        help='the assistant session id; the prompt hook files under the ledger named for it')
