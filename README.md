@@ -159,10 +159,12 @@ claude plugin update trampo@trampo
 `doctor` fails while the workspace pins a `core_version` other than the installed one. `core/scripts/upgrade.py <workspace>`
 lists, in order, what the workspace changes to get there and which steps wait for an approver's typed yes. With
 `--run <run>` it also lists the items that are not done, with the versions of their sessions. Words of
-earlier releases that the workspace still lacks come in a part of their own. It changes nothing itself.
+earlier releases that the workspace still lacks come in a part of their own. It changes no file of the workspace.
 
 A running session keeps its conversation and its address. At its next prompt it says the version before and after, puts
 in the new version's push check, and records the change in its ledger. `upgrade.py --run <run>` shows the versions a run ran on.
+Sessions started with `--plugin-dir <link>` change version with `upgrade.py <workspace> --switch <link>`, run from the new
+version's folder: it checks, moves the link and prints the line a person types.
 
 An install from before the single plugin moves once: update the marketplace, uninstall each old per-part plugin,
 install `trampo@trampo`, start a new session and run `/trampo:doctor`. The [CHANGELOG](CHANGELOG.md) entry for the
