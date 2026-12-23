@@ -17,7 +17,7 @@ sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at
 
 - `workspace.yaml` missing or malformed, an unknown storage, git inside a synced folder, or a pinned `core_version`
   that is not the installed core. Then run `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/upgrade.py" .`, with
-  `--run <run>` when a run is open. It changes nothing: it lists the steps from the pinned version to this one, in order.
+  `--run <run>` when a run is open. It changes no file of the workspace: it lists the steps from the pinned version to this one, in order.
   Exit 0 means nothing to do, 1 something to do, 2 that it can't tell. Read the steps to the person and do them in that
   order: one that changes a control file waits for an approver's typed yes, and `core_version` comes last. On
   `storage: files` keep a copy of the list and change `core_version` before the steps you do. A part of its own lists

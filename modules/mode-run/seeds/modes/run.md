@@ -75,7 +75,7 @@ A restarted session has a new address, and a worker follows only the address tha
 
 ## After a change of version
 
-A running session goes on under a new version of Trampo once a person has typed `/reload-plugins`; it keeps its conversation and its address, so its workers still follow it. Your next prompt then says the version before and after. Run the `upgrade.py` command it prints, with `--run <run>`, do its steps in order, then run `run.py state`. A worker keeps the version it was dispatched with: the list says for which items that matters. `upgrade.py --run <run>` also shows which versions the run ran on, since when, and which commit carries the yes.
+A running session goes on under a new version of Trampo once a person has typed `/reload-plugins`, after an update of the plugin or, for a session started with `--plugin-dir <link>`, after `upgrade.py <workspace> --switch <link>` from the new version's folder. Ask the person first: it changes every session started through that link; it keeps its conversation and its address, so its workers still follow it. Your next prompt then says the version before and after. Run the `upgrade.py` command it prints, with `--run <run>`, do its steps in order, then run `run.py state`. A worker keeps the version it was dispatched with: the list says for which items that matters. `upgrade.py --run <run>` also shows which versions the run ran on, since when, and which commit carries the yes.
 
 ## Close-out of an item
 
