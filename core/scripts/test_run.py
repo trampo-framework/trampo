@@ -218,6 +218,37 @@ class Records(Case):
         self.assertIn('Waiting review -> Coding  review: two findings on R1', self.cmd('state', 'W-1'))
         self.assertIn('at most 200', self.write({'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'x' * 300}, status=1))
 
+    def phase_log(self):
+        return run.Run(self.ws, 'export').moves()
+
+    def test_a_move_to_the_present_phase_is_left_out_with_a_line_and_the_rest_of_the_batch_is_written(self):
+        move = lambda item, to, why='tick', **more: {'op': 'move', 'item': item, 'to': to, 'why': why, **more}
+        said = self.write(move('W-1', 'Coding'), move('W-1', 'Coding', 'again'), move('W-3', 'Open'), move('W-2', 'Intake'),
+                          {'op': 'item', 'item': 'W-1', 'set': {'branch': 'w-1-export'}})
+        self.assertIn('record 2 (move) left out: W-1 is at Coding already', said)
+        self.assertIn('record 3 (move) left out: W-3 is at Open already', said)
+        self.assertIn('wrote 3 records', said)
+        self.assertEqual([(i, was, to) for _, i, was, to, _ in self.phase_log()], [('W-1', 'Open', 'Coding'), ('W-2', 'Open', 'Intake')])
+        self.assertIn('w-1-export', (self.ws / 'sessions/export/run-ledger.md').read_text())
+        said = self.write(move('W-1', 'Coding', **{'from': 'Intake'}))
+        self.assertIn('left out', said)
+        self.assertIn('wrote 0 records', said)
+        self.assertNotIn('left out', self.write(move('W-1', 'Local checks'), move('W-1', 'Coding'), move('W-1', 'Local checks')))
+        self.assertEqual(len(self.phase_log()), 5)
+
+    def test_state_shows_why_an_item_is_parked_and_only_while_it_is(self):
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'},
+                   {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'waits for the first merge'})
+        self.assertIn('W-1: parked: waits for the first merge\n', self.cmd('state'))
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'merged'},
+                   {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': f'waits for {"a long word " * 10}\nand more'})
+        line = next(l for l in self.cmd('state').splitlines() if l.startswith('W-1: '))
+        self.assertIn('W-1: parked: waits for a long word', line)
+        self.assertNotIn('first merge', line)
+        self.assertLess(len(line), 140)
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'goes on'})
+        self.assertIn('W-1: Coding\n', self.cmd('state'))
+
     def test_the_three_files_are_one_commit_and_nothing_else_is_in_it(self):
         (self.ws / 'someone-elses.md').write_text('x\n')
         self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'w-1', 'branch': 'w-1-export'}})
@@ -2727,6 +2758,65 @@ class Confirm(Case):
         common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'end', 'outcome': 'done', 'goal_met': 'the CSV downloads', **more})
         return ref
 
+    def finished(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        return ref
+
+    def line(self, sid, ev, kind='card', **more):
+        common.append(self.ws, sid, {'kind': kind, 'ev': ev, **({'subject': 'W-1'} if ev == 'start' else {}), **more})
+
+    def test_a_newest_session_that_is_open_or_parked_holds_the_item_until_it_is_closed(self):
+        self.finished()
+        self.line('w2', 'start')
+        self.assertIn('the newest session on this item, w2, is still open', self.cmd('confirm', 'W-1', status=1))
+        self.line('w2', 'block', cause='access', note='no login')
+        self.assertIn('the newest session on this item, w2, is parked', self.cmd('confirm', 'W-1', status=1))
+        self.line('w2', 'clear')
+        self.assertIn('w2, is still open', self.cmd('confirm', 'W-1', status=1))
+        self.line('w2', 'end', outcome='done', goal_met='checked again')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        self.line('w3', 'start')
+        self.line('w3', 'end', outcome='parked')
+        self.assertIn('the newest session on this item, w3, is parked', self.cmd('confirm', 'W-1', status=1))
+
+    def test_an_earlier_parked_or_open_session_before_one_that_ended_done_holds_nothing(self):
+        for sid, ev in (('w01', 'block'), ('w02', 'touch')):
+            self.line(sid, 'start')
+            self.line(sid, ev)
+        self.finished()
+
+    def test_an_item_opened_again_through_the_script_and_closed_confirms_and_so_does_one_closed_before_a_new_dispatch(self):
+        self.finished()
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 's9'])
+            self.assertIn('is still open', self.cmd('confirm', 'W-1', status=1))
+            event.main(['close', '--ws', str(self.ws), '--session', 's9', '--outcome', 'done', '--goal-met', 'the same head'])
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        with mock.patch.object(run, 'last_dispatch', return_value=(time.time() + 60, self.tree)):
+            self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
+    def test_a_session_of_another_kind_or_on_another_item_says_nothing_about_the_items_record(self):
+        self.finished()
+        for kind in ('review', 'adhoc', 'triage', 'monitor'):
+            self.line(f'x-{kind}', 'start', kind=kind)
+        self.line('x-adhoc', 'block', kind='adhoc')
+        self.line('other', 'start', subject='W-2')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
+    def test_a_newest_ledger_that_cannot_be_read_is_named_and_not_called_open(self):
+        self.finished()
+        self.line('w2', 'start')
+        self.line('w2', 'end', outcome='done', goal_met='again')
+        f = self.ws / 'telemetry/events/w2.jsonl'
+        mend = testenv.spoil(f, 'folder')
+        with self.assertRaises(SystemExit) as cm:
+            self.cmd('confirm', 'W-1')
+        self.assertIn('w2.jsonl', str(cm.exception.code))
+        mend()
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+
     def test_a_report_may_name_its_commit_by_a_full_id_of_64_characters(self):
         full = '3f9c2ab1' * 8
         self.reviewed(f'Committed {full} on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n')
@@ -3285,7 +3375,7 @@ class OwnerValidation(Case):
         self.slot('code-host', 'sim-merge', self.ref)
         self.assertEqual(self.state_of(), 'merged')
         self.assertIn('W-1: Merged', self.cmd('state'))
-        self.assertIn('W-1 Ready for release -> Merged  merged on the code host by a person',
+        self.assertIn('W-1 Ready for release -> Merged  merged on the code host, with no yes for it on record',
                       (self.ws / 'sessions/export/phase-log.md').read_text())
         self.cmd('state')
         self.assertEqual((self.ws / 'sessions/export/phase-log.md').read_text().count('-> Merged'), 1)
@@ -3321,14 +3411,14 @@ class OwnerValidation(Case):
         self.assertEqual(self.merge_slot()[0], 2)
         self.assertEqual(self.state_of(), 'open')
 
-    def test_a_hand_merge_after_a_yes_at_another_head_is_recorded_as_a_persons(self):
+    def test_a_merge_after_a_yes_at_another_head_is_recorded_with_no_yes(self):
         self.at_ready_for_release()
         self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         self.slot('code-host', 'sim-push', self.ref)
         self.slot('code-host', 'sim-merge', self.ref)
         self.cmd('state')
         log = (self.ws / 'sessions/export/phase-log.md').read_text()
-        self.assertIn('Merged  merged on the code host by a person', log)
+        self.assertIn('Merged  merged on the code host, with no yes for it on record', log)
         self.assertNotIn("Robin Vale's yes", log)
 
     def merge_slot(self):
@@ -3607,7 +3697,7 @@ class OwnerValidation(Case):
         self.slot('code-host', 'sim-merge', self.ref)
         self.assertIsNone(event.spent_merge_approver(self.ws, self.ref, self.head()))
         self.cmd('state')
-        self.assertIn('by a person', (self.ws / 'sessions/export/phase-log.md').read_text())
+        self.assertIn('with no yes for it on record', (self.ws / 'sessions/export/phase-log.md').read_text())
 
     def test_a_spend_at_the_merged_head_names_nobody_when_the_yes_was_given_at_another(self):
         self.at_ready_for_release()
