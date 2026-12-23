@@ -192,7 +192,11 @@ A running session keeps its conversation, its process and its address. A reload 
 does what a start does for a version: it puts in the new version's push check in git, says the version before and after, and
 writes one `version` line in the session's ledger. That needs the version the session ran on before: every session
 started on a release after 0.14.0 keeps it. One started on 0.14.0 or earlier is told only when it opened its own record itself;
-in any other, start a new session, which puts the push check in.
+in any other, start a new session, which puts the push check in. Do the same after a `/clear` between the change and the next
+prompt: the cleared session has a new id, so nothing says which version it ran before.
+
+When a workspace isn't reached in the time the hook has, the next prompts try again. After three tries the session names it and
+says to start a new session, which puts the check in. A session start says the same of a workspace it doesn't reach.
 
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.

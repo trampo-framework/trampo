@@ -192,17 +192,22 @@ def needed(phase, versions, was, core):
 
 
 def yes_for(ws, version):
-    """Which commit set core_version to this version, and who approved it."""
+    """The commit that last set this version, and its yes: a later one may have changed only a comment there."""
     if common.storage_of(ws) != 'git':
         return 'on storage: files no commit says who approved it'
     ok, found = common.git(ws, 'log', '--format=%H', '-G', '^core_version:', '--', 'workspace.yaml')
     if not ok:
         return 'git could not say which commit approved it'
+    by = None
     for commit in found.split():
         ok, text = common.git(ws, 'show', f'{commit}:./workspace.yaml')
         if ok and numbers(common.config(ws, text).get('core_version')) == version:
-            yes = approval.TRAILER.findall(common.git(ws, 'show', '-s', '--format=%B', commit)[1])
-            return f'commit {commit[:10]} set core_version, ' + (f"Approved-by: {shown('; '.join(yes), 200)}" if yes else 'with no Approved-by line')
+            by = commit
+        elif by:
+            break
+    if by:
+        yes = approval.TRAILER.findall(common.git(ws, 'show', '-s', '--format=%B', by)[1])
+        return f'commit {by[:10]} set core_version, ' + (f"Approved-by: {shown('; '.join(yes), 200)}" if yes else 'with no Approved-by line')
     return 'no commit in this checkout sets core_version to it, so no yes is on record'
 
 
