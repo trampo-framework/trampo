@@ -324,28 +324,29 @@ class Publish(test_run.Case):
         self.moved('Ready', 'Local checks')
         self.opened()
 
-    def test_an_item_parked_on_its_way_back_opens_one_round_and_none_while_it_is_parked(self):
+    def test_the_way_on_from_the_posting_to_ready_for_release_opens_no_round(self):
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: the owner reads each item in the tracker\n')
         self.proved()
-        self.moved('Ready', 'parked')
-        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
-        self.moved('Coding')
-        self.opened()
-
-    def test_a_move_on_or_a_park_and_a_return_to_the_same_phase_opens_no_round(self):
-        self.proved()
-        for to in ('parked', 'Coding', 'Local checks', 'Waiting review', 'parked', 'Waiting review', 'Evidence on item'):
+        for to in ('Local checks', 'Waiting review', 'Evidence on item', 'Ready', 'Owner review', 'Ready for release'):
             self.moved(to)
             self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'), to)
             self.assertIn('nothing new', self.cmd('publish', 'W-1'), to)
         self.assertEqual(claims.shared(self.ws), [])
 
-    def test_a_move_back_before_ready_opens_a_round_too(self):
-        for way in (('Evidence on item', 'Coding'), ('Waiting review', 'Local checks'), ('Review request', 'parked', 'Coding')):
+    def test_any_move_but_one_forward_opens_a_round(self):
+        for way in (('Ready', 'Intake', 'Coding'), ('Evidence on item', 'Intake', 'Coding'), ('Local checks', 'Coding'),
+                    ('Abandoned', 'Coding'), ('Ready', 'parked', 'Coding'), ('Ready', 'Open'), ('Ready', 'Open', 'Coding'), ('parked', 'Coding'),
+                    ('Evidence on item', 'Coding'), ('Waiting review', 'Local checks'), ('Ready', 'Review request')):
             with self.subTest(way=way):
                 self.proved(f'**W-1: works, {way}**\n')
                 self.moved(*way)
                 self.opened()
                 outward.release(self.ws, item='W-1')
+
+    def test_a_parked_item_dispatched_again_claims_its_area_before_its_move_is_written(self):
+        self.proved()
+        self.moved('Ready', 'parked')
+        self.assertIn('claimed the work area app (src)', self.cmd('publish', 'W-1'))
 
     def test_a_proof_whose_place_in_this_runs_log_is_not_on_record_claims_the_area_again(self):
         self.proved()

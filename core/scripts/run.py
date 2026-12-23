@@ -343,7 +343,8 @@ def apply(run, batch, skipped=None):
                               f"{', '.join(OFF_LADDER)}")
             if not why:
                 raise Refused(f'{where}: a move says why')
-            if went_back(was, to) and not CAUSE.match(why):
+            back = to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
+            if back and not CAUSE.match(why):
                 raise Refused(f'{where}: a move back to {to} from {was} opens its why with a cause token: ci: review: qa: po: reopen: '
                               'ext: scope:')
             line = f'{stamp()} {item} {was} -> {to}  {why}'
@@ -522,18 +523,14 @@ def area_note(run, item, phase, seen):
     return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stages(run, item)) if phase in ('Open', *WORKED) else None
 
 
-def went_back(was, to):
-    return to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
-
-
 def stages(run, item):
     """The places in the phase log where a proof posted then still stands, the present one last; none when lines are missing."""
-    places, at, ladder = [f'{run.name} 0'], 'Open', 'Open'
+    places, at = [f'{run.name} 0'], 'Open'
     for n, (was, to) in enumerate(((was, to) for _, i, was, to, _ in run.moves() if i == item), 1):
         if was != at:
             return []
-        places = [*([] if went_back(ladder, to) else places), f'{run.name} {n}']
-        at, ladder = to, to if to in LADDER else ladder
+        on = was in LADDER and to in LADDER[LADDER.index(was) + 1:]
+        places, at = [*(places if on else []), f'{run.name} {n}'], to
     return places
 
 
