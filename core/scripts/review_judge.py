@@ -331,8 +331,9 @@ TYPES = ('single', 'lens')
 def benchmark(ws, name, now):
     """Both reviewer types on the last BENCH_CHANGES reviewed changes whose findings all have a known outcome, one replay each,
     under the replay cost cap shared by both. Confirmed is a finding of a category that people fixed or accepted on that change
-    (each such finding matched once); noise is every other finding the replay raised, and one the verifier marked dropped is not
-    raised only when the code host's diff of that change confirms the drop (`verified`). Only changes both types replayed are counted."""
+    (each such finding matched once); noise is every other finding raised, lens copies of one finding counted once
+    (they merge as they do before posting), and one the verifier marked dropped is not raised only when the code host's diff of
+    that change confirms the drop (`verified`). Only changes both types replayed are counted."""
     cfg = agent.spec(ws, name)
     if cfg.get('kind') != 'review':
         raise SystemExit(f'agent.py: {name} is not a review agent')
@@ -346,6 +347,7 @@ def benchmark(ws, name, now):
     got, spent, why, single_big = {}, 0.0, '', 0.0
     import review_agent
     import review_check
+    import severity
     for review, findings in history:
         head = next(iter(findings.values()))[0]
         confirmed = Counter(c for _, c, label in findings.values() if label in event.PRECISE)
@@ -369,6 +371,7 @@ def benchmark(ws, name, now):
                 raised = [f for f in json.loads(Path(found).read_text(encoding='utf-8'))['findings'] if isinstance(f, dict)]
                 if kind == 'lens':
                     raised = review_agent.verified(raised, host_diff(ws, review), [], review_check.marks(ws))[0]
+                    raised = review_agent.merged_duplicates(raised, severity.table(ws, review_check.CODE))[0]
                 raised = [f.get('category') for f in raised]
             except (OSError, ValueError, KeyError, TypeError):
                 why = f'the findings file of the {kind} replay of {shown(review, 40)} could not be read'
@@ -386,6 +389,6 @@ def benchmark(ws, name, now):
     lines = [f'benchmark of {name}: n={len(both)} changes, spent {spent:g} of the cap {cap:g}'] + [
         f"{kind}: confirmed {sum(r[kind][0] for r in both)}, noise {sum(r[kind][1] for r in both)}, "
         f"{(sum(r[kind][2] for r in both) / len(both)) if both else 0:.2f} USD per change" for kind in TYPES]
-    lines += ['confirmed: a finding of a category people fixed or accepted on that change; noise: every other finding raised']
+    lines += ['confirmed: a finding of a category people fixed or accepted on that change; noise: every other finding raised, lens copies of one finding counted once']
     lines += ['the first run is not predicted, so it can pass the cap'] * (spent > cap)
     return '\n'.join(lines + ([f'stopped: {why}'] if why else []))

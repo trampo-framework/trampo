@@ -7,6 +7,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Fixed
+- In lens mode, copies of the same finding reported by several lenses (same path and category, and the same first line or overlapping lines under the same title; security findings never merge) are merged into one after each copy is checked against the evidence rules and before the 12-comment cap, at the worst severity the team's mapping can read and naming every lens that found it, so copies no longer crowd distinct findings over the cap and a refused copy cannot hide a valid one; every merged copy's line is remembered with the posted finding, so the same copy a few lines on is not posted as new in a later round (issue #144).
+- `agent.py benchmark` counts lens copies of one finding once, as they merge before posting, so a lens replay's confirmed and noise numbers no longer count each copy (issue #144).
 - `run.py confirm` with `run: review_required` names the short way for an item that an older version opened (issue #304). It said to do the item and its review again. It is enough that the session that did the item closes its record and opens the item again with the new version; a review of the same head then counts. Only where that session is gone is the item done again. The check itself is unchanged. **Upgrade:** nothing to set.
 - `run.py publish` no longer holds back an item whose work area names a folder that is no declared repository, in a workspace with several repositories and no publish program (issue #306). Nothing needed the name there, and the proof was not posted. With a publish program such an item is still refused. **Upgrade:** nothing to set.
 
