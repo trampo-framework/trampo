@@ -293,7 +293,7 @@ def no_switch(ws, link):
         return f'{link} points to {shown(os.readlink(link), 300)}, which is no Trampo folder: name another link, or a person removes this one'
     if replay_waits(ws):
         return f'a sync replay waits in {ws}: finish it with `sync.py {ws} --continue`, or drop it with --abort, then switch'
-    return runs.old_python(os.environ, ws)
+    return runs.old_python({**os.environ}, ws)
 
 
 def point(link):
