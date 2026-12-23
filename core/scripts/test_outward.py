@@ -247,8 +247,6 @@ class Publish(test_run.Case):
         self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'proved'})
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
-        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
-        area(self.ws, 'W-1', 'app\n')
         self.assertIn('its work area waits to be claimed', self.cmd('state'))
 
     def proved(self, text='app\nsrc\n'):
@@ -291,6 +289,84 @@ class Publish(test_run.Case):
             self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
             self.assertIn('was claimed again after it was posted', self.cmd('publish', 'W-1'))
         self.assertEqual([r['paths'] for _, r in claims.shared(self.ws) if r['kind'] == 'area'], [['docs', 'src']])
+
+    def moved(self, *phases):
+        for to in phases:
+            self.write({'op': 'move', 'item': 'W-1', 'to': to, 'why': 'po: one more column'})
+
+    def record(self, *gone, **fields):
+        f, done = outward.progress(self.ws)
+        done['W-1'] = {k: v for k, v in {**done['W-1'], **fields}.items() if k not in gone}
+        f.write_text(json.dumps(done))
+
+    def opened(self, where='app (src)'):
+        """state, wait and publish agree that a new round needs the area, and it is claimed once."""
+        for said in (self.cmd('state'), self.cmd('state', 'W-1'), self.wakes('W-1')):
+            self.assertIn('its work area waits to be claimed', said)
+        self.assertIn(f'claimed the work area {where}', self.cmd('publish', 'W-1'))
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.assertIn('was claimed again after it was posted', self.cmd('publish', 'W-1'))
+        self.assertTrue(claims.holding(self.ws, 'area', 'app', 'W-1', ['src']))
+
+    def test_an_item_sent_back_claims_the_area_file_that_is_there_and_another_item_waits(self):
+        self.proved()
+        self.moved('Ready', 'Coding', 'Coding')
+        self.opened()
+        area(self.ws, 'W-3', 'app\nsrc\n')
+        self.assertIn('held by W-1', self.cmd('publish', 'W-3'))
+        (self.ws / 'sessions/W-3/area.md').unlink()
+        hand(self.ws, 'W-1', 'bbb2222')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'bbb2222', proof='**W-1: bbb2222 works**\n')
+        self.assertIn('proof posted', self.cmd('publish', 'W-1'))
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.moved('Ready', 'Local checks')
+        self.opened()
+
+    def test_an_item_parked_on_its_way_back_opens_one_round_and_none_while_it_is_parked(self):
+        self.proved()
+        self.moved('Ready', 'parked')
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.moved('Coding')
+        self.opened()
+
+    def test_a_park_and_a_return_without_ready_open_no_round(self):
+        self.proved()
+        self.moved('parked', 'Coding')
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.assertEqual(claims.shared(self.ws), [])
+
+    def test_a_record_of_an_earlier_version_opens_a_round_only_when_the_phase_log_shows_the_way_back(self):
+        self.proved()
+        self.record('stage')
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.moved('Ready', 'Coding')
+        self.opened()
+
+    def test_a_run_that_takes_over_an_item_another_holder_proved_claims_its_area_at_the_first_publish(self):
+        self.proved()
+        for stage in ('agent card-agent', 'other 0'):
+            for gone in ((), ('round',)):
+                with self.subTest(stage=stage, gone=gone):
+                    self.record(*gone, stage=stage, **({} if gone else {'round': 'over'}))
+                    self.opened()
+                    outward.release(self.ws, item='W-1')
+
+    def test_a_new_area_is_claimed_at_the_first_publish_when_the_round_before_was_never_closed(self):
+        self.proved()
+        self.record('round', 'stage')
+        area(self.ws, 'W-1', 'app\nsrc\n')
+        self.opened()
+
+    def test_a_publish_with_nothing_new_frees_no_claim_of_the_items_worker_or_of_an_agent(self):
+        self.proved()
+        claims.take(self.ws, 'ports', '20000', 'W-1', 'run export')
+        claims.take(self.ws, 'worker', 'item:W-1', 'W-1', 'agent card-agent')
+        before = claims.shared(self.ws)
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.assertEqual((len(before), claims.shared(self.ws)), (2, before))
 
     def test_a_second_rounds_area_that_waited_or_was_refused_is_claimed_once_it_can_be(self):
         self.proved()
@@ -460,7 +536,8 @@ class Handed(test_run.Case):
             self.assertTrue(claims.holding(self.ws, 'area', 'app', 'W-1', []))
             area(self.ws, 'W-2', 'app\n')
             self.assertIn('waits for the work area app, held by W-1', self.publish('W-2')[0])
-        area(self.ws, 'W-1', 'app\n')
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'proved'})
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
         held('claimed the work area app')
         for _ in range(3):
             held('its work area was claimed again after it was posted')

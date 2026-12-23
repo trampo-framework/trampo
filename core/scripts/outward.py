@@ -483,10 +483,12 @@ def area_named(text):
     return lines[0][1], claims.paths_of([path for _, path in lines[1:]])
 
 
-def needs_no_area(ws, item, mine, commit, text):
-    """Whether the round's proof, by its digest, is posted and nothing asks for a new round."""
+def needs_no_area(ws, item, mine, commit, text, stage):
+    """Whether the round's proof, by its digest, is posted and nothing opened a new round. `stage` is run.stage's."""
+    # an earlier version kept no stage, so there only a way back in the phase log opens a round
+    back = stage and (mine['stage'] != stage if mine.get('stage') else not stage.endswith(' 0'))
     return (text is not None and text == mine.get('proof') and commit in (None, mine.get('commit')) and not proof_gap(mine, text)
-            and (not mine.get('round') or mine['round'] == 'over' and not rewritten(ws, item)))
+            and not back and not rewritten(ws, item))
 
 
 def rewritten(ws, item):
@@ -500,7 +502,7 @@ def rewritten(ws, item):
     return area > proof
 
 
-def area_waits(ws, item, publish, seen):
+def area_waits(ws, item, publish, seen, stage=None):
     """What the command `publish` would do for a work area its worker waits on, or None, without writing a thing."""
     try:
         if handed(ws, item, only='area')['area'] is None:
@@ -515,7 +517,7 @@ def area_waits(ws, item, publish, seen):
     text = None if files['proof'] is None else proof_digest(files['proof'])
     if text and is_posted(mine, files['proof']):
         mine = {**mine, 'proof': text}
-    if needs_no_area(ws, item, mine, files['commit'], text):
+    if needs_no_area(ws, item, mine, files['commit'], text, stage):
         return None
     (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
     claim = claims.holding(ws, 'area', root, item, paths, order, held)
@@ -582,7 +584,7 @@ def not_shared(item, what, other, sent, left='nothing it left went out'):
     return 'failed', None, [f"{item}: the claim on {what} could not be shared, so {left}. The last lines of what stopped it:\n{other['refused']}"]
 
 
-def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None):
+def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None, stage=None):
     """(word, value, notes): the worker's files for the item, applied in order. `tracker(verb, *args)` is the caller's
     own gateway for one write to the item and gives (rows, why). The words:
       asked     its question went to a person (value: the ask key); the item waits and holds no claim
@@ -660,8 +662,10 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         return 'asked', key, [f'{item}: asked a person, as {key}']
     root, granted = None, False
     by_agent = holder.startswith('agent ')
-    # an agent's worker starts again only on an item someone sent back, so its hand-over opens the round
-    settled = needs_no_area(ws, item, mine, commit, text) and not (by_agent and mine.get('round') == 'over')
+    settled = needs_no_area(ws, item, mine, commit, text, stage)
+    if by_agent:
+        # an agent's worker starts again only on an item someone sent back, so its hand-over opens the round
+        settled = on_item and not mine.get('round') and commit in (None, mine.get('commit')) and not proof_gap(mine, text)
     if files['area'] is not None:
         try:
             root, paths = area_named(files['area'])
@@ -691,11 +695,10 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                 notes.append(f'{item}: claimed the work area {where}')
                 granted = True
                 mine['area'] = 'granted'
-                if mine.get('round') == 'over':
+                if on_item or mine.get('round') == 'over':
                     mine['round'] = 'new'
                 save()
     if settled and not by_agent:
-        release(ws, item=item)
         return 'settled', mine.get('review'), notes + [f'{item}: its proof is on the item already, and it handed over nothing new']
     cfg = run.worker_config(ws)
     if sent is not None:
@@ -782,7 +785,7 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
             rows, why = tracker('comment', kept_copy(ws, item, 'proof', proof))
             if why:
                 return 'failed', None, notes + [f'{item}: its proof was not posted: {why}']
-            mine['proof'] = text
+            mine.update(proof=text, stage=stage or holder)
             mine.pop('round', None)
             save()
             noted(ws, item, 'proof posted on the item')

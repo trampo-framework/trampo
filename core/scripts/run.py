@@ -79,6 +79,7 @@ LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build',
           'Triaging findings', 'Deploy to test', 'Waiting test deploy', 'Test checks', 'Evidence on item', 'Ready',
           'Peer review', 'Owner review', 'Ready for release', 'Merged', 'Released', 'Done')
 WORKED = LADDER[:LADDER.index('Ready')]
+UNPROVEN = ('Open', *WORKED)
 # where an item stands on its posted proof until a person merges it
 PROVEN = LADDER[LADDER.index('Ready'):LADDER.index('Merged')]
 OFF_LADDER = ('parked', 'Open', 'Abandoned')
@@ -520,7 +521,16 @@ def typed(run):
 
 def area_note(run, item, phase, seen):
     """What the worker's work area waits for from the controller, or None. Parking and Ready release it on purpose."""
-    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen) if phase in ('Open', *WORKED) else None
+    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stage(run, item)) if phase in UNPROVEN else None
+
+
+def stage(run, item):
+    """This run and how often the item came back from Ready or later in it, or None while no one works on the item."""
+    backs, proven, to = 0, False, 'Open'
+    for to in (to for _, i, _, to, _ in run.moves() if i == item):
+        if to != 'parked':
+            backs, proven = backs + (proven and to in UNPROVEN), to not in UNPROVEN
+    return f'{run.name} {backs}' if to in UNPROVEN else None
 
 
 def claims_once(run):
@@ -2000,7 +2010,8 @@ def publish(run, item):
             return None, f'"{gate}" is a gated action and this session holds no recorded yes for it'
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
-    word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True))
+    word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True),
+                                        stage=stage(run, item))
     if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
     if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
@@ -2008,12 +2019,11 @@ def publish(run, item):
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
                  f'run {run.name}: {item} shared as {cell(value)}')
     phase = run.phases().get(item)
-    settled = ('move it on to Ready with run.py write. If it was sent back, send its worker on instead: a work area is claimed again once '
-               f'the worker writes sessions/{item}/area.md anew') if phase in (None, 'Open', *WORKED) else 'there is nothing to do for it here'
+    onward = 'move it on to Ready with run.py write'
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
             'waiting': f'run publish again{" once the item it waits on releases its claim" if value else ""}: nothing else it left goes out until then',
-            'ready': 'move it on to Ready with run.py write',
-            'settled': settled,
+            'ready': onward,
+            'settled': onward if phase in (None, *UNPROVEN) else 'there is nothing to do for it here',
             'continue': f'send the worker on, from its record: sessions/{item}/outward.md says what was done',
             'nothing': 'read its report: it handed over nothing new',
             'failed': 'fix what the line above says, or ask its owner'}[word]
