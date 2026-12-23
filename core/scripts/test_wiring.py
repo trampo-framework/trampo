@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
+import hooks  # noqa: E402
 
 ROOT = HERE.parent
 PLUGIN = ROOT.parent
@@ -89,6 +90,17 @@ class Sync(unittest.TestCase):
     def test_the_stop_gate_and_the_session_start_step_are_registered(self):
         self.assertTrue(any('hooks.py sync-gate' in c for c in registered('Stop')), 'no stop gate: a session could end with its work unsaved')
         self.assertTrue(any('hooks.py start' in c for c in registered('SessionStart')), 'no start step: git hooks and the sync never run')
+
+
+class Limits(unittest.TestCase):
+    def limit(self, event, step):
+        return next(h['timeout'] for e in WIRING[event] for h in e['hooks'] if h['command'].endswith(f'hooks.py {step}'))
+
+    def test_the_stop_check_ends_by_itself_some_seconds_before_the_runtime_stops_it(self):
+        self.assertLessEqual(hooks.TURN_SECONDS + 4, self.limit('Stop', 'sync-gate'))
+
+    def test_the_memory_index_has_as_long_as_the_start_step_beside_it(self):
+        self.assertEqual([self.limit('SessionStart', step) for step in ('index', 'start')], [20, 20])
 
 
 class Habits(Case):

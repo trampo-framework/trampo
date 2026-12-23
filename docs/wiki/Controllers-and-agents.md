@@ -174,7 +174,10 @@ What a person still does with unattended agents:
 - An unattended agent has no person to ask, so the backstop matters most here: a credential its account does not
   hold, or the other system's own approval step.
 - A worker loads the hooks only if the plugin is enabled for its session. The printed start command names the trampo
-  plugin's folder, the repository root, for that reason. `run.py state` says per worker whether the gate hook was seen.
+  plugin's folder, the repository root, for that reason. `run.py state` says per worker whether the gate hook was seen,
+  and what to do when it hasn't run 10 minutes after the worker started.
+- No worker is started under a Python older than 3.12, where its hooks may check nothing: dispatch and an agent's tick refuse.
+  What they can't see is in [what is supported](../supported.md).
 - A worker starts in its record folder. Dispatch hands it the team's rules and settings, and a team hook runs in it from the
   workspace, but the `cwd` in that hook's input is the record folder.
 - Sub-agents a worker starts are not known to load hooks.

@@ -201,7 +201,7 @@ def transcript_of(data):
 
 
 # with the longest wait of each hook these stay under its limit in hooks.json
-MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS = 1.0, 2.5, 6.0, 4.0, 6.0
+MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SECONDS = 1.0, 2.5, 6.0, 4.0, 6.0, 15.0
 # a second reading that is not done by then is dropped, so that the push check still runs
 JOINED_BY = 10.0
 MOST_WORKSPACES = 5
@@ -1359,6 +1359,9 @@ SETTINGS_EXAMPLES = ('settings.json', 'settings.local.json', '.claude/settings.j
 WALK_LIMIT = 5000
 UNKNOWN_FOLDER = ('what a search finds in a folder the command works out as it runs (write the path of the folder, alone on the line: '
                   '`cd /full/path && grep -rn <word> <folder>`)')
+SECRET_READ = 'a file that holds secrets'
+FOUND_BY_SEARCH = 'a file that holds secrets, which a search of the whole folder reads'
+GIT_GREP = "git grep -n <word> -- <folder> ':!/.*' ':!/*/.*' ':(top,exclude,icase)*.json'"
 TOO_LONG = 'a search on a line with more folders and commands than this check reads (split the line)'
 MOVES = {'cd', 'chdir', 'pushd', 'popd'}
 MOVE = re.compile(r'(?<![\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])')
@@ -1509,11 +1512,11 @@ def recurses_dirs(toks):
 
 
 def search_reaches_secret(toks, cwd):
-    """Whether a grep or rg call searches a secret file its text does not name: through a link it names, or in a folder
-    a recursive search walks."""
+    """What a grep or rg call prints of a secret file its text does not name, or None: through a link it names, or in a
+    folder a recursive search walks."""
     prog = toks[0].rsplit('/', 1)[-1] if toks else ''
     if prog not in GREPS:
-        return False
+        return None
     opts, args = grep_options(toks)
     follows = prog != 'rg' and bool({'R', '--dereference-recursive'} & opts)
     walks = prog == 'rg' or follows or bool({'r', '--recursive'} & opts) or recurses_dirs(toks)
@@ -1524,20 +1527,20 @@ def search_reaches_secret(toks, cwd):
     named = [p for before, p in zip(['', *paths], paths) if not re.match(r'\d*[<>&]', p) and not re.fullmatch(r'\d*[<>&]+', before)]
     for raw in paths + ([] if named or not walks else ['.']):
         if cwd is None and walks and hidden and (raw in named or raw == '.') and not raw.startswith('/') and not EXPANDS.search(raw):
-            return True
+            return FOUND_BY_SEARCH
         path = normal_path(raw, cwd or '/')
         # a word the shell would still expand is left to the check of the whole text
         if not path or EXPANDS.search(raw) or not os.path.exists(path):
             continue
         real = os.path.realpath(path)
         if secret_path(real):
-            return True
+            return SECRET_READ
         if walks and os.path.isdir(real):
             # past the limit the shell search cannot tell, so it is let through on what the walk saw
             found = secrets_under(real, follows, assume_past_limit=False)
             if any(hidden or not any(part.startswith('.') for part in f.split(os.sep)) for f in found):
-                return True
-    return False
+                return FOUND_BY_SEARCH
+    return None
 
 
 def names_secret_file(text, toks, cwd):
@@ -1563,16 +1566,16 @@ def stage_leak(stage, cwd):
     if found:
         return found
     if substituted_leak(stage, cwd):
-        return 'a file that holds secrets'
+        return SECRET_READ
     if not toks:
         return None
     prog = toks[0].rsplit('/', 1)[-1]
     in_place = prog == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', w) for w in toks[1:])
     if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
         return None
-    if names_secret_file(stage, toks[1:], cwd) or search_reaches_secret(toks, cwd):
-        return 'a file that holds secrets'
-    return None
+    if names_secret_file(stage, toks[1:], cwd):
+        return SECRET_READ
+    return search_reaches_secret(toks, cwd)
 
 
 def safe_sink(stage, cwd):
@@ -1602,6 +1605,16 @@ def glob_takes(glob, rel):
     return (not keep or any(hit(p) for p in keep)) and not any(hit(p[1:]) for p in pats if p.startswith('!'))
 
 
+def plain_worker_file(path, top):
+    if not path.endswith('.settings.json'):
+        return False
+    try:
+        import worker_file
+    except Exception:
+        return False
+    return worker_file.plain(path, top)
+
+
 @functools.lru_cache(maxsize=None)
 def secrets_under(top, follow=False, assume_past_limit=True, skip=('.git', 'node_modules')):
     """The secret files a search of top would read, relative to it. ponytail: a bounded walk; a tree past WALK_LIMIT
@@ -1609,7 +1622,7 @@ def secrets_under(top, follow=False, assume_past_limit=True, skip=('.git', 'node
     found, seen = [], 0
     for here, dirs, files in os.walk(top, followlinks=follow):
         dirs[:] = [d for d in dirs if d not in skip]
-        found += [os.path.relpath(os.path.join(here, f), top) for f in files if secret_path(os.path.join(here, f))]
+        found += [os.path.relpath(f, top) for f in (os.path.join(here, f) for f in files) if secret_path(f) and not plain_worker_file(f, top)]
         seen += 1
         if seen > WALK_LIMIT:
             found += list(SECRET_EXAMPLES) if assume_past_limit else []
@@ -1808,9 +1821,9 @@ def secret_what(tool, given, cwd):
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
     if low in ('read', 'ctx_execute_file') and path and secret_path(path):
-        return 'a file that holds secrets'
+        return SECRET_READ
     if low == 'grep' and (tool == 'grep' or given.get('output_mode') == 'content') and grep_tool_leak(given, path, cwd):
-        return 'a file that holds secrets'
+        return FOUND_BY_SEARCH if os.path.isdir(path or cwd) else SECRET_READ
     return None
 
 
@@ -1827,7 +1840,8 @@ def secret_why(data, cwd):
                                 'blocked': mode == 'block'})
         return mode == 'block'
     ws = common.find_workspace(cwd)
-    return (f'this call would print {what} into the transcript: read one named non-secret key instead (jq \'.<key>\' <file>, '
+    tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
+    return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
             '{ } group in front and nothing after') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
 
@@ -2067,7 +2081,8 @@ def answer_of(ws, data, cmd, path, cwd, unreadable, away):
     if reach:
         return reach
     cfg = approval.approved_config(ws)
-    PENDING.append((ws, data, cmd, cwd))
+    if cmd:
+        PENDING.append((ws, data, cmd, cwd))
     try:
         flagged = guard_why(ws, data, cmd, path)
     except Exception as e:  # the guard only advises; a failure in it must never skip the gate checks below
@@ -2265,9 +2280,13 @@ def scripted(ws, transcript, session):
     cmds = [c for c in (shell_text(call['tool_name'], call['tool_input']) for call in calls) if c]
     if cmds:
         ok, ahead = common.git(ws, 'diff', '--name-only', '-z', f'{common.team_ref(ws)}...HEAD')
-        for rel in dict.fromkeys(changed(ws) + (ahead.split('\0') if ok else [])):
-            if rel and rel not in out and not HOOK_APPENDED.match(rel) and any(shellread.shell_write(c, [rel], by_target=True) for c in cmds):
-                out[rel] = 'written by a shell command'
+        paths = [rel for rel in dict.fromkeys(changed(ws) + (ahead.split('\0') if ok else []))
+                 if rel and rel not in out and not HOOK_APPENDED.match(rel)]
+        wrote = set()
+        # shellread keeps its reading of the last few commands only, so all files are asked of one command before the next
+        for c in dict.fromkeys(cmds):
+            wrote.update(rel for rel in paths if rel not in wrote and shellread.shell_write(c, [rel], by_target=True))
+        out.update((rel, 'written by a shell command') for rel in paths if rel in wrote)
     return out
 
 
@@ -2312,13 +2331,29 @@ def asked_in_folder(data, seconds, ask):
 def sync_gate(data):
     """Stop: a session does not end a turn with files it wrote itself left uncommitted or, for a person's session,
     committed but not on origin. A spawned worker is logged only: whoever spawned it commits and pushes for it."""
+    def check():
+        try:
+            worker_stopped(data)
+        except Exception:
+            pass
+        if data.get('stop_hook_active'):
+            return None
+        return asked_in_folder(data, 2 * STOP_SECONDS, lambda ws: unshared(ws, data))
     try:
-        worker_stopped(data)
-    except Exception:
-        pass
-    if data.get('stop_hook_active'):
-        return None
-    return asked_in_folder(data, 2 * STOP_SECONDS, lambda ws: unshared(ws, data))
+        return limited(TURN_SECONDS, check)
+    except OutOfTime:
+        try:
+            limited(1, lambda: out_of_time(data))
+        except (Exception, OutOfTime):
+            pass
+    return None
+
+
+def out_of_time(data):
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd)
+    if ws:
+        common.hook_log(ws, {'hook': 'sync-gate', 'session': data.get('session_id'), 'error': OutOfTime.__name__})
 
 
 def unshared(ws, data):

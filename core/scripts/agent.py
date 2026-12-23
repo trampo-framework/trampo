@@ -90,7 +90,7 @@ import prepush
 import records
 import runtime
 import severity
-from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
+from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, old_python, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -349,16 +349,20 @@ def program(ws, cfg, field, item, env=None):
     return False, shown((r.stderr or r.stdout).strip(), NOTICE_CHARS)
 
 
+def launch_env(ws, name, read=False):
+    """What a launch program is given: the tick's own environment with run: credential_env, or for a read worker without it."""
+    scoped = credential_env(worker_config(ws))[0]
+    return {**({k: v for k, v in os.environ.items() if k not in scoped} if read else {**os.environ, **scoped}), AGENT_ENV: name}
+
+
 def launch(ws, cfg, item, ports=(), brief=None, extra=None):
     """Run the definition's launch program for one unit. With a brief, its worker is a read worker (reader.py): the program
     gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds. `extra`
     is more variables for a worker that is not a read worker: a resume's id and its interrupted line."""
     if brief is None:
-        return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports),
-                                                     AGENT_ENV: cfg['name'], **(extra or {})})
+        return program(ws, cfg, 'launch', item, env={**launch_env(ws, cfg['name']), **ported(ports), **(extra or {})})
     import reader
-    scoped = credential_env(worker_config(ws))[0]
-    env = {**{k: v for k, v in os.environ.items() if k not in scoped}, AGENT_ENV: cfg['name']}
+    env = launch_env(ws, cfg['name'], read=True)
     ok, said = program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
     return ok, said if ok else reader.refusal(said)
 
@@ -500,6 +504,8 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     unproven = credentials_unproven(ws)
     if unproven:
         return False, shown('; '.join(unproven), NOTICE_CHARS)
+    if old_python(launch_env(ws, cfg['name'], brief is not None), ws):
+        return False, NO_PYTHON
     why = place(ws, cfg, unit, lane)
     if why:
         return False, why
@@ -841,15 +847,25 @@ def place(ws, cfg, unit, lane):
         f'its place in the worker pool is held by {claims.who(over)}'
 
 
-UNPROVEN = 'credentials-unproven'
+UNPROVEN, OLD_PYTHON = 'credentials-unproven', 'old-python'
+NO_PYTHON = "its workers' hooks find no Python 3.12 or later"
 
 
-def proven_or_told(ws, name, now):
-    """Why the worker credentials are not proven, told to a person once until the probes hold again; empty when they hold."""
+def python_or_told(ws, name, now, read=False):
+    """NO_PYTHON while it holds, told to a person once with the path kept for `questions`, else empty."""
+    old = old_python(launch_env(ws, name, read), ws)
+    told_until(ws, name, OLD_PYTHON, old and f'{name} claims and starts nothing until its workers\' hooks find Python 3.12 or later', now,
+               research=old or '')
+    return NO_PYTHON if old else ''
+
+
+def proven_or_told(ws, name, now, read=False):
+    """Why no worker may be claimed for now, each reason told to a person once until it no longer holds; empty when none does."""
     unproven = credentials_unproven(ws)
     told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven, as '
                f'{len(unproven)} credential check{"s" * (len(unproven) != 1)} failed', now, research='; '.join(unproven))
-    return unproven
+    old = python_or_told(ws, name, now, read)
+    return 'the worker credentials are not proven' if unproven else old
 
 
 def told_until(ws, name, key, text, now, research=''):
@@ -1632,7 +1648,7 @@ def tick(ws, name, now=None):
             continue
         unproven = proven_or_told(ws, name, now) if unproven is None else unproven
         if unproven:
-            notes.append(f'{item}: left unclaimed, the worker credentials are not proven')
+            notes.append(f'{item}: left unclaimed, {unproven}')
             continue
         why = written(ws, cfg, 'claim', item)[1] if state == 'open' else not_ours(ws, cfg['assignee'], item)
         if why:
@@ -1764,6 +1780,8 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     """The note for one worker relaunched from its recorded session: with the interrupted line, the id recorded anew, and the
     replaced session stopped when the runtime still lists it running under another id. A resume that fails starts a new worker
     from the unit's records."""
+    if python_or_told(ws, name, now):
+        return Held(f'{unit}: not resumed yet, as {NO_PYTHON}. It keeps its place and the next tick tries again.')
     turn = last_turn(ws, old)
     said = f'interrupted: {turn or "its worker was running when the controller stopped"}'
     ports = claims.ports(ws, unit, f'agent {name}') if claims.port_range(worker_config(ws)) else ()

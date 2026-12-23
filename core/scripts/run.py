@@ -3,10 +3,12 @@
 
   run.py --ws W --run R plan ITEM...            read each item from the tracker slot, write the run ledger, print the lanes
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
-                                                worker has ended, with what to do about it, and the finished worktrees
+                                                worker has ended or runs without the gate hook, with what to do about
+                                                it, and the finished worktrees
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
-                                                check the item may start, bind its worktree, write its sandbox
+                                                check the item may start and that its hooks would find
+                                                Python 3.12 or later, bind its worktree, write its sandbox
                                                 settings, print the command that starts its worker; refused while a
                                                 worker of the item runs, or may
   run.py --ws W --run R publish ITEM            every outward act from the files the item's worker left: share its commit,
@@ -32,7 +34,9 @@ A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record 
   {"op": "move", "item": "W-4", "to": "Coding", "why": .., "from": ..}                "from" defaults to the last move
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
                                                   worker is its session's id, or gone when it is known that none runs
-Nothing is written unless the whole batch passes. The clock stamps every line.
+Nothing is written unless the whole batch passes. A move to the phase the item is at already passes the same
+checks and is then left out, with a line that says so; one that parks a parked item for a new reason is written. The
+clock stamps every line.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -294,13 +298,13 @@ def owner_gate(ws):
     return not (said == 'off' and str(decisions.get('owner_validation') or '').strip()), None
 
 
-def apply(run, batch):
-    """The three files after the batch, or Refused naming the first record that does not pass."""
+def apply(run, batch, skipped=None):
+    """The three files after the batch, or Refused naming the first record that fails. `skipped` gets the moves left out."""
     if not isinstance(batch, dict) or not str(batch.get('message') or '').strip() or not isinstance(batch.get('records'), list):
         raise Refused('a batch is {"message": "<commit subject>", "records": [...]}')
     ledger, register = run.ledger(), run.blockers()
     log = [l for l in run.text('phase-log').splitlines() if MOVE.match(l)]
-    phases = run.phases()
+    phases, reasons = run.phases(), {item: why for _, item, _, _, why in run.moves()}
     gated = owner_gate(run.ws)[0]
     for n, r in enumerate(batch['records'], 1):
         op = r.get('op') if isinstance(r, dict) else None
@@ -356,8 +360,12 @@ def apply(run, batch):
                     raise Refused(f'{where}: the owner validation gate is on, so {item} moves to Ready for release only on an '
                                   + (f'approver\'s yes naming the review request {review}: have them type it, then run run.py validate {review}'
                                      if review else 'approver\'s yes naming its review request, and the run ledger names none: set it with an item record'))
+            if to == (phases.get(item) or 'Open') and (to != 'parked' or why == reasons.get(item)):
+                if skipped is not None:
+                    skipped.append(f'{where} left out: {item} is at {to} already')
+                continue
             log.append(line)
-            phases[item] = to
+            phases[item], reasons[item] = to, why
             if to == 'Ready' and gated:
                 log.append(f'{stamp()} {item} Ready -> Owner review  owner validation gate on')
                 phases[item] = 'Owner review'
@@ -520,6 +528,9 @@ def outdated(run, item):
             f'post that with `{me} publish {item}`. To send it back, run `printf %s {shlex.quote(back)} | {me} write -`, then `{me} follow`.')
 
 
+PARKED_CHARS = 120
+
+
 def state(run, item=None):
     ledger, phases, lines, listing = run.ledger(), run.phases(), [], functools.cache(runtime.listing)
     if item:
@@ -528,9 +539,10 @@ def state(run, item=None):
         lines += [f'  waits: {w}' for w in run.waiting_on(item)]
         old = phases.get(item) in PROVEN and outdated(run, item)
         lines += [f'  {item}: {old}'] if old else []
-        if phases.get(item) in WORKED:
-            lines.append('  ' + worker_next(run, item, *worker_fate(run, item, listing)))
-        return lines
+        fate = worker_fate(run, item, listing) if phases.get(item) in WORKED else None
+        lines += ['  ' + worker_next(run, item, *fate)] if fate else []
+        blind = ungated(run, item, listing, fate)
+        return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
     lines.append(f'open blockers: {len(opened)}')
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
@@ -539,11 +551,15 @@ def state(run, item=None):
         waits = run.waiting_on(i) if phase == 'Open' else []
         mark = 'can be dispatched now' if phase == 'Open' and not waits else '; '.join(waits)
         fate = worker_fate(run, i, listing) if phase in WORKED else ('live',)
-        lines.append(f"{i}: {phase}{'' if fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
+        reason = next((why for _, item, _, _, why in reversed(run.moves()) if item == i), '') if phase == 'parked' else ''
+        at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
+        lines.append(f"{i}: {at}{'' if fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
         if fate[0] != 'live' and record_left(run, i) != 'closed':
             lines.append(f'  {i}: {worker_next(run, i, *fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
+        blind = ungated(run, i, listing, fate if phase in WORKED else None)
+        lines += [f'  {i}: {blind}'] if blind else []
         old = phase in PROVEN and outdated(run, i)
         lines += [f'  {i}: {old}'] if old else []
     return lines + finished_worktrees(run, listing)
@@ -651,15 +667,20 @@ def last_dispatch(ws, item):
     return None
 
 
+def newest_record(events, item, since=''):
+    """(the item's newest card session or None, its last line since then that ended, parked or cleared it, or {})."""
+    events = events[::-1]
+    sid = next((e.get('sid') for e in events if (e.get('ev'), e.get('subject'), e.get('kind')) == ('start', item, 'card')), None)
+    return sid, next((e for e in events if sid and e.get('sid') == sid and e.get('ev') in ('end', 'block', 'clear')
+                      and str(e.get('ts')) >= since), {})
+
+
 def record_left(run, item):
     """How the item's last card record was left since its last dispatch from this machine: closed, parked or None (open)."""
     here = last_dispatch(run.ws, item)
     since = datetime.fromtimestamp(here[0], timezone.utc).strftime(common.TS) if here else ''
-    events = common.load_events(run.ws)[0][::-1]
-    sid = next((e.get('sid') for e in events if (e.get('ev'), e.get('subject'), e.get('kind')) == ('start', item, 'card')), None)
-    said = next((e['ev'] for e in events if sid and e.get('sid') == sid and e.get('ev') in ('end', 'block', 'clear')
-                 and str(e.get('ts')) >= since), None)
-    return {'end': 'closed', 'block': 'parked'}.get(said)
+    said = newest_record(common.load_events(run.ws)[0], item, since)[1]
+    return {'end': 'closed', 'block': 'parked'}.get(said.get('ev'))
 
 
 GONE = re.compile(r'gone (\S+) by (.+?)(?: \(claims seen: ([0-9a-f ]+)\))?')
@@ -896,6 +917,28 @@ def gates_seen(ws, item, worker=None):
     return unseen
 
 
+UNGATED_SECONDS = 600
+
+
+def ungated(run, item, listing, fate=None):
+    """What to do about a running worker of the item in which the gate hook has not run for a while, or None."""
+    last = last_dispatch(run.ws, item)
+    if not last or run.phases().get(item) in CLOSED:
+        return None
+    fate, _, session = fate or worker_fate(run, item, listing)
+    row = next((r for r in listing()[0] or () if r['session'] == session), None) if fate == 'live' else None
+    # a cleared session has a new id, which its mark knows and the list may not
+    gated = [session, *(s for s, (at, _) in marked(run.ws, item).items() if at >= last[0])]
+    age = time.time() - row['started'] if row else 0
+    if age < UNGATED_SECONDS or any((common.state_dir(run.ws) / f'gated.{s}').exists() for s in gated):
+        return None
+    return (f'the gate hook has not run in its worker, session {session}, started {int(age // 60)} minutes ago. `claude logs {session}` '
+            'shows what it did. If it waits at its first prompt, answer that. If it has run commands, its hooks are off, most often '
+            'because they find a python3 older than 3.12: nothing checks what it does. End it with '
+            f'`claude stop {session}`, put Python 3.12 or later first on the PATH it was started with, and dispatch {item} again as '
+            f'`{typed(run)} state {item}` then says')
+
+
 def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None, model=None, effort=None):
     """Tie a worktree outside the workspace to it, in the machine's own folder, where no checkout can carry it. The hosts,
     port block, model and effort dispatch gave the worker go with it, so the spawn check compares a start with what dispatch
@@ -1126,6 +1169,33 @@ def credentials_unproven(ws):
             if (code == 0) != (key == 'probe_must_pass'):
                 bad.append(f'{meaning}: the probe "{shown(probe, 80)}" under run: {key} exited {code}')
     return bad
+
+
+PYTHON_SECONDS = 10
+PYTHON_ASKED = ('/bin/sh', '-c', 'command -v python3 && exec python3 --version')
+
+
+def old_python(env, *folders):
+    """Why no worker may start on the python3 its hooks would find in these folders, or None, also when it did not answer."""
+    where = "the worker's PATH" if env.get('PATH') != os.environ.get('PATH') else 'PATH'
+    need = f'a worker\'s hooks need Python 3.12 or later, or its gates may check nothing: put one first on {where}'
+    for folder in folders:
+        try:
+            r = subprocess.run(PYTHON_ASKED, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors='replace', timeout=PYTHON_SECONDS, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f'warning: the version of the python3 a worker\'s hooks would run in {folder} was not read ({type(e).__name__}), and '
+                  'they need 3.12 or later. `run.py state` says so when the gate does not run in the worker', file=sys.stderr)
+            continue
+        path, _, said = r.stdout.strip().partition('\n')
+        if not path:
+            return f'there is no python3 on {where} in {folder}: {need}'
+        version = re.search(r'^Python ((\d+)\.(\d+)\S*)', said, re.M)
+        if not version:
+            return f'{shown(path, 200)} does not start in {folder} (exit {r.returncode}: {shown(said, 160)}): {need}'
+        if (int(version[2]), int(version[3])) < (3, 12):
+            return f'{shown(path, 200)} is Python {shown(version[1], 40)} in {folder}: {need}'
+    return None
 
 
 HOSTS = '## Hosts'
@@ -1598,6 +1668,12 @@ def dispatch(run, item, brief, worktree):
     why = unready(run, item) or domain_problem(run, item)
     if why:
         raise Refused(why)
+    sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
+    record = run.ws.resolve() / 'sessions' / item
+    starts = next(p for p in (record, *record.parents) if p.is_dir())
+    old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, starts, *([worktree] if os.path.isdir(worktree) else []))
+    if old:
+        raise Refused(f'{item} is not dispatched: {old}')
     card_check.snapshot(run.ws, item)
     if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
         why = card_check.refusal(run.ws, item)
@@ -1805,7 +1881,7 @@ def validate(run, review):
 
 def record_merges(run):
     """A move to Merged for each item still before Merged whose review request the code host reports as merged, naming
-    the yes it was merged on, or a person when no yes is on record. The status row is read, so a hand merge is seen too."""
+    the yes it was merged on, if one is on record. The status row is read, so a merge made elsewhere is seen too."""
     import event
     ledger, moves = run.ledger(), []
     for item, phase in run.phases().items():
@@ -1816,7 +1892,7 @@ def record_merges(run):
         if rows and rows[0].get('state') == 'merged':
             who = event.spent_merge_approver(run.ws, review, rows[0].get('head'))
             moves.append({'op': 'move', 'item': item, 'to': 'Merged',
-                          'why': f"merged on the code host on {who}'s yes" if who else 'merged on the code host by a person'})
+                          'why': f"merged on the code host on {who}'s yes" if who else 'merged on the code host, with no yes for it on record'})
     if moves:
         run.save(*apply(run, {'message': f'run {run.name}: merged', 'records': moves}), f'run {run.name}: merged')
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
@@ -1933,6 +2009,12 @@ def confirm(run, item):
     ends = [e for e in events if e.get('ev') == 'end' and e.get('outcome') == 'done' and e.get('sid') in started_sids]
     if not ends:
         lacks.append('no session on this item has ended done with how the goal was checked (event.py close --outcome done --goal-met)')
+    sid, left = newest_record(events, item)
+    if sid and (left.get('ev') != 'end' or left.get('outcome') == 'parked'):
+        lacks.append(f"the newest session on this item, {sid}, is {'parked' if left.get('ev') in ('block', 'end') else 'still open'}: what is "
+                     'left is done, or shown to be done, and the session that did it closes the record (event.py close); if that session is '
+                     'gone, another one, never the session that reviewed the item, since its review would then not count, opens the item '
+                     'again and closes it')
     import event
     qa = event.qa_problem(run.ws, item)
     if qa:
@@ -2107,7 +2189,8 @@ def main(argv=None):
                 batch = json.loads(raw)
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
-            if not run.save(*apply(run, batch), str(batch['message'])):
+            skipped = []
+            if not run.save(*apply(run, batch, skipped), str(batch['message'])):
                 raise Refused('the files were written but the commit was refused: commit them by path')
             for r in batch['records']:
                 if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
@@ -2121,7 +2204,7 @@ def main(argv=None):
                         print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
                     for f in unread:
                         print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
-            print(f"wrote {len(batch['records'])} records to sessions/{run.name}/")
+            print('\n'.join([*skipped, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':
