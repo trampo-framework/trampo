@@ -1025,6 +1025,157 @@ class PublishNamesRepository(test_run.Case):
         self.assertEqual(lines(self.top / 'published'), ['-- W-1 aaa1111'])
         self.assertEqual(self.review(), '7')
 
+def refusing(ws, name='pre-push', body='exit 1'):
+    f = ws / '.git/hooks' / name
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(f'#!/bin/sh\n{body}\n')
+    f.chmod(0o755)
+    return f
+
+
+def with_origin(ws, top):
+    origin = top / 'origin.git'
+    testenv.sh(ws, 'git', 'add', '-A')
+    testenv.sh(ws, 'git', 'commit', '-q', '--allow-empty', '-m', 'all')
+    testenv.sh(ws, 'git', 'clone', '-q', '--bare', str(ws), str(origin))
+    testenv.sh(ws, 'git', 'remote', 'add', 'origin', str(origin))
+    testenv.sh(ws, 'git', 'fetch', '-q', 'origin')
+
+
+def start_over(ws):
+    """The sync a refused push left waiting, dropped, where this version leaves one."""
+    subprocess.run([sys.executable, '-B', str(HERE / 'sync.py'), str(ws), '--abort'], capture_output=True)
+
+
+class ClaimNotShared(test_run.Case):
+    """What publish says when its own claim never reached the team's copy."""
+    REFUSAL = 'the check says: a date has no time'
+
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1', 'W-2')
+        self.top = Path(self.tmp.name)
+        self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
+        area(self.ws, 'W-1', 'app\n')
+
+    def shared(self):
+        with_origin(self.ws, self.top)
+        return refusing(self.ws, body=f'echo "{self.REFUSAL}" >&2; exit 1')
+
+    def test_a_work_area_whose_claim_is_refused_fails_with_what_the_sync_said_and_is_granted_once_it_goes_out(self):
+        hook = self.shared()
+        said = self.cmd('publish', 'W-1', status=1)
+        self.assertEqual(said.count(self.REFUSAL), 1, said)
+        self.assertIn('W-1: the claim on the work area app could not be shared', said)
+        for wrong in ('held by', 'waits for', 'releases its claim', 'claimed the work area'):
+            self.assertNotIn(wrong, said)
+        self.assertFalse(claims.holding(self.ws, 'area', 'app', 'W-1', []))
+        hook.unlink()
+        start_over(self.ws)
+        self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
+
+    def test_a_test_environment_whose_claim_is_refused_fails_the_same_way_and_deploys_nothing(self):
+        programs(self.ws, self.top)
+        self.team(TEAM)
+        hook = self.shared()
+        hook.unlink()
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111')
+        refusing(self.ws, body=f'echo "{self.REFUSAL}" >&2; exit 1')
+        said = self.cmd('publish', 'W-1', status=1)
+        self.assertEqual(said.count(self.REFUSAL), 1, said)
+        self.assertIn('W-1: the claim on the test environment staging could not be shared', said)
+        self.assertNotIn('held by', said)
+        self.assertEqual((lines(self.top / 'deployed'), machine()), ([], []))
+
+    def test_a_refused_claim_that_another_sync_shared_is_granted_once_at_the_next_publish(self):
+        hook = self.shared()
+        self.cmd('publish', 'W-1', status=1)
+        hook.unlink()
+        start_over(self.ws)
+        self.assertEqual(agent.synced(self.ws)[0], 0)
+        told = lambda: (self.ws / 'sessions/W-1/outward.md').read_text().count('the work area app is yours')
+        self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
+        self.assertEqual(told(), 1)
+        self.assertIn('handed over nothing new', self.cmd('publish', 'W-1'))
+        self.assertEqual(told(), 1)
+
+    def test_a_refused_test_environment_says_that_the_commit_was_shared(self):
+        programs(self.ws, self.top)
+        self.team(TEAM)
+        self.shared().unlink()
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111')
+        refusing(self.ws)
+        for _ in range(2):
+            said = self.cmd('publish', 'W-1', status=1)
+            self.assertIn('its commit is shared but not deployed', said)
+            self.assertNotIn('nothing it left went out', said)
+        self.assertEqual(lines(self.top / 'published'), ['W-1 aaa1111'])
+
+    def test_a_claim_a_commit_hook_refused_is_a_failure_and_is_committed_at_the_next_publish(self):
+        programs(self.ws, self.top)
+        self.team(TEAM)
+        self.shared().unlink()
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111')
+        hook = refusing(self.ws, 'pre-commit', f'echo "{self.REFUSAL}" >&2; exit 1')
+        for _ in range(2):
+            said = self.cmd('publish', 'W-1', status=1)
+            self.assertEqual((said.count(self.REFUSAL), 'held by' in said), (1, False), said)
+        hook.unlink()
+        self.assertIn('deployed aaa1111 to staging', self.cmd('publish', 'W-1'))
+        self.assertEqual(testenv.sh(self.ws, 'git', 'status', '--porcelain', '--', claims.DIR), '')
+
+    def test_a_sync_that_fails_without_a_word_is_a_failure(self):
+        self.shared()
+        with mock.patch.object(agent, 'synced', return_value=(-9, '')):
+            said = self.cmd('publish', 'W-1', status=1)
+        self.assertIn('sync.py ended with code -9 and said nothing', said)
+        self.assertNotIn('held by', said)
+
+    def test_a_claim_another_item_holds_still_waits_with_the_push_refused_or_not(self):
+        hook = self.shared()
+        hook.unlink()
+        self.cmd('publish', 'W-1')
+        area(self.ws, 'W-2', 'app\n')
+        want = ('W-2: waits for the work area app, held by W-1\n'
+                'W-2: run publish again once the item it waits on releases its claim: nothing else it left goes out until then\n')
+        self.assertEqual(self.cmd('publish', 'W-2'), want)
+        refusing(self.ws)
+        testenv.sh(self.ws, 'git', 'commit', '-q', '--allow-empty', '-m', 'not shared')
+        self.assertEqual(self.cmd('publish', 'W-2'), want)
+
+    def test_a_claim_kept_back_by_another_sync_is_tried_again(self):
+        self.shared().unlink()
+        lock = self.ws / '.git' / 'trampo-sync.lock'
+        lock.mkdir()
+        (lock / 'pid').write_text(str(os.getpid()))
+        said = self.cmd('publish', 'W-1')
+        self.assertIn("this copy's claim is not shared yet, so it is tried again", said)
+        self.assertIn('W-1: run publish again: nothing else', said)
+        self.assertNotIn('the item it waits on', said)
+        shutil.rmtree(lock)
+        self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
+
+    def test_a_sync_that_ends_in_time_out_is_a_failure_that_says_so(self):
+        self.shared()
+        real = subprocess.run
+
+        def run_(args, *a, **kw):
+            if str(agent.SYNC) in args:
+                raise subprocess.TimeoutExpired(args, 300)
+            return real(args, *a, **kw)
+        with mock.patch.object(agent.subprocess, 'run', run_):
+            self.assertIn('gave no answer', self.cmd('publish', 'W-1', status=1))
+
+    def test_a_sync_that_fails_after_the_claim_went_out_grants_it(self):
+        self.shared().unlink()
+        real = agent.synced
+        with mock.patch.object(agent, 'synced', lambda ws: (real(ws) and 1, 'a later step failed')):
+            self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
+
+
 class Card(test_agent.World):
     """The agent's side: the tick does every outward act from the worker's files, and its card workers deploy one at a time."""
 
@@ -1213,6 +1364,47 @@ class Card(test_agent.World):
         self.tick()
         self.assertEqual(run.slot_rows(self.lead, 'ask', 'sim-open'), [])
         self.assertNotIn(first, agent.load(self.bot, 'card-agent', 'waits'))
+
+    def test_a_handover_whose_claim_cannot_be_shared_is_told_once_and_tried_at_each_tick(self):
+        first = self.items[0]
+        with_origin(self.bot, self.top)
+        self.tick()
+        area(self.bot, first, 'app\n')
+        self.hand(first)
+        hook = refusing(self.bot, body='echo the check says no >&2; exit 1')
+        for _ in range(2):
+            notes = '\n'.join(agent.tick(self.bot, 'card-agent')[1])
+            self.assertIn(f'{first}: the claim on the work area app could not be shared', notes)
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if first in n['text']]
+        self.assertEqual(len(told), 1, told)
+        self.assertIn('each tick tries again', told[0])
+        hook.unlink()
+        start_over(self.bot)
+        self.assertIn(f'{first}: claimed the work area app', agent.tick(self.bot, 'card-agent')[1])
+
+    def test_a_refused_claim_that_another_sync_shared_starts_the_worker_again_at_the_next_tick(self):
+        first = self.items[0]
+        with_origin(self.bot, self.top)
+        self.tick()
+        area(self.bot, first, 'app\n')
+        self.hand(first)
+        hook = refusing(self.bot)
+        agent.tick(self.bot, 'card-agent')
+        hook.unlink()
+        start_over(self.bot)
+        self.assertEqual(agent.synced(self.bot)[0], 0)
+        self.assertIn(f'{first}: claimed the work area app', agent.tick(self.bot, 'card-agent')[1])
+        self.assertEqual(self.sent().count(first), 2)
+
+    def test_a_person_is_told_that_the_commit_was_shared_when_the_environments_claim_was_not(self):
+        first = self.items[0]
+        with_origin(self.bot, self.top)
+        self.tick()
+        self.hand(first, 'aaa1111')
+        refusing(self.bot)
+        agent.tick(self.bot, 'card-agent')
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if first in n['text']]
+        self.assertEqual((len(told), 'its commit is shared but not deployed' in told[0], 'nothing it left' in told[0]), (1, True, False), told)
 
     def test_a_takeover_releases_the_lock(self):
         first = self.items[0]

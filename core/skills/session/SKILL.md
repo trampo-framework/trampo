@@ -99,7 +99,7 @@ backfill. On yes, `EV open ... --note backfilled` and carry on. On no, go to ste
   purpose), `intake` (first clarification, nothing corrected), `other`. A wrong or stale memory entry behind a touch
   adds `--subtag stale-memory`. Prompts from a loop, another agent or a notification are counted and need no cause.
 - **Park** when the work waits on a person: `EV close --ws . --park --cause <cause> [--ask <class>] --note "<what it
-  waits on>"`. No end is written: the ledger stays open and reopens on the reply. The block it writes is what
+  waits on>"`. A note has at most 140 characters: the rest goes in the record. No end is written: the ledger stays open and reopens on the reply. The block it writes is what
   `EV waiting --ws .` lists for the team.
 - **End** otherwise: `EV close --ws . --outcome <outcome>`. A `done` end needs `--goal-met "<how the requester's goal
   was checked>"`: if the work delivered less, park it and say what remains, or the requester narrows the goal on the
@@ -111,7 +111,7 @@ backfill. On yes, `EV open ... --note backfilled` and carry on. On no, go to ste
 
 Everything this session wrote goes to the team's branch now, its ledger (`telemetry/events/<sid>.jsonl`) and any file a
 shell command wrote included; the stop hook names what is left. It does not see files a helper wrote: add those yourself. Commit by name (`git commit -m '<message>' -- <paths>`,
-after `git add <path>` for a new file), then the sync script the stop hook names. If it stops on a commit, tell the person which one and why. Never `add -A`, and never pull,
+after `git add <path>` for a new file), then the sync script the stop hook names. If it stops on a commit, tell the person which one and why. If the push is refused, settle what the text names, commit and run it again. Never `add -A`, and never pull,
 stash or rebase in a shared checkout. Another session's files are not yours: touch none. When they block the share, find the owning session from the ledgers
 and tell the person its name and the age of each blocking file; an unattended agent sends that through `ask notify`
 instead. On a shared folder

@@ -27,7 +27,7 @@ def start(ws, item, holder, envs, browser, repo=None, paths=()):
 
     def wait(what, other):
         outward.release(ws, item=item)
-        why = 'its claim is not shared yet' if other is claims.UNSHARED else f'held by {claims.who(other)}'
+        why = 'its claim is not shared yet' if other.get('unshared') else f'held by {claims.who(other)}'
         return None, [f'{item}: waits for {what}, {why}']
 
     for env in envs:

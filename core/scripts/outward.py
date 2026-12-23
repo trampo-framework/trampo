@@ -555,21 +555,28 @@ def kept_copy(ws, item, kind, text):
     return str(f)
 
 
+def not_shared(item, what, other, sent, left='nothing it left went out'):
+    """deliver's answer when the item's own claim did not go out: no other item holds it, so nothing here waits."""
+    if sent is not None:
+        sent['unshared'] = left
+    return 'failed', None, [f"{item}: the claim on {what} could not be shared, so {left}. The last lines of what stopped it:\n{other['refused']}"]
+
+
 def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None):
     """(word, value, notes): the worker's files for the item, applied in order. `tracker(verb, *args)` is the caller's
     own gateway for one write to the item and gives (rows, why). The words:
       asked     its question went to a person (value: the ask key); the item waits and holds no claim
-      waiting   its work area, or its commit's test environment, is held by another item (value: that item); try again
-                later
+      waiting   its work area, or its commit's test environment, is held by another item (value: that item), or its claim
+                waits for another sync (value: None); try again later
       ready     its final proof is on the item and covers its newest shared commit (proof_gap), posted while the item held
                 the lock with that commit deployed; its claims are released
       continue  its work area is claimed and nothing went out, or its commit is shared and deployed now, under the lock
                 (value: the review); its worker goes on
       nothing   it handed nothing new
       failed    an act failed, and the notes say which; nothing after it was done
-    `sent`, when given, is filled for the caller's own steps with the commit this call validated, and with `held`, one value
-    for each proof and reason it was not posted for. `say(line)` hears what goes out and where, before each act that leaves
-    the workspace."""
+    `sent`, when given, is filled for the caller's own steps: the commit this call validated, `held`, one value for each
+    proof and reason it was not posted for, and `unshared` when its claim did not. `say(line)` hears what goes out and
+    where, before each act that leaves the workspace."""
     import agent
     import run
     try:
@@ -640,18 +647,27 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         if root is None:
             return 'failed', None, [f'{item}: its work area in {AREA} was not claimed: {paths}']
         settled = needs_no_area(mine, commit, text)
-        if not settled and not claims.holding(ws, 'area', root, item, paths):
-            claims.release(ws, item=item, kinds=('area',))
-            other = claims.take(ws, 'area', root, item, holder, paths)
+        held_now = claims.holding(ws, 'area', root, item, paths)
+        # any later sync can share a claim that was refused here, and its worker still has to be told
+        if not settled and (not held_now or mine.get('area') == 'asked'):
+            other = None
+            if not held_now:
+                mine['area'] = 'asked'
+                save()
+                claims.release(ws, item=item, kinds=('area',))
+                other = claims.take(ws, 'area', root, item, holder, paths)
             where = f"{shown(root, 80)}{' (' + ', '.join(shown(p, 60) for p in paths) + ')' if paths else ''}"
+            if other and other.get('refused'):
+                return not_shared(item, f'the work area {where}', other, sent)
             if other:
                 return 'waiting', other.get('item'), [f'{item}: waits for the work area {where}, held by {claims.who(other)}']
             noted(ws, item, f'the work area {where} is yours: edit there and nowhere else')
             notes.append(f'{item}: claimed the work area {where}')
             granted = True
+            mine['area'] = 'granted'
             if mine.get('round') == 'over':
                 mine['round'] = 'new'
-                save()
+            save()
     cfg = run.worker_config(ws)
     if sent is not None:
         sent['commit'] = commit
@@ -709,6 +725,11 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                                             'so it is not posted']
         if (holding(ws, env, item) or {}).get('commit') != commit:
             other = take(ws, env, item, holder)
+            if other and other.get('refused'):
+                word, value, said = not_shared(item, f'the test environment {env}', other, sent, (
+                    'its commit is shared but not deployed' if mine.get('review') is not None else 'its commit is not deployed') +
+                    ', and no proof was posted')
+                return word, value, notes + said
             if other:
                 return 'waiting', other.get('item'), notes + [f'{item}: waits for the lock on {env}, held by {who(ws, other)}']
             say(f'{item}: deploying {commit} to {env}')
