@@ -3105,6 +3105,13 @@ class Rails(Case):
             for old in ('A refusal stops the item', 'A refused command', 'do what the refusal says'):
                 self.assertNotIn(old, text, name)
 
+    def test_a_worker_hands_the_rule_on_refusals_to_every_helper_and_the_digest_names_each_refusal(self):
+        root = HERE.parent.parent
+        prompt = (root / 'docs/agents.md').read_text().split('The worker prompt')[1].split('```')[1]
+        for name, text in (('brief', (root / 'modules/mode-run/templates/brief.md').read_text()), ('worker prompt', prompt)):
+            self.assertIn("Every helper's brief carries the lines above on refusals word for word, and its digest names each refusal it met "
+                          'and what it did.', ' '.join(text.split()), name)
+
     def test_a_worker_is_told_that_production_is_never_read_and_no_tool_outside_the_sandbox_is_a_way_on(self):
         root = HERE.parent.parent
         prompt = (root / 'docs/agents.md').read_text().split('The worker prompt')[1].split('```')[1]
