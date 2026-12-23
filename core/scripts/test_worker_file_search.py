@@ -168,7 +168,8 @@ class Counted(World):
     def test_a_common_secret_shape_in_a_deny_rule_a_path_or_a_host_counts(self):
         self.go()
         good, tail = self.data(), 'abc123DEF456ghi789JKL0'
-        shapes = ('curl -u me:hunter2pw *', 'curl -ume:hunter2pw', "curl --user 'me:hunter2pw'", 'curl --proxy-user=me:hunter2pw', 'x --token abc123def456',
+        login = 'me:' + 'hunter2pw'
+        shapes = (f'curl -u {login} *', f'curl -u{login}', f"curl --user '{login}'", f'curl --proxy-user={login}', 'x --token abc123def456',
                   'x --password y', 'x --api-key y', "x --api-key 'y'", 'x -token y', 'x --auth-key=y', 'ACCESS_KEY=abc', 'AWS_SECRET_ACCESS_KEY=abc',
                   'signing_key: abc', 'passphrase abc', 'me:abc@proxy', 'https://abc@proxy',
                   *(start + tail for start in ('glpat-', 'github_' + 'pat_', 'xox' + 'b-', 'AI' + 'za', 'npm_', 'sk_' + 'live_')))
