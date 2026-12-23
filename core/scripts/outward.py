@@ -469,13 +469,18 @@ def proof_gap(mine, proof):
 
 
 def area_named(text):
-    """(root, paths) of the work area a worker wrote down; ValueError says why it is none."""
-    lines = [l.strip().removeprefix('- ').strip() for l in text.splitlines() if l.strip()]
+    """(root, paths) of the work area a worker wrote down; ValueError says why it is none, by line and never in its words."""
+    lines = [(n, l.strip().removeprefix('- ').strip()) for n, l in enumerate(text.splitlines(), 1) if l.strip()]
     if not lines:
         raise ValueError('it names no repository or folder')
-    if len(lines[0]) > NAME_MAX:
+    if len(lines[0][1]) > NAME_MAX:
         raise ValueError(f'its first line runs over {NAME_MAX} characters, and it names one repository or folder')
-    return lines[0], claims.paths_of(lines[1:])
+    for n, path in lines[1:]:
+        try:
+            claims.paths_of([path])
+        except ValueError:
+            raise ValueError(f'line {n} is not a path inside the area') from None
+    return lines[0][1], claims.paths_of([path for _, path in lines[1:]])
 
 
 def needs_no_area(mine, commit, text):
@@ -493,8 +498,8 @@ def rewritten(ws, item):
     return area > proof
 
 
-def area_waits(ws, item, publish):
-    """What `publish`, a command, would do for a work area its worker waits on, or None. Claims and writes nothing."""
+def area_waits(ws, item, publish, seen):
+    """What the command `publish` would do for a work area its worker waits on, or None, without writing a thing."""
     try:
         if handed(ws, item, only='area')['area'] is None:
             return None
@@ -510,16 +515,28 @@ def area_waits(ws, item, publish):
         mine = {**mine, 'proof': text}
     if mine.get('round') == 'over' and not rewritten(ws, item):
         mine = {**mine, 'round': None}
-    want = {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
-    if (needs_no_area(mine, files['commit'], text) or claims.holding(ws, 'area', root, item, paths)
-            or any(claims.clash(rec, want) for _, rec in claims.shared(ws))):
+    if needs_no_area(mine, files['commit'], text):
         return None
-    names = claims.own(ws, 'area', item)
-    had = [rec for name, rec in claims.local(ws) if name in names]
-    added = next((len(set(paths) - set(r['paths'])) for r in had if r.get('key') == root and r.get('paths') and set(r['paths']) < set(paths)), 0)
-    if added:
-        return f"{added} path{'s were' if added > 1 else ' was'} added to its claimed work area: `{publish}` claims the new one"
-    return f"its work area {'differs from the claimed one' if had else 'waits to be claimed'}: `{publish}` claims it"
+    (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
+    if claims.holding(ws, 'area', root, item, paths, order, held):
+        if mine.get('area') != 'asked':
+            return None
+        what, then = 'its work area is claimed and its worker not told yet', 'tells it'
+    elif any(claims.clash(rec, want) for _, rec in order):
+        return None
+    else:
+        names = claims.own(ws, 'area', item, held=held)
+        had = [(rec.get('key'), set(rec.get('paths') or [])) for name, rec in held if name in names]
+        added = next((len(set(paths) - old) for key, old in had if key == root and old and old < set(paths)), 0)
+        if (root, set(paths)) in had:
+            what, then = 'the claim on its work area is not shared yet', 'tries again'
+        elif added:
+            what, then = f"{added} path{'s were' if added > 1 else ' was'} added to its claimed work area", 'claims the new one'
+        else:
+            what, then = f"its work area {'differs from the claimed one' if had else 'waits to be claimed'}", 'claims it'
+    if files['ask'] is not None and digest(files['ask']) != mine.get('ask'):
+        return f'{what}, and its question goes first: `{publish}` puts it to a person'
+    return f'{what}: `{publish}` {then}'
 
 
 def round_over(ws, item):

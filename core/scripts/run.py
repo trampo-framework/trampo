@@ -518,9 +518,13 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
-def area_note(run, item, phase):
+def area_note(run, item, phase, seen):
     """What the worker's work area waits for from the controller, or None. Parking and Ready release it on purpose."""
-    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}') if phase in ('Open', *WORKED) else None
+    return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen) if phase in ('Open', *WORKED) else None
+
+
+def claims_once(run):
+    return functools.cache(lambda: (claims.shared(run.ws), claims.local(run.ws)))
 
 
 def unproven(run, item):
@@ -547,7 +551,7 @@ PARKED_CHARS = 120
 
 
 def state(run, item=None):
-    ledger, phases, lines, listing = run.ledger(), run.phases(), [], functools.cache(runtime.listing)
+    ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
     if item:
         lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v)]
         lines += [f'  {at} {was} -> {to}  {why}' for at, i, was, to, why in run.moves() if i == item]
@@ -556,7 +560,7 @@ def state(run, item=None):
         lines += [f'  {item}: {old}'] if old else []
         fate = worker_fate(run, item, listing) if phases.get(item) in WORKED else None
         lines += ['  ' + worker_next(run, item, *fate)] if fate else []
-        area = area_note(run, item, phases.get(item, 'Open'))
+        area = area_note(run, item, phases.get(item, 'Open'), seen)
         lines += [f'  {item}: {area}'] if area else []
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
@@ -575,7 +579,7 @@ def state(run, item=None):
             lines.append(f'  {i}: {worker_next(run, i, *fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
-        area = area_note(run, i, phase)
+        area = area_note(run, i, phase, seen)
         lines += [f'  {i}: {area}'] if area else []
         blind = ungated(run, i, listing, fate if phase in WORKED else None)
         lines += [f'  {i}: {blind}'] if blind else []
@@ -2164,11 +2168,11 @@ def wait(run, since, minutes):
         time.sleep(WAIT_POLL_SECONDS)
     if not stops:
         return [f'no worker turn ended in {minutes} minutes: run.py state, then wait again']
-    phases, said = run.phases(), []
+    phases, seen, said = run.phases(), claims_once(run), []
     for item, at, session in stops:
         said.append(f"{item}: its worker's turn ended at {at} (session {session or 'unknown'}): read sessions/{item}/ and "
                     f'run.py state, then wait again with --since {at}')
-        area = area_note(run, item, phases.get(item, 'Open'))
+        area = area_note(run, item, phases.get(item, 'Open'), seen)
         said += [f'{item}: {area}'] if area else []
     return said
 
