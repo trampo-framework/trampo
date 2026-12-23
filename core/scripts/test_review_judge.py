@@ -546,6 +546,14 @@ class Benchmark2(ReplayWorld):
             said = self.bench()
         self.assertIn('lens: confirmed 3, noise 3, 1.00 USD per change', said)
 
+    def test_lens_copies_of_one_finding_count_once_in_confirmed_and_noise(self):
+        copy = ('{"category": "correctness", "severity": "MAJOR", "path": "src/app.py", "line": 12, '
+                '"title": "The total is doubled", "lens": "%s"}')
+        self.program('[%s, %s]' % (copy % 'general', copy % 'contracts'))
+        said = self.bench()
+        self.assertIn('lens: confirmed 3, noise 0, 1.00 USD per change', said)
+        self.assertIn('lens copies of one finding counted once', said)
+
     def test_a_pre_existing_drop_in_a_file_of_a_marked_area_still_counts_as_raised(self):
         self.program('[{"category": "style", "path": "src/app.py", "line": 40, "lens": "general", "verifier": {"drop": "pre-existing"}}]')
         with mock.patch.object(review_judge, 'host_diff', lambda ws, ref: self.HOSTED):

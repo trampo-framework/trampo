@@ -245,7 +245,7 @@ def other_review(ws, item, review, head):
                           'folder or checkout: review it from another folder')
         elif not opened or not opened[-1].get('sitting'):
             why = why or (f'no start line says which assistant session did {item} last (one from before the upgrade cannot): the session '
-                          'that did it closes its record and opens the item again (event.py close, then open), and a review of this head '
+                          'that did it closes its record and opens the item again (event.py close, open, and close again before confirm), and a review of this head '
                           'then counts. If that session is gone, do the item again in a new one and have it reviewed again')
         elif any(e.get('bound') is None or not e.get('sitting') for e in said) or done['ev'] == 'spawn' and not helper:
             why = why or 'the records do not show which session reviewed it'
