@@ -5,11 +5,15 @@
   sync.py <workspace> --continue  after resolving a replay conflict in the folder it printed; refused, before
                                   anything is pushed, while a person's git worktree lock is on that folder
   sync.py <workspace> --abort     drop the replay and every conflict settled in it; the branch is left as it was
+  sync.py <workspace> --no-wait   as the default, for a script with a time limit of its own
   sync.py <workspace> --strand    as the default, but a commit that cannot be replayed is skipped and kept on
                                   refs/sync/stranded/<time>; the branch still moves
 
 Exit: 0 level or a dispatched worker, 1 not finished: the text says why, and what was shared before that, 2 a replay is
-waiting for a person, 3 another sync is running.
+waiting for a person, 3 another sync is still running.
+
+While another sync runs, this one waits up to 60 seconds for it to end, says so once and then goes on. --strand and
+--no-wait do not wait.
 
 A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
 settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
@@ -21,6 +25,7 @@ itself is never pulled, stashed or rebased: several sessions share it, and each 
 session's uncommitted files. The checkout moves only by `reset --keep`, which refuses to overwrite a local edit.
 """
 import contextlib
+import fcntl
 import fnmatch
 import os
 import re
@@ -38,6 +43,7 @@ import common
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
+WAIT_SECONDS, GUARD_SECONDS, POLL = 60, 2, .5
 REFUSAL_MAX = 4000
 # the session start's own --abort: it leaves a replay that holds what a person settled
 DROP_UNSETTLED = '--drop-unsettled'
@@ -173,8 +179,6 @@ def vacant(folder):
 class Sync:
     def __init__(self, ws, strand=False):
         self.ws = Path(ws).resolve()
-        self.branch = common.branch_of(self.ws)
-        self.origin = common.team_ref(self.ws)
         self.strand = strand
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME
@@ -186,7 +190,6 @@ class Sync:
         self.set_aside, self.pushed, self.by_hand = [], '', False
         self.carry, self.keep, self.picking = None, None, False
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
-        self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
     def fetch(self):
@@ -196,21 +199,51 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    def take_lock(self):
-        for _ in range(2):
+    @contextlib.contextmanager
+    def one_at_a_time(self):
+        guard, until = self.lock.with_suffix('.guard'), time.monotonic() + GUARD_SECONDS
+        with contextlib.ExitStack() as stack:
+            # a file system without locks, or another user's guard, still leaves the lock folder
+            with contextlib.suppress(OSError):
+                f = stack.enter_context(guard.open('a'))
+                while True:
+                    with contextlib.suppress(BlockingIOError):
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    if time.monotonic() >= until:
+                        raise Stop(3, f'another sync is running and holds {guard}; nothing changed')
+                    time.sleep(.02)
+            yield
+
+    def running(self):
+        """The process that holds the lock, or None when this one has it now."""
+        with self.one_at_a_time():
+            with contextlib.suppress(OSError, ValueError):
+                owner = int((self.lock / 'pid').read_text().strip())
+                with contextlib.suppress(PermissionError):
+                    os.kill(owner, 0)
+                return owner
+            shutil.rmtree(self.lock, ignore_errors=True)
             try:
                 self.lock.mkdir()
-                (self.lock / 'pid').write_text(str(os.getpid()))
-                return
             except FileExistsError:
-                try:
-                    owner = int((self.lock / 'pid').read_text().strip())
-                    os.kill(owner, 0)
-                except (OSError, ValueError):
-                    shutil.rmtree(self.lock, ignore_errors=True)
-                    continue
-                raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
-        raise Stop(3, 'another sync took the lock; nothing changed')
+                raise Stop(3, 'another sync took the lock; nothing changed')
+            (self.lock / 'pid').write_text(str(os.getpid()))
+
+    def take_lock(self, seconds):
+        until, told = time.monotonic() + seconds, False
+        while owner := self.running():
+            if time.monotonic() >= until:
+                raise Stop(3, f'another sync is running (pid {owner}); nothing changed. If no sync runs, remove {self.lock}')
+            if not told:
+                say(f'waits up to {seconds} seconds for another sync to end (pid {owner})')
+                told = True
+            time.sleep(POLL)
+
+    def release_lock(self):
+        # a lock left here is free once this process ends
+        with contextlib.suppress(Stop), self.one_at_a_time():
+            shutil.rmtree(self.lock, ignore_errors=True)
 
     def read_state(self):
         if self.state.is_file():
@@ -813,8 +846,10 @@ class Sync:
     def go(self, mode):
         if out(self.ws, 'rev-parse', '--path-format=absolute', '--git-dir') != str(self.common_dir):
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
-        self.take_lock()
+        self.take_lock(WAIT_SECONDS if mode in ('', '--continue', '--abort') else 0)
         try:
+            self.branch, self.origin = common.branch_of(self.ws), common.team_ref(self.ws)
+            self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
                 raise Stop(1, f'checkout is not on {self.branch}')
             self.read_state()
@@ -882,7 +917,7 @@ class Sync:
                 raise Stop(e.code, f'{e}\nkeep nothing of yours in {self.w}: a sync stopped half-way there, and --continue does it again')
             raise e
         finally:
-            shutil.rmtree(self.lock, ignore_errors=True)
+            self.release_lock()
 
 
 def main(argv=None):
@@ -896,7 +931,7 @@ def main(argv=None):
             main([argv[0], DROP_UNSETTLED])
         print(f'exit={code}', flush=True)
         return code
-    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', DROP_UNSETTLED):
+    if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', '--no-wait', DROP_UNSETTLED):
         print(__doc__)
         return 1
     item = workers_item(argv[0])
