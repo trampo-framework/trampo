@@ -483,16 +483,18 @@ def area_named(text):
     return lines[0][1], claims.paths_of([path for _, path in lines[1:]])
 
 
-def needs_no_area(mine, commit, text):
-    """Whether the round's proof, by its digest, is posted, so the item only waits to be moved to ready."""
-    return (text is not None and text == mine.get('proof') and not mine.get('round') and commit in (None, mine.get('commit'))
-            and not proof_gap(mine, text))
+def needs_no_area(ws, item, mine, commit, text):
+    """Whether the round's proof, by its digest, is posted and nothing asks for a new round."""
+    return (text is not None and text == mine.get('proof') and commit in (None, mine.get('commit')) and not proof_gap(mine, text)
+            and (not mine.get('round') or mine['round'] == 'over' and not rewritten(ws, item)))
 
 
 def rewritten(ws, item):
     """Whether the area is newer than the proof: only then does an item whose proof is posted ask for a new round."""
     try:
         area, proof = (os.lstat(Path(ws) / 'sessions' / item / name).st_mtime_ns for name in (AREA, PROOF))
+    except FileNotFoundError:
+        return False
     except OSError:
         return True
     return area > proof
@@ -513,9 +515,7 @@ def area_waits(ws, item, publish, seen):
     text = None if files['proof'] is None else proof_digest(files['proof'])
     if text and is_posted(mine, files['proof']):
         mine = {**mine, 'proof': text}
-    if mine.get('round') == 'over' and not rewritten(ws, item):
-        mine = {**mine, 'round': None}
-    if needs_no_area(mine, files['commit'], text):
+    if needs_no_area(ws, item, mine, files['commit'], text):
         return None
     (order, held), want = seen(), {'kind': 'area', 'key': root, 'paths': paths, 'item': item, 'copy': claims.copy_of(ws)}
     claim = claims.holding(ws, 'area', root, item, paths, order, held)
@@ -590,8 +590,8 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                 waits for another sync (value: None); try again later
       ready     its final proof is on the item and covers its newest shared commit (proof_gap), posted while the item held
                 the lock with that commit deployed; its claims are released
-      continue  its work area is claimed and nothing went out, or its commit is shared and deployed now, under the lock
-                (value: the review); its worker goes on
+      settled   for a run only: its proof was posted already and nothing it left is new; nothing is claimed or deployed
+      continue  its work area is claimed, or its commit shared and deployed under the lock (value: the review); it goes on
       nothing   it handed nothing new
       failed    an act failed, and the notes say which; nothing after it was done
     `sent`, when given, is filled for the caller's own steps: the commit this call validated, `held`, one value for each
@@ -659,6 +659,9 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                         'next edit')
         return 'asked', key, [f'{item}: asked a person, as {key}']
     root, granted = None, False
+    by_agent = holder.startswith('agent ')
+    # an agent's worker starts again only on an item someone sent back, so its hand-over opens the round
+    settled = needs_no_area(ws, item, mine, commit, text) and not (by_agent and mine.get('round') == 'over')
     if files['area'] is not None:
         try:
             root, paths = area_named(files['area'])
@@ -666,7 +669,6 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
             root, paths = None, str(e)
         if root is None:
             return 'failed', None, [f'{item}: its work area in {AREA} was not claimed: {paths}']
-        settled = needs_no_area(mine, commit, text)
         held_now = claims.holding(ws, 'area', root, item, paths)
         # any later sync can share a claim that was refused here, and its worker still has to be told
         ours = held_now and held_now.get('holder') == holder
@@ -692,6 +694,9 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
                 if mine.get('round') == 'over':
                     mine['round'] = 'new'
                 save()
+    if settled and not by_agent:
+        release(ws, item=item)
+        return 'settled', mine.get('review'), notes + [f'{item}: its proof is on the item already, and it handed over nothing new']
     cfg = run.worker_config(ws)
     if sent is not None:
         sent['commit'] = commit

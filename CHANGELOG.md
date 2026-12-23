@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- `run.py publish` of an item whose proof is posted claims nothing again (issue #344). One more `publish` claimed its work area a second time, took the test environment's lock on a further one, and told the controller to send the worker on, so another item could wait for an area nobody worked in. It now claims and deploys nothing, says that nothing is new and names the next step for the phase the item is in. `publish` and `run.py state` now decide with the same test when an item needs an area: an `area.md` written after the posted proof, or a newer commit, still gets it. **Upgrade:** nothing to set. For a second round in a run the worker writes `area.md` anew, also when the area is the same. A claim an earlier extra `publish` left is freed at the item's next move to Ready or later.
+
 ## [0.14.0] - 2026-12-23
 
 ### Fixed

@@ -2001,19 +2001,22 @@ def publish(run, item):
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
     word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True))
-    if word == 'ready':
+    if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
-    if word in ('continue', 'ready') and value and ledger[item].get('review') != value:
+    if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
         ledger[item]['review'] = cell(value)
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
                  f'run {run.name}: {item} shared as {cell(value)}')
+    phase = run.phases().get(item)
+    settled = ('move it on to Ready with run.py write. If it was sent back, send its worker on instead: a work area is claimed again once '
+               f'the worker writes sessions/{item}/area.md anew') if phase in (None, 'Open', *WORKED) else 'there is nothing to do for it here'
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
             'waiting': f'run publish again{" once the item it waits on releases its claim" if value else ""}: nothing else it left goes out until then',
             'ready': 'move it on to Ready with run.py write',
+            'settled': settled,
             'continue': f'send the worker on, from its record: sessions/{item}/outward.md says what was done',
             'nothing': 'read its report: it handed over nothing new',
             'failed': 'fix what the line above says, or ask its owner'}[word]
-    phase = run.phases().get(item)
     old = phase in PROVEN and outdated(run, item)
     return word, notes + ([f'{item}: at {phase}, and {old}'] if old else []) + [f'{item}: {then}']
 
