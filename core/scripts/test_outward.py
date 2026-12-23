@@ -247,9 +247,162 @@ class Publish(test_run.Case):
         self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'proved'})
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
-        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
-        area(self.ws, 'W-1', 'app\n')
         self.assertIn('its work area waits to be claimed', self.cmd('state'))
+
+    def proved(self, proof='**W-1: works**\n'):
+        """W-1 with its proof posted and its claims released, not moved yet."""
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
+        area(self.ws, 'W-1', 'app\nsrc\n')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'aaa1111', proof=proof)
+        self.assertIn('proof posted', self.cmd('publish', 'W-1'))
+        self.assertEqual((claims.shared(self.ws), machine()), ([], []))
+
+    def test_a_publish_of_an_item_whose_proof_is_posted_claims_nothing_deploys_nothing_and_says_so(self):
+        self.proved()
+        told, deployed = (self.ws / 'sessions/W-1/outward.md').read_text(), lines(self.top / 'deployed')
+        for to in (None, 'Ready'):
+            if to:
+                self.write({'op': 'move', 'item': 'W-1', 'to': to, 'why': 'evidence is in'})
+            for _ in range(2):
+                said = self.cmd('publish', 'W-1')
+                self.assertIn('nothing new', said)
+                self.assertNotIn('claimed the work area', said)
+                self.assertNotIn('says what was done', said)
+                self.assertEqual('move it on to Ready' in said, to is None, said)
+                self.assertEqual((claims.shared(self.ws), claims.local(self.ws), machine()), ([], [], []), to)
+            self.assertNotIn('work area', self.cmd('state') + self.cmd('state', 'W-1') + self.wakes('W-1'))
+        self.assertEqual(((self.ws / 'sessions/W-1/outward.md').read_text(), lines(self.top / 'deployed')), (told, deployed))
+        area(self.ws, 'W-3', 'app\nsrc\n')
+        self.assertIn('W-3: claimed the work area app (src)', self.cmd('publish', 'W-3'))
+
+    def test_a_work_area_written_after_the_posted_proof_is_claimed_at_the_next_publish_as_state_says(self):
+        self.proved()
+        self.cmd('publish', 'W-1')
+        for text, where in (('app\nsrc\n', 'app (src)'), ('app\nsrc\ndocs\n', 'app (docs, src)')):
+            area(self.ws, 'W-1', text)
+            for said in (self.cmd('state'), self.wakes('W-1')):
+                self.assertIn('publish W-1`', said)
+            self.assertIn(f'claimed the work area {where}', self.cmd('publish', 'W-1'))
+            self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+            self.assertIn('was claimed again after it was posted', self.cmd('publish', 'W-1'))
+        self.assertEqual([r['paths'] for _, r in claims.shared(self.ws) if r['kind'] == 'area'], [['docs', 'src']])
+
+    def moved(self, *phases):
+        for to in phases:
+            self.write({'op': 'move', 'item': 'W-1', 'to': to, 'why': 'po: one more column'})
+
+    def record(self, *gone, **fields):
+        f, done = outward.progress(self.ws)
+        done['W-1'] = {k: v for k, v in {**done['W-1'], **fields}.items() if k not in gone}
+        f.write_text(json.dumps(done))
+
+    def opened(self, where='app (src)'):
+        """state, wait and publish agree that a new round needs the area, and it is claimed once."""
+        for said in (self.cmd('state'), self.cmd('state', 'W-1'), self.wakes('W-1')):
+            self.assertIn('its work area waits to be claimed', said)
+        self.assertIn(f'claimed the work area {where}', self.cmd('publish', 'W-1'))
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.assertIn('was claimed again after it was posted', self.cmd('publish', 'W-1'))
+        self.assertTrue(claims.holding(self.ws, 'area', 'app', 'W-1', ['src']))
+
+    def test_an_item_sent_back_claims_the_area_file_that_is_there_and_another_item_waits(self):
+        self.proved()
+        self.moved('Ready', 'Coding', 'Coding')
+        self.opened()
+        area(self.ws, 'W-3', 'app\nsrc\n')
+        self.assertIn('held by W-1', self.cmd('publish', 'W-3'))
+        (self.ws / 'sessions/W-3/area.md').unlink()
+        hand(self.ws, 'W-1', 'bbb2222')
+        self.cmd('publish', 'W-1')
+        hand(self.ws, 'W-1', 'bbb2222', proof='**W-1: bbb2222 works**\n')
+        self.assertIn('proof posted', self.cmd('publish', 'W-1'))
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'))
+        self.moved('Ready', 'Local checks')
+        self.opened()
+
+    def test_the_way_on_from_the_posting_to_ready_for_release_opens_no_round(self):
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: the owner reads each item in the tracker\n')
+        self.proved()
+        for to in ('Local checks', 'Waiting review', 'Evidence on item', 'Ready', 'Owner review', 'Ready for release'):
+            self.moved(to)
+            self.assertNotIn('work area', self.cmd('state') + self.wakes('W-1'), to)
+            self.assertIn('nothing new', self.cmd('publish', 'W-1'), to)
+        self.assertEqual(claims.shared(self.ws), [])
+
+    def test_any_move_but_one_forward_opens_a_round(self):
+        for way in (('Ready', 'Intake', 'Coding'), ('Evidence on item', 'Intake', 'Coding'), ('Local checks', 'Coding'),
+                    ('Abandoned', 'Coding'), ('Ready', 'parked', 'Coding'), ('Ready', 'Open'), ('Ready', 'Open', 'Coding'), ('parked', 'Coding'),
+                    ('Evidence on item', 'Coding'), ('Waiting review', 'Local checks'), ('Ready', 'Review request')):
+            with self.subTest(way=way):
+                self.proved(f'**W-1: works, {way}**\n')
+                self.moved(*way)
+                self.opened()
+                outward.release(self.ws, item='W-1')
+
+    def test_a_parked_item_dispatched_again_claims_its_area_before_its_move_is_written(self):
+        self.proved()
+        self.moved('Ready', 'parked')
+        self.assertIn('claimed the work area app (src)', self.cmd('publish', 'W-1'))
+
+    def test_a_proof_whose_place_in_this_runs_log_is_not_on_record_claims_the_area_again(self):
+        self.proved()
+        stage = outward.progress(self.ws)[1]['W-1'].get('stage', '')
+        for name, fields in (('an agent or an earlier version posted it', {}), ('another run', {'stage': stage.replace('export', 'other')}),
+                             ('another proof', {'stage': 'x' + stage}), ('a place the log never had', {'stage': stage + '0'})):
+            for gone in ((), ('round',)):
+                with self.subTest(name, gone=gone):
+                    self.record('stage', *gone)
+                    self.record(**fields, **({} if gone else {'round': 'over'}))
+                    self.opened()
+                    outward.release(self.ws, item='W-1')
+
+    def test_a_phase_log_that_lost_lines_claims_the_area_again_also_once_it_grew_past_the_place(self):
+        self.proved()
+        self.moved('Ready', 'Coding')
+        log = self.ws / 'sessions/export/phase-log.md'
+        kept = [l for l in log.read_text().splitlines() if not run.MOVE.match(l)] + [run.Run(self.ws, 'export').text('phase-log').splitlines()[-1]]
+        log.write_text('\n'.join(kept) + '\n')
+        self.opened()
+        outward.release(self.ws, item='W-1')
+        self.record(round='over')
+        self.moved('Local checks', 'Waiting review')
+        self.opened()
+
+    def test_a_publish_with_nothing_new_frees_no_claim_of_the_items_worker_or_of_an_agent(self):
+        self.proved()
+        claims.take(self.ws, 'ports', '20000', 'W-1', 'run export')
+        claims.take(self.ws, 'worker', 'item:W-1', 'W-1', 'agent card-agent')
+        before = claims.shared(self.ws)
+        self.assertIn('nothing new', self.cmd('publish', 'W-1'))
+        self.assertEqual((len(before), claims.shared(self.ws)), (2, before))
+
+    def test_a_second_rounds_area_that_waited_or_was_refused_is_claimed_once_it_can_be(self):
+        self.proved()
+        area(self.ws, 'W-3', 'app\nsrc\n')
+        self.cmd('publish', 'W-3')
+        area(self.ws, 'W-1', 'app\nsrc\n')
+        for _ in range(2):
+            self.assertIn('waits for the work area app (src), held by W-3', self.cmd('publish', 'W-1'))
+        claims.release(self.ws, item='W-3')
+        (self.ws / 'sessions/W-3/area.md').unlink()
+        with_origin(self.ws, self.top)
+        hook = refusing(self.ws, body='echo no >&2; exit 1')
+        self.cmd('publish', 'W-1', status=1)
+        hook.unlink()
+        start_over(self.ws)
+        self.assertIn('work area', self.cmd('state'))
+        self.assertIn('claimed the work area app (src)', self.cmd('publish', 'W-1'))
+        self.assertTrue(claims.holding(self.ws, 'area', 'app', 'W-1', ['src']))
+
+    def test_a_newer_commit_after_the_posted_proof_still_claims_the_area_it_was_made_in(self):
+        self.proved()
+        hand(self.ws, 'W-1', 'bbb2222')
+        self.assertIn('its work area waits to be claimed', self.cmd('state'))
+        self.assertIn('claimed the work area app (src)', self.cmd('publish', 'W-1'))
 
     def test_the_controller_shares_deploys_under_the_lock_and_posts_the_proof_from_the_workers_files(self):
         hand(self.ws, 'W-1', 'aaa1111')
@@ -395,6 +548,8 @@ class Handed(test_run.Case):
             self.assertTrue(claims.holding(self.ws, 'area', 'app', 'W-1', []))
             area(self.ws, 'W-2', 'app\n')
             self.assertIn('waits for the work area app, held by W-1', self.publish('W-2')[0])
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'proved'})
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'po: one more column'})
         held('claimed the work area app')
         for _ in range(3):
             held('its work area was claimed again after it was posted')
@@ -596,6 +751,7 @@ class Rounds(test_run.Case):
         round_('aaa1111', '**W-1: aaa1111 works**\n')
 
         self.slot('tracker', 'move', 'W-1', 'in', 'progress')
+        area(self.ws, 'W-1', 'code\n')
         self.cmd('publish', 'W-1')
         hand(self.ws, 'W-1', 'bbb2222')
         self.assertIn('bbb2222 is the newest shared commit', self.cmd('publish', 'W-1'))
@@ -618,6 +774,7 @@ class Rounds(test_run.Case):
         self.cmd('publish', 'W-1')
         hand(self.ws, 'W-1', 'aaa1111', proof='**W-1: works**\n')
         self.cmd('publish', 'W-1')
+        area(self.ws, 'W-1', 'code\n')
         self.assertIn('claimed the work area code', self.cmd('publish', 'W-1'))
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'evidence is in'})
         self.assertFalse(claims.holding(self.ws, 'area', 'code', 'W-1', []))

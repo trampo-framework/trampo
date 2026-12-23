@@ -129,12 +129,28 @@ class Noticed(Case):
         self.assertEqual(self.hook('gate', tool_name='Read', tool_input={'file_path': 'x'}), '')
         self.assertEqual(self.record.read_text(), '0.13.1')
 
+    def test_a_cleared_session_that_keeps_its_id_keeps_the_older_version(self):
+        self.began()
+        self.hook('index', source='clear')
+        self.assertIn('ran version 0.13.1', self.hook('touch'))
+
+    def test_a_prompt_from_outside_leaves_the_change_for_the_next_one_from_the_workspace(self):
+        self.began()
+        self.assertEqual(self.hook('touch', cwd=self.top), '')
+        self.assertIn('ran version 0.13.1', self.hook('touch'))
+        self.assertTrue(self.own_check())
+
+    def test_a_first_move_seen_from_outside_leaves_the_ledger_to_tell(self):
+        self.open()
+        self.assertEqual(self.hook('touch', cwd=self.top), '')
+        self.assertIn('ran version 0.13.1', self.hook('touch'))
+
     def test_a_folder_that_is_no_workspace_says_nothing(self):
         other = self.top / 'other'
         other.mkdir()
         self.hook('index', cwd=other, version='0.13.1')
         self.assertEqual(self.hook('touch', cwd=other), '')
-        self.assertEqual(self.record.read_text(), NOW)
+        self.assertEqual(self.record.read_text(), '0.13.1')
 
 
 class FirstMove(Case):
@@ -209,7 +225,7 @@ class Trouble(Case):
         with mock.patch.object(hooks, 'CHANGE_SECONDS', 0.05), mock.patch.object(prepush, 'install', side_effect=lambda *a, **k: time.sleep(3)):
             said = [self.hook('touch') for _ in range(5)]
         self.assertEqual([bool(s) for s in said], [False, False, True, False, False])
-        self.assertIn('not put in within the time', said[2])
+        self.assertIn(f'was not put in for {self.ws}', said[2])
         self.assertIn('Start a new session', said[2])
 
     def test_a_hook_the_runtime_stops_each_time_ends_after_three(self):
@@ -218,8 +234,66 @@ class Trouble(Case):
             for _ in range(3):
                 with self.assertRaises(KeyboardInterrupt):
                     self.hook('touch')
+            said = self.hook('touch')
             self.assertEqual(self.hook('touch'), '')
+        self.assertIn(f'ran version 0.13.1 and now runs {NOW}', said)
+        self.assertIn(f'was not put in for {self.ws}', said)
         self.assertEqual(self.record.read_text(), NOW)
+
+    def slow_in(self, folder):
+        real = hooks._git_main_dir
+
+        def asked(w):
+            if common.folder_id(w) == common.folder_id(folder):
+                time.sleep(3)
+            return real(w)
+        return mock.patch.object(hooks, '_git_main_dir', asked)
+
+    def test_a_workspace_that_was_not_reached_is_tried_again_and_then_named(self):
+        self.began()
+        inner = testenv.workspace(self.ws / 'inner')
+        with mock.patch.object(hooks, 'CHANGE_SECONDS', 0.6), mock.patch.object(hooks, 'MARK_SECONDS', 0.2), self.slow_in(self.ws):
+            said = [self.hook('touch', cwd=inner) for _ in range(4)]
+        self.assertEqual(['now runs' in s for s in said], [False, False, True, False])
+        self.assertIn(f'was not put in for {self.ws} in', said[2])
+        self.assertNotIn(str(inner), said[2].split('was not put in for')[1])
+        self.assertTrue((inner / '.git/hooks/pre-push').is_file())
+
+    def test_a_workspace_reached_at_the_second_try_gets_its_check(self):
+        self.began()
+        inner = testenv.workspace(self.ws / 'inner')
+        with mock.patch.object(hooks, 'MARK_SECONDS', 0.2), self.slow_in(self.ws):
+            self.assertNotIn('now runs', self.hook('touch', cwd=inner))
+        self.assertFalse(self.own_check())
+        said = self.hook('touch', cwd=inner)
+        self.assertIn('now runs', said)
+        self.assertNotIn('was not put in', said)
+        self.assertTrue(self.own_check())
+
+    def test_a_session_start_names_the_workspace_it_did_not_reach(self):
+        inner = testenv.workspace(self.ws / 'inner')
+        with mock.patch.object(hooks, 'STOP_SECONDS', 0.4), self.slow_in(self.ws):
+            said = self.hook('start', cwd=inner)
+        self.assertIn(f'was not put in for {self.ws} in', said)
+        self.assertEqual(self.hook('start', cwd=inner), '')
+
+    @unittest.skipUnless(os.geteuid(), 'a folder is never read-only for root')
+    def test_in_a_read_only_hooks_folder_a_stub_that_can_be_written_is(self):
+        self.began()
+        folder = self.stub().parent
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        self.assertNotIn('could not be installed', self.hook('touch'))
+        self.assertTrue(self.own_check())
+        self.assertTrue(os.access(self.stub(), os.X_OK))
+
+    def test_a_full_disk_leaves_the_check_that_stands(self):
+        self.began()
+        held = self.stub().read_text()
+        with mock.patch.object(Path, 'write_text', side_effect=OSError(28, 'No space left on device')):
+            with self.assertRaises(OSError):
+                prepush.put_stub(self.stub(), 'new')
+        self.assertEqual(self.stub().read_text(), held)
 
     def test_a_session_cannot_write_what_it_last_ran_on(self):
         for cmd in (f'echo 0.0.1 > {self.record}', 'echo 0.0.1 > ~/.config/trampo/versions/x'):

@@ -41,7 +41,9 @@ lock with its commit deployed: after a release, `publish` deploys the commit aga
 checks. A work area the worker left in `sessions/<item>/area.md` is claimed first: send the worker on once `publish`
 claims it, and one held by another item waits like the lock. While its worker waits for that claim, or added paths to a
 claimed area, `run.py state` and the line `run.py wait` ends with say so and print the `publish` command: run it at once. The `publish` that claims a work area sends nothing out:
-a commit or a final proof left beside it goes out at the next `publish`, and the output says so. A posted
+a commit or a final proof left beside it goes out at the next `publish`, and the output says so. Once an item's proof is
+posted, one more `publish` claims and deploys nothing and says that nothing is new. Once the item makes any move but
+one forward, a park included, `publish` claims its work area again, and `state` says so while the item is worked on. So it does for a proof this run did not post. A posted
 proof moves its item to Ready only while it covers the newest shared commit: after a newer commit, or a work area claimed
 for a second round, `publish` keeps the claims and says the worker writes its proof anew, and `run.py write` refuses the
 move to Ready on a proof older than the commit. It also refuses one while the present text of `sessions/<item>/proof.md`

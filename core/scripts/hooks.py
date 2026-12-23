@@ -242,11 +242,13 @@ def also_asked(ws, cwd, path=None):
     return list(others.values())[:MOST_WORKSPACES]
 
 
-def in_turn(seconds, ws, others, ask):
+def in_turn(seconds, ws, others, ask, missed=None):
     """The first answer `ask` gives for `ws`, then the others. One that fails is passed over; one past its share gets what is left."""
+    missed = [] if missed is None else missed
     if not others:
         return ask(ws) if ws else None
     turns = [*([ws] if ws else []), *others]
+    missed[:] = turns
 
     def turn(w):
         return ask(w) if common.small_settings(w) and (w == ws or common.names_a_workspace(w)) else None
@@ -265,6 +267,8 @@ def in_turn(seconds, ws, others, ask):
                     limited(0.2, lambda: common.hook_log(w, row))
                 except (Exception, OutOfTime):
                     pass
+            else:
+                missed.remove(w)
             if said:
                 return said
         turns, least = late, 0
@@ -2427,21 +2431,28 @@ def install_hooks(ws, beside, data, when='session start'):
     return said
 
 
-def install_checks(ws, cwd, data, seconds=STOP_SECONDS, when='session start'):
-    """Git's own hooks for every workspace a session in `cwd` belongs to, and what to say of it."""
-    said, repositories = [], {}
+def install_checks(ws, cwd, data, said, left, seconds, when='session start'):
+    """Fills `said` with what to say, and `left` with the workspaces it did not come to."""
+    repositories, others, missed = {}, also_asked(ws, cwd), []
+    left[:] = [*([ws] if ws else []), *others]
 
     def sort(w):
         home = _git_main_dir(w) if common.storage_of(w) == 'git' else None
         if home:
             repositories.setdefault(common.folder_id(home), []).append(w)
-    in_turn(seconds, ws, also_asked(ws, cwd), sort)
+    in_turn(seconds, ws, others, sort, missed)
+    left[:] = [*missed, *(w for same in repositories.values() for w in same)]
     for w, *beside in repositories.values():
         try:
             said.extend(install_hooks(w, beside, data, when))
         except Exception as e:
             said.append(f'Trampo: the git hooks could not be installed ({e}); pushes from here are not checked. Tell the person.')
-    return said
+        left[:] = [x for x in left if x not in (w, *beside)]
+
+
+def not_reached(left):
+    return (f"Trampo: git's pre-push check of version {common.core_version()} was not put in for {', '.join(shown(w, 300) for w in left)} in the "
+            'time there was. Start a new session, which puts it in. Tell the person.')
 
 
 # with the prompt's own work these stay under the five seconds the prompt hook has
@@ -2469,24 +2480,28 @@ def version_changed(data):
         return None
     cwd, session = data.get('cwd') or os.getcwd(), data.get('session_id')
     ws, here = filed_under(data)
+    left, said = [*([ws] if ws else []), *also_asked(ws, cwd)], []
+    if not left:
+        return None
     if held is None and here:
         held = next((str(e.get('core_version')) for e in reversed(common.session_events(ws, here[0]))
                      if e.get('ev') == 'start' and e.get('sitting') == session), None)
     known = LAST_RAN.fullmatch(held or '')
     was, tries = (known[1], int(known[2] or 0)) if known else (now, 0)
-    if was == now or tries >= CHANGE_TRIES or not (ws or also_asked(ws, cwd)):
+    if was == now:
         common.write_record(f, now)
         return None
     # counted before the work, so that a hook stopped halfway tries again and not for ever
-    if not common.write_record(f, f'{was} {tries + 1}'):
+    if not common.write_record(f, f'{was} {min(tries + 1, CHANGE_TRIES)}'):
         return None
-    try:
-        said = limited(CHANGE_SECONDS, lambda: install_checks(ws, cwd, data, CHANGE_SECONDS, 'change of version'))
-    except OutOfTime:
-        if tries + 1 < CHANGE_TRIES:
-            return None
-        said = [f"Trampo: git's pre-push check of version {now} was not put in within the time. Start a new session, which puts it in. Tell the person."]
-    common.write_record(f, now)
+    if tries < CHANGE_TRIES:
+        try:
+            limited(CHANGE_SECONDS, lambda: install_checks(ws, cwd, data, said, left, MARK_SECONDS, 'change of version'))
+        except OutOfTime:
+            pass
+        if left and tries + 1 < CHANGE_TRIES:
+            return {'say': '\n'.join(said)}
+    said += [not_reached(left)] if left else []
     subject = subject_of(ws, here[0]) if here else ''
     run = f' --run {subject}' if here and here[1] == 'run' and subject else ''
     lost = ''
@@ -2496,6 +2511,7 @@ def version_changed(data):
                                         'core_before': was, 'core_version': now})
         except (OSError, SystemExit) as e:
             lost = f' The change is not on record ({shown(e, 200)}).'
+    common.write_record(f, now)
     listed = f'python3 -B {shlex.quote(str(common.HERE / "upgrade.py"))} {shlex.quote(str(ws)) if ws else "<workspace>"}{run}'
     return {'say': '\n'.join([
         f'Trampo: this session ran version {was} and now runs {now}.{lost} `{listed}` lists what is left to do'
@@ -2508,7 +2524,9 @@ def start(data):
     checkout level with origin in the background so the session never waits on a fetch."""
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
-    said = install_checks(ws, cwd, data)
+    said, left = [], []
+    install_checks(ws, cwd, data, said, left, STOP_SECONDS)
+    said += [not_reached(left)] if left else []
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
     common_dir = _git_main_dir(ws)

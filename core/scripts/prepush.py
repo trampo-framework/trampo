@@ -673,6 +673,11 @@ def put_stub(hook, body):
         new.write_text(body, encoding='utf-8')
         new.chmod(new.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         os.replace(new, hook)
+    except PermissionError:
+        # the folder takes no new file, and the stub itself may still be writable
+        hook.write_text(body, encoding='utf-8')
+        if not os.access(hook, os.X_OK):
+            hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     finally:
         new.unlink(missing_ok=True)
 

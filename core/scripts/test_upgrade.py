@@ -488,6 +488,16 @@ class Versions(Case):
             f'  2026-12-20T13:00:00Z  0.14.0, session c3 opened the run again; commit {silent} set core_version, with no Approved-by line',
             '  2026-12-20T14:00:00Z  0.99.0, session c3 went on under it, after 0.14.0; no commit in this checkout sets core_version to it, so no yes is on record'])
 
+    def test_a_comment_on_the_line_is_no_yes_and_a_version_set_again_counts_from_then(self):
+        self.commit('0.13.0', 'Set up')
+        first = self.commit('0.13.1', 'Move on\n\nApproved-by: Robin Vale typed-7')
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text().replace('0.13.1', '0.13.1 # the version we run'))
+        testenv.sh(self.ws, 'git', 'commit', '-qam', 'A comment')
+        self.assertIn(f'commit {first} set core_version, Approved-by: Robin Vale typed-7', upgrade.yes_for(self.ws, (0, 13, 1)))
+        self.commit('0.13.0', 'Back')
+        again = self.commit('0.13.1', 'Move on again')
+        self.assertIn(f'commit {again} set core_version, with no', upgrade.yes_for(self.ws, (0, 13, 1)))
+
     def test_a_run_with_no_version_on_record_says_so(self):
         self.ran({'ev': 'start'})
         self.assertEqual(self.lines(), ['  none on record'])
