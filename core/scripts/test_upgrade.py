@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -495,6 +496,115 @@ class Versions(Case):
         self.put('workspace.yaml', 'storage: files\ncore_version: 0.13.1\napprovers:\n  - Robin Vale\n')
         self.ran({'ev': 'start', 'core_version': '0.13.0'}, {'ev': 'version', 'core_before': '0.13.0', 'core_version': '0.13.1'})
         self.assertIn('storage: files no commit', self.lines()[1])
+
+
+class Switch(Case):
+    def setUp(self):
+        super().setUp()
+        self.top = Path(self.tmp.name).resolve()
+        self.pin(testenv.VERSION)
+        self.old = self.trampo('old', '0.13.1')
+        self.link = self.top / 'in use'
+        self.link.symlink_to(self.old)
+
+    def trampo(self, name, version, plugin='trampo'):
+        folder = self.top / name
+        (folder / '.claude-plugin').mkdir(parents=True)
+        (folder / '.claude-plugin/plugin.json').write_text(json.dumps({'name': plugin, 'version': version}))
+        (folder / 'core/scripts').mkdir(parents=True)
+        (folder / 'core/scripts/hooks.py').write_text('')
+        return folder
+
+    def refused(self, *words, link=None):
+        link = link or self.link
+        held, files = os.readlink(link) if link.is_symlink() else None, everything(self.ws)
+        code, out = self.run_it('--switch', str(link))
+        self.assertEqual(code, 2, out)
+        self.assertIn('Not switched', out)
+        for w in words:
+            self.assertIn(w, out)
+        self.assertNotIn('/reload-plugins', out)
+        self.assertEqual(os.readlink(link) if link.is_symlink() else None, held)
+        self.assertEqual(everything(self.ws), files)
+
+    def test_it_moves_the_link_prints_the_line_and_leaves_the_workspace_as_it_is(self):
+        files = everything(self.ws)
+        code, out = self.run_it('--switch', str(self.link))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.readlink(self.link), str(ROOT))
+        self.assertEqual(out.splitlines()[-1], '/reload-plugins')
+        self.assertIn(f'ln -sfn {self.old} ', out)
+        self.assertNotIn('This is a way back', out)
+        self.assertEqual(everything(self.ws), files)
+        self.assertEqual(sorted(f.name for f in self.top.iterdir()), ['in use', 'old', 'ws'])
+
+    def test_a_link_that_is_not_there_is_made(self):
+        code, out = self.run_it('--switch', str(self.top / 'new link') + '/')
+        self.assertEqual((code, os.readlink(self.top / 'new link')), (0, str(ROOT)), out)
+
+    def test_what_is_left_is_said_before_the_move(self):
+        self.pin('0.13.1')
+        real = os.replace
+
+        def moved(a, b):
+            print('MOVED')
+            real(a, b)
+        with mock.patch.object(upgrade.os, 'replace', moved):
+            out = self.run_it('--switch', str(self.link))[1]
+        self.assertLess(out.index('To do, in this order'), out.index('MOVED'))
+
+    def test_a_link_that_points_here_already_is_left_alone(self):
+        self.run_it('--switch', str(self.link))
+        with mock.patch.object(upgrade.os, 'replace', side_effect=AssertionError):
+            code, out = self.run_it('--switch', str(self.link))
+        self.assertEqual(code, 0)
+        self.assertIn('already', out)
+
+    def test_a_file_a_folder_and_a_link_to_something_else_are_refused(self):
+        (self.top / 'file').write_text('mine')
+        self.refused('is no link', link=self.top / 'file')
+        self.refused('is no link', link=self.old)
+        for name, target in (('gone', self.top / 'nowhere'), ('plain', self.ws), ('other', self.trampo('another', '1.0.0', 'mode-card'))):
+            (self.top / name).symlink_to(target)
+            self.refused('no Trampo folder', link=self.top / name)
+        self.assertEqual((self.top / 'file').read_text(), 'mine')
+
+    def test_a_link_inside_the_workspace_is_refused(self):
+        self.refused('inside the workspace', link=self.ws / 'in-use')
+        self.assertFalse((self.ws / 'in-use').is_symlink())
+
+    def test_a_replay_that_waits_is_refused_and_a_finished_one_is_not(self):
+        waits = self.ws / '.git/trampo-sync'
+        waits.write_text('worktree=/x\nhead=1\n')
+        self.refused('--continue', '--abort')
+        waits.unlink()
+        (self.ws / '.git/trampo-sync-stranded.txt').write_text('abc a change\n')
+        self.assertEqual(self.run_it('--switch', str(self.link))[0], 0)
+
+    def test_an_old_python_is_refused(self):
+        with testenv.python3_says(self.top / 'bin', 'echo Python 3.9.6'):
+            self.refused('3.9.6', '3.12')
+
+    def test_an_install_that_is_not_whole_is_refused(self):
+        with mock.patch.object(upgrade, 'UPGRADES', self.top):
+            self.refused('not whole')
+
+    def test_from_the_older_folder_it_is_a_way_back(self):
+        newer = self.trampo('newer', '99.0.0')
+        (newer / 'core/scripts/upgrade.py').write_text("'--switch'")
+        self.link.unlink()
+        self.link.symlink_to(newer)
+        self.pin('99.0.0')
+        code, out = self.run_it('--switch', str(self.link))
+        self.assertEqual((code, os.readlink(self.link)), (0, str(ROOT)), out)
+        self.assertIn(f'This is a way back, from 99.0.0 to {testenv.VERSION}', out)
+        self.assertIn('pins 99.0.0', out)
+        self.assertIn(f'{newer}/core/scripts/upgrade.py', out)
+
+    def test_a_move_that_fails_leaves_the_old_target(self):
+        with mock.patch.object(upgrade.os, 'replace', side_effect=PermissionError(13, 'Permission denied')):
+            self.refused('Permission denied')
+        self.assertEqual(sorted(f.name for f in self.top.iterdir()), ['in use', 'old', 'ws'])
 
 
 if __name__ == '__main__':

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""List what a workspace changes to move to the version of Trampo that runs this. It changes nothing.
+"""List what a workspace changes to move to the version of Trampo that runs this. It changes no file of the workspace.
 
   upgrade.py WORKSPACE              the steps of each release after the version the workspace pins, in order, with the
                                     file, and which of them wait for an approver's typed yes
   upgrade.py WORKSPACE --run RUN    the same, and for each item of the run that is not done: its phase, the versions of
                                     its card sessions, and what the change of version asks for it. And the versions the run
                                     itself ran on, with the times, the sessions and the commit that carries the yes
+  upgrade.py WORKSPACE --switch LINK   the list, and then LINK, the link sessions are started from with --plugin-dir, points to
+                                    the folder of this upgrade.py. A person then types /reload-plugins in each session. The same
+                                    command from the older folder is the way back
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
@@ -16,11 +19,14 @@ Words that a release up to the pinned one brought and the workspace still lacks 
 have decided otherwise, so they don't count as something to do.
 
 Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no
-workspace or no such run, the version can't be read, or the workspace is newer than this Trampo.
+workspace or no such run, the version can't be read, or the workspace is newer than this Trampo. With --switch, 0: LINK points
+here. 2: refused, and LINK is as it was.
 """
 import argparse
 import json
+import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -170,7 +176,7 @@ def step_lines(ws, was, core):
         line, name = step_line(version, step, words)
         todo.append(f'{len(todo) + 1:>3}. {line}')
         waiting += [str(len(todo))] if name else []
-    out = [f'This workspace pins {dotted(was)}, and this Trampo is {dotted(core)}. This command changes nothing.', where]
+    out = [f'This workspace pins {dotted(was)}, and this Trampo is {dotted(core)}. This command changes no file of the workspace.', where]
     if was < LAST_WITHOUT_FILE:
         out.append(f'The steps of the versions after {dotted(was)} up to {dotted(LAST_WITHOUT_FILE)} are not listed here: read their '
                    'upgrade notes in CHANGELOG.md first.')
@@ -259,23 +265,100 @@ def item_lines(ws, name, was, core):
     return out + ['`run.py state` and `run.py confirm <item>` tell what an item still needs otherwise.', *version_lines(ws, name, events)]
 
 
+def trampo_in(folder):
+    """The version of the Trampo in this folder, or None when it holds none."""
+    try:
+        plugin = json.loads((folder / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        return str(plugin['version']) if plugin['name'] == 'trampo' and (folder / 'core/scripts/hooks.py').is_file() else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def replay_waits(ws):
+    if common.storage_of(ws) != 'git':
+        return False
+    ok, folder = common.git(ws, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if not ok:
+        raise CannotTell(f'git could not say whether a sync waits in {ws}')
+    return (Path(folder) / 'trampo-sync').exists()
+
+
+def no_switch(ws, link):
+    """Why LINK may not be moved now and what to do, or None."""
+    if ws in (Path(os.path.realpath(link.parent)), *Path(os.path.realpath(link.parent)).parents):
+        return f'{link} is inside the workspace, where no link may be: name one outside it'
+    if os.path.lexists(link) and not link.is_symlink():
+        return f'{link} is no link, and it is left as it is: name the link your sessions are started from with --plugin-dir, or a new one'
+    if link.is_symlink() and not trampo_in(link):
+        return f'{link} points to {shown(os.readlink(link), 300)}, which is no Trampo folder: name another link, or a person removes this one'
+    if replay_waits(ws):
+        return f'a sync replay waits in {ws}: finish it with `sync.py {ws} --continue`, or drop it with --abort, then switch'
+    return runs.old_python(os.environ, ws)
+
+
+def point(link):
+    """In one step, so that the link leads to the old folder or to this one and never to none."""
+    if not link.is_symlink():
+        return os.symlink(ROOT, link)
+    new = link.with_name(f'.{link.name}.{os.getpid()}.new')
+    try:
+        os.symlink(ROOT, new)
+        os.replace(new, link)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def switch(ws, link, was, core):
+    """Moves LINK here; the lines for the person."""
+    old = Path(os.path.realpath(link)) if link.is_symlink() else None
+    before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
+    if old == ROOT:
+        return [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]
+    point(link)
+    said = ['', f'{link} now points to {ROOT}, version {dotted(core)}. The hooks of every session started through it run this version from now on.']
+    if numbers(before) and numbers(before) > core or was > core:
+        said.append(f'This is a way back, from {before or dotted(was)} to {dotted(core)}.' + (
+            f' The workspace pins {dotted(was)}: until core_version is {dotted(core)} again the health check fails, and on storage: files '
+            'no memory is written.' if was > core else ''))
+    if old:
+        there = old / 'core/scripts/upgrade.py'
+        again = there.is_file() and "'--switch'" in there.read_text(encoding='utf-8', errors='replace')
+        said.append('To undo it: `' + (f'python3 -B {shlex.quote(str(there))} {shlex.quote(str(ws))} --switch {shlex.quote(str(link))}`' if again else
+                                       f'ln -sfn {shlex.quote(str(old))} {shlex.quote(str(link))}`, since {before} has no --switch'))
+    return said + reload
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument('workspace')
     p.add_argument('--run')
+    p.add_argument('--switch', metavar='LINK')
     a = p.parse_args(argv)
     ws, core = Path(a.workspace).resolve(), numbers(common.core_version())
+    link = Path(os.path.abspath(a.switch)) if a.switch else None
     try:
         was = pinned(ws)
+        if link:
+            if core not in [version for version, _ in releases()]:
+                raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
+            why = no_switch(ws, link)
+            if why:
+                raise CannotTell(why)
+        if was > core and link:
+            print('\n'.join(switch(ws, link, was, core)))
+            return 0
         if was > core:
             raise CannotTell(f'this workspace pins {dotted(was)}, which is newer than this Trampo, {dotted(core)}: update the plugin')
         out, count, older = step_lines(ws, was, core)
         if a.run is not None:
             out += item_lines(ws, a.run, was, core)
+        print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
+        if link:
+            print('\n'.join(switch(ws, link, was, core)))
+            return 0
     except (CannotTell, OSError, ValueError) as e:
-        print(f'Cannot tell what to do: {shown(e, NEED_CHARS)}')
+        print(f"{'Not switched' if link else 'Cannot tell what to do'}: {shown(e, NEED_CHARS)}")
         return 2
-    print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
     return 1 if count else 0
 
 
