@@ -272,7 +272,7 @@ def share(ws, name, now, also=()):
     """Write the agent's state into the tracked file and send it: one commit for a tick that changed something, none
     for one that did not. The beat alone is shared once an hour. Every claim the agent holds for a unit that left its
     pool is released first: at ready, at a park and at a takeover alike."""
-    freed = []
+    freed = {}
     outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')), hold=freed)
     f, old = shared(ws, name)
     state = {'pool': load(ws, name, 'pool'), 'waits': load(ws, name, 'waits'), 'paused': mark(ws, name, 'pause').exists()}
@@ -281,11 +281,13 @@ def share(ws, name, now, also=()):
         f.write_text(json.dumps({**state, 'beat': stamp(now)}, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     if common.storage_of(ws) != 'git':
         return []
-    paths = [str(p) for p in (f, *also, day_file(ws, name, now)) if Path(p).exists()] + freed
+    paths = [str(p) for p in (f, *also, day_file(ws, name, now)) if Path(p).exists()] + list(freed)
     common.git(ws, 'add', '-A', '--', *paths)
     if common.git(ws, 'diff', '--cached', '--quiet', '--', *paths)[0]:
-        return []
+        claims.put_back(ws, freed)
+        return [f'{name}: its state could not be committed'] if freed else []
     done = committed(ws, ['commit', '-q', '-m', f'agent {name}: state', *(['-m', 'claims released'] * bool(freed)), '--', *paths])
+    claims.put_back(ws, freed)
     if done is None:
         return [f'{name}: its state commit did not finish in {COMMIT_SECONDS} seconds and was stopped, a git hook may be waiting']
     if not done:

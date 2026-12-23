@@ -211,11 +211,13 @@ def deployed(ws, env, item, commit):
 
 def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS, hold=None):
     """Free this copy's claims the item holds, or every one the holder holds for an item not in `keep`, its locks among
-    them, both halves; the environments freed."""
+    them, both halves; the environments freed. A claim whose release git refused keeps its machine half too."""
     freed = [key for kind, key in claims.release(ws, item, holder, keep, kinds, hold) if kind == 'env']
     if 'env' in kinds:
-        freed += [env for env in unlock(ws, lambda r: (item and r.get('item') == item) or (
-            holder and r.get('holder') == holder and r.get('item') not in keep)) if env not in freed]
+        free = unlock(ws, lambda r: ((item and r.get('item') == item) or (holder and r.get('holder') == holder and r.get('item') not in keep))
+                      and not claims.own(ws, 'env', r.get('item'), r['env']))
+        standing = {r.get('key') for _, r in claims.shared(ws) if r.get('kind') == 'env'} if free else ()
+        freed += [env for env in free if env not in freed and env not in standing]
     return freed
 
 
@@ -305,8 +307,7 @@ def free_gone(ws, rows, dry=False):
             except Unread:
                 state = 'unclear'
         if state == 'gone':
-            gone.append((name, rec, f"the claim on {what} for {item} was held by a session that is gone or ended: "
-                                    f"{'it would be released' if dry else 'released'}."))
+            gone.append((name, rec, f"the claim on {what} for {item} was held by a session that is gone or ended: "))
         elif state == 'unclear':
             unclear.append((f'holder:{name}', f"the claim on {what} for {item} has a holder whose session a person has open or whose "
                                               'state is unclear. Nothing breaks it: a person checks the holder and releases it.'))
@@ -314,11 +315,11 @@ def free_gone(ws, rows, dry=False):
         import agent
         rows = agent.listed(ws)[0]
         gone = [g for g in gone if claims.holder_state(ws, g[1], rows, order) == 'gone']
-    lines = [line for *_, line in gone]
+    became = claims.let_go(ws, [n for n, *_ in gone], 'claims released: their holders are gone', dry)
+    lines = [f'{line}{became[n]}.' for n, _, line in gone]
     if gone and not dry:
-        claims.drop(ws, [n for n, *_ in gone], 'claims released: their holders are gone')
         unlock(ws, lambda lock: any(r.get('kind') == 'env' and r.get('key') == lock['env'] and r.get('item') == lock.get('item')
-                                    for _, r, _ in gone))
+                                    for n, r, _ in gone if became[n] == 'released'))
     return lines, unclear
 
 
@@ -606,8 +607,8 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
             if not held_now:
                 mine['area'] = 'asked'
                 save()
-                claims.release(ws, item=item, kinds=('area',))
-                other = claims.take(ws, 'area', root, item, holder, paths)
+                why = claims.drop(ws, claims.own(ws, 'area', item), f'claims released: {shown(item, 60)}')
+                other = {**claims.UNSHARED, 'refused': why} if why else claims.take(ws, 'area', root, item, holder, paths)
             where = f"{shown(root, 80)}{' (' + ', '.join(shown(p, 60) for p in paths) + ')' if paths else ''}"
             if other and other.get('refused'):
                 return not_shared(item, f'the work area {where}', other, sent)

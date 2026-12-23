@@ -1112,6 +1112,132 @@ class ClaimNotShared(test_run.Case):
             self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
 
 
+class ReleaseEvery(test_run.Case):
+    """A release frees every claim of its item on the team's copy, whichever of them were ever committed."""
+    EVERY = {('area', 'app'), ('env', 'staging'), ('ports', '20000'), ('worker', 'item:W-1')}
+
+    def setUp(self):
+        super().setUp()
+        self.top = Path(self.tmp.name)
+        self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
+        with_origin(self.ws, self.top)
+
+    def take(self, *wanted, item='W-1'):
+        for kind, key in wanted:
+            (outward.take(self.ws, key, item, 'run r') if kind == 'env' else claims.take(self.ws, kind, key, item, 'run r'))
+
+    def held(self, item='W-1'):
+        """The item's claims, on the team's copy and in this one."""
+        testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
+        return tuple({(r['kind'], r['key']) for _, r in rows if r['item'] == item} for rows in (claims.shared(self.ws), claims.local(self.ws)))
+
+    def status(self):
+        return testenv.sh(self.ws, 'git', 'status', '--porcelain')
+
+    def test_a_release_frees_the_committed_claims_beside_any_kind_that_never_was(self):
+        for refused in (('env', 'ports'), ('area', 'worker')):
+            with self.subTest(refused=refused):
+                never = {c for c in self.EVERY if c[0] in refused}
+                self.take(*self.EVERY - never)
+                hook = refusing(self.ws, 'pre-commit')
+                self.take(*never)
+                hook.unlink()
+                self.assertEqual(self.held()[0], self.EVERY - never)
+                self.take(('area', 'other'), item='W-2')
+                outward.release(self.ws, item='W-1')
+                self.assertEqual(self.held(), (set(), set()))
+                self.assertEqual(self.held('W-2'), ({('area', 'other')},) * 2)
+                self.assertEqual((self.status(), machine()), ('', []))
+
+    def test_a_release_leaves_the_staged_and_changed_files_of_others_and_another_copys_claim(self):
+        testenv.sh(self.ws, 'git', 'remote', 'remove', 'origin')
+        with mock.patch.object(claims, 'copy_of', lambda ws: 'another-copy'):
+            self.take(('area', 'theirs'))
+        with mock.patch.object(claims, 'clash', lambda a, b: False):
+            self.take(('area', 'app'))
+        for name in ('staged.txt', 'new.txt'):
+            (self.ws / name).write_text('x')
+        testenv.sh(self.ws, 'git', 'add', 'staged.txt')
+        hook = refusing(self.ws, 'pre-commit')
+        with mock.patch.object(claims, 'clash', lambda a, b: False):
+            self.take(('ports', '20000'))
+        hook.unlink()
+        self.assertEqual(claims.release(self.ws, item='W-1', kinds=('area',)), [('area', 'app')])
+        claims.release(self.ws, item='W-1')
+        self.assertEqual([r['key'] for rows in (claims.shared(self.ws), claims.local(self.ws)) for _, r in rows], ['theirs'] * 2)
+        self.assertEqual(self.status().split('\n'), ['A  staged.txt', '?? new.txt'])
+
+    def test_a_release_a_commit_hook_refuses_loses_nothing_reports_nothing_and_goes_through_the_next_time(self):
+        self.take(*self.EVERY - {('ports', '20000')})
+        claims.update(self.ws, 'env', 'staging', 'W-1', commit='aaa1111')
+        hook = refusing(self.ws, 'pre-commit')
+        claims.update(self.ws, 'env', 'staging', 'W-1', commit='bbb2222')
+        self.take(('ports', '20000'))
+        self.assertEqual(outward.release(self.ws, item='W-1'), [])
+        self.assertEqual(self.held(), (self.EVERY - {('ports', '20000')},) * 2)
+        self.assertEqual((machine(), claims.own(self.ws, 'ports', 'W-1')), (['staging'], []))
+        self.assertIn('bbb2222', ''.join(f.read_text() for f in (self.ws / claims.DIR).glob('*.json')))
+        swept = claims.swept(self.ws, lambda item: True, lambda holder: None, 8, time.time())[0]
+        self.assertEqual((len(swept), [l for l in swept if 'not released yet' not in l]), (3, []))
+        hook.unlink()
+        self.assertEqual(outward.release(self.ws, item='W-1'), ['staging'])
+        self.assertEqual((self.held(), machine(), self.status()), ((set(), set()), [], ''))
+
+    def test_a_release_whose_push_is_refused_is_not_reported_and_goes_out_with_the_next_sync(self):
+        self.take(('area', 'app'), ('env', 'staging'))
+        hook = refusing(self.ws)
+        self.assertEqual(outward.release(self.ws, item='W-1'), [])
+        self.assertEqual(self.held()[0], {('area', 'app'), ('env', 'staging')})
+        hook.unlink()
+        self.assertEqual(agent.synced(self.ws)[0], 0)
+        self.assertEqual(self.held(), (set(), set()))
+
+    def test_an_agents_release_loses_no_claim_when_its_state_commit_is_refused(self):
+        claims.take(self.ws, 'worker', 'item:W-1', 'W-1', 'agent card-agent')
+        hook = refusing(self.ws, 'pre-commit')
+        claims.take(self.ws, 'area', 'app', 'W-1', 'agent card-agent')
+        self.assertEqual(agent.share(self.ws, 'card-agent', time.time()), ['card-agent: its state could not be committed'])
+        self.assertEqual(self.held(), ({('worker', 'item:W-1')},) * 2)
+        hook.unlink()
+        self.assertEqual((agent.share(self.ws, 'card-agent', time.time()), self.held()), ([], (set(), set())))
+
+    def test_a_shared_folder_releases_every_claim_of_the_item_and_no_other(self):
+        ws = testenv.workspace(self.top / 'files', storage='files')
+        for kind, key in self.EVERY:
+            self.assertIsNone(claims.take(ws, kind, key, 'W-1', 'run r'))
+        self.assertIsNone(claims.take(ws, 'area', 'lib', 'W-2', 'run r'))
+        self.assertEqual(set(claims.release(ws, item='W-1')), self.EVERY)
+        self.assertEqual([r['item'] for _, r in claims.shared(ws)], ['W-2'])
+
+    def test_a_changed_area_is_not_claimed_until_the_old_one_is_released(self):
+        self.cmd('plan', 'W-1', 'W-2')
+        area(self.ws, 'W-1', 'app\n')
+        self.cmd('publish', 'W-1')
+        area(self.ws, 'W-1', 'lib\n')
+        hook = refusing(self.ws, 'pre-commit', 'echo "the check says no" >&2; exit 1')
+        self.assertIn('the check says no', self.cmd('publish', 'W-1', status=1))
+        self.assertEqual(self.held(), ({('area', 'app')},) * 2)
+        hook.unlink()
+        self.assertIn('claimed the work area lib', self.cmd('publish', 'W-1'))
+        self.assertEqual(self.held(), ({('area', 'lib')},) * 2)
+
+    def test_a_lock_a_slow_commit_hook_left_is_named_with_what_to_do_and_kept(self):
+        self.cmd('plan', 'W-1', 'W-2')
+        area(self.ws, 'W-1', 'app\n')
+        hook = refusing(self.ws, 'pre-commit', 'sleep 4')
+        with mock.patch.object(agent, 'COMMIT_SECONDS', 1):
+            self.assertIn('git did not commit the claim in 1 seconds', self.cmd('publish', 'W-1', status=1))
+        hook.unlink()
+        lock = self.ws / '.git/index.lock'
+        said = self.cmd('publish', 'W-1', status=1)
+        self.assertNotIn('pathspec', said)
+        self.assertIn(f'lock file: {lock}', said)
+        self.assertIn('remove it and try again', said)
+        self.assertEqual((outward.release(self.ws, item='W-1'), lock.exists(), self.held()[1]), ([], True, {('area', 'app')}))
+        lock.unlink()
+        self.assertIn('claimed the work area app', self.cmd('publish', 'W-1'))
+
+
 class Card(test_agent.World):
     """The agent's side: the tick does every outward act from the worker's files, and its card workers deploy one at a time."""
 
