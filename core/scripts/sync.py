@@ -9,7 +9,10 @@
                                   refs/sync/stranded/<time>; the branch still moves
 
 Exit: 0 level or a dispatched worker, 1 not finished: the text says why, and what was shared before that, 2 a replay is
-waiting for a person, 3 another sync is running.
+waiting for a person, 3 another sync is still running.
+
+While another sync runs, this one waits up to 60 seconds for it to end, says so once and then goes on. --strand does not
+wait, and TRAMPO_SYNC_WAIT sets other seconds (0: no wait).
 
 A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
 settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
@@ -21,6 +24,7 @@ itself is never pulled, stashed or rebased: several sessions share it, and each 
 session's uncommitted files. The checkout moves only by `reset --keep`, which refuses to overwrite a local edit.
 """
 import contextlib
+import fcntl
 import fnmatch
 import os
 import re
@@ -38,6 +42,7 @@ import common
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
+WAIT_ENV, WAIT_SECONDS, POLL = 'TRAMPO_SYNC_WAIT', 60, .5
 REFUSAL_MAX = 4000
 # the session start's own --abort: it leaves a replay that holds what a person settled
 DROP_UNSETTLED = '--drop-unsettled'
@@ -196,21 +201,41 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    def take_lock(self):
-        for _ in range(2):
+    @contextlib.contextmanager
+    def one_at_a_time(self):
+        with self.lock.with_suffix('.guard').open('a') as f:
+            # a file system without locks still has the lock folder
+            with contextlib.suppress(OSError):
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def running(self):
+        """The process that holds the lock, or None when this one has it now."""
+        with self.one_at_a_time():
+            with contextlib.suppress(OSError, ValueError):
+                owner = int((self.lock / 'pid').read_text().strip())
+                os.kill(owner, 0)
+                return owner
+            shutil.rmtree(self.lock, ignore_errors=True)
             try:
                 self.lock.mkdir()
-                (self.lock / 'pid').write_text(str(os.getpid()))
-                return
             except FileExistsError:
-                try:
-                    owner = int((self.lock / 'pid').read_text().strip())
-                    os.kill(owner, 0)
-                except (OSError, ValueError):
-                    shutil.rmtree(self.lock, ignore_errors=True)
-                    continue
+                raise Stop(3, 'another sync took the lock; nothing changed')
+            (self.lock / 'pid').write_text(str(os.getpid()))
+
+    def take_lock(self, seconds):
+        until, told = time.monotonic() + seconds, False
+        while owner := self.running():
+            if time.monotonic() >= until:
                 raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
-        raise Stop(3, 'another sync took the lock; nothing changed')
+            if not told:
+                say(f'waits up to {seconds} seconds for another sync to end (pid {owner})')
+                told = True
+            time.sleep(POLL)
+
+    def release_lock(self):
+        with self.one_at_a_time():
+            shutil.rmtree(self.lock, ignore_errors=True)
 
     def read_state(self):
         if self.state.is_file():
@@ -813,7 +838,7 @@ class Sync:
     def go(self, mode):
         if out(self.ws, 'rev-parse', '--path-format=absolute', '--git-dir') != str(self.common_dir):
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
-        self.take_lock()
+        self.take_lock(wait_seconds() if mode in ('', '--continue', '--abort') else 0)
         try:
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
                 raise Stop(1, f'checkout is not on {self.branch}')
@@ -882,7 +907,12 @@ class Sync:
                 raise Stop(e.code, f'{e}\nkeep nothing of yours in {self.w}: a sync stopped half-way there, and --continue does it again')
             raise e
         finally:
-            shutil.rmtree(self.lock, ignore_errors=True)
+            self.release_lock()
+
+
+def wait_seconds():
+    given = os.environ.get(WAIT_ENV, '')
+    return int(given) if given.isdecimal() else WAIT_SECONDS
 
 
 def main(argv=None):

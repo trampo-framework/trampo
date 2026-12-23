@@ -237,7 +237,8 @@ def synced(ws):
     if common.storage_of(ws) != 'git' or not common.git(ws, 'remote', 'get-url', 'origin')[0]:
         return 0, ''
     try:
-        r = subprocess.run([sys.executable, '-B', str(SYNC), str(ws)], capture_output=True, text=True, errors='replace', timeout=SYNC_SECONDS)
+        r = subprocess.run([sys.executable, '-B', str(SYNC), str(ws)], capture_output=True, text=True, errors='replace', timeout=SYNC_SECONDS,
+                           env={**os.environ, 'TRAMPO_SYNC_WAIT': '0'})
     except subprocess.TimeoutExpired:
         return None, f'sync.py gave no answer in {SYNC_SECONDS} seconds'
     return r.returncode, r.stdout + r.stderr

@@ -114,7 +114,8 @@ class Plain(Case):
         lock = self.ws / '.git' / 'trampo-sync.lock'
         lock.mkdir()
         (lock / 'pid').write_text(str(os.getpid()))
-        self.assertEqual(self.sync()[0], 3)
+        with unittest.mock.patch.dict(os.environ, {'TRAMPO_SYNC_WAIT': '0'}):
+            self.assertEqual(self.sync()[0], 3)
         (lock / 'pid').write_text('999999999')
         self.assertEqual(self.sync()[0], 0)
         testenv.sh(self.ws, 'git', 'checkout', '-q', '-b', 'side')
@@ -1265,6 +1266,96 @@ class Push(Case):
         code, text = self.sync()
         self.assertEqual(code, 2, text)
         self.assertRegex(text, 'commit: .*mine 1')
+
+
+class Waits(Case):
+    """A sync that finds another one running, each in a process of its own."""
+    HAND = ('', '--continue', '--abort')
+
+    def start(self, *mode, wait='30'):
+        env = {**os.environ, 'TRAMPO_SYNC_WAIT': wait}
+        p = subprocess.Popen([sys.executable, '-B', str(HERE / 'sync.py'), str(self.ws), *filter(None, mode)], env=env, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def held(self, pid=None):
+        lock = self.ws / '.git' / 'trampo-sync.lock'
+        lock.mkdir()
+        (lock / 'pid').write_text(str(pid or os.getpid()))
+        return lock
+
+    def test_a_second_sync_says_once_that_it_waits_and_then_shares_what_is_new(self):
+        go, hook = Path(self.tmp.name) / 'go', self.ws / '.git' / 'hooks' / 'pre-push'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\ntouch "{go}.asked"\nn=0\nwhile [ ! -e "{go}" ] && [ $n -lt 300 ]; do sleep 0.05; n=$((n+1)); done\n')
+        hook.chmod(0o755)
+        self.commit(self.ws, 'first', **{'first.md': 'f\n'})
+        first = self.start()
+        while not Path(f'{go}.asked').exists() and first.poll() is None:
+            time.sleep(.02)
+        second = self.start()
+        line = second.stdout.readline()
+        self.assertIn(f'(pid {first.pid})', line)
+        self.assertIn('waits', line)
+        self.theirs('theirs', **{'theirs.md': 't\n'})
+        self.commit(self.ws, 'second', **{'second.md': 's\n'})
+        go.write_text('')
+        rest = second.communicate(timeout=60)[0]
+        self.assertEqual((first.wait(60), second.returncode, 'waits' in rest), (0, 0, False), rest)
+        self.assertTrue(self.level())
+        self.assertEqual(sorted(testenv.sh(self.origin, 'git', 'log', '--format=%s', '-3', 'main').split()), ['first', 'second', 'theirs'])
+
+    def test_every_sync_typed_by_hand_waits_and_then_stops_as_before(self):
+        self.held()
+        for mode in self.HAND:
+            with self.subTest(mode):
+                p = self.start(mode, wait='1')
+                text = p.communicate(timeout=30)[0]
+                self.assertEqual((p.returncode, text.count('waits')), (3, 1), text)
+                self.assertTrue(text.endswith(f'another sync is running (pid {os.getpid()}); nothing changed\n'), text)
+
+    def test_a_sync_a_hook_or_an_agent_starts_does_not_wait(self):
+        import agent
+        self.held()
+        for mode in ('--strand', '--session'):
+            with self.subTest(mode):
+                text = self.start(mode).communicate(timeout=20)[0]
+                self.assertEqual(('another sync is running' in text, 'waits' in text), (True, False), text)
+        code, text = agent.synced(self.ws)
+        self.assertEqual((code, 'waits' in text), (3, False), text)
+
+    def test_a_lock_whose_owner_is_gone_is_taken_at_once(self):
+        for pid in (999999999, 'half writ'):
+            with self.subTest(pid):
+                lock = self.held(pid)
+                p = self.start()
+                text = p.communicate(timeout=30)[0]
+                self.assertEqual((p.returncode, 'waits' in text, lock.exists()), (0, False, False), text)
+
+    def test_syncs_that_wait_together_never_hold_the_lock_together(self):
+        top = Path(self.tmp.name)
+        script = top / 'taker.py'
+        script.write_text(f"""import os, sys, time
+sys.path.insert(0, {str(HERE)!r})
+import sync
+sync.POLL = .002
+for n in range(12):
+    s = sync.Sync({str(self.ws)!r})
+    s.take_lock(40)
+    os.mkdir({str(top / 'inside')!r})
+    time.sleep(.004)
+    os.rmdir({str(top / 'inside')!r})
+    if n % 3:
+        s.release_lock()
+    else:
+        (s.lock / 'pid').write_text('999999999')
+""")
+        takers = [subprocess.Popen([sys.executable, '-B', str(script)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(6)]
+        said = [p.communicate(timeout=60)[1] for p in takers]
+        self.assertEqual([p.returncode for p in takers], [0] * 6, said)
 
 
 class OwnFolder(Case):
