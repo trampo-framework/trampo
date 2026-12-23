@@ -139,7 +139,19 @@ for every commit: it then names the first one, and all of them stay on the branc
 asked, `--continue` keeps what a person did in the folder it named: it takes over what they added or committed, and stops
 and names the files when something there is in no commit. What a killed sync left half done, it does again. It resets or
 removes a folder only when that is provably its own replay; otherwise it touches nothing and says what to type.
-`--abort` drops the replay and every conflict settled in it. The sync at a session start does not wait for a person there:
+`--abort` drops the replay and every conflict settled in it.
+
+When a push fails, the sync looks whether origin moved. If it moved, the commits are replayed again. If it did not, the
+push was refused: the sync shows the refusal's own text once, removes the replay and stops, and the next sync starts over
+with any new commits. A replay that holds a conflict someone settled is not removed without `--abort`: the
+fix goes into a commit in its folder, then `--continue`. A session start counts a conflict as settled once every file of
+it is added there. While one is still open it drops the replay with the files settled so far, unless an earlier
+`--continue` took a settled conflict over. When origin can't be reached after a failed push, nobody knows
+whether it took the commits, so the replay is kept for `--continue`. Commits that other sessions make during a sync are
+sent by the same call, in up to 4 rounds, unless a conflict was settled or a commit set aside in it: then it stops and the
+next sync sends them. If it stops after some commits were shared, it names the last of them.
+
+The sync at a session start does not wait for a person there:
 when such a folder is no longer provably its own (the workspace was moved, or a cleaner deleted files in it), it leaves
 the folder as it is and replays the local commits in a new one. The next session start names the old folder once, because
 a conflict settled there is not in the new replay. It also says when the last sync did not finish, and why.

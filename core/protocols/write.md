@@ -78,7 +78,12 @@ and on a refused file type git would take. The session that sees a warning fixes
   throwaway worktree and moves the branch to origin's. It names each commit it skips, and when it cannot replay one it
   stops with an error and keeps the local commits: fix what it names and run it again, with `--continue` when it says so.
   `--continue` keeps what a person did in the folder a stopped sync named, and stops when some of it is in no commit.
-  `--abort` discards it. The sync resets or removes only a folder that is provably its own replay; any other it leaves
+  `--abort` discards it. A push that is refused while origin did not move is not tried again: the sync shows the check's
+  own text once and removes the replay, so settle what it names, commit and sync again. A replay that holds a conflict
+  someone settled is kept until `--continue` or `--abort`: the fix goes into a commit in its folder. A session start keeps
+  it too, once every file of the conflict is added there; while one is still open it drops the replay, unless an earlier
+  `--continue` took a settled conflict over. Commits that land during a sync are sent
+  by the same call, in up to 4 rounds, unless it settled a conflict or set a commit aside: then run it again. Exit 1 means not finished: the text says why, and what was shared before that. The sync resets or removes only a folder that is provably its own replay; any other it leaves
   alone, and says what to type. The sync at a session start sets
   such a commit aside, names it and shares the rest. When a waiting replay's folder is no longer provably its own, it leaves
   that folder alone and replays in a new one. The next session start names the folder, and says when the last sync failed. An append-only ledger keeps each line once. In any other file, text
