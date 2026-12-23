@@ -18,6 +18,7 @@ the store's own order: on storage: git, the order the files landed on the team's
 in a workspace with no origin); on storage: files, the order of an exclusive create in the shared folder. A claim
 written only in this copy holds nothing: the copy that lost removes its own and waits.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -169,14 +170,14 @@ def standing(ws, name, order=None):
 
 def holder_state(ws, rec, rows, order=None):
     """Whether the session that holds a claim is `live`, `gone` or `unclear`, from the runtime's session list `rows`. The
-    session is the claim's own, else the one its item's worker claim recorded. A session the list does not name is gone only
+    session is the claim's own, else its holder's worker claim's for the item. A session the list does not name is gone only
     for a claim of this copy: the list is this machine's, so another copy's holder may run elsewhere. A list that could not
     be read, no session recorded, a session a person has open and any other an agent may not act on (`runtime.may_act`) are
     all unclear."""
     import runtime
     order = shared(ws) if order is None else order
-    ident = rec.get('session') or next((r.get('session') for _, r in order if r.get('kind') == 'worker'
-                                        and r.get('item') == rec.get('item') and r.get('session')), None)
+    ident = rec.get('session') or next((r.get('session') for _, r in order if r.get('kind') == 'worker' and r.get('session')
+                                        and (r.get('item'), r.get('holder')) == (rec.get('item'), rec.get('holder'))), None)
     if runtime.may_act(rows, ident)[0] != 'yes':
         return 'unclear'
     row = runtime.find(rows, ident)
@@ -192,31 +193,54 @@ def own(ws, kind, item, key=None, paths=None, held=None):
             and (key is None or r.get('key') == key) and (paths is None or (r.get('paths') or []) == paths)]
 
 
-def committed(ws, rels, message):
-    if on_git(ws) and rels:
-        common.git(ws, 'add', '-A', '--', *rels)
-        if common.git(ws, 'commit', '-q', '-m', message, '--', *rels)[0]:
-            level(ws)
-
-
 def last_lines(text):
     return '\n'.join(text.strip().splitlines()[-SAID_LINES:])[-SAID_CHARS:]
+
+
+def ran(ws, what, *args):
+    """'' when the git call went through; else what stopped it, and any lock file that git found or left."""
+    import agent
+    import sync
+    try:
+        r = subprocess.run([*common.GIT, '-C', str(ws), *args], capture_output=True, text=True, errors='replace', timeout=agent.COMMIT_SECONDS)
+        if not r.returncode:
+            return ''
+        why = f'git did not {what}:\n{last_lines(r.stdout + r.stderr)}'
+    except subprocess.TimeoutExpired:
+        why = f'git did not {what} in {agent.COMMIT_SECONDS} seconds'
+    locks = [f for n in sync.LOCKS if (f := Path(ws) / common.git(ws, 'rev-parse', '--git-path', n)[1]).is_file()]
+    return why + ''.join(f'\nlock file: {f}\nOnce no git process and no commit hook runs in this workspace, remove it and try again.' for f in locks)
+
+
+def committed(ws, what, rels, message):
+    """'' once the files, or their removal, are committed and nothing else is; else what stopped it."""
+    there = [r for r in rels if (Path(ws) / r).exists()]
+    why = (ran(ws, what, 'add', '--', *there) if there else '') or ran(ws, what, 'commit', '-q', '-m', message, '--', *rels)
+    return '' if why and landed(ws, rels) else why
+
+
+def landed(ws, rels):
+    """Whether this copy's last commit has each file as it is here, and none that is gone."""
+    there = [r for r in rels if (Path(ws) / r).exists()]
+    return sorted(in_head(ws, rels)) == sorted(there) and (not there or common.git(ws, 'diff', '--quiet', 'HEAD', '--', *there)[0])
+
+
+def in_head(ws, rels):
+    """Those of the files this copy's last commit holds; all of them when git cannot say."""
+    ok, out = common.git(ws, 'ls-tree', '-z', '--name-only', 'HEAD', '--', *rels) if on_git(ws) and rels else (True, '')
+    unborn = not ok and common.git(ws, 'symbolic-ref', '-q', 'HEAD')[0] and not common.git(ws, 'rev-parse', '-q', '--verify', 'HEAD')[0]
+    return [r for r in rels if not (ok or unborn) or r in out.split('\0')]
 
 
 def sent(ws, name, rec):
     """(exit code, last lines) of committing this copy's claim, unless it is committed, and one sync."""
     import agent
     rel = f'{DIR}/{name}'
-    if on_git(ws) and not common.git(ws, 'cat-file', '-e', f'HEAD:{rel}')[0]:
+    if on_git(ws) and not landed(ws, [rel]):
         message = f"claim: {rec['kind']} {shown(rec['key'], 60)} for {shown(rec['item'], 60)}"
-        common.git(ws, 'add', '--', rel)
-        try:
-            r = subprocess.run([*common.GIT, '-C', str(ws), 'commit', '-q', '-m', message, '--', rel], capture_output=True, text=True,
-                               errors='replace', timeout=agent.COMMIT_SECONDS)
-        except subprocess.TimeoutExpired:
-            return 1, f'git did not commit the claim in {agent.COMMIT_SECONDS} seconds'
-        if r.returncode:
-            return 1, f'git did not commit the claim:\n{last_lines(r.stdout + r.stderr)}'
+        why = committed(ws, 'commit the claim', [rel], message)
+        if why:
+            return 1, why
     code, said = agent.synced(ws)
     return code, last_lines(said) or f'sync.py ended with code {code} and said nothing'
 
@@ -249,16 +273,36 @@ def put(ws, rec):
 def take(ws, kind, key, item, holder, paths=()):
     """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
     caller waits on, or UNSHARED while this copy's claim is not in the store, plus `refused`, what stopped it said last."""
-    code, said = 0, ''
+    import agent
+    code, said, old = 0, '', None
     want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
             'copy': copy_of(ws)}
-    name = next(iter(own(ws, kind, want['item'], want['key'], want['paths'])), None)
+
+    def mine():
+        held = local(ws)
+        return next(((n, r) for n, r in held if n in own(ws, kind, want['item'], want['key'], want['paths'], held)), (None, {}))
+    name, rec = mine()
+    if name and rec.get('holder') != str(holder):
+        # another copy may have freed it already, and a change to a file origin deleted stops every later sync
+        code, said = agent.synced(ws)
+        if code != 0:
+            return UNSHARED if code == ANOTHER_SYNC_RUNS else {**UNSHARED, 'refused': last_lines(said)}
+        name, rec = mine()
+    f = Path(ws) / DIR / str(name)
+    if name and rec.get('holder') != str(holder):
+        old = f.read_text(encoding='utf-8')
+        # the holder before this one frees its claims by its own name, and its session says nothing of the new one
+        rec = {**{k: v for k, v in rec.items() if k != 'session'}, 'holder': str(holder), 'at': stamp()}
+        f.write_text(json.dumps(rec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     order = shared(ws)
-    if name is None or standing(ws, name, order) is UNSHARED:
+    if name is None or dict(order).get(name, {}).get('holder') != str(holder):
         if name is None:
             level(ws)
         else:
             code, said = sent(ws, name, want)
+            if code != 0 and old and not landed(ws, [f'{DIR}/{name}']):
+                f.write_text(old, encoding='utf-8')
+                ran(ws, 'restore the claim', 'reset', '-q', '--', f'{DIR}/{name}')
         order = shared(ws)
     if name is None:
         over = next((r for _, r in order if clash(r, want)), None)
@@ -269,6 +313,8 @@ def take(ws, kind, key, item, holder, paths=()):
         code, said = sent(ws, name, want)
         order = shared(ws)
     over = standing(ws, name, order)
+    if over is None and dict(order)[name].get('holder') != str(holder):
+        over = UNSHARED
     if over is UNSHARED:
         return UNSHARED if code in (0, ANOTHER_SYNC_RUNS) else {**UNSHARED, 'refused': said}
     if over:
@@ -301,24 +347,61 @@ def update(ws, kind, key, item, **fields):
         if all(rec.get(k) == v for k, v in fields.items()):
             continue
         f.write_text(json.dumps({**rec, **fields}, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-        committed(ws, [f'{DIR}/{name}'], f'claim: {kind} {shown(key, 60)} for {shown(item, 60)}: {", ".join(fields)}')
+        if on_git(ws) and not committed(ws, 'commit the claim', [f'{DIR}/{name}'],
+                                        f'claim: {kind} {shown(key, 60)} for {shown(item, 60)}: {", ".join(fields)}'):
+            level(ws)
 
 
 def drop(ws, names, message, hold=None):
-    """Remove the claims; the commit that says so is made here, or, with a list as `hold`, left to the caller, who commits the
-    paths added to it with the result that released them."""
-    for name in names:
-        (Path(ws) / DIR / name).unlink(missing_ok=True)
-    rels = [f'{DIR}/{n}' for n in names]
-    if hold is None:
-        committed(ws, rels, message)
-    else:
-        hold += rels
+    """Remove the claims: '', or why they still stand. The commit that says so is made here or, with a dict as `hold`, left to
+    the caller, who commits the paths added to it with the result that released them, or gives it to `put_back`."""
+    rels, kept = [f'{DIR}/{n}' for n in names], {} if hold is None else hold
+    # git refuses a whole commit that names a file it never had, so a claim that was only staged leaves the index first
+    why = ran(ws, 'release the claims', 'reset', '-q', '--', *rels) if on_git(ws) and rels else ''
+    if why:
+        return why
+    known = in_head(ws, rels)
+    was = dict(zip(known, blobs(ws, [f'HEAD:{r}' for r in known])))
+    for rel in rels:
+        f = Path(ws) / rel
+        if rel in was and f.is_file():
+            kept[rel] = f.read_text(encoding='utf-8', errors='replace'), was[rel]
+        elif rel in was:
+            kept[rel] = None
+        f.unlink(missing_ok=True)
+    if hold is None and rels:
+        why = committed(ws, 'commit the release of the claims', known, message) if known else ''
+        put_back(ws, kept)
+        if not why:
+            level(ws)
+    return why
+
+
+def put_back(ws, kept):
+    """Write back each claim of `kept`, {path: (text, the last commit's)}, that is still committed and that no one wrote since."""
+    back = [r for r in in_head(ws, list(kept)) if kept[r]]
+    for rel, now in zip(back, blobs(ws, [f'HEAD:{r}' for r in back])):
+        text, was = kept[rel]
+        (Path(ws) / rel).parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(FileExistsError), (Path(ws) / rel).open('x', encoding='utf-8') as f:
+            f.write(text if now in ('', was) else now)
+    if back:
+        ran(ws, 'restore the claims', 'reset', '-q', '--', *back)
+
+
+def let_go(ws, names, message, dry):
+    """Drop the claims, unless `dry`: {name: what became of it}, by what the store says afterwards."""
+    done = bool(names) and not dry
+    if done:
+        drop(ws, names, message)
+    left = dict([*shared(ws), *local(ws)]) if done else {}
+    return {n: 'it would be released' if dry else 'released' if n not in left else
+            'not released yet, as git or the sync refused it: the next check tries again' for n in names}
 
 
 def release(ws, item=None, holder=None, keep=(), kinds=KINDS, hold=None):
-    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] freed. With
-    a list as `hold` the claims' paths go into it and nothing is committed (see `drop`)."""
+    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] of
+    those gone from the store and this copy. With a dict as `hold` the claims go into it, not into a commit (see `drop`)."""
     me, gone = copy_of(ws), []
     for name, rec in local(ws):
         if rec.get('copy') != me or rec.get('kind') not in kinds:
@@ -326,7 +409,8 @@ def release(ws, item=None, holder=None, keep=(), kinds=KINDS, hold=None):
         if (item and rec.get('item') == item) or (holder and rec.get('holder') == holder and rec.get('item') not in keep):
             gone.append((name, rec))
     drop(ws, [n for n, _ in gone], f"claims released: {', '.join(sorted({shown(r.get('item'), 60) for _, r in gone}))}", hold)
-    return [(r['kind'], r.get('key')) for _, r in gone]
+    left = dict([*shared(ws), *local(ws)]) if gone else {}
+    return [(r['kind'], r.get('key')) for n, r in gone if n not in left]
 
 
 def port_range(cfg):
@@ -353,16 +437,16 @@ def ports(ws, item, holder):
 
 
 def swept(ws, closed, last_tick, hours, now, dry=False):
-    """The monitor's sweep: (lines, stale). Each claim whose item `closed(item)` says is closed is released, said in one
-    line; each claim taken more than `hours` before its holder's last tick, `last_tick(holder)` (now when it cannot be
-    read), is (subject, line) in stale, for a person and never released."""
-    lines, stale, gone = [], [], []
-    for name, rec in shared(ws):
+    """The monitor's sweep: (lines, stale). Each claim whose item `closed(item)` says is closed is released, or said
+    not to be, in one line; each claim taken more than `hours` before its holder's last tick, `last_tick(holder)` (now when
+    it cannot be read), is (subject, line) in stale, for a person and never released."""
+    lines, stale, order = [], [], shared(ws)
+    became = let_go(ws, [n for n, r in order if closed(str(r.get('item') or ''))], 'claims released: their items are done', dry)
+    for name, rec in order:
         item, what = str(rec.get('item') or ''), f"{rec.get('kind')} {shown(rec.get('key'), 80)}"
-        if closed(item):
-            gone.append(name)
+        if name in became:
             lines.append(f"the claim on {what} was still held for {shown(item, 60)}, which is done: "
-                         f"{'it would be released' if dry else 'released'}. Its holder ({shown(rec.get('holder'), 60)}) missed "
+                         f"{became[name]}. Its holder ({shown(rec.get('holder'), 60)}) missed "
                          'the release at ready, park or takeover.')
             continue
         tick = last_tick(str(rec.get('holder') or '')) or now
@@ -372,6 +456,4 @@ def swept(ws, closed, last_tick, hours, now, dry=False):
             stale.append((f'claim:{name}', f"the claim on {what} for {shown(item, 60)} was taken over {hours:g} hours before its "
                                            f"holder ({shown(rec.get('holder'), 60)}) last ticked and is still held. Nothing "
                                            'takes it over: its holder releases it, or a person does.'))
-    if gone and not dry:
-        drop(ws, gone, 'claims released: their items are done')
     return lines, stale
