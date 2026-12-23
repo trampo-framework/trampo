@@ -503,8 +503,10 @@ class SelfReviewProof(Case):
         self.ready()
         (self.ws / 'sessions/refund-letter/session.md').write_text(record('money'))
         f = self.ws / 'sessions/refund-letter/qa-report.md'
-        f.write_text(f.read_text().replace('Verdict: PASS', 'Mutation: app/a.py | the rounding | applied: yes | test_round | failed\n\nVerdict: PASS'))
-        self.assertIsNone(self.push())
+        report, line = f.read_text(), 'Mutation: app/a.py | the rounding | applied: yes | test_round | failed'
+        for mark in ('', '- ', '* '):
+            f.write_text(report.replace('Verdict: PASS', f'{mark}{line}\n\nVerdict: PASS'))
+            self.assertIsNone(self.push(), mark)
 
     def test_a_mutation_that_did_not_apply_has_no_passing_check(self):
         sha = self.ready()
