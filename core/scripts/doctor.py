@@ -515,7 +515,7 @@ def check(ws, rebuild=False):
     pinned = str(cfg.get('core_version', ''))
     if pinned != common.core_version():
         fails.append(f'core version mismatch: workspace pins {pinned!r}, installed {common.core_version()!r}; on storage: files '
-                     'memory writes are refused until they match')
+                     'memory writes are refused until they match. After an upgrade, `upgrade.py .` lists what to change')
     for name in common.shared_names(cfg):
         warns.append(f'repositories share the short name {name}: a review id {name}#<number> cannot tell them apart, so it '
                      'is refused until a person gives one a distinct name')

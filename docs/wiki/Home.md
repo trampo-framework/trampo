@@ -85,6 +85,6 @@ flowchart TD
 - `core/hooks/hooks.json` and `core/scripts/hooks.py`: the gate, the prompt counter, the start steps, the two stop
   checks.
 - `core/scripts/`: `event.py` (the ledger and, on shared folders, the journal), `approval.py` (how a yes is read),
-  `prepush.py` (the boundary on git), `sync.py`, `slot.py`, `doctor.py`, `report_issue.py`, `mask.py`, `telemetry.py` (opt-in counts to the team's own collector), `memory_review.py`, `untrusted.py`.
+  `prepush.py` (the boundary on git), `sync.py`, `slot.py`, `doctor.py`, `upgrade.py`, `report_issue.py`, `mask.py`, `telemetry.py` (opt-in counts to the team's own collector), `memory_review.py`, `untrusted.py`.
 - `modules/`: the parts a team adds to the core.
 - `docs/`: decisions, principles, how to write a module, runtime findings, agents, parts.

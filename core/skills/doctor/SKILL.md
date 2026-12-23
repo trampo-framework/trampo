@@ -16,7 +16,13 @@ sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at
 **Failures** (the workspace is wrong):
 
 - `workspace.yaml` missing or malformed, an unknown storage, git inside a synced folder, or a pinned `core_version`
-  that is not the installed core (see the upgrade note in `docs/decisions.md` of the product).
+  that is not the installed core. Then run `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/upgrade.py" .`, with
+  `--run <run>` when a run is open. It changes nothing: it lists the steps from the pinned version to this one, in order.
+  Exit 0 means nothing to do, 1 something to do, 2 that it can't tell. Read the steps to the person and do them in that
+  order: one that changes a control file waits for an approver's typed yes, and `core_version` comes last. On
+  `storage: files` keep a copy of the list and change `core_version` before the steps you do. A part of its own lists
+  words that releases up to the pinned one brought and the workspace lacks. It doesn't count as something to do: ask
+  the person which of them the team wants, and leave out what the team decided otherwise.
 - Gates with no approvers.
 - A symbolic link inside the workspace, or an unreadable ledger line: not a JSON object, no valid session name in
   `sid`, or a `ts`, `ns` or `event_id` of the wrong type. The line is left out when the ledger is loaded; a person removes it.
