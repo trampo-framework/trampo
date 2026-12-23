@@ -226,7 +226,22 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   `--dereference-recursive`, `-d recurse`, `-drecurse` or `--directories=recurse` (and `--directories recurse`), and
   follows links for `-R` and `--dereference-recursive`; rg always walks, and counts a hidden file only with
   `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). rg's `-L` follows links and prints
-  matches, so it is not read as grep's quiet `-L`. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a
+  matches, so it is not read as grep's quiet `-L`. The walk, and nothing else, leaves out a worker's settings file in
+  which it finds none, whichever version wrote it: `sessions/<run>/workers/<item>.settings.json` in a workspace, a regular
+  file of at most 256 KiB, with no second hard link and no link between it and the folder the search starts at (a search
+  that starts at a link to the folder is judged at the real folder, so it passes). Its variables may only be Trampo's own, each in its expected form (the
+  port block, `TRAMPO_WORKER`, the two cache folders and git's rebase setting). Beside them it may only hold `permissions`
+  with deny rules, `worktree`, `crossSessionInbound`, `claudeMdExcludes`, and in `sandbox` switches, paths, hosts, sockets
+  and the names of denied variables. No text may be
+  longer than 1,000 characters, and a pattern search must find no common secret shape in any: a name such as `token`,
+  `password` or `access_key` or such a flag with a value after it, a login (`-u me:pw`, `me:pw@host`), an authorization
+  header, or the known start of an issued token. So a search prints a deny rule, a path or a host the team wrote. What is
+  still missed there is a secret with no known shape and no telling name before it, such as `Bash(send abc123*)`. A file with any other variable
+  (`run: credential_env`), an ask rule, a hook, a helper, a server or any other key counts as secret. So does one that
+  can't be read, and any `*.settings.json` in another place. Reading a worker's file by name stays refused, and no
+  worker's sandbox opens one. The refusal of a folder search names a `git grep` for the files git
+  tracks, with three patterns that leave out names starting with a dot, what lies in such folders, and every `.json`
+  file, since the check does not look at which files `git grep` reads. When a line changes folder (`cd`, `chdir`, `pushd`, `popd`, also in a
   `( )` or `{ }` group, a loop, a function, `eval`, a substitution or a `bash -c`), each command after the change is judged
   in the start folder and in every folder the change may lead to, whether or not the shell is still there. A recursive
   search after a change to a folder the text does not tell (`cd "$X"`, `cd $(...)`, a first `cd -`) is refused, and so is a
@@ -276,8 +291,11 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   - `rg -L` following a link that sits inside a walked folder, which the walk does not follow;
   - a secret file under `node_modules` or `.git`, which the walk skips;
   - a link swapped between the check and the run, as for every file check;
+  - a worker's settings file the line itself writes before it searches: `run.py dispatch W-1 && grep -rn x sessions`;
   - a shell search over more than 5000 folders, judged by what the walk saw (the Grep tool still refuses past the
     limit). With `--include`, a secret file past the limit with an unusual name (`.env.ts` for `*.ts`) is not seen;
+  - `git grep` where git tracks a secret file: `git grep x` prints a tracked `.env` or worker's settings file. The form
+    the refusal names leaves them out;
   - a folder an option names: `env -C ../c grep -rn x .`, `git -C .. grep --no-index x`, `make -C ../c`;
   - a `cd` between escaped quotes inside a quoted program: `bash -c "cd \"../c\" && grep -rn x ."`;
   - a `cd` in a script, a sourced file, or a function or alias defined elsewhere;
