@@ -201,12 +201,29 @@ says to start a new session, which puts the check in. A session start says the s
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
+**Sessions started from a folder.** When you start sessions with `--plugin-dir`, give it a link to the version's folder, outside
+the workspace, and keep each version in a folder of its own. To change version, run this from the new version's folder:
+
+```bash
+python3 -B <new folder>/core/scripts/upgrade.py <workspace> --switch <link>
+```
+
+It says what the workspace still needs, points the link to its own folder in one step and prints `/reload-plugins`, which a person
+types in each session started through that link. From the move on, the hooks of all of them run the new version, so
+move it when you can reload them. A worker keeps the version it was dispatched with. It refuses, exits 2 and
+leaves the link as it was when: the link is a file or a folder, points to something that is no Trampo folder or is
+inside the workspace; a sync replay waits to be continued or dropped; the `python3` on `PATH` is older than 3.12; or
+its own folder is not whole. For that it reads what the folder itself names: the list of hooks and each program in it, the push
+check, every skill folder, and the version in each part. The refusal says what is missing. The move is one step, but a hook that
+starts in that very instant may fail to find the folder, so move the link while the sessions are idle. The same command from the older folder is the way back. 0.14.0 and
+earlier don't have it: there a person types the `ln -sfn` line it printed at the move.
+
 Then ask the assistant to run `core/scripts/upgrade.py <workspace>`, with `--run <run>` when a run is open. From the
 version the workspace pins to the one now installed, it lists what is to do, in order and with the file, and which steps
 wait for an approver's typed yes. For each item of the run that is not done it says the phase, the versions
 of its card sessions and what the change of version asks for it. `run.py state` and `run.py confirm <item>` tell what it
 needs otherwise. It also shows the versions the run ran on, with the time and the session of each change, and the commit
-that set `core_version` with its `Approved-by:` line, or that there is none. The command changes nothing. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
+that set `core_version` with its `Approved-by:` line, or that there is none. The command changes no file of the workspace. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
 Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for
