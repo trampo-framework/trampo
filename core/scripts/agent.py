@@ -1865,8 +1865,8 @@ def handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
     word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args), now, sent)
     notes += said
     if sent.get('unshared'):
-        tell(ws, name, [f'unshared-claim:{item}'], f'{item}: a claim its handover needs could not be shared, so nothing it left went '
-             'out; each tick tries again.', now, research=said[-1])
+        tell(ws, name, [f'unshared-claim:{item}'], f'{item}: a claim its handover needs could not be shared, so '
+             f'{sent["unshared"]}; each tick tries again.', now, research=said[-1])
         return False
     if word == 'waiting':
         return False
