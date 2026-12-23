@@ -787,6 +787,49 @@ class PersonsSession(RecoveryWorld):
         subprocess.run(said[0].split(), check=True)
         self.assertEqual(self.stopped(), [full(1)[:8]])
 
+    def after_a_resume(self, prints, *rows):
+        """(the notes, each notice's (text, research)) of a resume of session 1 whose start prints this, with these rows listed then."""
+        for f in agent.kept(self.bot).glob('agent-*'):
+            f.unlink()
+        self.launched.unlink(missing_ok=True)
+        self.opened(self.a)
+        (self.top / 'prints').write_text(prints)
+        self.raw(worker(1, 'failed'))
+        real = runtime.sessions
+
+        def listed(rt='claude'):
+            if self.launched.exists():
+                self.raw(*rows)
+            return real(rt)
+        with mock.patch.object(runtime, 'sessions', listed):
+            notes = self.recover()[1]
+        return notes, [(n['text'], n['research']) for f in agent.kept(self.bot).glob('agent-*.notices') for n in json.loads(f.read_text()).values()]
+
+    def test_no_stop_line_names_the_id_the_resumed_worker_goes_on_under(self):
+        cleared = {**worker(1, 'working', pid=3), 'sessionId': full(8)}
+        for prints, rows in ((full(1)[:8], [cleared]), ('launched', [cleared]), (full(8), [cleared]),
+                             (full(1), [worker(1, 'stopped', pid=3)]), (full(8), [worker(1, 'idle', pid=3), cleared])):
+            with self.subTest(prints=prints, rows=rows):
+                notes, told = self.after_a_resume(prints, *rows)
+                self.assertEqual((len(told), self.stopped()), (1, []), notes)
+                self.assertNotIn('claude stop', str(told))
+                self.assertIn('no command is given', told[0][0])
+                self.assertNotIn('let-go', told[0][1])
+        told = self.after_a_resume(full(9), cleared, worker(9, 'busy', pid=4))[1]
+        self.assertIn(f'`claude stop {full(1)[:8]}`', told[0][1])
+
+    def test_a_replaced_session_that_was_not_stopped_is_told_with_what_the_stop_answered(self):
+        rows = worker(1, 'idle', pid=3), worker(9, 'busy', pid=4)
+        with mock.patch.object(runtime, 'stop', lambda *a: (False, 'claude stop failed: no answer')):
+            notes, told = self.after_a_resume(full(9), *rows)
+        self.assertNotIn('was stopped', str(notes))
+        self.assertIn('claude stop failed: no answer', str(notes))
+        self.assertIn('claude stop failed: no answer', told[0][0])
+        self.assertIn(f'`claude stop {full(1)[:8]}`', told[0][1])
+        notes, told = self.after_a_resume(full(9), *rows)
+        self.assertIn('the replaced session was stopped', str(notes))
+        self.assertEqual((told, self.stopped()), ([], [full(1)[:8]]))
+
     def test_a_claim_is_not_released_while_a_person_has_its_holders_session_open(self):
         rec = {'kind': 'env', 'key': 'staging', 'item': self.a, 'copy': claims.copy_of(self.bot), 'session': full(1)}
         for want, rows in (('unclear', [worker(1, 'failed'), person(1)]), ('unclear', [person(1)]), ('gone', [worker(1, 'failed'), person(9)]),

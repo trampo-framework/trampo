@@ -563,11 +563,12 @@ class Held(str):
 
 
 def left(ws, name, unit, act, why, now, research='', command=''):
-    """Tell a person, once a day, that the unit's worker was left alone, why, and what settles it."""
+    """Tell a person, once a day, that the unit's worker was left alone, why, and what settles it, unless `command` is None."""
     ends = 'Close that session and the agent goes on.' if why == runtime.OPEN else (
+        'The id that would stop it may be that of the worker that goes on, so no command is given.' if command is None else
         'If that worker is over, the command in the research line settles it.')
     text = f'{unit}: {why}, so its worker was not {act}. {ends}'
-    command = '' if why == runtime.OPEN else f"`{command or f'agent.py --ws <workspace> let-go {name} {unit}'}` "
+    command = '' if why == runtime.OPEN or command is None else f"`{command or f'agent.py --ws <workspace> let-go {name} {unit}'}` "
     tell(ws, name, [f'left:{act}:{unit}'], text, now, research=f'{command}(session: {research or "unknown"})')
     return Held(text)
 
@@ -1819,11 +1820,16 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     replaced = before and after and before['session'] != after['session']
     if answer == 'yes' and replaced and before['state'] == 'working':
         answer, why = 'unsure', 'its old session works again beside the new one, and a person may have started it'
+    ident = runtime.short(old, before)
+    on = [after] if after else [r for r in rows or () if r is not before]
+    taken = ident in {runtime.short(r['session'], r) for r in on} or new and ident == runtime.short(new)
+    if answer == 'yes' and replaced and before['state'] in runtime.LIVE:
+        ok, said = (False, 'its id is also that of the new one') if taken else runtime.stop(ident, runtime.of(worker_config(ws)))
+        if ok:
+            return f'{unit}: {how}, and the replaced session was stopped'
+        answer, why = 'unsure', f'its old session goes on beside the new one ({shown(said, 120)})'
     if answer != 'yes':
-        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, f'claude stop {runtime.short(old, before)}')}"
-    elif replaced and before['state'] in runtime.LIVE:
-        runtime.stop(runtime.short(before['session'], before), runtime.of(worker_config(ws)))
-        how += ', and the replaced session was stopped'
+        how += f". {left(ws, name, unit, 'stopped after its resume', why, now, old, None if taken else f'claude stop {ident}')}"
     return f'{unit}: {how}'
 
 
