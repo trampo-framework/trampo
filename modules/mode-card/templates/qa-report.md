@@ -1,6 +1,6 @@
 # QA report: <card>
 
-<Written by the QA helper, never by the implementer. One section per pass, appended; earlier passes stay. The head is the commit's full hash as `git rev-parse HEAD` prints it: a shorter prefix proves nothing to the review agent. A pass for an item that touches money, personal data or a security surface, or that fixes a bug, carries at least one
+<Written by the QA helper, never by the implementer. One section per pass, appended; earlier passes stay. The head is the commit's full hash as `git rev-parse HEAD` prints it: a shorter prefix proves nothing to the review agent, and in a run a pass that names no commit holds the item. A later change of the item's own needs a new pass at the new head; merging the main branch in alone needs none for the run's close-out. A pass for an item that touches money, personal data or a security surface, or that fixes a bug, carries at least one
 `Mutation:` line, one per guarded behaviour removed: the file, what was removed, `applied: yes` only when the change was
 really made, the test and `failed` when it failed with the behaviour removed. Any other line, `applied: no` or a result
 other than `failed` is no proof. Each pass ends
