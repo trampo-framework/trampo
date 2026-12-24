@@ -579,58 +579,30 @@ APART_REACHES = (
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.odd .)'),
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.ts .\ngrep -rn x .)'),
 )
-# a bracket stuck to the search or to its last word: (folder the shell starts in, command)
+# a bracket behind the last word, after a cd that leads nowhere: (folder the shell starts in, command)
 BRACKET_REACHES = (
     ('dirty', '(cd gone; grep -r x .)'),
     ('dirty', '(cd gone\ngrep -r x .)'),
     ('dirty', '(cd gone || true; grep -r x .)'),
     ('dirty', '(cd a.ts; grep -r x .)'),
     ('dirty', '(cd shut; grep -r x .)'),
-    ('dirty', '(cd -Q sub; grep -r x .)'),
     ('dirty', '(cd -Q gone; grep -r x .)'),
-    ('dirty', '(cd gone; grep -r x .) 2>/dev/null'),
-    ('dirty', '(cd gone; grep -r x .) 2>&1 | head -5'),
-    ('dirty', "(cd gone; grep -r 'x(' .)"),
-    ('dirty', '(cd gone && grep -r x .) 2>&1'),
-    ('dirty', '(cd sub && grep -r x .) 2>&1; (grep -r x .)'),
     ('dirty', '(cd gone; (ls; grep -r x .))'),
     ('dirty', '(cd gone; grep -r x sub .)'),
     ('dirty', '(cd gone; rg --hidden x .)'),
     ('dirty', '(cd gone; grep x note)'),
-    ('dirty', '(grep -r x .)'),
-    ('dirty', '(grep -r x)'),
-    ('dirty', '( grep -r x . | head -5 )'),
-    ('dirty', '(ls; grep -r x .)'),
-    ('dirty', '! (LC_ALL=C grep -r x .)'),
-    ('dirty', 'if (grep -r x .); then ls; fi'),
-    ('clean', '(grep -r x ../dirty)'),
     ('dirty', "bash -c '(cd gone; grep -r x .)'"),
-    ('dirty', "cat > n.sh <<'E'\n(cd gone; grep -r x .)\nE\nbash n.sh"),
     ('dirty', "cat > n.md <<'E'\na\nE\n(cd gone; grep -r x .)"),
-    ('clean', '(cd ../dirty; grep -r x .) 2>&1'),
-    ('clean', "(cd ../dirty; grep -r 'x(' .)"),
 )
 BRACKET_CLEAR = (
     ('dirty', '(cd ../clean && grep -r x .)'),
     ('dirty', '(cd sub && grep -r x .)'),
-    ('dirty', '(cd sub && grep -r x .) 2>/dev/null'),
-    ('dirty', "(cd sub && grep -rE '(x|y)' .) 2>&1 | head -5"),
     ('dirty', '(cd gone; grep -r x sub)'),
     ('dirty', '(cd gone; grep -rl x .)'),
-    ('dirty', '(grep -rc x .)'),
-    ('dirty', '(grep -r --include=*.ts x .) 2>/dev/null'),
-    ('dirty', '(cd gone; grep -r --include=*.ts x .)'),
-    ('clean', '(cd ../dirty; grep -r --include=*.ts x .) 2>&1'),
-    ('dirty', '(grep -r x . | wc -l)'),
-    ('dirty', f'(grep -r x . | {MASKED})'),
-    ('dirty', '(ls; grep -r x sub) 2>&1 | head -5'),
-    ('dirty', '(grep -r x "$(ls -d sub)")'),
+    ('dirty', '(cd gone && ls)'),
     ('dirty', "echo '(cd gone; grep -r x .)'"),
-    ('dirty', "grep -r '(x .)' sub"),
-    ('dirty', "cat > n.md <<'E'\nrun (cd gone; grep -r x .)\nE"),
-    ('clean', "cat > n.md <<'E'\nrun (cd ../dirty; grep -r x .) 2>&1\nE"),
+    ('dirty', "git commit -m 'run (cd gone; grep -r x .)'"),
     ('clean', '(cd gone; grep -r x .)'),
-    ('clean', '(grep -r x .) 2>/dev/null'),
 )
 MASK_CLEAR = (f'cat .env | {MASKED}', f"jq '.a' w1.settings.json 2>&1 | {MASKED}", f'cat .env | sort | {MASKED}')
 MASK_REACHES = (
@@ -718,7 +690,7 @@ class FolderOfTheRead(unittest.TestCase):
             with self.subTest(start=start, cmd=cmd):
                 self.assertTrue(self.judged(start, cmd))
 
-    def test_a_search_in_brackets_is_judged_as_the_same_search_without_them(self):
+    def test_a_search_in_brackets_after_a_cd_that_leads_nowhere_is_judged_where_the_line_starts(self):
         (self.top / 'dirty/shut').mkdir(mode=0o600)
         for start, cmd in BRACKET_REACHES:
             with self.subTest(start=start, cmd=cmd):

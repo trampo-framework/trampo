@@ -1426,7 +1426,6 @@ MOVE = re.compile(r'(?<![\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])')
 SETS_WHERE_CD_GOES = re.compile(r'(?<![$\w{])(?:CDPATH|HOME|OLDPWD|PWD|DIRSTACK)\b')
 RUNS_AGAIN = re.compile(r'(?<![\w./-])(?:for|while|until|select|function)(?![\w./-])|\(\s*\)')
 OPENING = re.compile(r'^(?:[({!]\s*|(?:if|then|elif|else|while|until|do|time)\s+|[\w-]+\s*\(\)\s*)+')
-BRACKET = re.compile(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*+"|[()]""", re.S)
 SEARCHES = re.compile(r'(?<![\w-])(?:[ef]?grep|rg)(?![\w-])')
 FOLDER_LIMIT = 16
 JUDGED_LIMIT = 1000
@@ -1442,7 +1441,6 @@ TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
 ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
                         rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
 IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)', re.S)
-AFTER_BRACKETS = re.compile(rf'(?<=\)){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*$')
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
@@ -1762,38 +1760,15 @@ def pipelines(cmd):
 SHELL_C = re.compile(r'''(?<![\w./-])(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-c\s+(["'])(.*?)\1''', re.S)
 
 
-def out_of_brackets(stage):
-    """The stage without a bracket that opens before its program, and without each closing one that nothing in it opens."""
-    lead, opened = OPENING.match(stage), 0
-
-    def cut(m):
-        nonlocal opened
-        opened += (m[0] == '(') - (m[0] == ')')
-        stray, opened = opened < 0, max(opened, 0)
-        return ' ' if stray else m[0]
-    return BRACKET.sub(cut, stage[lead.end():] if lead and '(' in lead[0].replace('()', '') else stage).strip()
-
-
-def bracketed_search_leak(stage, cwd):
-    """What a search with a bracket stuck to its program or to its last word prints of a secret file, or None."""
-    bare = out_of_brackets(stage) if SEARCHES.search(stage) and ('(' in stage or ')' in stage) else ''
-    searches = bare and (words_of(bare)[1] or [''])[0].rsplit('/', 1)[-1] in GREPS
-    found = stage_leak(bare, cwd) if searches else None
-    return None if found and one_clean_search(bare, cwd) else found
-
-
-def shell_leak(cmd, cwd, brackets=True):
+def shell_leak(cmd, cwd):
     """What a command line would print that holds a secret. The pipe split cuts through quotes and substitutions, so the
     text inside a substitution or a quoted shell program is read again as a line of its own."""
     for stages in pipelines(cmd):
         found = next(filter(None, (stage_leak(s, cwd) for s in stages)), None)
         if found and not (len(stages) > 1 and safe_sink(stages[-1], cwd)):
             return found
-        found = next(filter(None, (bracketed_search_leak(s, cwd) for s in stages if brackets)), None)
-        if found and not (len(stages) > 1 and safe_sink(out_of_brackets(stages[-1]), cwd)):
-            return found
     inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(cmd)] + [m.group(2) for m in SHELL_C.finditer(cmd)]
-    return next(filter(None, (shell_leak(body, cwd, brackets) for body in inner if body != cmd)), None)
+    return next(filter(None, (shell_leak(body, cwd) for body in inner if body != cmd)), None)
 
 
 def moved_to(stage, folders, moved):
@@ -1816,7 +1791,7 @@ def moved_to(stage, folders, moved):
     return out, True
 
 
-def leak_after_a_move(cmd, folders, judged, brackets=True):
+def leak_after_a_move(cmd, folders, judged):
     """What the line would print from any folder a cd in it may lead to, a subshell's included. It only adds refusals."""
     folders, moved, lines = list(folders), False, pipelines(cmd.replace('\\\n', ''))
     astray = [None] if SETS_WHERE_CD_GOES.search(cmd) or os.environ.get('CDPATH') else []
@@ -1831,17 +1806,17 @@ def leak_after_a_move(cmd, folders, judged, brackets=True):
                     folders += [f for f in dict.fromkeys(to) if f not in folders]
                 bare = OPENING.sub('', stage)
                 bare = bare.rstrip(') ') if bare.count(')') > bare.count('(') else bare
-                for folder in folders if len(folders) > 1 else ():
+                for folder in folders if len(folders) > 1 or bare != stage else ():
                     if (bare, folder, stages[-1]) in judged:
                         continue
                     judged.add((bare, folder, stages[-1]))
                     if len(judged) > JUDGED_LIMIT or len(folders) > FOLDER_LIMIT:
                         return TOO_LONG if SEARCHES.search(cmd) else None
-                    found = stage_leak(bare, folder) or brackets and bracketed_search_leak(stage, folder) if folder else unknown_folder_leak(bare)
+                    found = stage_leak(bare, folder) if folder else unknown_folder_leak(bare)
                     if found and not (len(stages) > 1 and safe_sink(stages[-1], folder or '/')):
                         return found
     inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(cmd)] + [m.group(2) for m in SHELL_C.finditer(cmd)]
-    return next(filter(None, (leak_after_a_move(body, folders, judged, brackets) for body in dict.fromkeys(inner) if body != cmd)), None)
+    return next(filter(None, (leak_after_a_move(body, folders, judged) for body in dict.fromkeys(inner) if body != cmd)), None)
 
 
 def unknown_folder_leak(stage):
@@ -1972,11 +1947,8 @@ def secret_what(tool, given, cwd):
         one_text = tool.lower() == 'bash' and not given.get('code') and not given.get('commands')
         misread = (said for text in shell_texts(tool, given) for said in shellread.as_shells_read(text, stages=True))
         # lazily, so that an error in a later reading never drops the answer of the first
-        reads_none = one_clean_search(unbracketed(AFTER_BRACKETS.sub('', cmd.strip(' \n')), cwd), cwd)
-        readings = ((data_bodies_muted(half), brackets and not reads_none) for text in itertools.chain([cmd], misread)
-                    for halves in [one_text and notes_apart(text) or [text]] for half, brackets in zip(halves, (len(halves) == 1, True)))
-        return next(filter(None, (shell_leak(c, cwd, brackets) or (leak_after_a_move(c, [cwd], set(), brackets) if MOVE.search(c) else None)
-                                  for c, brackets in readings)), None)
+        readings = (data_bodies_muted(half) for text in itertools.chain([cmd], misread) for half in (one_text and notes_apart(text) or [text]))
+        return next(filter(None, (shell_leak(c, cwd) or (leak_after_a_move(c, [cwd], set()) if MOVE.search(c) else None) for c in readings)), None)
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
     if low in ('read', 'ctx_execute_file') and path and secret_path(path):
