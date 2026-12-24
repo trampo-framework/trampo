@@ -309,17 +309,73 @@ def pinned_sessions(session):
         return []
 
 
-def pinned_transcript(session):
-    """The text of the transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names
-    more than one sitting."""
+def pinned_file(session):
+    """The transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names several."""
     found = pinned_sessions(session)
     if len(found) != 1:
         return None
     try:
         f = Path((config_dir() / 'pinned' / found[0]).read_text(encoding='utf-8').strip())
-        return f.read_text(encoding='utf-8', errors='replace') if f.is_file() and not f.is_symlink() else None
+        return f if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None
+
+
+def pinned_transcript(session):
+    """The text of the transcript pinned for this sitting, or None when there is none to read."""
+    f = pinned_file(session)
+    try:
+        return f and f.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+
+
+BLOCK = 256 * 1024
+
+
+def lines_back(path):
+    """The lines of a file as bytes, the last one first, read in blocks from its end."""
+    with open(path, 'rb') as f:
+        at, parts = f.seek(0, os.SEEK_END), []
+        while at:
+            size = min(BLOCK, at)
+            at -= size
+            f.seek(at)
+            head, *lines = f.read(size).split(b'\n')
+            if lines:
+                yield b''.join([lines.pop(), *reversed(parts)])
+                yield from reversed(lines)
+                parts = []
+            parts.append(head)
+        yield b''.join(reversed(parts))
+
+
+LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
+
+
+def limit_stop(session, reply_only=False):
+    """(stop, reset, limits in a row with no tool call between) when a usage limit is what the sitting ended on, or None."""
+    f, stop, resets = pinned_file(session), None, []
+    try:
+        for raw in lines_back(f) if f else ():
+            if not raw.strip():
+                continue
+            e = json.loads(raw.decode('utf-8', 'replace'))
+            if e.get('isSidechain') or e.get('type') not in ('assistant', 'user') or e['type'] == 'user' and (resets or reply_only):
+                continue
+            if e.get('isApiErrorMessage') is True and e.get('error') == 'rate_limit':
+                at = datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')).timestamp()
+                if not 0 <= at <= time.time():
+                    break
+                quota = e.get('quotaLimits')
+                said = quota.get('resetsAt') if isinstance(quota, dict) else None
+                stop = stop or at
+                resets.append(said if type(said) is int and at <= said <= at + LIMIT_LONGEST else at + LIMIT_UNKNOWN)
+            elif not resets or any(b.get('type') == 'tool_use' for b in e['message']['content'] if isinstance(b, dict)):
+                break
+    except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
+        pass
+    return (stop, resets[0], len(set(resets))) if resets else None
 
 
 def config(ws, text=None):

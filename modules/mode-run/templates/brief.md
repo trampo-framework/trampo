@@ -52,6 +52,9 @@ The files to read before anything else: the item's session record, `modes/card.m
   and their result in your report. The full suite is the code host's, on the review request, and it decides the merge:
   don't run it here, and don't report it as passed. Only when the repository has no checks on its code host do you run
   the full suite yourself, once, on the commit you hand over.
+- A script or note you or a helper writes with a file tool goes in `sessions/<item>/scripts/` and is committed with the
+  record: the file tools are refused in a temporary folder, even where the shell may write. What a command prints, such
+  as a test's log, the shell may write to the temporary folder.
 - Fetch before reading. Delegate wide reads to a helper and keep only its digest.
 - Name a model and an effort for every helper you start: those under `run:` in `workspace.yaml`, or model `opus` and
   effort `medium` when it names none. A helper that is not told takes over yours.
