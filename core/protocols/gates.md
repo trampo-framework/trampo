@@ -196,6 +196,9 @@ name does not say its effect is made strong by listing its name under `strong_ga
   and `File.new` with a `w` or `a` mode, Perl's `open` for writing and Node's `writeFile` among them). A name counts
   however its quotes and backslashes spell it. A line with a backslash, a `$'...'` string, a comment or an
   unclosed quote is read whole.
+  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
+  the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
+  The refusal says so when the command holds such a `cp`.
   **Downloads this check does not cover.** Each of these can pass:
   - a program, option or file name built at run time or by a brace or glob (`$c`, `{curl,-o<name>}`, `cur?`), and a file
     name with a space in it;

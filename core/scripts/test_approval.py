@@ -1280,6 +1280,30 @@ class ControlFiles(Case):
         self.assertIn('journal --approval', self.gate('Edit', {'file_path': str(self.ws / 'CLAUDE.md')}))
 
 
+class ACopyOutOfSlots(Case):
+    HINT = 'copy it in a call of its own, then edit the copy'
+    EDIT = "python3 - <<'E'\np = '/tmp/t'\nopen(p, 'w').write('x')\nE"
+
+    def setUp(self):
+        super().setUp()
+        self.put('slots/tracker', 'x\n')
+
+    def test_the_refusal_of_a_command_that_copies_a_program_out_and_edits_the_copy_names_the_form_that_passes(self):
+        for copy in ('cp slots/tracker /tmp/t', 'cp -p ./slots/tracker /tmp/t', f'cp {self.ws}/slots/tracker /tmp/t', 'cp slots/tracker /tmp/t; ls'):
+            why = self.bash(f'{copy} && {self.EDIT}') or 'opened'
+            self.assertIn('slots/ is a control file', why, copy)
+            self.assertIn(self.HINT, why, copy)
+            self.assertIsNone(self.bash(copy), copy)
+        self.assertIsNone(self.bash(self.EDIT))
+
+    def test_a_refusal_the_form_does_not_help_says_nothing_of_it(self):
+        for cmd in ('echo x > slots/tracker', 'cp /tmp/t slots/tracker', 'cp slots/tracker slots/other', 'cp /tmp/a /tmp/b && echo x > slots/tracker',
+                    'cp slots/tracker /tmp/t && cp /tmp/t slots/tracker', 'cp slots/tracker /tmp/t && echo x > constitution.md', 'cp -t /tmp slots/tracker'):
+            why = self.bash(cmd) or 'opened'
+            self.assertIn('control file', why, cmd)
+            self.assertNotIn(self.HINT, why, cmd)
+
+
 class InstructionFiles(Case):
     """AGENTS.md and CLAUDE.md are control files at the top of the workspace, and ordinary files everywhere else."""
     # {f}: the file as the command names it, seen from the workspace's top

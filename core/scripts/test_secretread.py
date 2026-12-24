@@ -547,6 +547,34 @@ INCLUDE_REACHES = (
     'grep -rn x --include=dirty* .',
     'GREP_OPTIONS=--include=* grep -rn x --include=*.ts .',
 )
+# after `;` or a new line the search may run in the start folder too: (folder the shell starts in, command)
+APART_CLEAR = (
+    ('dirty', 'cd ../clean; grep -r --include=*.ts x .'),
+    ('dirty', 'cd ../clean ; grep -rn x --include=*.ts --include=*.py . 2>/dev/null | head -5'),
+    ('dirty', "cd CLEAN\ngrep -rn --include='*.ts' x"),
+    ('dirty', '(cd ../clean; grep -rn x --include=*.ts .)'),
+    ('clean', 'cd ../dirty; grep -rn x --include=*.ts .'),
+    ('dirty', 'cd sub; grep -rn x --include=*.{ts,tsx} ..'),
+)
+APART_REACHES = (
+    ('dirty', 'cd ../clean; grep -rn x .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=* .'),
+    ('clean', 'cd ../dirty; grep -rn x --include=* .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=.env* .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=*.json .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=.env.odd .'),
+    ('clean', 'cd ../dirty; grep -rn x --include=*.odd .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=*.odd .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=*.ts note'),
+    ('clean', 'cd ../dirty; grep -rn x --include=*.ts note'),
+    ('dirty', 'cd ../clean; grep -Rn x --include=*.ts .'),
+    ('dirty', 'cd ../clean; grep -rn x --exclude=*.js --include=*.ts .'),
+    ('dirty', 'cd ../clean; grep -rn x --include=*.ts .; grep -rn x .'),
+    ('dirty', 'cd ../clean || grep -rn x --include=*.ts .'),
+    ('dirty', 'cd ../clean & grep -rn x --include=*.ts .'),
+    ('dirty', 'cd ../clean\r\ngrep -rn x --include=*.ts .'),
+    ('dirty', 'cd ../clean; cat .env'),
+)
 MASK_CLEAR = (f'cat .env | {MASKED}', f"jq '.a' w1.settings.json 2>&1 | {MASKED}", f'cat .env | sort | {MASKED}')
 MASK_REACHES = (
     f'{{ cat .env; }} | {MASKED}', f'cat .env | {MASKED} | head', f'xargs ls < .env | {MASKED} | head', f"perl -pe 'warn $_' .env | {MASKED} | cat",
@@ -623,6 +651,15 @@ class FolderOfTheRead(unittest.TestCase):
         for cmd in INCLUDE_REACHES:
             with self.subTest(cmd):
                 self.assertTrue(self.judged('dirty', cmd))
+
+    def test_a_search_after_a_cd_that_may_fail_runs_when_its_include_takes_no_secret_file_in_either_folder(self):
+        (self.top / 'dirty/.env.odd').write_text('PORT=1\n')
+        for start, cmd in APART_CLEAR:
+            with self.subTest(start=start, cmd=cmd):
+                self.assertIsNone(self.judged(start, cmd))
+        for start, cmd in APART_REACHES:
+            with self.subTest(start=start, cmd=cmd):
+                self.assertTrue(self.judged(start, cmd))
 
     def test_what_all_goes_through_the_mask_runs_and_what_prints_past_it_does_not(self):
         for cmd in MASK_CLEAR:
