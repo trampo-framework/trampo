@@ -57,7 +57,7 @@ Setting it up:
    the tracker, share with `sync.py`.
 
    Keep `run.py wait` running in the background between ticks: it wakes the controller when a worker's turn ends or a
-   usage limit that stopped one has reset, and after the controller's own limit has reset. With no `wait` running, a
+   usage limit that stopped one has reset, and after the controller's own limit has reset. Start the next one first on each wake. With no `wait` running, a
    controller that a limit stopped goes on by itself only where the runtime does that.
 
 Before the first worker, each person does the four one-time steps in [Adopting it](Adopting-it.md).
