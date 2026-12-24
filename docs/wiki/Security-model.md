@@ -321,7 +321,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   - files another program finds and hands on: `find . -exec cat {} +`;
   - a `cd` inside a program given to a shell with its options in one word: `bash -lc "cd ../c; grep -rn x ."`;
   - `grep x .` without `-r`, where the shell's `grep` is set to search folders by default;
-  - a search in a group with no `cd`, or in one a redirect follows: `(grep -rn x .)`, `(cd ../c && grep -rn x .) 2>/dev/null`;
+  - a search with no `cd` in curly brackets, a function or a `case`: `{ grep -rn x .; }`. In round brackets it is judged as without them;
+  - a program other than grep or rg in round brackets that prints the environment: `(env)`, `(echo $API_TOKEN)`;
   - a `git` replaced, or a `GIT_DIR` or `GIT_WORK_TREE` set, only in the shell's own start files, which moves the top
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
