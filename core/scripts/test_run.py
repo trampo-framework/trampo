@@ -1393,12 +1393,30 @@ class Wake(DispatchWorld):
     def test_a_since_in_the_future_is_refused_at_once_and_one_printed_a_moment_ago_is_not(self):
         self.ready()
         self.go()
-        for ahead in (run.CLOCK_SLACK_SECONDS + 60, 3600, 86400):
-            said = self.cmd('wait', '--since', run.stamp_of(time.time() + ahead), '--minutes', '0', status=1)
-            self.assertIn('is in the future', said)
-            self.assertIn('the time the last wait printed', said)
-        for at in (time.time(), time.time() + run.CLOCK_SLACK_SECONDS / 2):
-            self.assertIn('no worker turn ended', self.cmd('wait', '--since', run.stamp_of(at), '--minutes', '0'))
+        clock = Clock(time.time())
+        with mock.patch.object(run, 'time', clock):
+            for ahead in (6, 3600, 86400):
+                said = self.cmd('wait', '--since', run.stamp_of(clock.now + ahead), '--minutes', '0', status=1)
+                self.assertIn('is in the future', said)
+                self.assertIn('the time the last wait printed', said)
+            for ahead in (0, 4):
+                self.assertIn('no worker turn ended', self.cmd('wait', '--since', run.stamp_of(clock.now + ahead), '--minutes', '0'))
+
+    def test_after_the_clock_is_set_back_between_two_waits_the_refusal_names_a_since_that_loses_no_ended_turn(self):
+        self.ready()
+        self.go()
+        clock = Clock(time.time())
+        with mock.patch.object(run, 'time', clock):
+            printed = re.search(r'--since (\S+)', self.cmd('wait', '--minutes', '0'))[1]
+            clock.now -= 3600
+            self.stop('W-1')
+            clock.now += 60
+            said = self.cmd('wait', '--since', printed, '--minutes', '0', status=1)
+            self.assertIn('the clock was set back', said)
+            early = re.search(r'with --since (\S+Z)', said)[1]
+            again = self.cmd('wait', '--since', early, '--minutes', '0')
+            self.assertIn("W-1: its worker's turn ended", again)
+            self.assertIn('no worker turn ended', self.cmd('wait', '--since', re.search(r'--since (\S+)', again)[1], '--minutes', '0'))
 
     def test_a_stop_before_a_since_slightly_ahead_of_the_clock_is_not_skipped(self):
         self.ready()

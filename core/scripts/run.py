@@ -2560,7 +2560,9 @@ def main(argv=None):
             now = time.time()
             if a.since and a.since > stamp_of(now + CLOCK_SLACK_SECONDS):
                 raise Refused(f'--since {a.since} is in the future, it is {stamp_of(now)} now, and a turn that ends before it would be '
-                              'missed: pass the time the last wait printed, or leave --since out when there was none')
+                              'missed: pass the time the last wait printed, or leave --since out when there was none. When the last wait '
+                              f'printed it, the clock was set back: wait once with --since {stamp_of(0)}, which names the last ended '
+                              'turn of each worker again')
             print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes)))
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
