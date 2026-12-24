@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Label and measure: a finding's outcome from what a later head did to its lines and what a person said, and the
-reviewer's precision read against the spread of the windows before it."""
 import json
 import os
 import random

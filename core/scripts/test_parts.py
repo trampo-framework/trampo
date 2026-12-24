@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""The parts that work without the core: each carries the core's version in its module.md, declares no dependency,
-ships exactly the skills it names, reaches nothing outside its own folder, and ships only skills a mode calls as a
-step, directly or through another skill it ships. Every part, the core included, declares each slot verb it calls."""
 import json
 import os
 import re
@@ -35,12 +32,10 @@ ALL_PARTS = [ROOT / 'core'] + sorted(d for d in (ROOT / 'modules').iterdir() if 
 
 
 def steps(text):
-    """(part, skill) for each planning or practices skill the text calls as `/trampo:<skill>`."""
     return {(SKILL_PART[s], s) for s in STEP.findall(text) if s in SKILL_PART}
 
 
 def seeded_modes():
-    """The mode file each mode seeds into a workspace, by the part that owns it."""
     owner = {}
     for mode in MODES:
         for rel in common.listed(common.parse_yaml((mode / 'module.md').read_text().split('---')[1]), 'seeds'):
@@ -50,7 +45,6 @@ def seeded_modes():
 
 
 def modes_used(mode, text):
-    """The other modes a mode's text sends its sessions or workers to: their mode file, or the part by name."""
     owners = seeded_modes()
     found = {owners[m] for m in re.findall(r'modes/[\w-]+\.md', text) if m in owners}
     found |= {m.name for m in MODES if f'`{m.name}`' in text}
@@ -71,8 +65,6 @@ def other_skills(part):
 
 
 
-# ponytail: the call shapes below, read by pattern; a slot or a verb passed in a variable is not seen. Upgrade path: route
-# every call in code through one helper and read its arguments with ast.
 def code_calls(text):
     found = set(re.findall(r"slot_rows\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
     found |= {('tracker', verb) for verb in re.findall(r"\bwritten\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
@@ -88,8 +80,6 @@ def texts(top):
 
 
 def slot_calls(part, parts=ALL_PARTS):
-    """{(slot, verb): file} each slot verb a part calls: in its own files, and in the core scripts its files run. The
-    core's own are those in the rest of the core; the contract it is checked against calls nothing."""
     owned = {s for p in parts if p.name != 'core' for text in texts(p).values() for s in CORE_SCRIPT.findall(text)}
     files = texts(part)
     if part.name == 'core':
@@ -132,7 +122,6 @@ class Boundary(unittest.TestCase):
             self.assertTrue(files(part), f'modules/{part} ships nothing')
             for f in files(part):
                 rel = f.relative_to(ROOT).as_posix()
-                # the plugin root is the repository, so a part reaches its own files through modules/<part>/
                 text = f.read_text().replace(own, '${CLAUDE_PLUGIN_ROOT}/')
                 for token in WORKSPACE:
                     self.assertNotRegex(text, r'(?<![\w.-])' + re.escape(token), f'{rel} names {token}')
@@ -188,7 +177,6 @@ class Wired(unittest.TestCase):
         self.assertEqual(sorted(drawn ^ declared), [])
 
     def test_a_worker_of_the_run_or_the_agents_finds_the_modes_it_is_briefed_from_turned_on(self):
-        # the card agent's worker prompt runs the card skill, which checks its own part first
         for listed, used in (('mode-run', 'mode-card'), ('mode-agents', 'mode-card'), ('mode-agents', 'mode-review')):
             with tempfile.TemporaryDirectory() as ws:
                 Path(ws, 'workspace.yaml').write_text(f'parts:\n  - {listed}\n')

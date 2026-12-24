@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""A defect an unattended worker saw outside its item reaches the known-issues register through `outside.json` in its own
-folder: the tick records each entry, tells an urgent one at once, and refuses a bad file without touching the item's own report."""
 import json
 import shutil
 import sys

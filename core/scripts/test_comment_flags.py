@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""The std-01 flags on the comments a diff adds, read from each Python file whole at the head: a comment over 2 added
-lines, a number with a unit, a docstring that names 3 or more of its module's constants. Each is a MINOR finding a reviewer
-confirms or dismisses."""
 import subprocess
 import sys
 import tempfile
@@ -25,7 +22,6 @@ class Flags(unittest.TestCase):
         self.tmp.cleanup()
 
     def change(self, path, before, after):
-        """git's own diff of one file from `before` to `after`, the file left at `after` in the worktree."""
         f = self.tree / path
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(before)

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""hooks.json is what makes a rule more than prose. Each test here runs the command the plugin registers, found by
-the event and the tool name the way the host finds it, so a rule whose hook is not registered fails its test."""
 import json
 import os
 import re
@@ -26,13 +24,11 @@ GATES = 'gated_commands:\n  send to client: deliver\\.sh\n'
 
 
 def registered(event, tool=None):
-    """The commands registered for this event, and this tool where the event has a matcher."""
     return [h['command'] for entry in WIRING.get(event, []) for h in entry['hooks']
             if tool is None or re.fullmatch(entry.get('matcher') or '.*', tool)]
 
 
 def fire(event, data, tool=None):
-    """Run every registered command as the host would: [(exit status, stdout, stderr)]."""
     out = []
     for command in registered(event, tool):
         r = subprocess.run(command.replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)), shell=True, input=json.dumps(data),

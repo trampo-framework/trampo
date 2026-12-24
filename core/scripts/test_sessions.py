@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The runtime's list of background sessions, driven by a stand-in `claude` that prints a list shaped like the runtime's and
-never starts a session: a worker waiting on a prompt, a blocked one, a restart that has to resume or replace its workers."""
 import json
 import os
 import random
@@ -36,9 +34,6 @@ def person(n, **more):
 
 
 class StandIn(World):
-    """A `claude` first on PATH: `agents --json` prints list.json, `logs ID` prints log-ID, `stop ID` is written down.
-    As the real one does, it finds a session by its short id only."""
-
     def setUp(self):
         super().setUp()
         self.fake = Path(self.tmp.name) / 'fake'
@@ -442,8 +437,6 @@ class Alive(StandIn):
 
 
 class PersonsSession(RecoveryWorld):
-    """A person has a session open: the agents work on beside it, and leave that session alone."""
-
     def start_one(self):
         claims.release(self.bot, holder='agent card-agent')
         return super().start_one()
@@ -659,7 +652,6 @@ class PersonsSession(RecoveryWorld):
                 self.assertEqual(self.records(self.a), (want or '', want))
 
     def after_a_failed_resume(self, first, second):
-        """What recovery says of the worker, and the launches, when the two list reads after its failed resume are these."""
         for f in agent.kept(self.bot).glob('agent-*'):
             f.unlink()
         self.launched.unlink(missing_ok=True)
@@ -788,7 +780,6 @@ class PersonsSession(RecoveryWorld):
         self.assertEqual(self.stopped(), [full(1)[:8]])
 
     def after_a_resume(self, prints, *rows):
-        """(the notes, each notice's (text, research)) of a resume of session 1 whose start prints this, with these rows listed then."""
         for f in agent.kept(self.bot).glob('agent-*'):
             f.unlink()
         self.launched.unlink(missing_ok=True)
@@ -839,7 +830,6 @@ class PersonsSession(RecoveryWorld):
 
 
 class AnyList(StandIn):
-    """Generated lists: what the agents do to a session, against the last list they read before they did it."""
     CASES = int(os.environ.get('TRAMPO_LIST_CASES') or 300)
 
     def setUp(self):

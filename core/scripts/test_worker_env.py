@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The credentials a worker's commands start without: a fixed list, what a team adds to it, and no name Trampo itself reads."""
 import ast
 import contextlib
 import io
@@ -21,7 +20,6 @@ import run  # noqa: E402
 from test_run import BRIEF, DispatchWorld  # noqa: E402
 from test_secretsandbox import Case  # noqa: E402
 
-# names Trampo reads that a team may still take from a worker's commands, and why nothing there needs them
 FREE = {
     'chain_mark()': "not one name: set and read inside one run of git's hooks",
     'WATCH_CHANGE_HOME': 'a landed change is watched by the session that landed it, never by a worker',
@@ -29,7 +27,6 @@ FREE = {
     'GREP_OPTIONS': 'the secret-read check only refuses more when it is set',
     'DENY_TERMS': "a list of a team's private words, read by the product's own scan only",
 }
-# a call handed the whole environment that reads names from it: read_only_git reads only git's own, which it sets itself
 READS_WHOLE = {'read_only_git'}
 
 
@@ -44,7 +41,6 @@ def is_environ(node):
 
 
 def file_constants(path):
-    """The file's top-level names and what each is set to."""
     tree = ast.parse(path.read_text(encoding='utf-8'))
     taken = {a.asname or a.name: ast.Attribute(ast.Name(n.module), a.name)
              for n in tree.body if isinstance(n, ast.ImportFrom) for a in n.names}
@@ -52,8 +48,6 @@ def file_constants(path):
 
 
 class Reads(ast.NodeVisitor):
-    """The names one file reads from the environment, and the reads whose name cannot be told."""
-
     def __init__(self, path):
         self.path, self.constants, self.names, self.unknown, self.loops = path, file_constants(path), set(), [], []
         tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -372,7 +366,6 @@ class EmptyItem(DispatchWorld):
 
 
 def reader_before(text):
-    """The reader of workspace.yaml as 0.12.0 had it, with #261, kept to compare with."""
     out, key, sub = {}, None, None
     for raw in text.splitlines():
         line = raw.split(' #', 1)[0].rstrip()
@@ -402,7 +395,6 @@ def reader_before(text):
 
 
 def took_items(value, sub):
-    """Whether a bare `-` is an empty item here: an item among a table's settings would replace the whole table."""
     return not isinstance(value, dict) or sub != '-' and (value.get(sub) == '' or isinstance(value.get(sub), list))
 
 
@@ -429,14 +421,12 @@ def right_lines(r):
 
 
 def held_back(cfg):
-    """Every gate's pattern, strong gate, guard entry and probe of a reading."""
     gates, team = (cfg[k] if isinstance(cfg.get(k), dict) else {} for k in ('gated_commands', 'run'))
     return {('gate', p) for p in gates.values() if isinstance(p, str) and p} | {('strong', s) for s in common.listed(cfg, 'strong_gates')} | {
         (key, v) for key in common.GUARD_LISTS for v in common.listed(team, key)}
 
 
 def opened(cfg):
-    """What a reading lets a worker reach."""
     team = cfg['run'] if isinstance(cfg.get('run'), dict) else {}
     return {(key, v) for key in OPENS for v in common.listed(team, key)} | {(k, team[k]) for k in ('tls_trust_service',) if k in team}
 
@@ -468,7 +458,6 @@ class ReadsNoWeaker(unittest.TestCase):
             common.parse_yaml(text, aside)
             if before != now:
                 self.assertTrue(aside, text)
-            # these alone made the reader before drop the whole block, with what the team opened there
             strays = {n for n, _ in aside if lines[n - 1].strip().startswith('-') or lines[n - 1] == '  denied_env: z'}
             without = reader_before('\n'.join(line for n, line in enumerate(lines, 1) if n not in strays))
             self.assertEqual(opened(now) - opened(before) - opened(without), set(), text)
@@ -479,7 +468,6 @@ class StrayLine(DispatchWorld):
     GUARDS = {'credential_dirs': ['~/.fake'], 'denied_env': ['TEAM_A']}
     BOTH = {**GUARDS, 'denied_env': ['TEAM_A', 'TEAM_B']}
     MODEL = {'run': {**GUARDS, 'model': 'opus'}}
-    # {what: (text, what is read, the first line that does not fit, its block when Trampo knows the name)}
     LINES = {
         'an item after a value': (RUN + '  model: opus\n    - FAKE\n', MODEL, 7, 'run'),
         'at the indent of the name': (RUN + '  model: opus\n  - FAKE\n', MODEL, 7, 'run'),

@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""What a confused session could do to give itself a yes, and what stops it: the ledger's approval lines are written by
-the gate hook alone and tie to a message a person typed; a grant's target is an argument, not any text in the command;
-every control path is guarded, not only the named files; a changed git name is refused by the cheap check."""
 import contextlib
 import io
 import os
@@ -326,8 +323,6 @@ class Reader(unittest.TestCase):
 
 
 class WhereAYesIsRead(unittest.TestCase):
-    """A typed yes is read from the runtime's own transcript of the sitting, found by the sitting's id: never from a
-    path the approve line names."""
     TEXT = 'yes, change workspace.yaml'
 
     def setUp(self):

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Promote a finding class: the review agent's daily pass reads the labelled findings per category and proposes, as
-candidates a person decides, a check, a standard or a suppression; the report counts what people accepted."""
 import re
 import sys
 import unittest
@@ -248,8 +246,6 @@ class Promote(PromoteWorld):
 
 
 class Families(PromoteWorld):
-    """A family makes labels that never repeat countable: one standard at a time, for the most common family."""
-
     def found(self, family, *labels, verdict='fixed', changes=2):
         for n, category in enumerate(labels):
             PromoteWorld.n += 1
@@ -312,7 +308,6 @@ class Families(PromoteWorld):
         self.assertEqual([review_agent.FAMILY_IN_NOTE.match(n)[1] for n in notes], ['bound', 'other'])
 
     def posted_as(self, *findings):
-        """The family the daily pass reads for each finding, once the agent posted it."""
         self.go()
         self.reviewed(self.changes[0], *findings)
         notes = [e['note'] for e in common.load_events(self.bot)[0] if e.get('verdict') == 'posted']

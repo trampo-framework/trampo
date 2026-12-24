@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Readiness probes: each tool an item declares runs once, before dispatch, under the sandbox its worker gets."""
 import json
 import sys
 import unittest

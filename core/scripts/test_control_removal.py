@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Removing a control file, or moving it away, waits for the same yes as writing it (issue #215)."""
 import os
 import random
 import re
@@ -186,7 +185,6 @@ mkdir slots; echo a > slots/a; git add .; git commit -qm a; echo a > slots/b; gi
 
 
 class TakenByGit(test_approval.Case):
-    """Each command also runs in a real shell, so a wrong idea of what git does fails here."""
     CONTROLS = ('workspace.yaml', 'slots/tracked', 'slots/staged', 'slots/new', 'slots/x.ign', 'agents/feature.yaml', '.claude/skills/new-one/SKILL.md')
 
     def setUp(self):
@@ -201,7 +199,6 @@ class TakenByGit(test_approval.Case):
     def really_taken(self, cmd):
         copy = Path(self.tmp.name) / 'copy'
         shutil.copytree(self.ws, copy, symlinks=True)
-        # a copy looks changed to git until it has read the files again
         testenv.sh(copy, 'git', 'update-index', '-q', '--refresh')
         subprocess.run(['bash', '-c', cmd], cwd=copy, capture_output=True, stdin=subprocess.DEVNULL)
         gone = {f for f in self.CONTROLS if not (copy / f).exists()}
@@ -240,7 +237,6 @@ class TakenByGit(test_approval.Case):
     def test_everyday_git_work_and_a_code_repository_stay_free(self):
         for cmd in FREE:
             with self.subTest(cmd):
-                # what a plain switch leaves behind stays committed in the branch it left
                 left = {'agents/feature.yaml', 'slots/tracked'} if re.fullmatch('git (switch|checkout) [^/]*(old|main|-)|.* origin/main', cmd) else set()
                 self.assertLessEqual(self.really_taken(cmd), left)
                 self.assertEqual(self.asked(cmd), set())

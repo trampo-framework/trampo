@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The runbooks part: what ships, that it installs with only the core, what the health check reports, how a flow
-becomes verified and stops being so, the first load's script support, and the session summariser's privacy rule."""
 import contextlib
 import hashlib
 import io

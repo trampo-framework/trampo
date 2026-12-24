@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""ids.py reserve: an id is reserved on the team branch before its entry is written, and never repeats."""
 import subprocess
 import sys
 import tempfile

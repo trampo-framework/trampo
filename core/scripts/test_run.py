@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""An epic run: the plan from the tracker's own links, one writer for the run's three files, a dispatch that
-refuses a worker the run is not ready for, and the checks that follow a worker into its worktree."""
 import contextlib
 import errno
 import fcntl
@@ -51,7 +49,6 @@ BRIEF = '# Brief: W-1\n\n## Goal\nAdd the export.\n\n## Done when\nThe suite pas
         '## Rails\nYou cannot ask.\n\n## Park\nSay what is missing.\n\n## Report\nsessions/W-1/report.md\n'
 
 
-# the goal's length before it named a third end, less the test's folder
 GOAL_CHARS = 1435
 
 
@@ -117,7 +114,6 @@ class Case(unittest.TestCase):
 
 @contextlib.contextmanager
 def broken(ws, what):
-    """One thing `record_spawns` needs, out of order for the time of the block."""
     state, ledger = common.state_dir(ws), ws / 'telemetry/events/lead.jsonl'
     if what in ('the state folder is read-only', 'the ledger is read-only'):
         f, mode = (state, 0o500) if 'folder' in what else (ledger, 0o400)
@@ -303,7 +299,6 @@ class DispatchWorld(Case):
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
 
     def settle(self, item='W-1'):
-        """Says that no worker of the item runs, which a second dispatch asks for."""
         if any(b.get('item') == item and os.path.realpath(b['workspace']) == os.path.realpath(self.ws) for b in common.bindings()):
             self.write({'op': 'item', 'item': item, 'set': {'worker': 'gone'}})
 
@@ -957,8 +952,6 @@ class Dispatch2(DispatchWorld):
 
 
 class StartFolder(DispatchWorld):
-    """A worker starts in its record folder: the runtime lets a session's shell write the whole folder it starts in."""
-
     def setUp(self):
         super().setUp()
         self.ready()
@@ -1097,7 +1090,6 @@ class StartFolder(DispatchWorld):
 
 
 class ModelAndEffort(DispatchWorld):
-    """What a worker is started on: the team's `run: model` and `effort`, or Opus at medium."""
     PLAIN = '--model opus --effort medium --permission-mode'
     REFUSED = {'an unknown effort': ('  effort: heroic\n', 'low, medium, high, xhigh, max'),
                'an effort in capitals': ('  effort: Medium\n', 'low, medium, high, xhigh, max'),
@@ -1287,8 +1279,6 @@ class Dispatch3(DispatchWorld):
 
 
 class WorkerPython(DispatchWorld):
-    """A worker's hooks run the python3 they find, and under an old one they check nothing."""
-
     def setUp(self):
         super().setUp()
         self.ready()
@@ -1462,10 +1452,8 @@ ORDERS = int(os.environ.get('ORDERS', 15))
 
 
 class WorkerWorld(DispatchWorld):
-    """A run whose workers the runtime lists as a test says."""
-
     def settle(self, item='W-1'):
-        """Nothing is settled here but by the commands a refusal prints."""
+        pass
 
     def setUp(self):
         super().setUp()
@@ -1481,7 +1469,6 @@ class WorkerWorld(DispatchWorld):
         return (None, 'claude agents failed: no answer') if self.rows is None else (json.dumps(self.rows), '')
 
     def person(self, n, **more):
-        """A person's open session, as the list prints it: no `state` and no `id`."""
         return {'pid': 7, 'cwd': '/x', 'kind': 'interactive', 'startedAt': int(time.time() * 1000), 'sessionId': sid(n), 'name': 'me',
                 'status': 'busy', **more}
 
@@ -1490,7 +1477,6 @@ class WorkerWorld(DispatchWorld):
                 'name': 'w', 'state': word, **more}
 
     def listed(self, *rows):
-        """The list as the runtime prints it, with the controller's own open session in it."""
         self.rows = [self.person(99), *(self.row(*r) if isinstance(r, tuple) else r for r in rows)]
 
     def prompt(self, n, item='W-1'):
@@ -1508,7 +1494,6 @@ class WorkerWorld(DispatchWorld):
         self.write({'op': 'move', 'item': 'W-1', 'to': phase, 'why': why})
 
     def coding(self, *sessions):
-        """Dispatched here and at Coding, with these sessions started for the item."""
         self.go()
         for n in sessions:
             self.prompt(n)
@@ -1526,7 +1511,6 @@ class WorkerWorld(DispatchWorld):
         return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(self.ws), 'session_id': sid(98)}) is None
 
     def printed(self, said, word, status=0, **swap):
-        """Run the command with this word that a refusal printed, as a shell would."""
         command = next(l for l in re.findall(r'`([^`]+)`', said) if re.search(f'"{word}[ "]', l))
         for old, new in swap.items():
             command = command.replace(old, new)
@@ -1540,7 +1524,6 @@ class WorkerWorld(DispatchWorld):
         self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'parked')
 
     def says(self, n, *replies, **more):
-        """The transcript of session n as the runtime writes it: one assistant line per (model, effort)."""
         f = Path(self.tmp.name) / f'{sid(n)}.jsonl'
         f.write_text(''.join(json.dumps({'type': 'assistant', **({'effort': effort} if effort else {}), **more,
                                          'message': {'id': f'm{i}', 'model': model}}) + '\n' for i, (model, effort) in enumerate(replies)))
@@ -1551,7 +1534,6 @@ class WorkerWorld(DispatchWorld):
 
 
 class Ungated(WorkerWorld):
-    """A running worker in which the gate hook never ran is named on a line of its own."""
     LINE = 'the gate hook has not run in its worker'
 
     def started(self, n, word='busy', ago=1200):
@@ -1596,8 +1578,6 @@ class Ungated(WorkerWorld):
 
 
 class DeadWorker(WorkerWorld):
-    """An item whose worker is gone is given a new one, and one whose worker may still run never is."""
-
     def test_a_worker_that_ended_gets_one_spawn_line_with_what_it_really_used(self):
         common.append(self.ws, 'lead', {'kind': 'run', 'ev': 'start', 'subject': 'export'})
         self.coding(1)
@@ -1755,7 +1735,6 @@ class DeadWorker(WorkerWorld):
         self.refused()
 
     def held_until(self, step, *words):
-        """Refused at Coding and parked, naming this way out and no park command; after it the item is dispatched."""
         for phase in ('parked', 'Coding'):
             self.to(phase)
             said = self.refused(f'W-1 is at {phase}', *words, without=['"parked"'])
@@ -1764,7 +1743,6 @@ class DeadWorker(WorkerWorld):
         return self.go()
 
     def unchecked(self, *words):
-        """Refused at Coding and parked with no park command, and dispatched once somebody said that the worker is gone."""
         for phase in ('Coding', 'parked'):
             self.to(phase)
             said = self.refused(f'W-1 is at {phase}', 'cannot be told', *words, without=['"parked"', 'claude stop', 'SESSION_ID'])
@@ -1772,7 +1750,6 @@ class DeadWorker(WorkerWorld):
         self.go()
 
     def stop(self, said):
-        """`claude stop <id>`, as the refusal names it: the row turns to stopped and loses its process."""
         ident = re.search(r'`claude stop (\S+)`', said)[1]
         hit = [r for r in self.rows if r.get('id') == ident]
         self.assertTrue(hit)
@@ -1781,7 +1758,6 @@ class DeadWorker(WorkerWorld):
             r.pop('pid', None), r.pop('status', None)
 
     def called(self, n):
-        """The session these calls come from, by the address the runtime gives it, or none."""
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -2269,7 +2245,6 @@ class DeadWorker(WorkerWorld):
         self.assertIn(str(common.proof_dir(self.ws).resolve()), box['denyWrite'])
 
     def unseen(self, n, word='working', **more):
-        """A session the runtime lists under a name and in a folder that say nothing of the item, with no mark."""
         return self.row(n, word, name='fix the export', **more)
 
     def cell(self, worker, status=0):
@@ -2357,7 +2332,6 @@ class DeadWorker(WorkerWorld):
         self.assertEqual(testenv.sh(self.ws, 'git', 'status', '--short', '--', 'sessions/export/run-ledger.md'), '')
 
     def away(self, key='app', at=None):
-        """Another copy of the workspace claims a work area for W-1, as it does for a worker of its own."""
         stamp = claims.stamp()
         with mock.patch.object(claims, 'copy_of', lambda ws: 'another-copy'), mock.patch.object(claims, 'stamp', lambda: at or stamp):
             self.assertIsNone(claims.take(self.ws, 'area', key, 'W-1', 'run export'))
@@ -2366,13 +2340,11 @@ class DeadWorker(WorkerWorld):
         return {(r['kind'], r['key']) for _, r in claims.shared(self.ws) if r['item'] == 'W-1'}
 
     def by_hand(self, said):
-        """The step a refusal prints for a person, typed literally."""
         command = next(c for c in re.findall(r'`([^`]+)`', said) if re.match(r'rm |git .* rm ', c))
         r = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=self.tmp.name)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def ends_with(self, said, *ports):
-        """After the printed word the item is dispatched, with ports once a person took the printed step; dispatch removes nothing."""
         self.printed(said, 'gone')
         self.to('parked')
         before = self.held()
@@ -2466,7 +2438,6 @@ class DeadWorker(WorkerWorld):
         self.ends_with(said)
 
     def clones(self, ports=''):
-        """This workspace parked and shared through an origin, with a second clone of it."""
         self.team(f'run:\n  ports: {ports}\n' if ports else '')
         self.coding()
         self.to('parked')
@@ -2489,7 +2460,6 @@ class DeadWorker(WorkerWorld):
         testenv.sh(ws, 'git', 'commit', '-q', '-m', name)
 
     def changes(self, ws):
-        """What a live worker's copy can do to its claim while this one dispatches."""
         def take(key):
             self.assertIsNone(claims.take(ws, 'area', key, 'W-1', 'run export'))
 
@@ -2634,7 +2604,6 @@ class DeadWorker(WorkerWorld):
                 self.order(random.Random(seed))
 
     def order(self, rnd):
-        """One random order. `mine` are the item's real sessions, `line` a printed start line nobody has typed yet."""
         listed, mine, line, away = [self.unseen(900, 'done'), self.unseen(901)], [], None, False
         (self.ws / 'sessions/export/phase-log.md').write_text('# Phase log: export\n\n')
         shutil.rmtree(self.mark(1).parent, ignore_errors=True)
@@ -2733,8 +2702,6 @@ class DeadWorker(WorkerWorld):
 
 
 class Clock:
-    """The time `run.py` sees: a sleep moves it on at once, and a test may change something at a moment of its own."""
-
     def __init__(self, now):
         self.now, self.start, self.slept, self.events = now, now, 0, []
 
@@ -2753,7 +2720,6 @@ class Clock:
 
 
 class UsageLimit(WorkerWorld):
-    """A worker a usage limit stopped is sent on after the reset, and nothing else is taken for such a stop."""
     WAITS, GOES, GRACE = 'nothing is to be done until then', 'a message to go on from its record', 60
 
     def setUp(self):
@@ -2783,7 +2749,6 @@ class UsageLimit(WorkerWorld):
             return common.limit_stop(sid(5))
 
     def stopped_at(self, reset, word='blocked', n=1, **more):
-        """At Coding, with a worker that a limit stopped an hour ago."""
         if run.Run(self.ws, 'export').phases().get('W-1') == 'Coding':
             self.prompt(n)
         else:
@@ -2792,7 +2757,6 @@ class UsageLimit(WorkerWorld):
         self.listed(self.row(n, word, **more))
 
     def said(self):
-        """What both forms of `state` say of the item, which is the same."""
         whole, one = self.cmd('state'), self.cmd('state', 'W-1')
         for words in (self.WAITS, self.GOES):
             self.assertEqual(whole.count(words), one.count(words))
@@ -3214,8 +3178,6 @@ class UsageLimit(WorkerWorld):
 
 
 class FinishedWorktrees(WorkerWorld):
-    """`state` lists the worktrees nobody needs any more, and removes none (#277)."""
-
     def repo(self, code, tree):
         super().repo(code, tree)
         (code / '.gitignore').write_text('build/\n')
@@ -3576,7 +3538,6 @@ class Confirm(Case):
         common.append(self.ws, sid, {**known, 'ev': 'end', 'outcome': 'done', 'refs': refs})
 
     def confirmed(self, records, line, head=None):
-        """Confirm W-1 with these review sessions on record, without the requirement and with it: `line` None is a review that counts."""
         ref = self.reviewed(sitting='w1-sitting', bound='W-1')
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         head = self.slot('code-host', 'status', ref)[0]['head']
@@ -3659,7 +3620,6 @@ class Confirm(Case):
                 self.assertEqual(release_gate.other_review(self.ws, 'W-1', ref, head)[0], counts)
 
     def typed(self, skill, verb, given, session):
-        """Run the one event.py command a skill gives for `verb`, word for word, in this assistant session."""
         text = (HERE.parent.parent / 'modules' / skill / 'SKILL.md').read_text()
         found = re.findall(rf'`python3 \$\{{CLAUDE_PLUGIN_ROOT\}}/core/scripts/event\.py ({verb} [^`]*)`', text)
         self.assertEqual(len(found), 1, f'{skill} gives one {verb} command')
@@ -3864,7 +3824,6 @@ class Confirm(Case):
         real = run.record_spawns
 
         def failing(what):
-            # the mock code host needs locks and the disk for its own answer
             def record(*args, **more):
                 with broken(self.ws, what):
                     return real(*args, **more)
@@ -4759,7 +4718,6 @@ class BatchedMoves(Case):
 
 
 class ReviewNamesRepository(Case):
-    """With more than one repository declared, a review id is <repository>#<number>, the repository one the team declared."""
     SAID = 'name the repository: <repository>#<number>'
 
     def setUp(self):
@@ -5118,8 +5076,6 @@ class GitFolders(Caches):
 
 
 class Unbind(DispatchWorld):
-    """A closed item's dispatch binding is removed, so its worktree and repository take the next item (#102)."""
-
     def setUp(self):
         super().setUp()
         self.ready()
@@ -5198,8 +5154,6 @@ class Unbind(DispatchWorld):
 
 
 class UnreadBinding(DispatchWorld):
-    """Every reader of a binding agrees whether it can be read, and one none can read is named (#118)."""
-
     def setUp(self):
         super().setUp()
         self.ready()

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""One severity scale: a team's labels rank as it mapped them, a part's labels as the part ships them, and a label mapped
-to nothing ranks critical, since unknown never passes. At equal rank the goal order breaks the tie."""
 import sys
 import tempfile
 import unittest

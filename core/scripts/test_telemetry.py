@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Opt-in telemetry: off unless a team names its own collector, counts on an allow list only, and off at once four ways."""
 import contextlib
 import http.server
 import io
@@ -36,8 +35,6 @@ NAMES = ('Robin Vale', 'Quinn Harrow', 'acme-qorvex', 'https://git.acme-corp.exa
 
 
 class StandIn:
-    """A collector on 127.0.0.1 that keeps every body it is sent."""
-
     def __init__(self, status=200):
         bodies, code = [], status
 
@@ -586,7 +583,6 @@ class Share(Case):
 
     @contextlib.contextmanager
     def turned_off(self, how):
-        """Telemetry on with an export waiting, then off `how`, under a home and a working folder made for it."""
         self.tearDown()
         self.setUp()
         self.fill()
@@ -608,7 +604,6 @@ class Share(Case):
             yield
 
     def on_disk(self):
-        """Every file and folder of the workspace, the home and the machine's config and state, with its bytes."""
         return {str(f): f.read_bytes() if f.is_file() else None
                 for root in (self.tmp.name, testenv.ROOT) for f in Path(root).rglob('*')}
 

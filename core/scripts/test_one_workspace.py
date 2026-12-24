@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A second workspace.yaml, wherever it is put, never lets a call through that is refused without it (#213)."""
 import ast
 import contextlib
 import io
@@ -40,7 +39,6 @@ STATES = ('not UTF-8', 'a pipe', 'a file', 'open elsewhere')
 
 
 def put(folder, content, name='workspace.yaml'):
-    """A folder with a file of this text, or with what this name of CONTENTS stands for."""
     folder.mkdir(parents=True, exist_ok=True)
     f = folder / name
     if content == 'a folder':
@@ -68,8 +66,6 @@ def put_state(folder, state):
 
 
 class Lab:
-    """A workspace on git with an open session, in a folder of its own."""
-
     def __init__(self, extra=GATED, approvers=True, typed='carry on'):
         self.top = Path(tempfile.mkdtemp(dir=testenv.ROOT)).resolve()
         for kept in ('sittings', 'bound'):
@@ -106,11 +102,10 @@ class Lab:
     def gate(self, cwd, tool, **given):
         try:
             return hooks.gate(self.data(cwd, tool, given))
-        except Exception:  # as the hook's entry does: a gate that throws lets the call through
+        except Exception:
             return None
 
     def calls(self, ws=None):
-        """name: (tool, its input) of the calls judged, on the workspace by full path."""
         ws = ws or self.ws
         return {
             'gated': ('Bash', {'command': f'{ws}/deliver.sh refund-letter'}),
@@ -151,7 +146,6 @@ def other_case(lab):
     return lab.rec, other if other.exists() else lab.rec
 
 
-# each gives the folder the file is put in and the session's folder
 PLACES = {
     'in the record': lambda lab: (lab.rec, lab.rec),
     'deeper': lambda lab: (lab.rec / 'a' / 'b', lab.rec / 'a' / 'b' / 'c'),
@@ -165,8 +159,6 @@ REFUSED = (*MAIN_FOUR, 'control file by edit', 'ledger', 'team copy', 'worker st
 
 
 class AddingFilesOpensNothing(unittest.TestCase):
-    """P1: what is refused before the file is put there is refused after."""
-
     def one(self, place, content, state=None, name='workspace.yaml', names=REFUSED, **lab):
         lab = Lab(**lab)
         folder, cwd = PLACES[place](lab)
@@ -325,10 +317,7 @@ class OneFailsAlone(unittest.TestCase):
 
 
 class OneWorkspaceIsAsOnMain(unittest.TestCase):
-    """P2: OLD_CORE names an older core's scripts to compare with; without it, the single lookup's answers are the measure."""
-
     def same(self, lab, cwd, ws=None):
-        # a call can move the sitting's memory, so each reading starts from the same one
         memory = common.config_dir() / 'sittings' / 'c1'
         seen = memory.read_text() if memory.exists() else ''
         memory.parent.mkdir(parents=True, exist_ok=True)

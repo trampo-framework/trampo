@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""A mode's or the runbooks part's skills start by asking parts.py whether the workspace turned the part on. It
-answers off only when the workspace's `parts:` list clearly leaves the part out, and lets the skill go on whenever it
-cannot tell."""
 import os
 import re
 import subprocess
@@ -102,9 +99,6 @@ class Check(unittest.TestCase):
 
 
 class SkillsAsk(unittest.TestCase):
-    """Each part's skill asks first; the core's never do, and planning and practices work without the core, so they
-    name nothing outside their own folder."""
-
     def skills(self, top):
         return sorted(top.glob('skills/*/SKILL.md'))
 
@@ -124,9 +118,6 @@ class SkillsAsk(unittest.TestCase):
 
 
 class Listing(unittest.TestCase):
-    """slot.py reads the parts a workspace uses from `parts:`, and from the older `modes:` while a workspace has no
-    `parts:`."""
-
     def test_parts_first_then_the_older_modes(self):
         self.assertEqual(common.chosen_parts({'parts': ['mode-card'], 'modes': ['run']}), ['mode-card'])
         self.assertEqual(common.chosen_parts({'modes': ['card', 'run']}), ['mode-card', 'mode-run'])

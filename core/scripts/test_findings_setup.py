@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""A findings setup is read and checked in one place: a setup that fails any check is not used at all, and a source the
-findings slot lists that the setup classes nowhere is unmapped, never acted on."""
 import re
 import sys
 import tempfile

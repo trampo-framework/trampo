@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The one shape of a question an agent asks a person, and what a person never reads in it."""
 import sys
 import unittest
 from pathlib import Path
