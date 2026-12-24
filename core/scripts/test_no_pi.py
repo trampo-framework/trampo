@@ -18,7 +18,6 @@ import runtime  # noqa: E402
 from test_approval import Case  # noqa: E402
 
 ROOT = HERE.parent.parent
-# history keeps its words: the changelog and the decisions log say what was and why it went
 HISTORY = {ROOT / 'CHANGELOG.md', ROOT / 'docs' / 'decisions.md'}
 PI = re.compile(r'\bPi\b')
 
@@ -95,8 +94,6 @@ class SkillFoldersAgree(unittest.TestCase):
 
 
 class GateStillRefuses(Case):
-    # a step that raises is swallowed in the real gate entry, so only the exit status shows a skip
-
     def entry(self, cmd):
         data = {'session_id': 'c1', 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': cmd},
                 'cwd': str(self.ws), 'transcript_path': testenv.sitting(self.ws, 'c1')}

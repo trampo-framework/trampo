@@ -409,7 +409,6 @@ class PartsList(Case):
         self.assertEqual(self.add('parts:\n  - mode-card\nmodes:\n  - run\n'), ([], []))
 
     def test_a_listed_part_whose_dependency_is_not_listed_is_clean(self):
-        # the check script and the slots treat every part a listed part depends on as on
         self.assertEqual(self.add('parts:\n  - mode-run\n'), ([], []))
 
 class Unshared(Case):

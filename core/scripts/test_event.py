@@ -1160,7 +1160,6 @@ class CardClose(Case):
         'another item': 'runbook: sessions/item-9/runbooks/ledger.md, sessions/item-9/runbooks/audit.md', 'a flow of the name': 'runbook: flows/ledger.md, flows/audit.md'}
 
     def forget_promotions(self):
-        # runbooks taken back without their ledger lines would each read as a text a person cut
         for ledger in (Path(self.ws) / 'telemetry/events').glob('*.jsonl'):
             ledger.write_text(''.join(l for l in ledger.read_text().splitlines(True) if json.loads(l)['ev'] != 'write'))
 
@@ -1426,7 +1425,6 @@ class PromotionHalfway(Case):
     def setUp(self):
         import agent
         super().setUp()
-        # no slot program and no child of this process: neither can wait on anything
         for patch in (mock.patch.object(agent, 'slot_rows', return_value=[]), mock.patch.object(event.time, 'time', lambda: REAL_TIME() + 120 + self.days * 86400)):
             patch.start()
             self.addCleanup(patch.stop)

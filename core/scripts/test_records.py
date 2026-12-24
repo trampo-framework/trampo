@@ -73,7 +73,6 @@ class Case(unittest.TestCase):
         return testenv.pushed(self.ws, self.origin)
 
     def land(self, rel, text, add=True):
-        # the clone has no hook, so what the push check would refuse lands
         testenv.sh(self.clone, 'git', 'pull', '-q', '--no-rebase', 'origin', 'main')
         self.write(rel, text, add=add, where=self.clone)
         testenv.sh(self.clone, 'git', 'add', rel)

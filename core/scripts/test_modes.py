@@ -20,7 +20,6 @@ import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
 
 ROOT = HERE.parent.parent
-# the card mode and the run brief both state this number
 SECOND_SELF_REVIEW_LINES = 400
 MODES = {'adhoc': ['templates/session.md'],
          'card': ['templates/session.md', 'templates/proof.md'],
@@ -102,7 +101,6 @@ class TaskList(unittest.TestCase):
     def test_every_kind_of_session_a_person_or_an_assistant_opens_has_a_named_place_for_its_list(self):
         step = self.step('### 4. Seed the task list', 'core/skills/session/SKILL.md')
         rule = self.step('## Task list: the goal, kept visible', 'core/seeds/AGENTS.md')
-        # a monitor's tick is code and keeps no list
         for kind in set(event.KINDS) - {'monitor'}:
             templates = ROOT / 'modules' / f'mode-{kind}' / 'templates'
             if (templates / 'session.md').is_file():

@@ -35,7 +35,6 @@ ROUTES = {
     'a fetch into the remote-tracking ref': 'git fetch -q {other} main:refs/remotes/origin/main',
     'a replace object': 'git replace {agreed} {blob}',
 }
-# the routes run here even when the gate refuses them, as a script or another language would: the reader holds alone
 READ_PAST = ('a local branch named origin/main', 'a tag named origin/main', 'a replace object')
 
 
@@ -249,8 +248,6 @@ class Refused(Case):
 
 
 class Ceilings(Case):
-    # these pass on purpose: a reader of typed text cannot see them, and the backstop is origin's protected branch
-
     def test_a_script_an_alias_xargs_or_a_folder_change_hides_the_move(self):
         for cmd in ('sh ./move.sh', 'git config alias.u update-ref', 'git u refs/remotes/origin/main HEAD',
                     'echo HEAD | xargs git update-ref refs/remotes/origin/main', 'cd .git && echo x >> config'):

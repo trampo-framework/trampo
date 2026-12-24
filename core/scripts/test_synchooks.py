@@ -154,7 +154,6 @@ class StopGate(Case):
         (self.ws / 'notes').mkdir()
         for n in range(12):
             (self.ws / f'notes/{n}.md').write_text('x\n')
-        # more commands than the reader keeps in memory
         cmds = [f'git log -{n} > /tmp/{n}' for n in range(40)] + ['echo x > notes/3.md', "sed -i '' s/a/b/ notes/7.md"]
         with mock.patch.object(shellread, 'joined_outputs_split', wraps=shellread.joined_outputs_split) as read:
             found = self.stop(*map(self.ran, cmds))['block']

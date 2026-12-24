@@ -749,8 +749,6 @@ class Settings(unittest.TestCase):
 
 
 class WorkerTree(test_agent.World):
-    # a worker writes the config, hooks and refs of its checkout
-
     def setUp(self):
         super().setUp()
         top = Path(self.tmp.name)

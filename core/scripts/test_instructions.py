@@ -36,7 +36,6 @@ def matches(entry, path):
 
 
 def names(entries):
-    # Linux enforces a write denial only on a plain path
     return [e for e in entries if not set(e) & set('*?[')]
 
 
@@ -126,8 +125,6 @@ class FileTools(Case):
 
 
 class Planted(Case):
-    # a folder built elsewhere and moved into a record brings its instruction files past the sandbox's own list
-
     def test_an_instruction_file_or_folder_anywhere_in_a_record_is_found_in_any_letter_case(self):
         for rel in ('CLAUDE.md', 'x/claude.md', 'x/.h/AGENTS.md', 'x/.claude/skills/y/SKILL.md', 'x/.mcp.json', 'x/CLAUDE.local.md'):
             with self.subTest(rel=rel):

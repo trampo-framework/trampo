@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 SCAN = Path(__file__).resolve().parent.parent.parent / 'scripts' / 'deny-scan.sh'
-# built here so this file does not hold the shapes it tests for
 KEY, ACCOUNT = 'TKT' + '-' + '1234', '4' * 12
 
 

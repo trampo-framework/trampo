@@ -152,8 +152,6 @@ class Noticed(Case):
 
 
 class FirstMove(Case):
-    # no start of this version ever ran in the session, so only its ledger may tell
-
     def test_the_start_line_of_its_own_ledger_tells(self):
         self.open()
         self.assertIn(f'ran version 0.13.1 and now runs {NOW}', self.hook('touch'))

@@ -32,7 +32,6 @@ class Case(unittest.TestCase):
         self.stale()
 
     def stale(self):
-        # the file's stat data no longer matches the index's, so a refresh would rewrite the index
         (self.repo / 'app.py').write_text('print(1)\n')
         os.utime(self.repo / 'app.py', (time.time() + 5, time.time() + 5))
         os.utime(self.index, (time.time() - 100, time.time() - 100))
@@ -83,8 +82,6 @@ class Case(unittest.TestCase):
 
 
 class NothingAfterTheCall(unittest.TestCase):
-    # git starts maintenance in the background, and it would write into a repository while a test compares it
-
     def test_no_git_call_of_a_test_starts_maintenance_whatever_settings_the_test_gives(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws, origin, conf = testenv.workspace(Path(tmp) / 'ws'), Path(tmp) / 'origin.git', Path(tmp) / 'gitconfig'

@@ -3020,7 +3020,6 @@ class Foundation(World):
         senders = {f.name: len(re.findall(r"'ask',\s*'notify'", f.read_text())) for f in scripts}
         self.assertEqual({k: v for k, v in senders.items() if v}, {'agent.py': 1})
         self.assertIn("'ask', 'notify'", inspect.getsource(agent.post))
-        # review_agent.py has a post of its own, so a bare name counts in agent.py alone
         users = {(f.name, getattr(top, 'name', 'top level')) for f in scripts for top in ast.parse(f.read_text()).body for n in ast.walk(top)
                  if (isinstance(n, ast.Name) and n.id == 'post' and f.name == 'agent.py') or (isinstance(n, ast.Attribute) and n.attr == 'post')
                  or (isinstance(n, ast.alias) and n.name == 'post')}
@@ -3204,7 +3203,6 @@ class CreationGate(World):
 
     def test_the_slot_runner_itself_refuses_a_gated_call_the_session_holds_no_yes_for(self):
         import contextlib, io, event
-        # handing an item to an agent is a person's act: under the agent's own name the ownership re-read refuses it first
         testenv.sh(self.bot, 'git', 'config', 'user.name', 'Robin Vale')
         item = self.items[0]
         run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')

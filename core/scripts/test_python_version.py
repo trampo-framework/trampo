@@ -24,7 +24,6 @@ import python_version  # noqa: E402
 PLUGIN = HERE.parent.parent
 CHECK = HERE / 'python_version.py'
 HEALTH = PLUGIN / 'modules/runbooks/scripts/health.py'
-# the push check pipes the team's copy to its own interpreter, so that one was checked already
 PIPED = HERE / 'records_check.py'
 SCRIPTS = [f for folder in (HERE, *PLUGIN.glob('modules/*/scripts')) for f in sorted(folder.glob('*.py'))
            if not f.name.startswith('test_') and f.name != 'testenv.py']
@@ -53,7 +52,6 @@ OLD = old_pythons()
 
 
 def newer_syntax(text):
-    # the parser judges no f-string by feature_version, so those are read by token
     try:
         ast.parse(text, feature_version=(3, 9))
     except SyntaxError as e:

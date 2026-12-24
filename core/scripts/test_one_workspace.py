@@ -102,7 +102,7 @@ class Lab:
     def gate(self, cwd, tool, **given):
         try:
             return hooks.gate(self.data(cwd, tool, given))
-        except Exception:  # as the hook's entry does: a gate that throws lets the call through
+        except Exception:
             return None
 
     def calls(self, ws=None):
@@ -146,7 +146,6 @@ def other_case(lab):
     return lab.rec, other if other.exists() else lab.rec
 
 
-# each gives the folder the file is put in and the session's folder
 PLACES = {
     'in the record': lambda lab: (lab.rec, lab.rec),
     'deeper': lambda lab: (lab.rec / 'a' / 'b', lab.rec / 'a' / 'b' / 'c'),
@@ -318,10 +317,7 @@ class OneFailsAlone(unittest.TestCase):
 
 
 class OneWorkspaceIsAsOnMain(unittest.TestCase):
-    # OLD_CORE names an older core's scripts to compare with; without it, the single lookup's answers are the measure
-
     def same(self, lab, cwd, ws=None):
-        # a call can move the sitting's memory, so each reading starts from the same one
         memory = common.config_dir() / 'sittings' / 'c1'
         seen = memory.read_text() if memory.exists() else ''
         memory.parent.mkdir(parents=True, exist_ok=True)

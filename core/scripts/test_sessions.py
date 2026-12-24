@@ -34,8 +34,6 @@ def person(n, **more):
 
 
 class StandIn(World):
-    # as the real one does, `logs` and `stop` find a session by its short id only
-
     def setUp(self):
         super().setUp()
         self.fake = Path(self.tmp.name) / 'fake'

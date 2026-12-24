@@ -70,7 +70,6 @@ EVERYDAY = (
     ('Bash', {'command': """jq '.a | ("agent.py start a")' f"""}),
 )
 SAID = 'the agents monitor'
-# a worker's file-tool write meets the fence on its sandbox before the agent-launch check
 WORKER_REFUSED = f'{SAID}|its file tools write nothing'
 
 

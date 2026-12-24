@@ -65,7 +65,6 @@ def other_skills(part):
 
 
 
-# ponytail: calls read by pattern, so a slot or verb in a variable is missed; upgrade path: one helper, read with ast
 def code_calls(text):
     found = set(re.findall(r"slot_rows\([^,()]+, *'([\w-]+)', *'([\w-]+)'", text))
     found |= {('tracker', verb) for verb in re.findall(r"\bwritten\([^,()]+, *[^,()]+, *'([\w-]+)'", text)}
@@ -123,7 +122,6 @@ class Boundary(unittest.TestCase):
             self.assertTrue(files(part), f'modules/{part} ships nothing')
             for f in files(part):
                 rel = f.relative_to(ROOT).as_posix()
-                # the plugin root is the repository, so a part reaches its own files through modules/<part>/
                 text = f.read_text().replace(own, '${CLAUDE_PLUGIN_ROOT}/')
                 for token in WORKSPACE:
                     self.assertNotRegex(text, r'(?<![\w.-])' + re.escape(token), f'{rel} names {token}')
@@ -179,7 +177,6 @@ class Wired(unittest.TestCase):
         self.assertEqual(sorted(drawn ^ declared), [])
 
     def test_a_worker_of_the_run_or_the_agents_finds_the_modes_it_is_briefed_from_turned_on(self):
-        # the card agent's worker prompt runs the card skill, which checks its own part first
         for listed, used in (('mode-run', 'mode-card'), ('mode-agents', 'mode-card'), ('mode-agents', 'mode-review')):
             with tempfile.TemporaryDirectory() as ws:
                 Path(ws, 'workspace.yaml').write_text(f'parts:\n  - {listed}\n')

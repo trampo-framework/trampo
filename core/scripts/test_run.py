@@ -49,7 +49,6 @@ BRIEF = '# Brief: W-1\n\n## Goal\nAdd the export.\n\n## Done when\nThe suite pas
         '## Rails\nYou cannot ask.\n\n## Park\nSay what is missing.\n\n## Report\nsessions/W-1/report.md\n'
 
 
-# the goal's length before it named a third end, less the test's folder
 GOAL_CHARS = 1435
 
 
@@ -953,8 +952,6 @@ class Dispatch2(DispatchWorld):
 
 
 class StartFolder(DispatchWorld):
-    # the runtime lets a session's shell write the whole folder it starts in
-
     def setUp(self):
         super().setUp()
         self.ready()
@@ -1282,8 +1279,6 @@ class Dispatch3(DispatchWorld):
 
 
 class WorkerPython(DispatchWorld):
-    # a worker's hooks run the python3 they find, and under an old one they check nothing
-
     def setUp(self):
         super().setUp()
         self.ready()
@@ -1458,7 +1453,6 @@ ORDERS = int(os.environ.get('ORDERS', 15))
 
 class WorkerWorld(DispatchWorld):
     def settle(self, item='W-1'):
-        # nothing is settled here but by the commands a refusal prints
         pass
 
     def setUp(self):
@@ -1475,7 +1469,6 @@ class WorkerWorld(DispatchWorld):
         return (None, 'claude agents failed: no answer') if self.rows is None else (json.dumps(self.rows), '')
 
     def person(self, n, **more):
-        # the list prints no `state` and no `id` for a person's open session
         return {'pid': 7, 'cwd': '/x', 'kind': 'interactive', 'startedAt': int(time.time() * 1000), 'sessionId': sid(n), 'name': 'me',
                 'status': 'busy', **more}
 
@@ -1484,7 +1477,6 @@ class WorkerWorld(DispatchWorld):
                 'name': 'w', 'state': word, **more}
 
     def listed(self, *rows):
-        # the runtime lists the controller's own open session too
         self.rows = [self.person(99), *(self.row(*r) if isinstance(r, tuple) else r for r in rows)]
 
     def prompt(self, n, item='W-1'):
@@ -3832,7 +3824,6 @@ class Confirm(Case):
         real = run.record_spawns
 
         def failing(what):
-            # the mock code host needs locks and the disk for its own answer
             def record(*args, **more):
                 with broken(self.ws, what):
                     return real(*args, **more)

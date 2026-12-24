@@ -782,7 +782,6 @@ DAMAGED = {
 
 
 def damage(ws, text):
-    # None leaves a folder there, which root cannot read as a file either
     f = agent.kept(ws) / 'outward.json'
     f.parent.mkdir(parents=True, exist_ok=True)
     if text is not None:
@@ -931,7 +930,6 @@ class ReadyThenCommit(AtReady):
 
     def test_an_old_proof_at_ready_is_always_said_and_no_outward_act_happens_twice(self):
         standing = run.LADDER[run.LADDER.index('Ready'):run.LADDER.index('Merged')]
-        # the commits of the records are not under test and take most of the time
         quick = mock.patch.object(common, 'storage_of', return_value='folder')
         quick.start()
         self.addCleanup(quick.stop)
@@ -2219,8 +2217,6 @@ class Monitor(test_agent.World):
 
 
 class Seeds(unittest.TestCase):
-    # workspace mode files are not rewritten on upgrade: these are the lines a team copies
-
     def text(self, rel):
         return ' '.join((HERE.parent.parent / rel).read_text().split())
 

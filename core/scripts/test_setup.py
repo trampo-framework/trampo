@@ -38,7 +38,7 @@ slots: mock
 rules:
   - Client names never go into a commit message
 '''
-SHOWN_AT = 1767603600.0  # 2026-01-05T09:00Z, the minute testenv stamps a sitting's first line with
+SHOWN_AT = 1767603600.0
 
 
 class Case(unittest.TestCase):

@@ -86,14 +86,11 @@ class TheTestListsEveryCheck(unittest.TestCase):
         names = re.findall(r"\(\s*'(\w+)',\s*lambda", order)
         names += re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)
         before = {n for n in names if order.index(f"'{n}'") < order.index("'gated_why'")}
-        # these give no verdict that a raise could hide, or are the gate's own inputs
         before -= {'unreadable', 'above', 'lookup'}
         self.assertEqual(before - set(BEFORE_GATED) - set(SHELLREAD), set())
 
 
 class AnUnreadableFolder(unittest.TestCase):
-    # Path.exists raises for EACCES and long names on 3.12 and 3.13
-
     def run_entry(self, py, cwd):
         data = {'tool_name': 'Bash', 'tool_input': {'command': 'git config user.name x'}, 'cwd': cwd, 'session_id': 's1'}
         return subprocess.run([py, '-B', str(HERE / 'hooks.py'), 'gate'], input=json.dumps(data), text=True,
