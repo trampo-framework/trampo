@@ -3449,7 +3449,7 @@ class Fence(DispatchWorld):
         goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
         self.assertIn('which message of your controller you wait for', goal)
         self.assertIn('no work left you can do', goal)
-        self.assertIn('That wait leaves it open; else close it there: --outcome done', goal)
+        self.assertIn('A wait leaves it open; else close it: --outcome done', goal)
         self.assertNotIn('and close it there', goal)
         for path in sorted((str(Path(self.tmp.name).resolve()), str(self.tmp.name)), key=len, reverse=True):
             goal = goal.replace(path, '')
@@ -3462,7 +3462,7 @@ class Fence(DispatchWorld):
             self.go()
         goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
         self.assertNotIn('you wait for', goal)
-        self.assertNotIn('That wait', goal)
+        self.assertNotIn('A wait', goal)
         self.assertIn('and close it there: --outcome done', goal)
 
     def test_with_no_address_for_the_dispatcher_the_worker_follows_no_message(self):
