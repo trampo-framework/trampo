@@ -1,34 +1,4 @@
 #!/usr/bin/env python3
-"""The review agent: the first agent built on the agent foundation in agent.py. It reviews each open change request at
-its head commit, one worker per change, and comments; it never approves, merges, pushes or resolves.
-
-  agent.py --ws W run NAME            one tick (agents/NAME.yaml says kind: review)
-  agent.py --ws W reviewed NAME REVIEW --findings FILE --diff FILE
-                                      a worker's last word: the next tick checks its findings and posts what passes
-  agent.py --ws W not-reviewed NAME REVIEW WHY
-                                      a worker's word that it could not review the change, and why
-
-agents/NAME.yaml (kind: review): assignee (the name the code host shows on the agent's comments), cap, interval, launch
-(a program that makes a worktree for one review request, starts its worker, and prints the worktree as its last line),
-review_minutes, intake_hours, max_comments, reviewer (single, the default, or lens).
-
-`reviewer: lens` briefs the one worker to run three finders (general, failure paths, contracts) and the security pass, then a
-verifier, through sessions/<review>/review-lens.md. The verifier's drops are checked here: a drop as intended needs words
-the change's added lines or the item's criteria hold, and is never allowed for data loss, money, security or a crash; a drop
-as pre-existing needs cited lines the code host's diff leaves unchanged. `review_daily_cost_cap` in workspace.yaml (dollars
-over the UTC day's review sessions) sends later reviews of the day to the single pass.
-
-A change whose diff touches a marked area (review_check.py --security) gets the security pass. The tick reads that diff
-from the code host, never the one a worker hands over: the worker traces each marked file, a secret in the diff is posted
-under its variable's name and its value is left out of all the review posts and keeps, and for a dependency manifest the
-tick reads the findings slot `at` the change's base and head. A critical or high finding at head that base does not have
-blocks the change, with a proof extract under sessions/agents/extracts/. Whatever stopped the pass is said on the change
-as not a pass.
-
-A change an item's hand-over names (outward.json, read the other way round) also gets its verification evidence: the tick
-writes sessions/<review>/review-evidence.md for the worker, and adds one MAJOR finding itself when the item's QA report has
-no PASS naming the review's exact head.
-"""
 import hashlib
 import json
 import math
@@ -127,13 +97,12 @@ the finding standing.
 
 
 class Unread(ValueError):
-    """A worker's file the tick will not read, said in words that quote nothing of the worker's."""
+    # said in words that quote nothing of the worker's
+    pass
 
 
 def tree_of(ws, said):
-    """The worktree the launch program made for a change, from the last line it printed, or None: an existing absolute folder
-    that is neither the workspace nor one holding it or the home folder. Recorded at launch, it is where the evidence is
-    checked, whatever folder a worker's word names."""
+    # recorded at launch: evidence is checked here, whatever folder a worker's word names
     p = Path(str(said).strip())
     if not p.is_absolute() or not p.is_dir():
         return None
@@ -144,9 +113,7 @@ def tree_of(ws, said):
 
 
 def from_unit(ws, ref, tree, path, what):
-    """The bytes of the file a worker's word names as its `what`, read only from the change's own folders, sessions/<ref>/
-    and the worktree recorded at launch, and never through a link. The tick runs outside every sandbox, so a word naming
-    any other file would have it read, and post from, whatever the tick can read."""
+    # the tick runs outside every sandbox: any other file a word names would be read, and posted from
     p = os.path.abspath(str(path or ''))
     real = Path(os.path.realpath(os.path.dirname(p))) / os.path.basename(p)
     for base, lead in ((Path(os.path.realpath(Path(ws) / 'sessions')), (ref,)), (Path(tree) if tree else None, ())):
@@ -169,15 +136,12 @@ def from_unit(ws, ref, tree, path, what):
 
 
 def subject_of(ref):
-    """The code host's name for a change as a ledger subject and file name: it is someone else's text."""
+    # the code host's name for a change is someone else's text
     return re.sub(r'[^A-Za-z0-9_.-]', '-', str(ref))[:40] or 'unnamed'
 
 
 def linked_items(ws, ref):
-    """({the items that name this review request}, [what could not be read]). A review is named by the card agent's
-    hand-over record (outward.json) and by a row of a trusted run's ledger (run.trusted_runs: a worker writes
-    sessions/<item>/, so a folder named after an item is no run). The recorded review is the code host's own id, which
-    carries the repository (<repository>#<number>) when the team has more than one, and no record keeps one apart."""
+    # a worker writes sessions/<item>/, so a folder named after an item is no run
     import outward
     problems, read = [], {}
     try:
@@ -207,9 +171,7 @@ def linked_items(ws, ref):
 
 
 def item_of(ws, ref):
-    """(the items that name this review request, the sentence a summary and the evidence file carry, what could not be read,
-    for the tick's notes). Every item that names the change must prove its head: no worker-written record can take an item
-    out of the check, only add one. What could not be read is said whether or not an item was found."""
+    # a worker-written record can only add an item to the check, never take one out
     items, problems = linked_items(ws, ref)
     gone = '; '.join(problems)
     if len(items) > 1:
@@ -223,7 +185,6 @@ def item_of(ws, ref):
 
 
 def unchecked_why(head):
-    """Why a head cannot be matched to a QA pass, or None."""
     if not head:
         return 'the code host gave no head commit'
     if not HEAD.fullmatch(head):
@@ -239,21 +200,18 @@ def cut(text, limit):
 
 
 def fenced(label, body):
-    """What others wrote, between two lines that carry a key taken from the text itself, so the text cannot close its own
-    fence."""
+    # the key comes from the text itself, so the text cannot close its own fence
     key = hashlib.sha256(body.encode('utf-8')).hexdigest()[:12]
     return f'{label} ({DATA}):\n--- data begin {key} ---\n{body}\n--- data end {key} ---\n'
 
 
 def proven_at(text, head):
-    """(whether the last QA pass is a PASS whose heading names `head`, the head that pass names, its verdict line)."""
     seen, line = event.qa_head_of(text or '')
     return bool(line == 'PASS' and seen and seen == str(head).lower()), seen, line
 
 
 def verdict_word(line):
-    """The verdict word a QA report's Verdict line carries, from the template's fixed list, else None: free text in the line
-    is never repeated in a comment."""
+    # free text in the line is never repeated in a comment
     line = (line or '').strip()
     return line if line in ('PASS', 'FAIL', 'CANNOT-VERIFY') else 'SKIPPED' if line.startswith('SKIPPED') else None
 
@@ -279,8 +237,6 @@ def ci_section(row, head):
 
 
 def runbook_section(ws, ref):
-    """The system runbooks (runbooks/systems/<system>.md) of the systems this change touches: a system is touched when its
-    name is a folder or a file name in a path the code host's diff changes."""
     hosted, why = answered(ws, 'code-host', 'diff', ref)
     hosted, why = diff_text(hosted) if hosted is not None else (None, why)
     if hosted is None:
@@ -325,7 +281,6 @@ def evidence_text(ws, rec, row):
 
 
 def give_evidence(ws, rec, row):
-    """Write what the worker reads before it forms a finding, into its own folder, and a note when that fails."""
     ref = rec['ref']
     if not colours.ITEM.fullmatch(ref):
         return [f'{ref}: its name is not a plain folder name, so the verification evidence was not written']
@@ -337,7 +292,6 @@ def give_evidence(ws, rec, row):
 
 
 def unproved(ws, items, head):
-    """[(item, the sentence on what its QA report shows)] for each item whose QA report has no PASS naming `head`."""
     out = []
     for item in items:
         rel = f'sessions/{item}/qa-report.md'
@@ -353,9 +307,7 @@ def unproved(ws, items, head):
 
 
 def proof_gap(ws, rec):
-    """(the one finding for a change whose items are known and whose QA reports do not all have a PASS naming the review's
-    exact head, or None; whether every report proves the head). It is built here, from the reports, and the worker's file
-    never decides it."""
+    # built here from the reports: the worker's file never decides it
     items, head = rec.get('items') or [], str(rec.get('head') or '')
     if not items or rec.get('unchecked'):
         return None, False
@@ -381,7 +333,7 @@ def post(ws, ref, name, text):
 
 
 def not_reviewed(ws, name, ref, rec, why, now):
-    """Said on the change itself, so nobody reads the agent's silence as a pass; a person is told when even that fails."""
+    # said on the change itself, so nobody reads the agent's silence as a pass
     text = (f'Not reviewed by {name}: {shown(why, 200)}. {NOT_A_PASS}: a person reviews this change, or {name} tries again '
             'in a day.')
     said = [] if post(ws, ref, name, f'severity: note\n{text}\n') else [f'{ref}: the code host refused the note too']
@@ -392,7 +344,7 @@ def not_reviewed(ws, name, ref, rec, why, now):
 
 
 def no_head(ws, name, ref, now):
-    """Without a head commit a new commit cannot be told from none, so the review stops counting for anything later."""
+    # without a head a new commit cannot be told from none, so this review counts for nothing later
     said = [] if post(ws, ref, name, f'severity: note\n{name} reviewed this change once. Later pushes cannot be re-reviewed '
                       f'because the code-host adapter gives no head commit: anything pushed after this review is not reviewed. '
                       f'{NOT_A_PASS}.\n') else [f'{ref}: the code host refused the note']
@@ -406,13 +358,11 @@ def line_key(text):
 
 
 def cited(rec, f):
-    """The line keys of the lines a finding cites, from line to end_line, as the worktree holds them."""
     lines = review_check.held_lines(rec['tree'], f['path'])
     return [line_key(l) for l in lines[f['line'] - 1:int(f.get('end_line') or f['line'])]] if lines else []
 
 
 def snapshot(rec):
-    """{path: line keys in file order} of the files a change touches, as the worktree holds them at the head just reviewed."""
     out, room = {}, SNAP_LINES
     for path in rec.pop('paths', []):
         lines = review_check.held_lines(rec['tree'], path)
@@ -426,15 +376,13 @@ def holds(file_keys, keys):
 
 
 def earliest_same(rec, spot):
-    """The first earlier reported head whose copy of the cited file holds the cited lines, in a row, as they read now, or None."""
     for head, files in rec.get('snaps', {}).items():
         if head != rec.get('head') and holds(files.get(spot['path'], []), spot.get('keys') or []):
             return head
 
 
 def fixed_by_later_head(rec, text):
-    """Whether a later head than the one a finding was posted at no longer holds the lines it cites, in a row. Unknown, so no,
-    when the head, the worktree, the file or the lines are not there to compare."""
+    # False when there is nothing to compare: unknown is no
     spot = SPOT.search(text)
     p = rec.get('posted', {}).get(spot[0].strip('() ')) if spot else None
     if not p or not p.get('keys') or not p.get('head') or not rec.get('head') or p['head'] == rec['head'] or not rec.get('tree'):
@@ -444,9 +392,9 @@ def fixed_by_later_head(rec, text):
 
 
 def lesson(ws, rec, finding, why, now):
-    """A candidate only. The heading quotes nothing, because the health check reads a heading as a claim, and the entry
-    names no account: the change on the code host says who. None for a held-out change, which never tunes the reviewer."""
+    # the heading quotes nothing, as the health check reads a heading as a claim, and no account is named
     import review_judge
+    # a held-out change never tunes the reviewer
     if rec['subject'] in review_judge.subjects(ws):
         return None
     spot = SPOT.search(str(finding.get('text') or ''))
@@ -483,8 +431,7 @@ def proposal(form, cls, day, sid, counts, row=''):
 
 
 def family_due(events, labelled, by, held):
-    """[(family, counts)] of the one family to propose a standard for: the most common that meets the bar of a check on two or
-    more changes, or none while a family's candidate waits for a person. Only labels too rare to count by themselves count."""
+    # only labels too rare to count by themselves count here
     families = {f: (f'{f}-family', 'standard') for f in review_check.FAMILIES[:-1]}
     if any(k in families.values() and status.lower().startswith('candidate') for k, (status, _) in held.items()):
         return []
@@ -506,10 +453,7 @@ def family_due(events, labelled, by, held):
 
 
 def promote(ws, name, now):
-    """The daily pass, at most once a day: from the labelled findings of each category, a candidate in lessons.md for the
-    strongest form the class can take, at most one for a family of rare labels, and an owner-only line the day a person's
-    acceptance is first read. A candidate a person decided stays in the file, so nothing is proposed twice. Returns the
-    files written."""
+    # a candidate a person decided stays in the file, so nothing is proposed twice
     day = f'{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}'
     done = mark(ws, name, 'promoted')
     if done.is_file() and done.read_text(encoding='utf-8') == day:
@@ -560,7 +504,6 @@ def promote(ws, name, now):
 
 
 def outcomes(ws, name, cfg, rec, now):
-    """Ledger lines for what the agent posted and what people said of it, and the runaway check."""
     rows = slot_rows(ws, 'code-host', 'findings', rec['ref'])
     if rows is None:
         return [], []
@@ -603,7 +546,7 @@ def outcomes(ws, name, cfg, rec, now):
         risk, m = RISK.match(text), DECIDED.match(text)
         word, i, reason = ('accept-risk', risk[1], risk[2].strip()) if risk else (m[1].lower(), m[2], m[3]) if m else (None, '', '')
         i = i.rstrip('.')
-        # a rejection keeps a finding from being raised again, so the change's author deciding would silence its own review
+        # a rejection keeps a finding from coming back, so an author who decides would silence their own review
         if (r in by_me or not word or seen.get(i) != 'posted' or not rec.get('author') or same(r.get('by') or '', rec['author'])
                 or word == 'accept-risk' and not reason):
             continue
@@ -749,7 +692,7 @@ def tick(ws, name, now=None):
 
 
 def without(value, secrets):
-    """The worker's value with each secret the diff writes left out, before any of it is cut short, posted or kept."""
+    # the caller runs this before any of it is cut short, posted or kept
     if isinstance(value, str):
         return review_check.hidden(value, secrets)
     if isinstance(value, list):
@@ -760,7 +703,6 @@ def without(value, secrets):
 
 
 def host_diff(ws, ref):
-    """The code host's diff of a change as text, or None when it gives none."""
     hosted = answered(ws, 'code-host', 'diff', ref)[0]
     return diff_text(hosted)[0] if hosted is not None else None
 
@@ -770,11 +712,7 @@ def listed_changes(ws):
 
 
 def day_spend(ws, name, now):
-    """Dollars the agent's review sessions of the UTC day of `now` cost at the team's prices: the sessions its spawn lines of
-    that day's ledger name. A session that cannot be read (unpriced, unknown or still running) counts as the day's largest
-    priced one, and a day with sessions and none priced is at infinity, so the cap holds. So is a day whose ledger cannot be
-    read: a line that is not an event, bytes that do not decode, a folder, a link, a file that will not open, and a session
-    cost that is negative, not finite or not a number."""
+    # what cannot be read counts as the day's largest priced session, or as infinity, so the cap holds
     import review_judge
     sid = f'{name}-{datetime.fromtimestamp(now, timezone.utc):%Y%m%d}'
     try:
@@ -792,7 +730,6 @@ def day_spend(ws, name, now):
 
 
 def daily_cap(raw):
-    """The cap in dollars, or None when it is not a finite number above zero."""
     if isinstance(raw, bool):
         return None
     try:
@@ -803,9 +740,6 @@ def daily_cap(raw):
 
 
 def reviewer_for(ws, cfg, now):
-    """(single or lens, a sentence for the summary or None). Under lens, a day that has spent the cap sends the review to the
-    single pass, and so does a cap that is set and cannot be read; no prices leave the review as configured and say so. A
-    single review is never noticed."""
     if str(cfg.get('reviewer') or 'single') != 'lens':
         return 'single', None
     conf = approval.approved_config(ws)
@@ -831,8 +765,6 @@ def reviewer_for(ws, cfg, now):
 
 
 def give_lens(ws, rec):
-    """Write the lens brief for a lens review, or remove an earlier one; a lens review whose brief cannot be written runs
-    single. The tick's notes. Nothing is built from a reference that is not a plain folder name."""
     ref = rec['ref']
     if not colours.ITEM.fullmatch(ref):
         if rec['reviewer'] == 'lens':
@@ -864,8 +796,7 @@ NEAR_QUOTE = 20
 
 
 def criteria_sections(text):
-    """[text] of each acceptance criteria section of an item's record: a heading naming them, to the next heading of the same
-    or a higher level. The rest of the record is never a place a quote may come from."""
+    # the rest of the record is never a place a quote may come from
     out, level, lines = [], None, []
     for line in str(text or '').splitlines():
         m = re.match(r'^(#{1,6})\s', line)
@@ -884,8 +815,7 @@ def pnorm(path):
 
 
 def canonical(path):
-    """Whether a finding's path is already written the way the diff writes it: relative, with no empty, `.` or `..` part, no
-    a/ or b/ prefix, no backslash and no surrounding space. A drop never stands for any other spelling."""
+    # a drop never stands for any other spelling
     if not isinstance(path, str) or not path or path != path.strip() or '\\' in path:
         return False
     parts = path.split('/')
@@ -893,17 +823,14 @@ def canonical(path):
 
 
 def protected(f, areas, marks):
-    """Whether a finding is in the security lens or category, or its file is in a marked area, by the diff's areas or by its own
-    name. No drop stands for it."""
+    # no drop stands for one of these
     path = pnorm(f.get('path'))
     return (f.get('lens') == 'security' or re.sub(r'[\s_]+', '-', str(f.get('category')).strip().lower()) == 'security'
             or any(path in {pnorm(p) for p in paths} for paths in areas.values()) or review_check.marked_path(f.get('path'), marks))
 
 
 def scanned(diff):
-    """({path: [(new line, text, hunk number)] of added lines}, {path: {new lines that are or touch a removal}}, {path: {hunk
-    number: (first new line, last)}}) of a diff as `review_check.walk` reads it, the path as pnorm reads it. A removal marks
-    the line before it and the one after."""
+    # a removal has no new line of its own, so it marks the line before it and the one after
     added, touched, spans = {}, {}, {}
     for kind, path, at, text, hunk in review_check.walk(diff or ''):
         key = pnorm(path)
@@ -917,8 +844,6 @@ def scanned(diff):
 
 
 def intended_allowed(f, areas, marks):
-    """Whether a finding may be dropped as intended: its category is one of LOW_RISK and it is not `protected`. Any other
-    category, a missing one or one that is not text keeps the finding."""
     category = f.get('category')
     if not isinstance(category, str) or re.sub(r'[\s_]+', '-', category.strip().lower()) not in LOW_RISK:
         return False
@@ -926,11 +851,7 @@ def intended_allowed(f, areas, marks):
 
 
 def drop_allowed(f, lens, areas, marks):
-    """Whether a finding may be dropped at all, as intended or as pre-existing; each kind then needs its own evidence. A quote
-    can come from the change's own added lines, so its author controls it, and unchanged lines do not mean the change left
-    them working: a contracts finding is about exactly that. So a drop stands only for a lens that is a word other than
-    contracts (`lens` as the finding wrote it: anything else is read as contracts), a severity that ranks medium or low on
-    the shipped scale (a missing or unmapped one ranks critical), and a category intended_allowed accepts."""
+    # the author controls the added lines a quote comes from, and unchanged lines may no longer work
     if lens is not None and not isinstance(lens, str) or re.sub(r'[\s_]+', '-', str(lens or '').strip().lower()) == 'contracts':
         return False
     rank = severity.rank(f.get('severity'), severity.table(None, review_check.CODE), set()) if isinstance(f.get('severity'), str) else 0
@@ -938,7 +859,6 @@ def drop_allowed(f, lens, areas, marks):
 
 
 def merged_duplicates(findings, table):
-    """(findings with same-run duplicate copies merged, how many copies went); security findings never merge."""
     slug = lambda w: re.sub(r'[\s_]+', '-', str(w or '').strip().lower())
     title = lambda f: re.sub(r'[\W_]+', ' ', str(f.get('title') or '').casefold()).strip()
     span = lambda f: (f.get('line'), f.get('line') if f.get('end_line') is None else f.get('end_line'))
@@ -1003,14 +923,7 @@ def merged_duplicates(findings, table):
 
 
 def verified(findings, hosted, sections, marks):
-    """(the findings that stay, the summary's sentences) of a lens review once the verifier's drops are checked. A drop stands
-    only when it holds, and never for a path that is not `canonical`, nor for a `protected` finding. As intended: the category
-    is a low-risk one (intended_allowed), the file is one the diff touches, the cited range is at most MAX_CITED lines, and the
-    quote (12 characters or more) is in the added lines of that file, in the hunk nearest the cited lines and within 20 lines
-    of them, or in one acceptance criteria section. As pre-existing: no line from the first cited to the last is added or beside
-    a removal in the code host's diff, which must be there. Either kind also needs drop_allowed. Any other drop leaves the
-    finding in. A finding in no known lens is kept as general and counted, a security one in the security lens. Only an
-    entry that is not a dict is set aside."""
+    # a drop that fails any check leaves its finding in
     slug = lambda w: re.sub(r'[\s_]+', '-', str(w or '').strip().lower())
     added, touched, spans = scanned(hosted) if hosted is not None else ({}, {}, {})
     touched_files = {pnorm(e[1]) for e in review_check.walk(hosted or '') if e[0] == 'file'}
@@ -1062,8 +975,6 @@ def verified(findings, hosted, sections, marks):
 
 
 def comment_counts(tree, hosted, kept):
-    """The comment measure of a change, from the code host's diff and the worktree at its head, or None without that diff
-    or past MEASURE_MAX characters of Python files. A flag is confirmed when a posted std-01 finding sits on one of its comment's lines."""
     if hosted is None:
         return None
     try:
@@ -1078,10 +989,7 @@ def comment_counts(tree, hosted, kept):
 
 
 def checked(ws, rec, findings, diff, labels, now, hold=False):
-    """(summary paragraph, finding paragraphs, what to remember of each posted finding, files written, the comment measure
-    or None): the evidence rules,
-    the team's suppressions and the security pass applied in code, so a worker cannot post past them. A label that maps to
-    no rank goes into labels."""
+    # the rules hold here in code, so a worker cannot post past them
     if not rec.get('tree'):
         raise Unread('the launch program named no worktree for this change, so its evidence cannot be checked')
     data = json.loads(from_unit(ws, rec['ref'], rec['tree'], findings, 'findings file'))
@@ -1168,9 +1076,7 @@ def checked(ws, rec, findings, diff, labels, now, hold=False):
 
 
 def security(ws, rec, data, diff, unread, kept, secrets, labels, now):
-    """(finding paragraphs, the summary's sentences, files written) of the security pass over the code host's diff of a
-    change: each secret it writes named by its variable, each marked file traced, and the findings at a dependency change's
-    head set against its base. Whatever stopped the pass, the diff not given included, is said as not a pass."""
+    # whatever stopped the pass, a diff not given included, is said as not a pass
     if diff is None:
         return [], [f'{NOT_A_PASS}: the code host gave no diff of this change to run the security pass on ({shown(unread, 200)}).'], []
     named = ' '.join(f"{f.get('title')} {f.get('body')}" for f in kept if f.get('category') == 'security')
@@ -1194,9 +1100,7 @@ def security(ws, rec, data, diff, unread, kept, secrets, labels, now):
 
 
 def against_base(ws, rec, labels, now):
-    """(blocking finding paragraphs, critical or high findings at base gone at head, why the comparison could not run or
-    None, the extract written) of the findings slot's answers `at` the change's base and head. The tick asks, since a worker
-    holds no credential, and keys each finding by its source and id."""
+    # the tick asks, since a worker holds no credential
     seen = {}
     for side in ('base', 'head'):
         commit = str(rec.get(side) or '')
@@ -1219,8 +1123,7 @@ def against_base(ws, rec, labels, now):
 
 
 def extract(f, review, seen, new, fixed):
-    """The proof a later fix cites: ids, ranks and sources at base and head, and the hash of each raw answer. Never the
-    rows' other fields, which may carry advice or a secret."""
+    # never a row's other fields, which may carry advice or a secret
     bare = lambda rows: [{'id': r['id'], 'rank': r['rank'], 'source': r['source']} for r in rows]
     side = lambda s: {'commit': seen[s][0], 'sha256': hashlib.sha256(seen[s][2].encode('utf-8')).hexdigest(),
                       'findings': bare(seen[s][1].values())}
@@ -1230,8 +1133,7 @@ def extract(f, review, seen, new, fixed):
 
 
 def reported(ws, name, ref, why=None, findings=None, diff=None):
-    """A worker's last word on its change, left for the tick: posting from the worker would skip the pause and the
-    damaged-state check the tick opens with."""
+    # posting from the worker would skip the pause and the damaged-state check the tick opens with
     spec(ws, name)
     if ref not in load(ws, name, 'pool') or ref not in load(ws, name, 'reviews'):
         raise SystemExit(f'agent.py: {name} has no worker on {ref}, so there is nothing to report')
@@ -1241,13 +1143,11 @@ def reported(ws, name, ref, why=None, findings=None, diff=None):
 
 
 def reviews_reported(ws, recs, ref):
-    """Changes reviewed before `ref`: those whose ledger ended done, and those reviewed and still open."""
     ended = {e['sid'] for e in load_events(ws)[0] if e.get('kind') == KIND and e.get('ev') == 'end' and e.get('outcome') == 'done'}
     return len(ended) + sum(1 for r, x in recs.items() if r != ref and x.get('state') == 'reviewed')
 
 
 def report(ws, name, ref, said, pool, recs, now):
-    """(ledger paths, notes) of one worker's word applied: its checked findings posted, or not reviewed and why."""
     if said.get('verb') not in ('reviewed', 'not-reviewed') or ref not in pool or ref not in recs:
         return [], [f'{shown(ref, 40)}: a report on a change {name} has no worker on was set aside']
     rec, why = recs[ref], None if said['verb'] == 'reviewed' else str(said.get('why') or 'no reason given')

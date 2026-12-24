@@ -53,12 +53,11 @@ def blocks(line):
 
 
 def program(command):
-    """The program a shell command starts with, by its bare name. Arguments are never read."""
-    # ponytail: first command only, split on spaces. A pipeline's later programs and a quoted path are not counted;
-    # a shell parser would count them
+    # ponytail: a pipeline's later programs and a quoted path are not counted; a shell parser would count them
     for word in str(command).split():
         if '=' in word or word in ('sudo', 'env', 'time'):
             continue
+        # the arguments after it are never read
         name = word.rsplit('/', 1)[-1]
         return name if NAME.fullmatch(name) else None
     return None
