@@ -43,8 +43,8 @@ The same steps in words:
 5. **Gate.** A command the team listed as gated, or a change to a control file, waits for a person. The rule is:
    draft, show, wait.
 6. **Approval.** The gate opens on an approver's own typed yes naming the subject, on their bare yes through the
-   ask slot, or on a standing grant. The hook writes the yes to the ledger. A yes with a condition is a new
-   question. An unanswered ask is a no.
+   ask slot, or on a standing grant. The hook writes the yes to the ledger when the action is tried. A yes
+   with a condition is a new question. An unanswered ask is a no.
 7. **Close.** A session ends `done` only with how the goal was checked. A card session also needs a QA verdict:
    the close reads the last `Verdict:` line of `sessions/<card>/qa-report.md` and refuses a done close unless it
    is `Verdict: PASS`, or a recorded skip (`Verdict: SKIPPED: <reason>`, no way to check it now) that an approver

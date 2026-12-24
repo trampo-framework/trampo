@@ -66,7 +66,6 @@ def flat(text):
 
 
 def releases():
-    """[(version, its steps)] of every release that brought a file, oldest first."""
     return sorted(((numbers(f.stem), json.loads(f.read_text(encoding='utf-8'))) for f in UPGRADES.glob('*.json') if numbers(f.stem)),
                   key=lambda release: release[0])
 
@@ -83,7 +82,6 @@ def pinned(ws):
 
 
 def read(ws, *parts):
-    """held_text, with a folder or an unreadable file as a reason too."""
     try:
         return held_text(ws, parts)
     except IsADirectoryError:
@@ -93,7 +91,6 @@ def read(ws, *parts):
 
 
 def ledger_rows(ws, name):
-    """[(item, line in the run ledger, phase, line in the phase log)] of a run. CannotTell when either cannot be read."""
     rows, why = read(ws, 'sessions', name, 'run-ledger.md')
     if why:
         raise CannotTell(f'the run ledger of {name} cannot be read: {why}')
@@ -119,7 +116,6 @@ CONDITIONS = {'always': lambda ws: True, 'run': run_is_open, 'agents': lambda ws
 
 
 def left(ws, step):
-    """What is left of a step: None when it does not apply here, '' when it is done, else the words that say it."""
     if step['kind'] == 'person':
         return step['say'] if CONDITIONS[step['when']](ws) else None
     text, why = read(ws, *Path(step['file']).parts)
@@ -148,7 +144,6 @@ def version_step(ws, core):
 
 
 def step_line(version, step, words):
-    """(the step as one line, the name an approver's yes carries or None)."""
     name = approval.control_label(step['file']) if 'file' in step else None
     head = step.get('file', '') + (f", waits for an approver's typed yes naming {name}" if name else '')
     return f"[{dotted(version)}] {head}{': ' if head else ''}{words}", name
@@ -162,7 +157,6 @@ def older_words(ws, was, brought):
 
 
 def step_lines(ws, was, core):
-    """(the lines to print, how many steps are to do, whether words of older releases are listed)."""
     brought = releases()
     if core not in [version for version, _ in brought]:
         raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
@@ -184,12 +178,11 @@ def step_lines(ws, was, core):
         out.append(f'The steps of the versions after {dotted(was)} up to {dotted(LAST_WITHOUT_FILE)} are not listed here: read their '
                    'upgrade notes in CHANGELOG.md first.')
     return out + ['', 'To do, in this order:', *todo, '',
-                  f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}.",
+                  f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}. {approval.TRY_IT}",
                   f'Already done: {done}. Not for this workspace: {absent}.', *older], len(todo), bool(older)
 
 
 def needed(phase, versions, was, core):
-    """What the change of version asks for the item, or None."""
     if was == core or phase not in ('Open', 'parked', *runs.WORKED):
         return None
     again = 'park the item with `run.py write` and dispatch it again'
@@ -201,7 +194,7 @@ def needed(phase, versions, was, core):
 
 
 def yes_for(ws, version):
-    """The commit that last set this version, and its yes: a later one may have changed only a comment there."""
+    # the commit that last changed the file may have changed only a comment
     if common.storage_of(ws) != 'git':
         return 'on storage: files no commit says who approved it'
     ok, found = common.git(ws, 'log', '--format=%H', '-G', '^core_version:', '--', 'workspace.yaml')
@@ -221,7 +214,6 @@ def yes_for(ws, version):
 
 
 def version_lines(ws, name, events):
-    """The start of the run, each change a session noticed, and each later start on another version."""
     out, last = ['', f'Versions run {name} ran on, with the time in UTC at which a session recorded each:'], None
     for e in events:
         now = numbers(e.get('core_version'))
@@ -274,7 +266,6 @@ def item_lines(ws, name, was, core):
 
 
 def trampo_in(folder):
-    """The version of the Trampo in this folder, or None when it holds none."""
     try:
         plugin = json.loads((folder / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
         return str(plugin['version']) if plugin['name'] == 'trampo' and (folder / 'core/scripts/hooks.py').is_file() else None
@@ -292,7 +283,6 @@ def replay_waits(ws):
 
 
 def no_switch(ws, link, core):
-    """Why LINK may not be moved now and what to do, or None."""
     folder = Path(os.path.realpath(link.parent))
     if common.folder_id(ws) in map(common.folder_id, (folder, *folder.parents)):
         return f'{link} is inside the workspace, where no link may be: name one outside it'
@@ -308,7 +298,6 @@ def no_switch(ws, link, core):
 
 
 def reads(rel, lacks):
-    """The text of a file of this Trampo, or '' with what is wrong with it in `lacks`."""
     try:
         return (ROOT / rel).read_text(encoding='utf-8')
     except (OSError, ValueError) as e:
@@ -321,7 +310,6 @@ def commands_in(hooks):
 
 
 def not_whole(core):
-    """What a session started from this folder would lack, told from the files that name it."""
     lacks, plugin, programs = [], json.loads((ROOT / '.claude-plugin/plugin.json').read_text(encoding='utf-8')), {'core/scripts/prepush.py'}
     if not (isinstance(plugin.get('hooks'), str) and plugin.get('skills')):
         return ['.claude-plugin/plugin.json names no hooks or no skills']
@@ -358,7 +346,7 @@ def not_whole(core):
 
 
 def point(link):
-    """One step, though a call that opens the link in that instant may fail on some systems."""
+    # one step, though on some systems a call that opens the link in that instant may fail
     if not link.is_symlink():
         return os.symlink(ROOT, link)
     new = link.with_name(f'.{link.name}.{os.getpid()}.new')
@@ -371,7 +359,6 @@ def point(link):
 
 
 def undo_line(ws, link, old, before):
-    """What puts LINK back to what it itself points to now."""
     held, there = os.readlink(link), old / 'core/scripts/upgrade.py'
     back = f'To undo it: `ln -sfn {shlex.quote(held)} {shlex.quote(str(link))}`'
     if (link.parent / held).is_symlink():
@@ -382,7 +369,6 @@ def undo_line(ws, link, old, before):
 
 
 def switch_lines(ws, link, was, core):
-    """(whether LINK has to move, the lines for the person once it points here)."""
     old = Path(os.path.realpath(link)) if link.is_symlink() else None
     before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
     if old and common.folder_id(old) == common.folder_id(ROOT):

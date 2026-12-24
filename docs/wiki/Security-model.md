@@ -60,8 +60,8 @@ Known limits.
    not withdrawn, and a bare yes. A yes with a condition is a new question.
 3. **A standing grant.** See below.
 
-When the hook reads a yes it writes an `approve` line to the ledger with a hash of the message it read. An
-unanswered ask is a no.
+The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
+line to the ledger with a hash of the message it read. An unanswered ask is a no.
 
 ## What is gated
 
@@ -382,8 +382,11 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   a tab, a line break or an operator, so a carriage return belongs to it. bash and zsh differ on `$( )` around a heredoc and on `((`: both
   ways are read. The reading only adds refusals, covers a text given to `bash -c`, `eval` or a shell's heredoc too, and is dropped when it is not done 10
   seconds into the hook. PowerShell text and code in another language get none.
+  Still missed, in bash 3.2 only: a read after a `$( )` in double quotes whose comment holds a quote. That bash takes the quote
+  for a real one, so it ends the string later than zsh and this reading do:
+  `echo "$(true # '`, then `)"' )"`, then `cat .env # '`. The write of a control file in its place is refused.
 - The `secret-read` check refuses a `git commit` that takes text from a secret file (`-F`, `--file`, `-t`, `--template`,
-  `--pathspec-from-file`, or `-F - < .env`) or that only prints the diff of one it names (`--dry-run -v .env`) (new). Known ways
+  `--pathspec-from-file`, or `-F - < .env`) or that prints the diff of one it names (`-p .env`, `--dry-run -v .env`) (new). Known ways
   past: the other git commands that print a diff beside their work, such as `git status -v` and `git add -p .env`, since the check
   takes `status`, `add`, `checkout`, `restore` and `reset` for commands that print no content; and a commit that names no such file
   and prints or stores one through git's own configuration (`commit.template`, `commit.verbose`) or a variable.
@@ -396,7 +399,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   in single quotes that names a command in backticks passes in a worker, and so does a group inside a text given to a
   shell: `bash -c '(launchctl load x)'`. Still missed: a command in a heredoc whose body
   is given to a shell, or in a `case` inside a substitution that is an argument (`cat "$(case a in a) ...;; esac)"`,
-  `cat <(case a in a) ...;; esac)`); a control file written, or a push piped, in backticks or a quoted substitution; and
+  `cat <(case a in a) ...;; esac)`); a control file written in a substitution through a variable
+  set in it (`x=$(F=constitution.md; echo x > $F)`); a push piped in backticks or a quoted substitution; and
   zsh's own forms `repeat 3 { }`, `=( )`, `{x}` with no spaces and `if [[ ]] { }`.
 - **A `cd` or `pushd` that fails leaves the shell where it was.** When its folder can't be entered at the moment the gate
   looks, what follows is judged in both folders and the stricter answer counts. What only runs when the `cd` worked is not:

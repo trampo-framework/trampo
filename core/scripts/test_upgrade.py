@@ -177,6 +177,7 @@ class Steps(Case):
         for name, waits in (('AGENTS.md', True), ('agents/worker-prompt.md', True), ('workspace.yaml', True), ('modes/run.md', False)):
             line = next(l for l in lines if f'] {name}' in l)
             self.assertEqual("approver's typed yes" in line, waits, line)
+        self.assertIn(approval.TRY_IT, next(l for l in lines if l.startswith('Control files, so they wait')))
 
     def test_the_list_of_control_files_is_the_gates_own(self):
         self.put('modes/run.md', 'ours\n')

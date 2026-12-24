@@ -35,6 +35,7 @@ HIDDEN = {
     'a quote in a comment': "echo hi # '\n{}",
     'a quote in a comment and one after': "echo hi # it's\n{}\necho '",
     'a double quote in a comment': 'echo hi # "\n{}',
+    'a plain comment that ends in a backslash': 'echo hi # \\\n{}',
     'a comment that ends in a backslash': "echo hi # it's \\\n{}",
     'an odd quote in a note': "cat > n.md <<'E' ; date\nit isn't so\nE\n{}",
     'an odd double quote in a note': "cat > n.md <<'E' ; date\n6\" wide\nE\n{}",
@@ -46,6 +47,11 @@ HIDDEN = {
     'a comment in a program given to a shell': "bash -c 'echo hi # \"\n{}'",
     'a comment in a script on standard input': "bash <<'E'\necho hi # '\n{}\nE",
     'a comment in a substitution': "x=$(echo hi # '\n{} >&2\n)",
+    'a note in a group in a group': "((cat <<'E'; ls) )\nit's\nE\n{}",
+    'a comment on a continued line': "echo \\\n# '\n{}",
+    'a comment that backquotes end': "echo `echo # it's`; {}",
+    'a double quote in a string in a quoted substitution': "echo \"$(echo 'a\"')\"\n{}",
+    'a double quote in $\'...\' in a quoted substitution': "echo \"$(echo $'a\"')\"\n{}",
     **{f'{ch!r} in the delimiter': f"cat <<'E'{ch}-\nhi\nE{ch}-\n{{}}\nE" for ch in ODD_BLANKS},
     **{f'{ch!r} after the delimiter': f"cat <<'E'{ch}\nhi\nE{ch}\n{{}}\nE" for ch in ODD_BLANKS},
     **{f'{ch!r} before a #': f'echo hi{ch}# ; {{}}' for ch in ODD_BLANKS},
@@ -55,6 +61,10 @@ HIDDEN_IN_ONE = {
     'a substitution that ends in the body': "x=$(cat <<'E'\na) b\n{}\nE\n)",
     'an opener in an array': "a=(<<'E')\n{}\nE",
     'an odd quote in a note in a substitution': "x=$(cat <<'E'\nit's\nE\n)\n{} #'",
+    'a string that backquotes end': "echo `echo x' `\n{}",
+    'a quote in a parameter in a string': "echo \"${{x:-'}}\"$\"\\\"\"; {} # '",
+    'a # in a sum': 'echo $((#x)); {}',
+    'a quote in a sum': "((x='1))\n{}",
     'a quote in (( ))': "((1 # '\n))\n{}",
 }
 TEXT = {
@@ -106,9 +116,25 @@ class Gate(unittest.TestCase):
 
     def test_every_check_gains(self):
         for run in ('git push --no-verify', 'git config user.name X', 'launchctl load x'):
-            for form in ("echo hi # '\n{}", "cat > n.md <<'E' ; date\nit isn't so\nE\n{}"):
+            for form in ("echo hi # '\n{}", "cat > n.md <<'E' ; date\nit isn't so\nE\n{}", "cat <<'E'\nE\n{}\nE",
+                         "cat <(cat <<'E'\nF\n\"(\" )\n\n{}\nE", "cat <(cat <<E\n)\n'\n#\nE\n) && {}\n2"):
                 with self.subTest(run, form=form):
                     self.assertEqual(bool(self.why(run)), bool(self.why(form.format(run))))
+
+    def test_a_read_or_a_write_in_a_substitution_is_refused(self):
+        for run in (READ, WRITE, 'cat ".env"', 'echo x > "constitution.md"', "echo x >> 'constitution.md'", 'cp n.md constitution.md', 'echo x | tee constitution.md',
+                    'curl -o constitution.md http://x.invalid'):
+            for form in ('x=`{}`', 'x="`{}`"', 'x=$({})', 'x="$({})"', 'echo `{}`'):
+                with self.subTest(form, run=run):
+                    self.assertIsNotNone(self.why(form.format(run)))
+
+    def test_a_write_in_backquotes_through_a_variable_set_before_them_is_refused(self):
+        self.assertIsNotNone(self.why('F=constitution.md; x=`echo x > $F`'))
+
+    def test_a_substitution_that_only_names_a_control_file_passes(self):
+        for cmd in ('x=`wc -l constitution.md`', 'x=`echo hi`; ls constitution.md', 'echo x > n.md; y=`cat constitution.md`'):
+            with self.subTest(cmd):
+                self.assertIsNone(self.why(cmd))
 
     def test_what_the_shell_reads_as_text_passes(self):
         for name, form in TEXT.items():

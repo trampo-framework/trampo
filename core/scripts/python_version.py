@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stops a script under a Python older than 3.12. An older one runs this file and all that loads before it."""
+# an older Python runs this file and all that loads before it, so none of them may use newer syntax
 import json
 import os
 import sys
@@ -9,7 +9,7 @@ HOOKS_LOAD = (3, 11)
 
 
 def tell_once():
-    """At a typed prompt, since a resumed session fires no start hook and the gates are off in that one too."""
+    # at a typed prompt, since a resumed session fires no start hook
     import hashlib
     import tempfile
     try:

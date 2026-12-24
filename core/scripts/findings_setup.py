@@ -1,34 +1,4 @@
 #!/usr/bin/env python3
-"""A findings setup: findings/<name>.yaml, a control file the team keeps, saying what a findings agent acts on.
-
-  sources:      each source the findings slot lists, under its class
-    in:         acted on
-    platform:   backs more than one product: acted on, and its items say so
-    narrow:     only critical findings, and only when narrow_when holds
-    retired:    counted, never made an item, until a person moves it
-    out:        never touched
-  narrow_when:  the sentence a narrow source's finding must meet; needed once any source is narrow
-  later:        sources, each also classed under sources:, that take no worker or draft while a finding from any other
-                source the setup acts on still waits; optional
-  ranks:        the ranks acted on, from the one scale (severity.RANKS)
-  guards:       what the agent never does whatever a rule says, from GUARDS
-  proof:        one of the proof shapes (common.PROOF_SHAPES): a finding's worker gets the core's brief for it
-                (`proof_brief`) and the team's own method, findings/<name>.md, when it keeps one (`method`)
-  output:       item, ask or report
-  report:       the file under reports/ a report output writes; needed for one
-  interval:     minutes between runs
-  cap:          at most this many findings taken up in one run
-  rules:        each `- id:` a rule: `when:` the field tests a finding must meet, `reason:`, and `days:` it stays settled
-  protect:      each `- ` a condition, field tests as in `when:`, under which no rule settles a finding
-
-A field test is one line, `field: value` or `field: [value, value]`, over a field the findings slot's rows carry. A
-rule matches only when every field it tests is on the finding and holds; in protect, a field the finding lacks counts
-as holding, so unknown protects. findings_rules.py decides with them.
-
-A list is one `- name` per line, or one line of names split by commas. A source the slot lists and the setup classes
-nowhere is unmapped: counted, never touched, and told to a person once until it is classed. A setup that fails any check
-is not used at all.
-"""
 import re
 from pathlib import Path
 
@@ -59,8 +29,6 @@ def items(value):
 
 
 def entries(text, key, problems):
-    """The list under the top-level `key:`: each `- ` opens an entry of `name: value` lines, and a name with no value opens
-    a map of the lines indented under it."""
     out, inside, dash, sub = [], False, None, None
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.split(' #', 1)[0].rstrip()
@@ -96,12 +64,11 @@ def entries(text, key, problems):
 
 
 def report_problem(rel):
-    """Why a setup's report: path is not a file the agent may write, or None. Only a file under reports/: anywhere else a
-    session may read it as instructions, and no list of such places stays complete. Inside reports/, a runtime still
-    loads its instruction file names and dot folders from any folder it works in."""
+    # anywhere outside reports/ a session may read it as instructions, and no list of such places is complete
     path = Path(rel)
     if path.is_absolute() or '..' in path.parts or len(path.parts) < 2 or path.parts[0] != 'reports':
         return f'report: {shown(rel, 80)} is not under reports/; it names a file there, such as reports/findings.md'
+    # the runtime loads these from any folder it works in, reports/ included
     if path.name.casefold() in INSTRUCTION_FILES or any(part.startswith('.') for part in path.parts[1:]):
         return (f'report: {shown(rel, 80)} names a file a session reads as instructions; name it something else, '
                 'such as reports/findings.md')
@@ -109,7 +76,6 @@ def report_problem(rel):
 
 
 def tests(table, what, problems):
-    """{field: [values]} of one set of field tests, each field a name the slot's rows may carry and each value plain."""
     if not isinstance(table, dict) or not table:
         problems.append(f'{what} tests no field: each test is a line `field: value` or `field: [value, value]`')
         return {}
@@ -148,7 +114,6 @@ def rules_of(text, problems):
 
 
 def parse(text):
-    """(setup, []) when the text passes every check, else (None, every reason it cannot be used)."""
     aside = []
     head = common.parse_yaml(text, aside)
     problems = [f'it has no {k}:' for k in NEEDED if head.get(k) in (None, '')]
@@ -211,9 +176,6 @@ def misnamed(name):
 
 
 def agreed(ws, name):
-    """(setup, []) of findings/<name>.yaml as the team agreed it, never the copy here, else (None, every reason it cannot
-    be used). What a findings agent acts on. The setup carries `approver`: the one the record of that agreement names, or
-    None when none does, and then no rule settles anything."""
     if misnamed(name):
         return None, misnamed(name)
     rel = f'findings/{name}.yaml'
@@ -225,7 +187,6 @@ def agreed(ws, name):
 
 
 def read(ws, name):
-    """(setup, []) of findings/<name>.yaml as it stands here, else (None, every reason it cannot be used)."""
     rel = f'findings/{name}.yaml'
     if misnamed(name):
         return None, misnamed(name)
@@ -240,18 +201,15 @@ def read(ws, name):
 
 
 def proof_brief(shape):
-    """The core's brief for a proof shape (common.PROOF_SHAPES): how a read worker proves a finding that way."""
     return (Path(__file__).resolve().parent.parent / 'findings' / 'proofs' / f"{shape.replace(' ', '-')}.md").read_text(encoding='utf-8')
 
 
 def about_code(setup):
-    """Whether the setup's findings are about code, whose changes are versions of packages: a reproduction or a test first
-    proof. Any other proof shape is about something else, and its worker is told nothing of versions."""
+    # a change of code comes as a package version; a worker with any other proof is told nothing of versions
     return setup['proof'] in ('reproduction', 'test first')
 
 
 def method(ws, name):
-    """The team's own method beside its setup, findings/<name>.md, as the team agreed it, or '' when it keeps none."""
     return approval.approved_text(ws, f'findings/{name}.md').strip()
 
 
@@ -260,11 +218,9 @@ def source_class(setup, source):
 
 
 def unmapped(setup, listed):
-    """The sources the slot lists that the setup classes nowhere, each once."""
     return sorted({str(s) for s in listed if source_class(setup, s) == UNMAPPED})
 
 
 def unmapped_line(name, sources):
-    """The one line a person is told of a setup's unmapped sources."""
     return (f"findings/{name}.yaml classes {len(sources)} of the findings slot's sources nowhere, so each is counted and never "
             f"touched until a person classes it under sources: {', '.join(shown(s, 80) for s in sources)}")

@@ -35,7 +35,7 @@ NOT_FILLED, TIMED_OUT = 3, 124
 TIMEOUT = 60
 # the tracker verbs that change an item that exists; under an agent's name each waits for the ownership re-read
 ITEM_WRITES = ('claim', 'assign', 'move', 'comment', 'attach', 'colour')
-# a verb a team leaves out when its own flow has no answer to it: it exits 3, and what reads it keeps its behaviour from before
+# verbs a team may leave out: each exits 3, and what reads it keeps its behaviour from before
 OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and nothing it carries",
             ('tracker', 'fetch'): 'a person hands a session the file an item carries',
             ('tracker', 'attach'): 'a person attaches the file to the item',
@@ -79,8 +79,6 @@ def stub(name):
 
 
 def declared(manifest):
-    """{(slot, verb): True when needed, False when optional}: what a part's manifest says it calls, under `slots:` and
-    `optional_slots:` in its frontmatter, one line per slot with its verbs."""
     parts = manifest.split('---')
     head = common.parse_yaml(parts[1]) if len(parts) > 2 else {}
     out = {}
@@ -91,14 +89,13 @@ def declared(manifest):
 
 
 def needed_by(parts):
-    """{slot: whether a part needs it} for each slot the core and these parts, with the parts they depend on,
-    declare. A part that cannot be read here declares nothing anyone can trust, so then every core slot counts."""
     import setup
     shipped = setup.installed_parts()
     try:
         texts = [(CORE / 'module.md').read_text(encoding='utf-8')] + [
             (shipped[name] / 'module.md').read_text(encoding='utf-8') for name in setup.needs(parts)]
     except (KeyError, OSError):
+        # a part that cannot be read declares nothing anyone can trust
         return dict.fromkeys(SLOTS, True)
     out = {}
     for (name, _), needed in (call for text in texts for call in declared(text).items()):
@@ -107,23 +104,18 @@ def needed_by(parts):
 
 
 def team_names(ws):
-    """The team's own slots, here and as the team agreed them: a contract deleted or renamed here keeps its gates."""
+    # with the agreed names: a contract deleted or renamed here keeps its gates
     here = [f.name for f in (Path(ws) / 'slots').glob('*.yaml')]
     return sorted({n[:-len('.yaml')] for n in [*here, *approval.approved_names(ws, 'slots')] if n.endswith('.yaml')})
 
 
 def used(ws):
-    """{slot: whether it is needed} for each slot the workspace uses: those the core and the parts it lists declare,
-    and each slot the team declares itself, which it needs."""
     out = needed_by(common.chosen_parts(common.config(ws)))
     out.update(dict.fromkeys(team_names(ws), True))
     return out
 
 
 def team_slot(ws, name, agreed=False):
-    """(contract, problems) of a slot the team declares in slots/<name>.yaml: {'reads': {verb: [field, ...]}, 'writes':
-    {verb: effect class}}, or (None, problems) when there is no such slot here. `agreed` reads the file as the team
-    agreed it. A slot with any problem is refused whole."""
     rel = f'slots/{name}.yaml'
     if not NAME.fullmatch(str(name)):
         return None, [f'"{shown(name, 60)}" is not a slot name: 1 to 40 small letters, digits and dashes, a letter first']
@@ -165,14 +157,11 @@ def team_slot(ws, name, agreed=False):
 
 
 def team_gates(ws):
-    """(gate, pattern) for each write verb of the team's own slots that names its effect class, as the team agreed the
-    contract and as it stands here. The gate's name opens with the class, which is the strong class it is read as. A
-    slot whose contract is missing, unreadable or refused, in either reading, gates every call: its name says slot, so
-    no standing grant opens it."""
     out = {}
     for name in team_names(ws):
         readings = [team_slot(ws, name, agreed) for agreed in (True, False)]
         if any(why for _, why in readings):
+            # no standing grant opens a gate whose name says slot
             out[f'{name} slot calls, its contract not in force here'] = re.compile(rf'slot\.py \S+ {re.escape(name)}(?![\w-])')
         for contract, _ in readings:
             for verb, cls in ((contract or {}).get('writes') or {}).items():
@@ -182,7 +171,6 @@ def team_gates(ws):
 
 
 def team_refusal(ws, name, call):
-    """Why this call of a slot that is not a core slot must not run, or None when its contract declares the verb."""
     contract, why = team_slot(ws, name, agreed=True)
     if contract is None and name not in team_names(ws):
         return f"{name!r} is not a slot. The slots are: {', '.join([*SLOTS, *team_names(ws)])}" + ''.join(f' ({w})' for w in why)
@@ -197,7 +185,6 @@ def team_refusal(ws, name, call):
 
 
 def past(at, now):
-    """The seconds of `at` when it is a past time with its offset, else None."""
     try:
         t = datetime.fromisoformat(at.replace('Z', '+00:00')) if isinstance(at, str) and len(at) <= 40 else None
     except ValueError:
@@ -206,7 +193,6 @@ def past(at, now):
 
 
 def deploy_row(row, now):
-    """(the row with `at` in seconds, None), or (None, why the release monitor cannot use it)."""
     if not isinstance(row, dict):
         return None, 'a line is not one JSON object'
     names = [f for f in ('deploy', 'build', 'last_good') if not (isinstance(row.get(f), str) and DEPLOY_NAME.fullmatch(row[f]))]
@@ -223,8 +209,6 @@ def deploy_row(row, now):
 
 
 def deploy_rows(text, now):
-    """(rows, None): the production deploys a code host printed for one item, oldest first, or (None, why) when the answer
-    cannot be used. It is data from outside, so a time that does not parse never opens a window."""
     if len(text) > DEPLOYS_CHARS:
         return None, f'it printed over {DEPLOYS_CHARS} characters'
     rows = []
@@ -242,21 +226,17 @@ def deploy_rows(text, now):
 
 
 def diff_text(text):
-    """(the code host's diff of one change, None), or (None, why) when it is over the size read for one change."""
     return (None, f'it answered over {DIFF_CHARS} characters') if len(text) > DIFF_CHARS else (text, None)
 
 
 def plain(field, value):
-    """Whether a row may carry this value: an id or a source is a name, any other field a plain value, a number, true or
-    false, or nothing."""
     if field in ('id', 'source'):
         return isinstance(value, str) and bool((FINDING_ID if field == 'id' else PLAIN).fullmatch(value))
     return value in (None, '') or isinstance(value, (bool, int, float)) or isinstance(value, str) and bool(PLAIN.fullmatch(value))
 
 
 def finding_fault(verb, row, now):
-    """(the field a row the findings slot printed for `verb` is bad in, why it cannot be used), or None. The field is '' when
-    no one field is at fault or its name is not a name: a name from outside is never repeated."""
+    # a name from outside is never repeated
     if not isinstance(row, dict):
         return '', 'a line is not one JSON object'
     missing = [f for f in FINDING_FIELDS[verb] if f not in row]
@@ -285,18 +265,11 @@ def finding_fault(verb, row, now):
 
 
 def finding_row(verb, row, now):
-    """Why one row the findings slot printed for `verb` cannot be used, or None."""
     fault = finding_fault(verb, row, now)
     return fault and fault[1]
 
 
 def finding_rows(verb, text, now, table, unranked, aside=None):
-    """(rows, None): what the findings slot answered to `verb`, each finding ranked on the one scale by the team's
-    mapping `table`, an unmapped label added to `unranked`; or (None, why) when the answer cannot be used. It is data from
-    outside, so a row with free text, an unknown status or a name that is not one refuses the whole answer, unless `aside`
-    is a list: then that row alone is left out and `aside` gets (the finding's id, or its position when the id is not a
-    plain name, the field at fault, why), never a value, and the others are used. An answer that cannot be read as rows
-    (too long, too many, a line that is not JSON) is refused whole either way."""
     if len(text) > FINDINGS_CHARS:
         return None, f'it printed over {FINDINGS_CHARS} characters'
     parsed = []
@@ -324,9 +297,6 @@ def finding_rows(verb, text, now, table, unranked, aside=None):
 
 
 def version_rows(text):
-    """(rows, None): the published versions the packages slot printed for one package, newest first as it printed them,
-    each row only its version and when it was published; or (None, why) when the answer cannot be used. It is data from
-    outside that a worker reads, so one row that is not plain values refuses the whole answer."""
     if len(text) > VERSIONS_CHARS:
         return None, f'it printed over {VERSIONS_CHARS} characters'
     rows = []
@@ -358,15 +328,12 @@ def iso_date(value):
 
 
 def versions_refusal(args):
-    """Why `versions <package>` must not run, or None: one package name, a plain value, never an option."""
     if len(args) == 1 and PLAIN.fullmatch(args[0]):
         return None
     return 'versions needs one package name of at most 80 letters, digits, spaces and _#@.:+/^~=-, never an option'
 
 
 def settle_refusal(args, today):
-    """Why `settle <id> <rule> <approver> <expires>` must not run, or None: each part named, and the expiry a date after
-    today and at most SETTLE_DAYS out, so no settled finding stays settled unseen."""
     named = [*args, '', '', '', ''][:4]
     for what, a, form in zip(SETTLE, named, (FINDING_ID, PLAIN, PLAIN)):
         if not form.fullmatch(a):
@@ -382,7 +349,6 @@ def settle_refusal(args, today):
 
 
 def head_of(ws, review):
-    """The head commit the code host reports for the review request now, or None when it cannot be read."""
     try:
         r = subprocess.run([str(Path(ws) / 'slots' / 'code-host'), 'status', review], cwd=ws, capture_output=True, text=True,
                            timeout=TIMEOUT, stdin=subprocess.DEVNULL)
@@ -394,9 +360,7 @@ def head_of(ws, review):
 
 
 def merge_check(ws, args):
-    """(why `merge <review>` must not run, or None; the approval it spends; the head it merges at). One review id, never an
-    option or a path, an approver's approval naming it that no merge has used, and the review still at the head the
-    approver saw: a commit pushed after the approval was never approved. Every way into the verb ends here."""
+    # a commit pushed after the approval was never approved
     import event
     if len(args) != 1 or not FINDING_ID.fullmatch(args[0]):
         return 'merge needs one review request id of at most 80 letters, digits and _#.:-, never an option or a path', None, None
@@ -428,15 +392,12 @@ def merge_refusal(ws, args):
 
 
 def at_refusal(args):
-    """Why `at <commit>` must not run, or None: one commit id, a name of letters, digits and _#.:-, never an option."""
     if len(args) == 1 and FINDING_ID.fullmatch(args[0]):
         return None
     return 'at needs one commit id of at most 80 letters, digits and _#.:-, never an option or a path'
 
 
 def fetch_refusal(ws, args):
-    """Why `fetch <item> <attachment>` must not run, or None: two checked ids, a destination built from them alone that
-    does not exist yet and that git ignores."""
     if len(args) != 2 or not all(FINDING_ID.fullmatch(a) for a in args):
         return ('fetch needs one item id and one attachment id, each of at most 80 letters, digits and _#.:-, never an option or '
                 'a path: one attachment per call')
@@ -452,7 +413,6 @@ def fetch_refusal(ws, args):
 
 
 def fetched_row(ws, args):
-    """(row, None) of the file a fetch left, or (None, why); a file that is not a plain one within the limit is removed."""
     rel = f'{ATTACH_DIR}/{args[0]}/{args[1]}'
     f = Path(ws) / rel
     if f.is_symlink() or not f.is_file():
@@ -466,8 +426,6 @@ def fetched_row(ws, args):
 
 
 def attach_refusal(ws, args):
-    """Why `attach <item> <file>` must not run, or (None, the file's full path): a plain file of the workspace, never a
-    link, never named like a credential."""
     if len(args) != 2 or not FINDING_ID.fullmatch(args[0]):
         return 'attach needs one item id and one file', None
     base = Path(ws).absolute()
@@ -484,8 +442,6 @@ def attach_refusal(ws, args):
 
 
 def not_agents(ws, name, call):
-    """Why this call, made under an agent's name, must not run: a write to a tracker item the agent no longer holds in an
-    agent state, or a notice or question longer than one line. None in a person's clone."""
     tracked, asked = name == 'tracker' and call[0] in ITEM_WRITES, name == 'ask' and call[0] in ('notify', 'ask')
     if not (tracked or asked):
         return None
@@ -506,9 +462,7 @@ def not_agents(ws, name, call):
 
 
 def unapproved(ws, name, call):
-    """The gated action this call is, by the team's own patterns, when the session running it holds no recorded yes for
-    it; else None. The gate hook reads the line as typed. Here the arguments are what the shell made of them, so a name
-    that reached the line through a variable is seen. A person at their own terminal is not a session and is not asked."""
+    # the gate hook reads the line as typed; these are the arguments the shell made of it, variables included
     import hooks
     import prepush
     if not any(os.environ.get(v) for v in prepush.SESSION_MARKS) or hooks.hook_mode(ws, 'gate') != 'block':

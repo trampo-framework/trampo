@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""What an incident, a failed release watch or an escape must name when it closes: the one check that would catch it next
-time, and the "Production watch" section of a system runbook that the local monitor and the alert actions read.
-
-check: test <path> | runbook <runbook>#<section> | review-check <id or heading> | alert <runbook>#<section> | none: <reason>
-
-A runbook's "Production watch" section holds one `### <name>` entry per check, each with lines such as `run: <command>`,
-`query:`, `threshold:`, `action:` and `security: yes`. An `alert` names a section that holds a query, a threshold and an
-action. core/adapters/monitoring-local keeps its own copy of the entry reader, as an adapter is one file."""
 import re
 from pathlib import Path
 
@@ -30,7 +22,6 @@ NOT_INCIDENTS = ('planned-maintenance', 'migration')
 
 
 def runbook_file(ws, name):
-    """The runbook file a name points at, or None: a system or flow name, or a path under runbooks/."""
     name = str(name).strip()
     if name.endswith('.md') and name.startswith('runbooks/') and '..' not in name.split('/'):
         found = [Path(ws) / name]
@@ -42,7 +33,7 @@ def runbook_file(ws, name):
 
 
 def linked(ws, f):
-    """True when `f`, or any folder between it and the workspace, is a link: what a link points at is not what a person reviewed."""
+    # what a link points at is not what a person reviewed
     ws, p = Path(ws), Path(f)
     while p != ws and p != p.parent:
         if p.is_symlink():
@@ -56,7 +47,6 @@ def slug(title):
 
 
 def section(text, title):
-    """The body of the first section titled `title`, up to the next heading of its level or above, or None."""
     heads = list(HEADING.finditer(text))
     for i, h in enumerate(heads):
         if h.group(2).strip().casefold() == str(title).strip().casefold():
@@ -66,29 +56,27 @@ def section(text, title):
 
 
 def plain(text):
-    """The text a reader of the rendered runbook sees: no HTML comment and no fenced block, so an entry hidden from the page, or
-    shown only as an example, is never a live check."""
+    # an entry hidden from the page, or shown only as an example, is never a live check
     return FENCE.sub('', COMMENT.sub('', text))
 
 
 def fields(body):
-    """{key: value} of an entry's lines, a bullet or not, the key plain, bold, italic or in code, with spaces before its colon. A key written twice keeps its last value, except `security`, which keeps
-    every occurrence (one per line), so a later `security: no` never hides an earlier flag."""
+    # core/adapters/monitoring-local keeps its own copy of this reader, as an adapter is one file
     out = {}
     for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}{DECOR}({"|".join(KEYS)}){DECOR}[ \t]*:{DECOR}[ \t]*(.*)$', body):
         key, value = m.group(1).lower(), m.group(2).strip()
+        # a later `security: no` must not hide an earlier flag
         out[key] = out[key] + '\n' + value if key == 'security' and key in out else value
     return out
 
 
 def secure(entry):
-    """True when any `security:` line of the entry holds anything but an explicit no or false: the flag fails closed."""
+    # the flag fails closed
     value = (entry or {}).get('security')
     return value is not None and any(v.strip().strip('"\'').strip().casefold() not in ('no', 'false') for v in value.split('\n'))
 
 
 def entries(text):
-    """{check name: its fields} of the "Production watch" section: one `###` entry for each check."""
     found, seen = {}, set()
     for title, entry in watch_parts(text):
         if not keys(title) & seen:
@@ -98,18 +86,15 @@ def entries(text):
 
 
 def keys(title):
-    """What a title is known by: its case-folded text and its slug. Two titles that share either are the same check."""
     return {k for k in (str(title).strip().casefold(), slug(title)) if k}
 
 
 def watch_parts(text):
-    """[(title, fields)] of every `###` entry of the watch section, in order: a title written twice is listed twice."""
     parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', section(plain(text), WATCH) or '')
     return [(parts[i].strip(), fields(parts[i + 1])) for i in range(1, len(parts) - 1, 2)]
 
 
 def duplicates(text):
-    """Titles that head more than one entry of the watch section: the first is the one that is used."""
     seen, dup = set(), set()
     for title, _ in watch_parts(text):
         if keys(title) & seen:
@@ -119,9 +104,7 @@ def duplicates(text):
 
 
 def watch_entry(ws, system, *names):
-    """(the entry, its runbook file, its heading) of the check a system's runbook lists, else (None, None, None). `names` are in
-    priority order: the first name any entry answers to decides, so an id beats the title the monitor gave it. A heading answers
-    to its own text and to its slug."""
+    # the order of `names` is their priority: an id beats the title the monitor gave it
     f = runbook_file(ws, system)
     if not f:
         return None, None, None
@@ -134,8 +117,7 @@ def watch_entry(ws, system, *names):
 
 
 def candidates(ws, system, *names):
-    """Every entry of the system's watch section, repeated titles included, that answers to any of `names`: what a decision that
-    must fail closed (a security flag) reads, so no entry that could be the one is passed over."""
+    # for a decision that must fail closed: no entry that could be the one is passed over
     f = runbook_file(ws, system)
     wanted = set().union(*(keys(str(n)) for n in names if n))
     parts = watch_parts(f.read_text(encoding='utf-8', errors='replace')) if f else []
@@ -143,8 +125,6 @@ def candidates(ws, system, *names):
 
 
 def problem(ws, value):
-    """Why `value` names no check, or None when it does. A path or a section it names must exist; an alert's section must
-    hold a query, a threshold and an action."""
     value = str(value or '').strip()
     if CONTROL.search(value):
         return 'a check is one line of plain text: it holds a control character, so it names no check'
@@ -191,7 +171,6 @@ def reads_as_test(rel):
 
 
 def review_problem(ws, ref):
-    """Why `ref` names no review check, or None: a review check is a standard in the review standards the team keeps."""
     f = Path(ws) / STANDARDS
     if not f.is_file() or linked(ws, f):
         return f'review-check cannot be used: no review checks are kept in this workspace ({STANDARDS})'
@@ -208,15 +187,12 @@ CHECK_LINE = re.compile(r'(?mi)^check:[ \t]*(.*)$')
 
 
 def record_problem(ws, text, what):
-    """Why a record's text (an incident README, a watch record) may not be closed, or None."""
     m = CHECK_LINE.search(text)
     why = problem(ws, m.group(1) if m else '')
     return f'{what} closes only when it names its check: {why}' if why else None
 
 
 def front(f):
-    """The metadata block of a README, '' when it has none. A README that is a link is read as having none: what it points at is
-    not what a person reviewed."""
     if f.is_symlink():
         return ''
     m = re.match(r'---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)', f.read_text(encoding='utf-8', errors='replace'), re.S)
@@ -224,7 +200,6 @@ def front(f):
 
 
 def incident_head(ws, subject):
-    """The metadata block of incidents/<subject>/README.md, or None when that is no incident record."""
     f = Path(ws) / 'incidents' / str(subject) / 'README.md'
     if '/' in str(subject) or str(subject) in ('', '.', '..') or not f.is_file():
         return None
@@ -234,7 +209,6 @@ def incident_head(ws, subject):
 
 
 def ledger_folders(ws, sid):
-    """Names of the incident folders whose README says `ledger: <sid>`: the record a triage names for itself, whatever its subject."""
     top = Path(ws) / 'incidents'
     if not sid or not top.is_dir():
         return []
@@ -247,9 +221,6 @@ def ledger_folders(ws, sid):
 
 
 def incident_problem(ws, subject, sid=None):
-    """Why the incident records of this triage may not close, or None; also None when it has none. The records are the folder
-    named for its subject and every folder whose README names this ledger. A folder name nobody can check is no excuse: any
-    README of kind incident is held to the rule."""
     if str(subject) in ('', '.', '..') or '/' in str(subject):
         return f'incident {str(subject)[:60]!r} closes only when it names its check: its subject cannot name an incident folder, so no check can be read'
     for name in dict.fromkeys([str(subject), *ledger_folders(ws, sid)]):
@@ -261,7 +232,6 @@ def incident_problem(ws, subject, sid=None):
 
 
 def closed_problem(ws, subject):
-    """Why an incident record that says `status: closed` names no valid check, or None."""
     head = incident_head(ws, subject)
     if head is None or not re.search(r'(?mi)^status:[ \t]*["\']?closed\b', head):
         return None

@@ -872,6 +872,19 @@ class ContinuedLines(Case):
         self.assertIsNone(self.bash(f'{SEND} {self.J} "x"', self.YES))
         self.assertEqual(1, len(self.lines()))
 
+    def test_a_call_read_again_as_the_shell_reads_it_counts_a_yes_once_and_logs_once(self):
+        read_twice = f"{SEND} # it's\nls"
+        self.assertTrue(hooks.misread_calls({'tool_name': 'Bash', 'tool_input': {'command': read_twice}}))
+        self.assertIsNone(self.bash(read_twice, self.YES))
+        self.assertEqual(1, len(self.lines()))
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text().replace('secret-read: block', 'secret-read: log'))
+        self.bash("cat .env # it's\nls")
+        self.assertEqual(1, len([r for r in self.log() if r.get('hook') == 'secret-read']))
+
+    def test_a_call_only_the_shells_reading_refuses_uses_no_yes(self):
+        self.assertIsNotNone(self.bash(f"{SEND} # it's\ngit config user.name X", self.YES))
+        self.assertEqual([], self.lines())
+
     def test_a_call_the_second_reading_refuses_uses_no_yes(self):
         asked = ('human', 'please draft it')
         self.assertIsNotNone(self.bash(SEND, asked))
@@ -1793,7 +1806,19 @@ class CheckCommand(unittest.TestCase):
         self.assertEqual(approval.check('slots/', explained)[0], 1)
         self.assertTrue(approval.check('slots/', explained)[1].startswith('no:'))
         self.assertIn('Approved slots/', approval.check('slots/', explained)[1])
-        self.assertEqual(approval.check('slots/', approval.shortest_yes('slots/')), (0, 'yes: the gate reads this as agreeing to slots/'))
+        self.assertEqual(approval.check('slots/', approval.shortest_yes('slots/')), (0, f'yes: the gate reads this as agreeing to slots/. {approval.TRY_IT}'))
+
+    def test_a_yes_says_to_try_the_action_and_that_the_line_comes_only_then(self):
+        said = approval.check('slots/', 'Approved slots/')[1]
+        self.assertIn('try the action', said)
+        self.assertIn('at that first try, not before', said)
+        for text in ('Approved', 'Do not change slots/'):
+            self.assertNotIn(approval.TRY_IT, approval.check('slots/', text)[1])
+
+    def test_the_gate_protocol_says_when_a_yes_is_recorded(self):
+        gates = ' '.join((Path(__file__).resolve().parent.parent / 'protocols/gates.md').read_text(encoding='utf-8').split())
+        for words in ('at the first try of the gated action, not when the yes arrives', 'ask again only when the gate refuses'):
+            self.assertIn(words, gates)
 
     def test_a_yes_that_names_nothing_reads_as_none(self):
         for text in ('Approved', '1. Approved 2. Approved'):

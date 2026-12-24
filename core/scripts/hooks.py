@@ -1365,7 +1365,7 @@ GIT_QUIET = {'add', 'commit', 'rm', 'mv', 'status', 'restore', 'checkout', 'rese
 COMMIT_READS = ('-F', '-t', '--file', '--template', '--pathspec-from-file')
 COMMIT_TAKES = (*COMMIT_READS, '-m', '-C', '-c', '--message', '--author', '--date', '--fixup', '--squash', '--reuse-message', '--reedit-message',
                 '--cleanup', '--trailer')
-COMMIT_SHOWS = ('--dry-run', '--short', '--porcelain', '--long')
+COMMIT_SHOWS = ('--dry-run', '--short', '--porcelain', '--long', '--null', '--patch')
 KEY_PATH = re.compile(r'(?:\.[A-Za-z_]\w*(?:\[-?\d+\])*)+')
 GREPS = {'grep', 'egrep', 'fgrep', 'rg'}
 GREP_VALUED = set('efmABCdDgtTjM')
@@ -1577,15 +1577,15 @@ def names_secret_file(text, toks, cwd):
 
 
 def commit_leak(toks, cwd):
-    """Whether a `git commit` takes text from a secret file, or only prints the diff of one."""
+    """Whether a `git commit` takes text from a secret file, or prints the diff of one."""
     if 'commit' not in toks[1:3]:
         return False
     whole = lambda t: next((o + t[len(t.partition('=')[0]):] for o in (*COMMIT_READS, *COMMIT_SHOWS, '--verbose')
                             if len(t.partition('=')[0]) > 3 and o.startswith(t.partition('=')[0])), t)
     opts, named = shellread.options([whole(t) for t in toks[toks.index('commit') + 1:]], COMMIT_TAKES)
     read = [opts[o] for o in COMMIT_READS if o in opts]
-    read += [t[1:] or after for t, after in zip(named, [*named[1:], '']) if re.match(r'<(?![<(&])', t)]
-    if {'-v', '--verbose'} & set(opts) and {*COMMIT_SHOWS, '-z', '--null'} & set(opts):
+    read += [t.partition('<')[2] or after for t, after in zip(named, [*named[1:], '']) if re.match(r'\d*<(?![<(&])', t)]
+    if {'-p', '--patch'} & set(opts) or {'-v', '--verbose'} & set(opts) and {*COMMIT_SHOWS, '-z'} & set(opts):
         read += named
     return any(names_secret_file(f, [f], cwd) for f in read)
 

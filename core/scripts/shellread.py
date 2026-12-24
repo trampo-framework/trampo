@@ -214,7 +214,7 @@ WRITE_API = re.compile(_call('open', r''',\s*(?:mode\s*=\s*)?['"](?:[wax]|r\+)''
                        r'''(?:append|write|copy)File(?:Sync)?\b|createWriteStream|shutil\.(?:copy|move)|os\.(?:open|rename|replace)|'''
                        r'''\b(?:File|IO)\.(?:bin)?write\b|''' + _call(r'\bFile\.new', r''',\s*['"][wa]''') + r'''|'''
                        r'''\bopen\s*(?:\(\s*)?(?:my\s+)?[$\w]+\s*,\s*['"](?:\+?>|\+<)''')
-END = r'''["']?(?=$|[\s;&|)])'''
+END = r'''["']?(?=$|[\s;&|)`])'''
 TOKEN = r'''["']?[^\s;&|<>"']*'''
 
 
@@ -469,9 +469,9 @@ class Split(str):
 # stands between the parts of a line put together: no word or name crosses it, and each one before it has ended
 APART = ';\n;'
 LONG_RUN = re.compile(r"""[^\s;&|<>"']{256,}+""")
-ENDS_A_NAME = re.compile(r"""["']?(?:[\s;&|)]|\Z)""")
+ENDS_A_NAME = re.compile(r"""["']?(?:[\s;&|)`]|\Z)""")
 SETS = re.compile(r'(?:^|[\s;&(])(\w+)=')
-USES = re.compile(r"""(?<=\$)(\{?)(\w+)(?=\}?["']?(?:[\s;&|)]|\Z))""")
+USES = re.compile(r"""(?<=\$)(\{?)(\w+)(?=\}?["']?(?:[\s;&|)`]|\Z))""")
 VALUE = re.compile(r"""["']?[^\s;&|<>"']*+""")
 CLASS = r'\[(?:\\.|[^\]\\])*\]'
 # what a group that only looks around holds, or a piece of an expression that can match a character
@@ -487,7 +487,7 @@ IN_PLACE = re.compile(r'\s-\w*i')
 def without_dead_runs(text):
     """The text with each long run of word characters that no written name can end in blanked, so no rule reads it again."""
     def dead(m):
-        return not (')' in m[0] or ENDS_A_NAME.match(text, m.end()) or OPTION_WORD.fullmatch(m[0]))
+        return not (')' in m[0] or '`' in m[0] or ENDS_A_NAME.match(text, m.end()) or OPTION_WORD.fullmatch(m[0]))
     return LONG_RUN.sub(lambda m: '_' * len(m[0]) if dead(m) else m[0], text)
 
 
@@ -525,7 +525,7 @@ def names_set(cmd, name):
         if m.start() < at or m.end() < passed:
             continue
         end = VALUE.match(cmd, m.end()).end()
-        could = not in_one_run(name) or ENDS_A_NAME.match(cmd, end) or ')' in cmd[m.end():end]
+        could = not in_one_run(name) or ENDS_A_NAME.match(cmd, end) or re.search('[)`]', cmd[m.end():end])
         found = could and value.match(cmd, m.end())
         if found:
             out.append((m[1], found.span(1)))
@@ -555,7 +555,7 @@ def write_rules(cmd, names, raw=False, by_target=False):
 
 
 def write_rule(form, target):
-    return {'redirect': rf'>>?\|?\s*{target}|>&\s*{target}|\s--outp[a-z-]*(?:=|\s+){target}', 'copy': rf'\s(?:of=)?{target}\s*(?:$|[;)])',
+    return {'redirect': rf'>>?\|?\s*{target}|>&\s*{target}|\s--outp[a-z-]*(?:=|\s+){target}', 'copy': rf'\s(?:of=)?{target}\s*(?:$|[;)`])',
             'curl': joined_or_apart('o', target), 'wget': joined_or_apart('[oO]', target)}.get(form, rf'\s{target}')
 
 
@@ -1304,11 +1304,10 @@ BLANKS = ' \t\n'
 SHELL_OPENER = re.compile(r"""<<(?![<>])(-?)(?:[ \t]|\\\n)*((?:\$\([^()\n'"]*\)|`[^`\n'"]*`|""" + HEREDOC_OPENER.pattern.partition('((?:')[2].replace(r'[^\s', r'[^ \t\n'), re.S)
 CODE_RUN = re.compile(r"""[^\s;&|<>()'"`$\\#}\]]+""")
 STRING_RUN = re.compile(r"""[^'"`$\\}<]+""")
-PARENS = re.compile(r'[()]')
-PARENS_OUTSIDE_QUOTES = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
+PARENS = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
 BACKQUOTE = re.compile(r'(?<!\\)`')
 NO_QUOTES = str.maketrans('\'"', '  ')
-MAY_MISLEAD = re.compile(r"""['"]|<<|[^\S \t\n]#|[({\[].*#""")
+MAY_MISLEAD = re.compile(r"""['"#]|<<""")
 # how the stages of a pipeline are split: a backslash counts outside quotes only
 STAGE_QUOTES = re.compile(r"""(\\(?:.|\Z))|'[^']*+(')?|"[^"]*+(")?""", re.S)
 
@@ -1318,7 +1317,7 @@ class Frame:
 
     def __init__(self, kind, pending):
         self.kind, self.pending = kind, pending
-        self.word, self.head, self.indexed, self.test = None, True, False, False
+        self.word = None
 
 
 class ShellReading:
@@ -1365,17 +1364,6 @@ class ShellReading:
         else:
             said = ' '
         self.put(said, taken)
-
-    def end_word(self):
-        top = self.stack[-1]
-        if top.word is None:
-            return
-        word, top.word, top.indexed = self.text[top.word:self.i], None, False
-        if word == '[[' and top.head:
-            top.test = True
-        elif word == ']]':
-            top.test = False
-        top.head = top.head and (word in GROUPING or bool(re.match(r'\w+\+?=', word)))
 
     def step(self):
         text, i, top = self.text, self.i, self.stack[-1]
@@ -1453,12 +1441,10 @@ class ShellReading:
             said = ansi_c(run[1]).replace('<<', '  ')
             said = said.translate(NO_QUOTES) if self.strings else said.replace("'", "'\"'\"'")
             return self.put(f"'{said}'", len(run[0]))
-        return self.put('' if two == '$"' and not in_string else '$', 1)
+        return self.put('$', 1)
 
     def separator(self, ch, top, code):
-        if code:
-            self.end_word()
-            top.head, top.test = True, top.test and ch in '&|\n'
+        top.word = None
         self.marks.append((self.i, len(self.out)))
         self.put(ch, 1)
         if ch == '\n' and code:
@@ -1472,26 +1458,25 @@ class ShellReading:
             tick = BACKQUOTE.search(text, i, end) if self.ticks else None
             return self.put('', (tick.start() if tick else end) - i)
         if ch in ' \t':
-            self.end_word()
+            top.word = None
             return self.put(ch, 1)
         if ch.isspace():
             # the older readings end a word here, and take a # behind it for a comment
             self.misled = self.misled or text[i + 1:i + 2] == '#'
             return self.put('_', 1)
         if two in ('<(', '>('):
-            top.word = i if top.word is None else top.word
             self.push('$(')
             return self.put(two, 2)
         if two == '<<':
             return self.opener(top)
         if ch in '<>':
-            self.end_word()
+            top.word = None
             return self.put(ch, 1)
         if ch == '(':
             if top.word is not None and text[i - 1] == '=':
                 self.push('a(')
                 return self.put(ch, 1)
-            self.end_word()
+            top.word = None
             if self.sums and two == '((':
                 self.push('((')
                 self.push('((')
@@ -1499,11 +1484,9 @@ class ShellReading:
             self.push('(', top.pending)
             return self.put(ch, 1)
         if ch == ')':
-            self.end_word()
+            top.word = None
             if top.kind in ('(', '$(', 'a('):
                 self.pop()
-            else:
-                top.head = True
             return self.put(ch, 1)
         run = CODE_RUN.match(text, i)
         top.word = i if top.word is None else top.word
@@ -1511,46 +1494,40 @@ class ShellReading:
 
     def opener(self, top):
         text, i = self.text, self.i
-        word = text[top.word:i] if top.word is not None and not top.indexed else ''
-        top.indexed = top.indexed or top.head and word.count('[') > word.count(']')
-        if top.indexed or top.test or top.kind == 'a(':
-            return self.put('  ', 2)
-        self.end_word()
+        top.word = None
         found = SHELL_OPENER.match(text, i)
         if not found:
-            return self.put('   ' if text[i:i + 3] == '<<<' else '  ', 3 if text[i:i + 3] == '<<<' else 2)
+            return self.put('  ', 2)
         opener = Opener(text, i, found.end(), unquoted_word(found[2]))
-        top.pending.append((len(self.out), opener, bool(found[1]), '[' in word))
+        top.pending.append((len(self.out), opener, bool(found[1])))
         return self.put('  ', found.end() - i)
 
     def bodies(self, pending):
         """Writes the heredocs of the line that just ended; the opener of one no shell reads stays blank."""
         while pending:
-            slot, opener, tabs, apart = pending.popleft()
+            slot, opener, tabs = pending.popleft()
             closing = self.endings.after(self.i, opener.delimiter, tabs, not opener.quote)
             if not closing or self.cut_short(self.i, closing[0]):
                 continue
             body, start = self.text[self.i:closing[0]], self.i
-            lines, name = {line.strip(' \t') for line in body.split('\n')}, opener.delimiter
-            if name in lines or not re.fullmatch(r'\w+', name, re.A):
+            name = opener.delimiter
+            if not re.fullmatch(r'\w+', name, re.A):
+                lines = {line.strip(' \t') for line in body.split('\n')}
                 name = next(f'E{n}' for n in range(len(lines) + 1) if f'E{n}' not in lines)
-            self.out[slot] = ' ' * apart + '<<' + (f"'{name}'" if opener.quote else name)
+            self.out[slot] = '<<' + (f"'{name}'" if opener.quote else name)
             self.heredocs.append((opener, start, *closing))
             # the older readings see no heredoc without a line in it
             self.put((body.translate(NO_QUOTES) or '\n') + name, closing[1] - start)
-            if pending and self.i < len(self.text):
-                self.put('\n', 1)
 
     def cut_short(self, start, end):
         """Whether the substitution the heredoc stands in ends before the heredoc does."""
         if self.ticks and BACKQUOTE.search(self.text, start, end):
             return True
-        for parens in (PARENS, PARENS_OUTSIDE_QUOTES) if self.closes and self.inner else ():
-            depth = 0
-            for m in parens.finditer(self.text, start, end):
-                depth += (m[0] == '(') - (m[0] == ')')
-                if depth < 0:
-                    return True
+        depth = 0
+        for m in PARENS.finditer(self.text, start, end) if self.closes and self.inner else ():
+            depth += (m[0] == '(') - (m[0] == ')')
+            if depth < 0:
+                return True
         return False
 
 

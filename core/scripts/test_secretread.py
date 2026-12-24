@@ -1110,14 +1110,15 @@ COMMITS_THAT_SHOW_A_SECRET_FILE = (
     *(f'git commit {how}' for how in (
         '-F .env', '-F.env', '--file=.env', '--file .env', '--fil=.env', '-qF .env', '-aqF.env', '-t .env', '-t.env', '--template=.env', '--template .env',
         '--templ .env', '-F ".env"', "-F .e'n'v", '-F app/.env.local', '-m x -F .env', '-F - < .env', '-F - <.env', '--pathspec-from-file=.env',
-        '--dry-run -v .env', '-v --dry-run -- .env', '--dry-run --verbose .env', '--dry-run -qv .env', '--short -v .env', '--porcelain -v .env')),
+        '--dry-run -v .env', '-v --dry-run -- .env', '--dry-run --verbose .env', '--dry-run -qv .env', '--short -v .env', '--porcelain -v .env', '-z -v .env', '--null -v .env', '--long -v .env',
+        '-p .env', '--patch .env', '-qp -- .env', '-F - 0<.env', '-F - 0< .env')),
     'git --no-pager commit -F .env',
     'git add n.md && git commit -F .env',
     'X=1 git commit -F .env',
 )
 COMMITS_THAT_SHOW_NONE = tuple(f'git commit {how}' for how in (
     '-m "keep .env out of git"', '-m "-F .env"', '-F msg.txt', '-F - < msg.txt', '-F .env.example', '-t .env.sample', '-m x -- .env', '-v -m x -- .env',
-    '--dry-run -v n.md', '--dry-run', '-am "read .env -v --dry-run"', '--message=.env --dry-run -v', '--fixup HEAD', '-C HEAD --dry-run -v'))
+    '--dry-run -v n.md', '--dry-run', '-p n.md', '-p -m "about .env" n.md', '-F - 0< msg.txt', '-am "read .env -v --dry-run"', '--message=.env --dry-run -v', '--fixup HEAD', '-C HEAD --dry-run -v'))
 
 
 class CommitsOfASecretFile(unittest.TestCase):

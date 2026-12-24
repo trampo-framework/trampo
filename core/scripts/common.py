@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""What every Trampo script shares: where the workspace is, what it is set up to do, who is at the keyboard,
-and the ledger in <ws>/telemetry/events/<sid>.jsonl (one file per session, appended, never rewritten)."""
 import json
 import os
 import re
@@ -31,7 +29,6 @@ def core_version():
 
 
 def known_zone(name):
-    """Whether `name` is an IANA zone Python's zoneinfo knows."""
     from zoneinfo import ZoneInfo
     try:
         ZoneInfo(str(name))
@@ -41,7 +38,6 @@ def known_zone(name):
 
 
 def machine_zone():
-    """The IANA name of this machine's time zone, from TZ or the system's zone link, or '' when neither names one."""
     name = os.environ.get('TZ', '').lstrip(':')
     if known_zone(name):
         return name
@@ -49,7 +45,6 @@ def machine_zone():
     return at[1] if at and known_zone(at[1]) else ''
 
 
-# what a setting may read as before anything is written under it
 NOTHING_YET = (None, '', [], '{}', 'null', '~')
 # the lists under run: that hold a worker back: an item lost from one leaves it less guarded than the team believes
 GUARD_LISTS = ('credential_dirs', 'credential_env', 'denied_env', 'forbidden_domains', 'outward_tools', 'probe_must_fail', 'probe_must_pass')
@@ -57,10 +52,7 @@ AGAIN = ' (before line {})'
 
 
 def parse_yaml(text, aside=None):
-    """The subset workspace.yaml uses: scalars, one level of nested maps, lists of scalars, and a list of scalars under
-    a key of a nested map. A line that does not fit takes no gate and no guard away. Of a name given twice the last counts, since
-    an earlier one could allow more, but what only holds a session back is joined: the GUARD_LISTS, `gated_commands` and
-    `strong_gates`. `aside` gets (number, block) of each such line."""
+    # of a name given twice the last counts, as an earlier one could allow more; what only holds back is joined
     out, key, sub, column = {}, None, None, 0
     aside = [] if aside is None else aside
     for n, raw in enumerate(text.splitlines(), 1):
@@ -107,13 +99,12 @@ def parse_yaml(text, aside=None):
 
 
 def takes_items(value, sub):
-    """Whether a bare `-` is an empty item here: an item among a table's settings would replace the whole table."""
+    # an item among a table's settings would replace the whole table
     return not isinstance(value, dict) or sub != '-' and (value.get(sub) == '' or isinstance(value.get(sub), list))
 
 
 def unplaced(text, copy=''):
-    """Why no worker may start under this workspace.yaml: each line that does not fit, with no text of it and no block name
-    Trampo does not know, since a person may have pasted a secret there."""
+    # says no text of a line: a person may have pasted a secret there
     aside = []
     parse_yaml(text, aside)
     seed = (HERE.parent / 'seeds' / 'workspace.yaml').read_text(encoding='utf-8') if aside else ''
@@ -137,7 +128,6 @@ def find_workspace(start):
 
 
 def folder_id(folder):
-    """What tells one folder from another however its path is spelled."""
     try:
         st = os.stat(folder)
         return st.st_dev, st.st_ino
@@ -146,7 +136,6 @@ def folder_id(folder):
 
 
 def workspaces_above(*starts):
-    """Every folder with a workspace.yaml above one of these paths, nearest first, as given and as links resolve."""
     found = {}
     for way in (w for start in starts for w in (Path(start), Path(os.path.realpath(start)))):
         for d in (way, *way.parents):
@@ -160,7 +149,6 @@ SETTINGS_CAP = 65536
 
 
 def small_settings(ws):
-    """Whether its workspace.yaml is a plain file of at most SETTINGS_CAP bytes, told without opening it."""
     try:
         f = os.stat(Path(ws) / 'workspace.yaml')
         return stat.S_ISREG(f.st_mode) and f.st_size <= SETTINGS_CAP
@@ -169,7 +157,7 @@ def small_settings(ws):
 
 
 def names_a_workspace(ws):
-    """Whether its workspace.yaml reads as Trampo's: with neither key it is another tool's file of that name."""
+    # another tool can have a file of this name
     try:
         return bool({'storage', 'approvers'} & set(config(ws)))
     except (OSError, ValueError):
@@ -181,14 +169,12 @@ BINDING_NAME = re.compile(r'[0-9a-f]{24}')
 
 
 def binding_files():
-    """The bindings folder's files, less dot files: a binding is named by a hash, and a dot file is a write under way or
-    the file system's own."""
+    # a dot file is a write under way or the file system's own
     folder = config_dir() / 'bound'
     return sorted(f for f in folder.iterdir() if not f.name.startswith('.')) if folder.is_dir() else []
 
 
 def read_binding(f):
-    """A dispatch binding as a dict, or None when it is not one every reader can read: the one reader of them all."""
     text = read_record(f)
     try:
         b = json.loads(text) if text else None
@@ -198,18 +184,15 @@ def read_binding(f):
 
 
 def bindings():
-    """What `run.py dispatch` tied to a workspace on this machine: [{worktree, workspace, run, item}]."""
     return [b for b in map(read_binding, binding_files()) if b and (Path(str(b.get('workspace'))) / 'workspace.yaml').exists()]
 
 
 def unread_bindings():
-    """The binding files no reader can read, which only a person can tell the meaning of."""
     return [f for f in binding_files() if read_binding(f) is None]
 
 
 def bound_workspace(start):
-    """The workspace a dispatched worker's folder was tied to, or None: a worker in a code worktree is still the
-    workspace's, and without this its hooks would find no workspace and check nothing."""
+    # without this a worker's hooks would find no workspace from a code worktree and check nothing
     here = Path(os.path.realpath(start))
     for b in bindings():
         tree = Path(str(b.get('worktree')))
@@ -219,8 +202,7 @@ def bound_workspace(start):
 
 
 def sitting_workspace(session, ws=None):
-    """Remember, or with no ws say, the workspace a sitting was last seen in. A shell that moves to another folder is
-    still that sitting's, and without this its hooks would find no workspace there and check nothing."""
+    # without this the hooks of a shell that moved to another folder would find no workspace and check nothing
     name = re.sub(r'[^\w-]', '', str(session or ''))
     if not name:
         return None
@@ -238,9 +220,7 @@ def sitting_workspace(session, ws=None):
 
 
 def pin_transcript(session, path, replace=False):
-    """Keep, for a sitting, the transcript path the runtime handed a hook for it. Only the runtime's own hook payload names
-    one, and only a person's declared folder holds the pins, so a setup that reads a yes from a pinned file reads the
-    sitting's own. A pin whose file is still there stays unless `replace` says the new path is as trusted."""
+    # `path` comes only from the runtime's own hook payload: setup reads a person's yes from the pinned file
     name = re.sub(r'[^\w-]', '', str(session or ''))
     if not name or not isinstance(path, str) or not os.path.isabs(path) or not path.endswith('.jsonl'):
         return
@@ -259,10 +239,7 @@ def pin_transcript(session, path, replace=False):
 
 
 def transcript_numbers(text):
-    """The numbers of a session transcript, and nothing else of it: {'first', 'last'} the epoch seconds of its first and last
-    timestamped lines, and {'models'} each model's summed input, output, cache_read and cache_write tokens, and of the cache_write the cache_write_1h the
-    transcript says were 1-hour writes. Its text is a
-    worker's own, so no word of it is read: a message that streamed in several lines counts once, by its id."""
+    # the text is a worker's own: only numbers leave here, and each model's name, which nothing has checked
     stamps, seen = [], {}
     for raw in str(text).split('\n'):
         try:
@@ -293,8 +270,6 @@ def transcript_numbers(text):
 
 
 def pinned_sessions(session):
-    """The sittings with a pinned transcript that `session` names: itself when it is pinned, else, for a short id of 8 or
-    more hex characters, every pinned sitting whose id starts with it."""
     name = re.sub(r'[^\w-]', '', str(session or ''))
     pins = config_dir() / 'pinned'
     if not name:
@@ -310,7 +285,6 @@ def pinned_sessions(session):
 
 
 def pinned_file(session):
-    """The transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names several."""
     found = pinned_sessions(session)
     if len(found) != 1:
         return None
@@ -322,7 +296,6 @@ def pinned_file(session):
 
 
 def pinned_transcript(session):
-    """The text of the transcript pinned for this sitting, or None when there is none to read."""
     f = pinned_file(session)
     try:
         return f and f.read_text(encoding='utf-8', errors='replace')
@@ -334,7 +307,6 @@ BLOCK = 256 * 1024
 
 
 def lines_back(path):
-    """The lines of a file as bytes, the last one first, read in blocks from its end."""
     with open(path, 'rb') as f:
         at, parts = f.seek(0, os.SEEK_END), []
         while at:
@@ -354,7 +326,6 @@ LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
 
 
 def limit_stop(session, reply_only=False):
-    """(stop, reset, limits in a row with no tool call between) when a usage limit is what the sitting ended on, or None."""
     f, stop, resets = pinned_file(session), None, []
     try:
         for raw in lines_back(f) if f else ():
@@ -394,7 +365,6 @@ def branch_of(ws):
 
 
 def entries(cfg, key):
-    """[(position, text or '' for an empty item)] of a list setting; a setting in another form has none."""
     value = cfg.get(key)
     return [(n, str(v) if str(v).strip() else '') for n, v in enumerate(value, 1)] if isinstance(value, list) else []
 
@@ -434,12 +404,12 @@ SECRET_GLOBS = ('.env', '.env.*', '*.settings.json', '.claude/settings.json', '.
 
 
 def secret_globs(root):
-    """The secret files under `root`, as absolute sandbox paths with no wildcard before the root, which Linux needs."""
+    # Linux takes no wildcard before the root
     root = str(root).rstrip('/')
     return [*(f'{root}/{g}' for g in SECRET_GLOBS), *(f'{root}/**/{g}' for g in SECRET_GLOBS)]
 
 
-# the names hooks.secret_path leaves readable inside `.env.*`; the sandbox's allowRead re-opens a path its denyRead holds
+# the names hooks.secret_path leaves readable; the sandbox's allowRead re-opens a path its denyRead holds
 EXAMPLE_NAMES = ('.env.example', '.env.sample')
 
 
@@ -449,15 +419,13 @@ def example_globs(root):
 
 
 def secret_reads(root):
-    """`secret_globs` as Read rules, which match the gitignore way, so a glob character in the root is taken as it is."""
+    # Read rules match the gitignore way, so a glob character in the root is escaped
     root = re.sub(r'([\\\[\]*?])', r'\\\1', str(root).rstrip('/'))
     return [f'Read(/{root}/{g})' for g in (*SECRET_GLOBS, *(f'**/{g}' for g in SECRET_GLOBS))]
 
 
 def chosen_parts(cfg):
-    """The parts a workspace lists, by part name: `parts:`, or while it names none the older `modes:`, which named
-    modes without their `mode-` prefix. An empty `parts:` beside a filled `modes:` is a copy of the seed's line, not a
-    choice of no parts."""
+    # an empty `parts:` beside a filled `modes:` is a copy of the seed's line, not a choice of no parts
     return listed(cfg, 'parts') or [f'mode-{m}' for m in listed(cfg, 'modes')]
 
 
@@ -466,7 +434,6 @@ UNNAMED_REVIEW = 'name the repository: <repository>#<number>'
 
 
 def repository_name(entry):
-    """A repository's short name, as a code host shows it: the last part of its folder or address, without .git."""
     return re.split(r'[/\\:]', str(entry).rstrip('/\\'))[-1].removesuffix('.git')
 
 
@@ -475,15 +442,11 @@ def repository_names(cfg):
 
 
 def shared_names(cfg):
-    """The short names more than one declared repository has: an id cannot say which of them it means."""
     names = [repository_name(r) for r in listed(cfg, 'repositories')]
     return sorted({n for n in names if names.count(n) > 1})
 
 
 def review_unnamed(cfg, ref):
-    """UNNAMED_REVIEW when the team declares more than one repository and `ref` is not <repository>#<number> naming one
-    of them exactly, why when the name it gives is one two repositories share, else None. One review number is ambiguous
-    across repositories."""
     if len(listed(cfg, 'repositories')) < 2:
         return None
     found = REVIEW_ID.fullmatch(str(ref))
@@ -500,15 +463,12 @@ def same(a, b):
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
-# fsmonitor is off: a hook must never start a daemon. Replace objects are off: a local `git replace` stands another
-# object in for one origin holds, under every name, so no read here honours one.
+# a hook must never start a daemon, and a local `git replace` could stand in for an object origin holds
 GIT = ('git', '--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false')
 
 
 def read_only_git(env):
-    """`env` with git set not to rewrite a repository's index on a read. `git status` refreshes the index unless optional locks
-    are off, and `git diff` unless diff.autoRefreshIndex is false: no-optional-locks does not stop a diff. A value the
-    environment already holds wins."""
+    # no-optional-locks does not stop `git diff` from rewriting the index
     out = {'GIT_OPTIONAL_LOCKS': '0', **env}
     n = int(out.get('GIT_CONFIG_COUNT', 0)) if str(out.get('GIT_CONFIG_COUNT', 0)).isdigit() else 0
     if not any(out.get(f'GIT_CONFIG_KEY_{i}') == 'diff.autoRefreshIndex' for i in range(n)):
@@ -521,13 +481,11 @@ os.environ.update(read_only_git(os.environ))
 
 
 def team_ref(ws):
-    """origin's branch as this checkout last fetched it: what the team agreed, on storage: git. Named in full, because
-    git resolves a short origin/<branch> to a local branch or tag of that name first."""
+    # named in full: git resolves a short origin/<branch> to a local branch or tag of that name first
     return f'refs/remotes/origin/{branch_of(ws)}'
 
 
 def git(ws, *args, timeout=8, strip=True):
-    """(ok, stdout) of one git call in the workspace."""
     try:
         r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
@@ -541,7 +499,6 @@ def config_dir():
 
 
 def areas():
-    """The folders a person declared, by hand, as where they work on this machine: one full path per line."""
     try:
         lines = (config_dir() / 'areas').read_text(encoding='utf-8').splitlines()
     except OSError:
@@ -550,8 +507,6 @@ def areas():
 
 
 def identity(ws):
-    """Who is at the keyboard, as this machine says: the git user name on storage: git, and a name a person
-    declared by hand where there is no git. Declared, never proven."""
     if storage_of(ws) != 'files':
         return git(ws, 'config', 'user.name')[1]
     name = os.environ.get('TRAMPO_USER', '').strip()
@@ -569,7 +524,6 @@ def is_approver(ws, name, cfg=None):
 
 
 def path_problem(ws, rel):
-    """Why a workspace-relative path must not be read, written or removed, or None when it is safe."""
     rel = Path(str(rel)).as_posix()
     if rel.startswith('/') or '..' in Path(rel).parts:
         return f'path must stay inside the workspace: {rel}'
@@ -591,12 +545,10 @@ def real(ws, rel):
 
 
 def state_dir(ws):
-    """Per-machine state of one workspace copy: never committed, never synced on purpose."""
     return Path(ws) / '.trampo' / 'state'
 
 
 def proof_dir(ws):
-    """The records the hooks and checks keep for the proofs: written only by them, denied to a worker's sandbox."""
     return state_dir(ws) / 'proof'
 
 
@@ -604,8 +556,7 @@ RECORD_CAP = 65536
 
 
 def read_record(path, cap=None):
-    """The text of a record the hooks keep, or None when it is missing, a link, not a regular file, over RECORD_CAP bytes
-    or not text. The cap is RECORD_CAP unless one is given. It never follows a link and never waits on a pipe or device."""
+    # O_NONBLOCK: a pipe or a device in its place must not hold the reader
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -626,8 +577,7 @@ def read_record(path, cap=None):
 
 
 def write_record(path, text):
-    """Replace a record with this text through a new file in its folder, so a link in its place is replaced, not written
-    through. Returns whether it was written."""
+    # a new file, so a link in its place is replaced and not written through
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
@@ -646,8 +596,7 @@ def write_record(path, text):
 
 
 def active(ws, session=None):
-    """(sid, kind) of the ledger this assistant session files under, or None. One file per assistant session, so
-    two sessions in one checkout never file each other's prompts; the shared file is the fallback."""
+    # one file per assistant session, so two in one checkout never file each other's prompts
     if os.environ.get('TRAMPO_SID'):
         return os.environ['TRAMPO_SID'], None
     own = [f'active-sid.{session}'] if session and SID_RE.fullmatch(str(session)) else []
@@ -666,7 +615,7 @@ def ledger_files(ws):
 
 
 class SkippedFile(str):
-    """What load_events reports for a ledger file it did not read: its name, why, and what a person does."""
+    pass
 
 
 def skipped_files(bad):
@@ -674,7 +623,6 @@ def skipped_files(bad):
 
 
 def ledger_text(ws, f):
-    """The text of a ledger file, or the SkippedFile that stands for it."""
     why = 'it is a link, is in a linked folder or is not a file'
     try:
         if not path_problem(ws, f'telemetry/events/{f.name}') and stat.S_ISREG(f.stat().st_mode):
@@ -689,19 +637,16 @@ EVENT_TYPES = {'ts': str, 'ns': (int, float), 'event_id': str}
 
 
 def valid_sid(sid):
-    """Whether this can name a session, and so its ledger file."""
     return isinstance(sid, str) and SID_RE.fullmatch(sid) is not None and not sid.startswith('.')
 
 
 def well_formed(event):
-    """Whether the line has a valid sid, and each field of EVENT_TYPES it holds has its type."""
     given = ((event[k], t) for k, t in EVENT_TYPES.items() if k in event)
     # NaN is the one value not equal to itself, and as a sort key it leaves the lines around it out of order
     return valid_sid(event.get('sid')) and all(isinstance(v, t) and not isinstance(v, bool) and v == v for v, t in given)
 
 
 def ledger_event(line):
-    """The event on one ledger line, or None when it is not a JSON object that is well_formed."""
     try:
         e = json.loads(line)
         return clean(e) if isinstance(e, dict) and well_formed(e) else None
@@ -710,8 +655,6 @@ def ledger_event(line):
 
 
 def load_events(ws, files=None):
-    """(events in time order, what was not read: a line as `<file>:<line>`, a file as a SkippedFile). A line a sync client
-    copied twice counts once, by its event_id."""
     events, bad, seen = [], [], set()
     for f in (ledger_files(ws) if files is None else files):
         text = ledger_text(ws, f)
@@ -725,6 +668,7 @@ def load_events(ws, files=None):
             if e is None:
                 bad.append(f'{shown(f.name)}:{n}')
                 continue
+            # a sync client can copy a line twice
             if e.get('event_id') and e['event_id'] in seen:
                 continue
             seen.add(e.get('event_id'))
@@ -734,7 +678,7 @@ def load_events(ws, files=None):
 
 
 def whole_ledger(ws):
-    """The events, for a reader that allows or repeats something when a line is missing: SystemExit when a file was skipped."""
+    # for a reader that would allow or repeat something when a line is missing
     events, bad = load_events(ws)
     for skipped in skipped_files(bad):
         raise SystemExit(f'a ledger file was skipped, so what it records is unknown: {skipped}')
@@ -742,7 +686,6 @@ def whole_ledger(ws):
 
 
 def session_ledger(ws, sid):
-    """(the events of a session, what was not read of the files they come from)."""
     if not sid:
         return [], []
     direct = Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
@@ -755,14 +698,13 @@ def session_ledger(ws, sid):
 
 
 def ledger_kind(events):
-    """The kind one ledger was opened with, from all its events in time order: its first start's, or with no start its first
-    line's that is not a spawn, whose kind is the helper's. None when neither says."""
+    # the kind on a spawn line is the helper's
     said = [(e.get('ev'), e['kind']) for e in events if e.get('kind') and e.get('ev') != 'spawn']
     return next((kind for ev, kind in said if ev == 'start'), said[0][1] if said else None)
 
 
 def ledger_kinds(events):
-    """{sid: ledger_kind} of the events of many ledgers, which must not be cut to a window first."""
+    # takes whole ledgers: one cut to a window can lack the start that names its kind
     by_sid = {}
     for e in events:
         by_sid.setdefault(e.get('sid'), []).append(e)
@@ -801,7 +743,6 @@ LOGGED = None
 
 
 def hook_log(ws, row):
-    """One line per hook decision, so a check's hit rate can be read before, and after, it is allowed to block."""
     if LOGGED is not None:
         check = (str(ws), row.get('hook'), row.get('skipped'))
         if check in LOGGED:
@@ -816,15 +757,12 @@ def hook_log(ws, row):
 
 
 def hook_mode(ws, name, default='block'):
-    """block, log or off for one check, from `hooks:` in workspace.yaml. A new check ships as log."""
     value = (config(ws).get('hooks') or {}).get(name) if isinstance(config(ws).get('hooks'), dict) else None
     return value if value in ('block', 'log', 'off') else default
 
 
 def stats_lines(events, since='', asof=''):
-    """What `event.py stats` prints first: the totals line a review file quotes. Every count is of sessions, never of
-    ledger lines: a session that ended twice is one session, under its last end. The line names its own window and
-    the moment it was counted, so any copy of the ledger can count it again."""
+    # the line names its window and its moment, so any copy of the ledger can count it again
     asof = asof or (str(events[-1].get('ts', '')) if events else '')
     events = [e for e in events if str(e.get('ts', '')) <= asof and e.get('sid')]
     final, said = {}, lambda c: ', '.join(f'{k} {n}' for k, n in sorted(c.items())) or 'none'
@@ -848,8 +786,6 @@ MAX_CHECKPOINT_HOURS = 24 * 30
 
 
 def checkpoints(cfg):
-    """(hours, why) of a release agent's `checkpoints_hours`: the sorted hours after its window opens at which its checks are
-    read; ([], None) when the definition names none; ([], why) when the list cannot be used."""
     raw = cfg.get('checkpoints_hours')
     if raw is None:
         return [], None
