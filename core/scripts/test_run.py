@@ -2730,7 +2730,8 @@ class UsageLimit(WorkerWorld):
 
     def read(self, *lines):
         self.talk(5, *lines)
-        return common.limit_stop(sid(5))
+        with mock.patch.object(common, 'time', Clock(self.t + 5000)):
+            return common.limit_stop(sid(5))
 
     def stopped_at(self, reset, word='blocked', n=1, **more):
         """At Coding, with a worker that a limit stopped an hour ago."""
@@ -2751,7 +2752,7 @@ class UsageLimit(WorkerWorld):
 
     def wait(self, since=None, minutes=50, clock=None):
         self.clock = clock or Clock(self.t)
-        with mock.patch.object(run, 'time', self.clock):
+        with mock.patch.object(run, 'time', self.clock), mock.patch.object(common, 'time', self.clock):
             return self.cmd('wait', '--since', since or run.stamp_of(self.t), '--minutes', str(minutes))
 
     def test_the_last_reply_being_a_limit_gives_its_stop_and_reset(self):
@@ -2770,7 +2771,7 @@ class UsageLimit(WorkerWorld):
                       (self.line(t, 'tool_use'), {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': json.dumps(self.notice(t, t + 900))}]}}),
                       (self.notice(t, t + 900, error='overloaded'),), (self.notice(t, t + 900, error='authentication_failed'),),
                       (self.notice(t, t + 900, isApiErrorMessage=False),), (self.notice(t, t + 900, timestamp='soon'),),
-                      (self.notice(t, timestamp='9999-12-31T23:59:59Z'),), (self.notice(t, timestamp='0500-01-01T00:00:00Z'),),
+                      (self.notice(t, timestamp='9999-12-31T23:59:59Z'),), (self.notice(t + 5001, t + 9000),), (self.notice(t, timestamp='0500-01-01T00:00:00Z'),),
                       (self.notice(t, t + 900), '{"type": "assist'), (self.notice(t, t + 900), '[' * 200000), (self.notice(t, t + 900), '[]')):
             with self.subTest(lines=str(lines)[:200]):
                 self.assertIsNone(self.read(*lines))
@@ -2889,8 +2890,9 @@ class UsageLimit(WorkerWorld):
         self.aged(7200, *common.binding_files())
         stamp = lambda ago: datetime.fromtimestamp(self.t - ago, timezone.utc).strftime(common.TS)
         for left in ('block', 'end'):
-            for ago, sent_on in ((3700, True), (3500, False)):
-                with self.subTest(left=left, ago=ago), mock.patch.object(common, 'load_events', return_value=(
+            for prompt, ago, sent_on in ((3650, 3700, True), (3750, 3700, False), (3750, 3500, False)):
+                self.aged(prompt, self.mark(1))
+                with self.subTest(left=left, prompt=prompt, ago=ago), mock.patch.object(common, 'load_events', return_value=(
                         [{'ev': 'start', 'subject': 'W-1', 'kind': 'card', 'sid': 's1', 'ts': stamp(3800)}, {'ev': left, 'sid': 's1', 'ts': stamp(ago)}], [])):
                     self.assertEqual(self.GOES in self.said(), sent_on)
 
@@ -2974,6 +2976,16 @@ class UsageLimit(WorkerWorld):
             self.listed((1, word))
             self.assertIn('no worker turn ended', self.wait())
             self.assertLess(self.clock.now, self.t + 3100)
+
+    def test_a_worker_at_its_last_stop_does_not_hold_the_minutes(self):
+        self.stopped_at(self.t + 4500)
+        for stops, held in ((2, True), (3, False)):
+            self.talk(1, *(self.notice(self.t - 3600 + i, self.t + 4500 + i) for i in range(stops)))
+            rows = self.rows
+            for self.rows in (rows, None) if not held else (rows,):
+                self.wait()
+                self.assertEqual(self.clock.now > self.t + 4500, held)
+            self.rows = rows
 
     def marks(self, item, at):
         mark = common.state_dir(self.ws) / f'worker-stop.{item}'

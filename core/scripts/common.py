@@ -351,7 +351,6 @@ def lines_back(path):
 
 
 LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
-LAST_SANE = 2 ** 32
 
 
 def limit_stop(session, reply_only=False):
@@ -366,7 +365,7 @@ def limit_stop(session, reply_only=False):
                 continue
             if e.get('isApiErrorMessage') is True and e.get('error') == 'rate_limit':
                 at = datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')).timestamp()
-                if not 0 <= at <= LAST_SANE:
+                if not 0 <= at <= time.time():
                     break
                 quota = e.get('quotaLimits')
                 said = quota.get('resetsAt') if isinstance(quota, dict) else None

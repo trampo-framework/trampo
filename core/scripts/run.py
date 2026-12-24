@@ -900,7 +900,7 @@ def limited(run, item, fate, row, read=common.limit_stop):
             or fate == 'unsure' and others(run, item, row['session'])[1]):
         return None
     halted = read(row['session'])
-    return None if halted and record_left(run, item, halted[0]) else halted
+    return None if halted and record_left(run, item, marked(run.ws, item).get(row['session'], halted)[0]) else halted
 
 
 def worker_next(run, item, fate, why, row):
@@ -2391,7 +2391,7 @@ def limit_ends(run, since, read, ends):
         fate = worker_fate(fresh, item, listing)
         at = max(halts.values()) if unread else limited(fresh, item, fate[0], fate[2], read) and halts.get(fate[2]['session'])
         if at and at > now:
-            coming = True
+            coming = coming or any(read(s)[2] < LIMIT_STOPS for s in halts if halts[s] == at)
         elif at and (ends or not unread):
             due.append((item, at, 'a usage limit that stopped its worker has reset, and the session list cannot be read now: run.py state '
                                   'says what to do once it can.' if unread else worker_next(fresh, item, *fate)))
