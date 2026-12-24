@@ -863,6 +863,319 @@ class Asked(Case):
                 self.assertEqual(there, data, (did, path, text))
 
 
+class PutBack(Case):
+    LEDGER, FRESH, HELD, NOTES = 'telemetry/events/s1.jsonl', 'telemetry/events/s2.jsonl', 'telemetry/events/s3.jsonl', 'notes.md'
+    MINE = {LEDGER: '{"n": 1}\n{"mine": 1}\n', FRESH: '{"n": 5}\n{"mine": 2}\n', HELD: '{"n": 7}\n', NOTES: 'one\ntwo\nmine\n'}
+    BOTH = {LEDGER: '{"n": 1}\n{"theirs": 1}\n{"mine": 1}\n', FRESH: '{"n": 5}\n{"n": 6}\n{"mine": 2}\n',
+            HELD: '{"n": 7}\n{"n": 8}\n', NOTES: 'one\ntwo\nmine\n'}
+
+    def setUp(self):
+        super().setUp()
+        self.theirs('theirs', **{self.LEDGER: '{"n": 1}\n{"theirs": 1}\n', self.FRESH: '{"n": 5}\n{"n": 6}\n',
+                                 self.HELD: self.BOTH[self.HELD], self.NOTES: 'one\ntwo\n'})
+        for rel, text in self.MINE.items():
+            (self.ws / rel).write_text(text)
+        self.before = self.rev('HEAD')
+
+    def held(self):
+        return {rel: (self.ws / rel).read_text() if (self.ws / rel).is_file() else None for rel in self.MINE}
+
+    def sync_with(self, word, at=1, first=lambda: None):
+        """A sync in which another git process holds the index at the call number `at` that has this word."""
+        real, calls, lock = sync.git, [], self.ws / '.git' / 'index.lock'
+
+        def git(cwd, *args):
+            if word not in args or Path(cwd).resolve() != self.ws.resolve():
+                return real(cwd, *args)
+            calls.append(args)
+            if len(calls) == 1:
+                first()
+            if len(calls) == at:
+                lock.write_text('')
+            try:
+                return real(cwd, *args)
+            finally:
+                lock.unlink(missing_ok=True)
+        with unittest.mock.patch.object(sync, 'git', git):
+            code, text = self.sync()
+        self.assertEqual((code, len(calls)), (1, at), text)
+        return text
+
+    def next_one_works(self):
+        code, text = self.sync()
+        self.assertEqual((code, self.held()), (0, self.BOTH), text)
+        self.assertTrue(self.level())
+
+    def test_a_reset_or_a_restore_that_fails_leaves_every_file_as_it_was(self):
+        for word in ('--keep', 'restore'):
+            with self.subTest(word):
+                self.tearDown()
+                self.setUp()
+                text = self.sync_with(word)
+                self.assertEqual((self.held(), self.rev('HEAD')), (self.MINE, self.before), text)
+                self.next_one_works()
+
+    def test_a_line_another_session_adds_before_the_reset_fails_stays(self):
+        def add():
+            with (self.ws / self.LEDGER).open('a') as f:
+                f.write('{"late": 1}\n')
+        self.sync_with('--keep', first=add)
+        self.assertEqual(sorted((self.ws / self.LEDGER).read_text().splitlines()), ['{"late": 1}', '{"mine": 1}', '{"n": 1}'])
+
+    def test_a_commit_that_lands_in_the_reset_and_cannot_be_put_back_loses_no_line(self):
+        text = self.sync_with('--keep', at=2, first=lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'}))
+        self.assertIn('a commit landed during the reset', text)
+        self.assertEqual(self.held(), self.BOTH, text)
+        self.next_one_works()
+
+    def test_what_cannot_be_put_back_is_named_with_the_folder_of_its_copy_and_the_rest_is_put_back(self):
+        text = self.sync_with('--keep', first=lambda: (self.ws / self.FRESH).mkdir())
+        folder = next((self.ws / '.git' / 'trampo-sync-carry').resolve().iterdir())
+        self.assertIn('reset -q --keep failed', text)
+        self.assertIn(f'{self.FRESH}: could not be put back', text)
+        self.assertIn(str(folder), text)
+        self.assertIn('{"mine": 2}', (folder / self.FRESH).read_text())
+        self.assertEqual(self.held(), {**self.MINE, self.FRESH: None})
+
+    def test_a_commit_that_lands_leaves_every_file_as_it_was_for_the_next_round(self):
+        real_git, real_clear, real_round = sync.git, sync.Sync.clear_overlaps, sync.Sync.replay_local
+
+        def land():
+            if not (self.ws / 'landed.md').exists():
+                self.commit(self.ws, 'landed', **{'landed.md': 'l\n'})
+
+        def git(cwd, *args):
+            if '--keep' in args:
+                land()
+            return real_git(cwd, *args)
+
+        def clear(s):
+            real_clear(s)
+            land()
+
+        def again(s):
+            seen.append(self.held())
+            return real_round(s)
+        for name, patch in (('before the reset', (sync.Sync, 'clear_overlaps', clear)), ('inside it', (sync, 'git', git))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                seen = []
+                with unittest.mock.patch.object(*patch), unittest.mock.patch.object(sync.Sync, 'replay_local', again):
+                    code, text = self.sync()
+                self.assertEqual((code, seen, self.held()), (0, [self.MINE] * 2, self.BOTH), text)
+
+    def origin_deleted_one(self):
+        self.theirs('v1', **{'gone.md': 'v1\n'})
+        self.assertEqual(self.sync()[0], 0)
+        self.theirs('v2', **{'gone.md': 'v2\n'})
+        testenv.sh(self.other, 'git', 'rm', '-q', 'gone.md')
+        testenv.sh(self.other, 'git', 'commit', '-q', '-m', 'gone')
+        testenv.sh(self.other, 'git', 'push', '-q')
+        (self.ws / 'gone.md').write_text('v2\n')
+
+    def after_the_reset(self, then):
+        real = sync.git
+
+        def git(cwd, *args):
+            r = real(cwd, *args)
+            if '--keep' in args:
+                then()
+            return r
+        return unittest.mock.patch.object(sync, 'git', git)
+
+    def interrupt(self):
+        raise KeyboardInterrupt
+
+    def test_a_file_origin_deleted_stays_deleted_after_an_interrupt_once_the_branch_moved(self):
+        self.origin_deleted_one()
+        with self.after_the_reset(self.interrupt), self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        self.assertFalse((self.ws / 'gone.md').exists())
+        self.assertEqual(self.held(), self.BOTH)
+        self.next_one_works()
+
+    def test_a_link_put_there_after_the_reset_is_not_written_through(self):
+        outside = Path(self.tmp.name) / 'outside.md'
+        outside.write_text('one\n')
+
+        def link():
+            (self.ws / self.NOTES).unlink()
+            (self.ws / self.NOTES).symlink_to(outside)
+        with self.after_the_reset(link):
+            code, text = self.sync()
+        self.assertEqual((code, outside.read_text(), self.held()), (0, 'one\n', self.BOTH), text)
+        self.assertFalse((self.ws / self.NOTES).is_symlink())
+
+    def converted(self):
+        self.tearDown()
+        self.setUp()
+        testenv.sh(self.ws, 'git', 'config', 'core.autocrlf', 'true')
+
+    def test_converted_line_ends_lose_and_double_no_line_when_nothing_fails(self):
+        self.converted()
+        for _ in range(2):
+            self.next_one_works()
+
+    def test_converted_line_ends_lose_and_double_no_line_when_a_step_fails(self):
+        for word in ('--keep', 'restore'):
+            with self.subTest(word):
+                self.converted()
+                text = self.sync_with(word)
+                self.assertEqual({rel: (self.ws / rel).read_bytes().decode() for rel in self.MINE}, self.MINE, text)
+                self.next_one_works()
+
+    def test_converted_line_ends_lose_and_double_no_line_when_a_commit_lands(self):
+        land = lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'})
+        self.converted()
+        text = self.sync_with('--keep', at=2, first=land)
+        self.assertEqual(self.held(), self.BOTH, text)
+        self.converted()
+        real, seen = sync.git, []
+
+        def git(cwd, *args):
+            if '--keep' in args and not seen:
+                seen.append(land())
+            return real(cwd, *args)
+        with unittest.mock.patch.object(sync, 'git', git):
+            self.next_one_works()
+
+    def test_a_line_another_session_adds_to_a_converted_ledger_doubles_none(self):
+        self.converted()
+
+        def add():
+            with (self.ws / self.LEDGER).open('a') as f:
+                f.write('{"late": 1}\n')
+        self.sync_with('--keep', first=add)
+        self.assertEqual(sorted((self.ws / self.LEDGER).read_text().splitlines()), ['{"late": 1}', '{"mine": 1}', '{"n": 1}'])
+
+    def test_a_good_sync_adds_only_the_lines_origin_lacks_each_with_its_break_and_keeps_a_plain_files_mode(self):
+        (self.ws / self.LEDGER).write_text(self.MINE[self.LEDGER].rstrip('\n'))
+        (self.ws / self.FRESH).write_text('{"n": 5}\n{"n": 6}\n\n{"mine": 2}\n{"n": 5}\n')
+        for rel in (self.FRESH, self.NOTES):
+            (self.ws / rel).chmod(0o600)
+        self.next_one_works()
+        self.assertEqual([(self.ws / rel).stat().st_mode & 0o077 != 0 for rel in (self.FRESH, self.NOTES)], [True, False])
+
+    def leftovers(self, word):
+        for rel in (self.HELD, self.NOTES):
+            path = self.ws / rel
+            yield path.with_name(f'.{path.name}.{word}.tmp')
+
+    def test_a_leftover_temporary_file_never_ends_up_in_a_file(self):
+        for f in self.leftovers(os.getpid()):
+            f.write_text('leftover\n')
+        self.next_one_works()
+        self.assertEqual([f.read_text() for f in self.leftovers(os.getpid())], ['leftover\n'] * 2)
+
+    def test_a_file_or_link_that_has_the_temporary_name_is_not_written_and_stays(self):
+        for make in (lambda f: f.write_text('one\n'), lambda f: f.symlink_to(Path(self.tmp.name) / 'outside.md')):
+            self.tearDown()
+            self.setUp()
+            outside = Path(self.tmp.name) / 'outside.md'
+            outside.write_text('one\n')
+            for f in self.leftovers('taken'):
+                make(f)
+            with unittest.mock.patch.object(sync.secrets, 'token_hex', lambda n: 'taken'):
+                code, text = self.sync()
+            self.assertEqual((code, [f.read_text() for f in self.leftovers('taken')], outside.read_text(), self.held()),
+                             (1, ['one\n'] * 2, 'one\n', self.BOTH), text)
+
+    def test_a_mode_another_session_set_meanwhile_stays(self):
+        self.sync_with('--keep', first=lambda: (self.ws / self.LEDGER).chmod(0o600))
+        self.assertEqual(((self.ws / self.LEDGER).stat().st_mode & 0o777, self.held()), (0o600, self.MINE))
+
+    def test_a_private_file_is_never_open_to_others_while_it_is_written(self):
+        (self.ws / self.FRESH).chmod(0o600)
+        real, seen = os.fdopen, []
+
+        def fdopen(fd, *a, **k):
+            seen.append((os.fstat(fd).st_mode & 0o077, os.fstat(fd).st_size))
+            return real(fd, *a, **k)
+        with unittest.mock.patch.object(sync.os, 'fdopen', fdopen):
+            self.sync_with('--keep')
+        self.assertIn((0, 0), seen)
+
+    def test_an_interrupt_says_so_when_a_file_cannot_be_put_back(self):
+        def first():
+            (self.ws / self.FRESH).mkdir()
+            self.interrupt()
+        text = self.sync_with('--keep', first=first)
+        self.assertIn('interrupted', text)
+        self.assertIn(f'{self.FRESH}: could not be put back', text)
+
+    def test_a_file_origin_deleted_stays_deleted_when_a_landed_commit_cannot_be_put_back(self):
+        self.origin_deleted_one()
+        text = self.sync_with('--keep', at=2, first=lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'}))
+        self.assertFalse((self.ws / 'gone.md').exists(), text)
+        self.next_one_works()
+        self.assertFalse((self.ws / 'gone.md').exists())
+
+    def test_a_link_in_place_of_a_file_or_its_folder_is_never_written_through(self):
+        outside = Path(self.tmp.name) / 'outside'
+
+        def file():
+            (self.ws / self.FRESH).symlink_to(outside / 'x.jsonl')
+
+        def folder():
+            shutil.rmtree(self.ws / 'telemetry' / 'events')
+            (self.ws / 'telemetry' / 'events').symlink_to(outside)
+        for link in (file, folder):
+            with self.subTest(link.__name__):
+                self.tearDown()
+                self.setUp()
+                outside = Path(self.tmp.name) / 'outside'
+                outside.mkdir()
+                (outside / 'x.jsonl').write_text('x\n')
+                text = self.sync_with('--keep', first=link)
+                self.assertEqual(self.files(outside), {Path('x.jsonl'): b'x\n'})
+                self.assertIn(f'{self.FRESH}: could not be put back', text)
+
+    def test_a_file_made_again_has_the_mode_it_had(self):
+        modes = {self.LEDGER: 0o600, self.FRESH: 0o755, self.HELD: 0o600, self.NOTES: 0o755}
+        for word in ('--keep', 'restore'):
+            with self.subTest(word):
+                self.tearDown()
+                self.setUp()
+                for rel, mode in modes.items():
+                    (self.ws / rel).chmod(mode)
+                self.sync_with(word)
+                self.assertEqual({rel: (self.ws / rel).stat().st_mode & 0o777 for rel in modes}, modes)
+
+    def test_a_draft_move_that_fails_names_the_folder_and_the_rest_is_put_back(self):
+        self.theirs('drafts', **{'a.md': 'theirs\n', 'b.md': 'theirs\n'})
+        for name in ('a.md', 'b.md'):
+            (self.ws / name).write_text('mine\n')
+            os.utime(self.ws / name, (1, 1))
+        real = shutil.move
+
+        def move(src, dst):
+            if src.endswith('b.md'):
+                raise OSError(28, 'No space left on device')
+            return real(src, dst)
+        with unittest.mock.patch.object(sync.shutil, 'move', move):
+            code, text = self.sync()
+        folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
+        self.assertEqual((code, self.held(), (folder / 'a.md').read_text(), (self.ws / 'b.md').read_text()),
+                         (1, self.MINE, 'mine\n', 'mine\n'), text)
+        self.assertIn(str(folder), text)
+        self.assertIn('No space left on device', text)
+
+    def test_a_ledger_of_origin_with_no_final_line_break_keeps_one_event_on_a_line(self):
+        self.theirs('no break', **{self.LEDGER: '{"n": 1}\n{"theirs": 1}'})
+        code, text = self.sync()
+        self.assertEqual((code, self.held()), (0, self.BOTH), text)
+
+    def test_an_interrupt_before_the_branch_moved_leaves_every_file_as_it_was(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.sync_with('--keep', first=self.interrupt)
+        self.assertEqual((self.held(), self.rev('HEAD')), (self.MINE, self.before))
+
+    def test_what_was_not_set_aside_yet_names_no_copy(self):
+        text = self.sync_with('restore')
+        self.assertNotIn('put back', text)
+
+
 class Push(Case):
     """A push that fails, and commits that land while the sync runs."""
     mine, replay_folder = Accounted.mine, Accounted.replay_folder
