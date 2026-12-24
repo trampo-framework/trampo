@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""One gate check that raises is skipped alone: the checks after it still run and may refuse (#135)."""
 import inspect
 import json
 import os
@@ -19,7 +18,6 @@ import hooks  # noqa: E402
 import shellread  # noqa: E402
 from test_approval import GATES, SEND, Case  # noqa: E402
 
-# every check gate_why runs before the gated-action check, in its order
 BEFORE_GATED = ('secret_why', 'read_only_why', 'declared_why', 'filed', 'gated', 'mark_worker', 'worker_reach_why',
                 'agent_launch_why', 'records_why', 'ledger_why', 'transcripts_why', 'stub_why', 'spawn_why', 'control_why', 'team_copy_why',
                 'journal_why', 'adopt_why', 'skip_close_why', 'review_yes_why', 'push_skips')
@@ -70,8 +68,6 @@ class OneCheckBreaks(Case):
 
 
 class ThroughTheEntry(Case):
-    """The hook runner's own entry, with one check made to raise in that process."""
-
     def test_the_gated_action_is_refused_with_exit_2(self):
         data = {'session_id': 'c1', 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': SEND},
                 'cwd': str(self.ws), 'transcript_path': testenv.sitting(self.ws, 'c1')}
@@ -90,15 +86,11 @@ class TheTestListsEveryCheck(unittest.TestCase):
         names = re.findall(r"\(\s*'(\w+)',\s*lambda", order)
         names += re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)
         before = {n for n in names if order.index(f"'{n}'") < order.index("'gated_why'")}
-        # these give no verdict that a raise could hide, or are the gate's own inputs
         before -= {'unreadable', 'above', 'lookup'}
         self.assertEqual(before - set(BEFORE_GATED) - set(SHELLREAD), set())
 
 
 class AnUnreadableFolder(unittest.TestCase):
-    """A workspace lookup that raises (Path.exists raises for EACCES and long names on 3.12 and 3.13) must not run ahead
-    of the checks that need no workspace."""
-
     def run_entry(self, py, cwd):
         data = {'tool_name': 'Bash', 'tool_input': {'command': 'git config user.name x'}, 'cwd': cwd, 'session_id': 's1'}
         return subprocess.run([py, '-B', str(HERE / 'hooks.py'), 'gate'], input=json.dumps(data), text=True,

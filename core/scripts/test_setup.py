@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Setup builds a workspace where there is none yet, on one typed approval of a summary, with no command typed by a
-person: the end-to-end path, and every way back into it that must stay shut."""
 import contextlib
 import io
 import json
@@ -40,7 +38,7 @@ slots: mock
 rules:
   - Client names never go into a commit message
 '''
-SHOWN_AT = 1767603600.0  # 2026-01-05T09:00Z, the minute testenv stamps a sitting's first line with
+SHOWN_AT = 1767603600.0
 
 
 class Case(unittest.TestCase):
@@ -169,9 +167,6 @@ class FromNothing(Case):
 
 
 class Lite(Case):
-    """Lite setup: one person, card mode with runbooks. Three questions, and everything else at defaults that open no gate
-    the full interview's recommended answers would keep shut."""
-
     def setUp(self):
         super().setUp()
         conf = mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(Path(self.tmp.name) / 'config')})
@@ -183,7 +178,6 @@ class Lite(Case):
         self.put_answers(f'setup: lite\nteam: Harbour Books\napprovers:\n  - Robin Vale\nrepositories:\n  - {self.repo}\n')
 
     def full_recommended(self, where):
-        """The full interview, answered the recommended way for one person with no second reviewer."""
         self.ws = where
         self.ws.mkdir()
         self.put_answers(f'team: Harbour Books\nstorage: git\napprovers:\n  - Robin Vale\nparts:\n  - mode-adhoc\n  - mode-card\n'
@@ -297,9 +291,6 @@ class Lite(Case):
 
 
 class Parts(Case):
-    """Setup writes the parts a workspace uses under `parts:`, with every part a chosen one depends on. The interview's
-    older `modes:` answer is still read, by mode name."""
-
     def chosen(self, listing):
         self.put_answers(f'team: Harbour Books\nstorage: git\napprovers:\n  - Robin Vale\n{listing}'
                          'repositories:\n  - https://code.example.invalid/harbour/shop.git\n')
@@ -328,8 +319,6 @@ class Parts(Case):
 
 
 class NameSuggestion(Case):
-    """Setup suggests a workspace name only from the folder's own name, never from who is signed in or anything else."""
-
     def test_the_suggestion_is_the_folders_name_and_nothing_else(self):
         folder = Path(self.tmp.name) / 'booking-notes'
         folder.mkdir()

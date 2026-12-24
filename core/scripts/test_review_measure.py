@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The review measure: of the items that reached Ready for release in a window, the rounds after the first push, read
-from the runs' phase logs, and the important findings that got past the self review, read from memory/review/findings.md."""
 import json
 import os
 import subprocess
@@ -34,7 +32,6 @@ class Line(unittest.TestCase):
         self.tmp.cleanup()
 
     def moves(self, item, phases, day='2026-12-01', run='sprint', start=0):
-        """One phase-log line per phase, a minute apart, in the shape run.py writes."""
         log = self.logs.setdefault(run, [])
         was = 'Open'
         for n, to in enumerate(phases):
@@ -50,7 +47,6 @@ class Line(unittest.TestCase):
             f'{at} {i} {w} -> {t}  {"review: a finding" if t == "Coding" and w != "Open" else "on"}\n' for at, i, w, t in log))
 
     def findings(self, *rows):
-        """Rows under the seed's own header, each a {column: value}."""
         text = SEED.read_text()
         header = next(l for l in text.splitlines() if l.startswith('| ') and 'Class' in l)
         columns = [c.strip() for c in header.strip().strip('|').split('|')]
@@ -137,7 +133,6 @@ class Line(unittest.TestCase):
             self.assertTrue(self.line().endswith('important findings past the self review 2 (std-02 2)'), self.line())
 
     def missed(self, *rows):
-        """Important findings the self review missed, each (item, label, family), on alpha and beta, both released."""
         self.moves('alpha', TO_RELEASE)
         self.moves('beta', TO_RELEASE, start=100)
         self.findings(*({'Item': i, 'Class': c, 'Severity': 'MAJOR', 'Caught by the self review': 'no', 'Family': f}
@@ -186,7 +181,6 @@ class Line(unittest.TestCase):
         self.assertTrue(self.line().endswith('past the self review 1 (caf\ufffd 1)'), self.line())
 
     def logged(self, header, *rows):
-        """The end of the line for alpha and beta, both released, with a log of these lines alone."""
         self.missed()
         log = self.ws / 'memory' / 'review' / 'findings.md'
         log.write_text('\n'.join(['# Review findings', '', header, '| --- ' * header.count(' | ') + '| --- |', *rows, '']))
@@ -398,8 +392,6 @@ class Escapes(unittest.TestCase):
         return self.git('rev-parse', 'HEAD')
 
     def released(self, item='alpha', commit=None, verdict='WATCHING', at=None, review=True, qa=True):
-        """An item the release monitor opened a window for, at AT, whose hand-over record names its commit. By default its review
-        and its QA both passed it."""
         held = agent.kept(self.ws) / 'outward.json'
         held.parent.mkdir(parents=True, exist_ok=True)
         self.items[item] = {'commit': commit or self.release_commit, 'review': f'R-{item}'}

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The slots, driven through the mock adapter the product ships: the contract a real adapter is checked against, and
-a small team's week played on files."""
 import contextlib
 import csv
 import os
@@ -34,7 +32,6 @@ SHEET = HERE.parent / 'adapters' / 'findings-file'
 
 
 def mocked(ws, home=None):
-    """Fill every slot of a workspace with the mock, all clones pointed at one shared folder."""
     (ws / 'slots').mkdir(exist_ok=True)
     for name in slot.SLOTS:
         shutil.copy(MOCK, ws / 'slots' / name)
@@ -602,8 +599,6 @@ class Contract6(ContractWorld):
 
 
 class World(Case):
-    """One shared world behind every clone: what one person does, the others read."""
-
     def test_items_have_states_assignees_and_what_they_wait_on(self):
         self.call(self.ws, 'tracker', 'create', self.draft('title: Add the export button\nassignee: Tin Agent\n\nAcceptance: a CSV downloads.\n'))
         self.call(self.ws, 'tracker', 'create', self.draft('title: Document the export\nneeds: W-1\n\nAfter the button.\n'))
@@ -738,8 +733,6 @@ GOOD = {'id': 'D-1', 'label': 'high', 'subject': 'lodash in the shop', 'status':
 
 
 class AttachmentsWorld(Case):
-    """Files an item carries: listed, fetched one at a time into an ignored folder, and evidence attached back."""
-
     def setUp(self):
         super().setUp()
         for ws in (self.ws, self.dev, self.bot):
@@ -932,8 +925,6 @@ class Attachments2(AttachmentsWorld):
 
 
 class Findings(Case):
-    """The sixth slot: findings from any source, read as data, and settled only under a rule, an approver and an expiry."""
-
     def days(self, n=30):
         return (datetime.now(timezone.utc).date() + timedelta(days=n)).isoformat()
 
@@ -1142,8 +1133,6 @@ class Findings(Case):
 
 
 class Packages(Case):
-    """The seventh slot: a package's published versions, plain values read as data, for a worker that reaches no host."""
-
     def run_slot(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1216,7 +1205,6 @@ ROOT = HERE.parent.parent
 
 
 def seeded(ws, modes, *filled, extra=''):
-    """A workspace as setup leaves it for these modes, each named slot filled with the mock."""
     shutil.copytree(ROOT / 'core/seeds', ws, dirs_exist_ok=True)
     for mode in modes:
         shutil.copytree(ROOT / f'modules/mode-{mode}/seeds', ws, dirs_exist_ok=True)
@@ -1229,9 +1217,6 @@ def seeded(ws, modes, *filled, extra=''):
 
 
 class UsedSlots(unittest.TestCase):
-    """A workspace uses the slots the core and the parts of its modes declare, and the team's own: only those are
-    seeded, called by the contract check and read by the health check."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
@@ -1332,8 +1317,6 @@ ANSWERS = ('#!/bin/sh\ncase "$1" in\n'
 
 
 class TeamSlots(unittest.TestCase):
-    """A team declares a slot of its own in a contract file, and it is checked, marked and gated like a core slot."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ws = mocked(testenv.workspace(Path(self.tmp.name) / 'ws'))

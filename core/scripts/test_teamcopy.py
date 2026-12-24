@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""What the team agreed is read from origin's branch as this checkout last fetched it. Ordinary git commands can make
-that name mean another commit, or make any read of it return another file: each such command waits for a person's
-yes, and the reads name the ref in full with git's replace objects off, so a route the gate cannot read still changes
-nothing the hooks believe."""
 import contextlib
 import io
 import os
@@ -27,7 +23,6 @@ import prepush  # noqa: E402
 import sync  # noqa: E402
 
 SKIP_HOOKS = 'git push --no-verify origin main'
-# each way the assistant could change what origin/main means, by the route it takes
 ROUTES = {
     'a local branch named origin/main': 'git branch origin/main {forged}',
     'a tag named origin/main': 'git tag origin/main {forged}',
@@ -40,7 +35,6 @@ ROUTES = {
     'a fetch into the remote-tracking ref': 'git fetch -q {other} main:refs/remotes/origin/main',
     'a replace object': 'git replace {agreed} {blob}',
 }
-# the routes run here even when the gate refuses them, as a script or another language would: the reader holds alone
 READ_PAST = ('a local branch named origin/main', 'a tag named origin/main', 'a replace object')
 
 
@@ -50,8 +44,6 @@ def git(cwd, *args, input=None, **env):
 
 
 def team(top, storage='git'):
-    """A workspace shared to origin whose agreed workspace.yaml says `gate: block`, with a forged commit and blob that
-    say `gate: off`, made without touching a tracked file, and a second repository holding the forged commit."""
     top.mkdir(parents=True)
     ws = testenv.workspace(top / 'ws', storage, extra='hooks:\n  gate: block\n')
     f = {'ws': ws, 'origin': top / 'origin.git', 'other': top / 'other.git'}
@@ -256,9 +248,6 @@ class Refused(Case):
 
 
 class Ceilings(Case):
-    """Ways past the gate that a reader of typed text cannot see. They pass on purpose: the reads still hold against a
-    shadow and a replace object, and for the rest the backstop is origin's protected branch."""
-
     def test_a_script_an_alias_xargs_or_a_folder_change_hides_the_move(self):
         for cmd in ('sh ./move.sh', 'git config alias.u update-ref', 'git u refs/remotes/origin/main HEAD',
                     'echo HEAD | xargs git update-ref refs/remotes/origin/main', 'cd .git && echo x >> config'):

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The agent-launch check: only the agents monitor or a person starts, stops, pauses or schedules an agent. A worker,
-and an agent of any other kind, is refused, so no agent switches off the one that watches it or gives itself more work."""
 import contextlib
 import io
 import os
@@ -38,8 +36,6 @@ STARTS_OR_STOPS = (
     ('Write', {'file_path': '~/.config/systemd/user/agent-card.timer', 'content': 'x'}),
     ('Write', {'file_path': '~/Library/LaunchAgents/org.example.card.plist', 'content': 'x'}),
 )
-# what an automated review found getting past the first version: wrappers, combined shell flags, agent.py further along,
-# a kill aimed at an agent, and the schedulers that carry a command as their payload
 WIDER = (
     ('Bash', {'command': "bash -lc 'python3 agent.py --ws . pause card'"}),
     ('Bash', {'command': 'sudo -u bot python3 /x/agent.py pause card'}),
@@ -74,7 +70,6 @@ EVERYDAY = (
     ('Bash', {'command': """jq '.a | ("agent.py start a")' f"""}),
 )
 SAID = 'the agents monitor'
-# a worker's file-tool write meets the fence on its sandbox before the agent-launch check
 WORKER_REFUSED = f'{SAID}|its file tools write nothing'
 
 
@@ -102,7 +97,6 @@ class AgentLaunch(unittest.TestCase):
                                    'permission_mode': mode or ('bypassPermissions' if worker else 'default')}) or ''
 
     def dispatched(self, ws):
-        """The environment each dispatch path's settings give its worker."""
         import reader
         tree, own = Path(self.tmp.name) / 'tree', Path(self.tmp.name) / 'own'
         tree.mkdir(exist_ok=True)

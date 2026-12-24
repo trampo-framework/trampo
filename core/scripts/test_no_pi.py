@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Pi is not a supported runtime: nothing ships for it, no doc names it as supported, and no Pi-shaped transcript,
-folder or variable is read as the place a person's yes comes from."""
 import json
 import os
 import re
@@ -20,7 +18,6 @@ import runtime  # noqa: E402
 from test_approval import Case  # noqa: E402
 
 ROOT = HERE.parent.parent
-# history keeps its words: the changelog and the decisions log say what was and why it went
 HISTORY = {ROOT / 'CHANGELOG.md', ROOT / 'docs' / 'decisions.md'}
 PI = re.compile(r'\bPi\b')
 
@@ -97,8 +94,6 @@ class SkillFoldersAgree(unittest.TestCase):
 
 
 class GateStillRefuses(Case):
-    """Run through the real gate entry: a step that raises is swallowed there, so only the exit status shows a skip."""
-
     def entry(self, cmd):
         data = {'session_id': 'c1', 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': cmd},
                 'cwd': str(self.ws), 'transcript_path': testenv.sitting(self.ws, 'c1')}

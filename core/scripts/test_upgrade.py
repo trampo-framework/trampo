@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""upgrade.py lists what a workspace changes to reach the running version, reads only, and every release brings its file."""
 import contextlib
 import io
 import json
@@ -34,7 +33,6 @@ OPTIONAL = {'person': {'file'}, 'copy': {'missing'}}
 
 
 def fault(step):
-    """What is wrong with a step of a release's file, or None."""
     kind = step.get('kind')
     if kind not in FIELDS or set(step) - OPTIONAL.get(kind, set()) != FIELDS[kind]:
         return 'its kind or its fields'
@@ -654,8 +652,6 @@ class Switch(Case):
 
 
 class Whole(Case):
-    """A copy of this Trampo that lacks something a session needs."""
-
     def setUp(self):
         super().setUp()
         self.top = Path(self.tmp.name).resolve()

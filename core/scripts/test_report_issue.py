@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The issue reporter: a masked, ready-to-file write-up of a problem, written locally and sent nowhere."""
 import contextlib
 import io
 import os

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The ready-for-release gate: a person's signature that survives a base merge and not a real change, the checks a Green item
-carries, the ask raised when the gate hands a release to a person, and release days."""
 import json
 import os
 import sys
@@ -27,7 +25,6 @@ def git(repo, *args):
 
 
 def commit(repo, name, text, message='change', push=True):
-    """A commit on the checked-out branch, shared to origin unless `push` is off."""
     (repo / name).write_text(text)
     git(repo, 'add', name)
     git(repo, 'commit', '-q', '-m', message)
@@ -37,7 +34,6 @@ def commit(repo, name, text, message='change', push=True):
 
 
 def code_repo(top):
-    """A repository on main with a branch `feature` that holds one change of its own, checked out."""
     repo = Path(top) / 'code'
     repo.mkdir()
     git(repo, 'init', '-q', '-b', 'main')
@@ -338,8 +334,6 @@ class Verdict(unittest.TestCase):
 
 
 class Evidence(unittest.TestCase):
-    """The writer of what the gate reads: the ready step runs it, and nothing the gate reads comes from anywhere else."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         top = Path(self.tmp.name)
@@ -503,8 +497,6 @@ def waiting(why='no release signature yet: a person signs the item'):
 
 
 class Handover(test_agent.World):
-    """The gate hands a release to a person and raises the ask in the same step."""
-
     def asks(self):
         return run.slot_rows(self.lead, 'ask', 'sim-open')
 
@@ -552,8 +544,6 @@ class Handover(test_agent.World):
 
 
 class ReadyStepWorld(test_outward.Card):
-    """The ready step runs the evidence writer, and a person is asked to sign, in the tick that moves the item."""
-
     def ready(self):
         first = self.items[0]
         self.tick()
@@ -759,9 +749,6 @@ class Settings(unittest.TestCase):
 
 
 class WorkerTree(test_agent.World):
-    """The gate measures in the workspace's own repository and never runs git in a worker's checkout, whose config, hooks and
-    refs the worker writes."""
-
     def setUp(self):
         super().setUp()
         top = Path(self.tmp.name)

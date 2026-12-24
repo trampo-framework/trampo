@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The comment measure: the review tick counts the Python comment lines a change adds and its std-01 flags from the code
-host's diff, and the report prints them per change with the share of flags a posted std-01 finding confirmed."""
 import json
 import sys
 import unittest

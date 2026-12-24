@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Text other people wrote is printed as data: one capped line, a checked name, a quoted argument."""
 import json
 import os
 import sys
@@ -49,7 +48,6 @@ class WrongTypes(unittest.TestCase):
     GOOD = [{'ts': '2026-01-05T09:00:00Z', 'ns': n, 'event_id': f'g{n}', 'sid': 's1', 'ev': 'note'} for n in (3, 1, 2)]
 
     def load(self, fields, sid='"sid": "s1"'):
-        """(the ids loaded, the lines reported) of a ledger with this line second, between good lines out of order."""
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / 's1.jsonl'
             first, *rest = map(json.dumps, self.GOOD)

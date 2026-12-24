@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A search over a folder passes a worker's settings file that holds only what dispatch itself writes, and no other."""
 import json
 import os
 import sys

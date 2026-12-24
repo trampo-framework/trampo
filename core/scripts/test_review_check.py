@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The evidence rules of a review: a finding that breaks one is dropped in code, so a wrong one never reaches a person."""
 import contextlib
 import io
 import json
@@ -170,7 +169,6 @@ def touching(path, line='x = 1'):
 
 
 class DiffReading(unittest.TestCase):
-    """One reader of a diff: it splits on a newline only and reads git's quoted names."""
     SEPARATORS = ('\u2028', '\x85', '\x0c', '\x1c', '\r', '\x0b', '\x1d', '\x1e', '\u2029')
 
     def diff(self, sep):
@@ -226,8 +224,6 @@ class DiffReading(unittest.TestCase):
 
 
 class SecurityPass(unittest.TestCase):
-    """A change that touches a risky area gets the security section of the brief; a secret in it is named, never shown."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ws = Path(self.tmp.name)
@@ -310,8 +306,6 @@ SUPPRESSIONS = """# Suppressions
 """
 
 class Family(unittest.TestCase):
-    """The fixed families beside a finding's free label: one list in code, read without ever failing."""
-
     def test_a_known_word_reads_as_itself_an_unknown_one_as_other_and_none_as_none(self):
         for said, family in (('bound', 'bound'), (' Bad Input ', 'bad-input'), ('`two_rules`', 'two-rules'), ('banana', 'other'),
                              (['bound'], 'other'), ('other', 'other'), ('', None), (None, None), ('-', None)):
