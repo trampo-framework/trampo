@@ -198,7 +198,7 @@ name does not say its effect is made strong by listing its name under `strong_ga
   unclosed quote is read whole.
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
-  The refusal says so when the command holds such a `cp`.
+  The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
   **Downloads this check does not cover.** Each of these can pass:
   - a program, option or file name built at run time or by a brace or glob (`$c`, `{curl,-o<name>}`, `cur?`), and a file
     name with a space in it;

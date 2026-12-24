@@ -709,12 +709,21 @@ FOLDER_HINT = ' (with its slash, or the path of the file: the folder\'s word alo
 
 
 COPY_APART = '\nIf you only change a copy of a program from slots/, no yes is needed: copy it in a call of its own, then edit the copy.'
+# the sentence must never cost the refusal its time: a longer command goes without it
+COPY_APART_LIMIT = 10000
 
 
 def copies_out_of_slots(ws, cmd, cwd):
     """Whether a `cp` in the command takes a file out of slots/ and none puts one in or names its target first."""
+    if len(cmd) > COPY_APART_LIMIT or 'cp' not in cmd:
+        return False
+    slots = tuple(os.path.join(top, 'slots', '').casefold() for top in {os.path.abspath(ws), os.path.realpath(ws)})
+
+    def in_slots(folder, path):
+        path = os.path.expanduser(path) if path.startswith('~/') else path
+        return (os.path.normpath(os.path.join(folder, path)) + '/').casefold().startswith(slots)
     out = False
-    for folder, toks in shellread.placed_within(cmd, cwd) if 'cp' in cmd else ():
+    for folder, toks in shellread.placed_within(cmd, cwd):
         words = toks[shellread.program_at(toks):]
         if not folder or not words or os.path.basename(words[0]) != 'cp':
             continue
@@ -722,10 +731,9 @@ def copies_out_of_slots(ws, cmd, cwd):
         if not paths or INTO & set(opts):
             return False
         *sources, to = paths
-        in_slots = lambda p: approval.control_at(ws, os.path.normpath(os.path.join(folder, os.path.expanduser(p), 'x'))) == 'slots/'
-        if in_slots(to):
+        if in_slots(folder, to):
             return False
-        out = out or any(map(in_slots, sources))
+        out = out or any(in_slots(folder, source) for source in sources)
     return out
 
 
@@ -1432,7 +1440,7 @@ SHORTENS = r'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[n
 TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
 ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
                         rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
-IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)')
+IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)', re.S)
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')

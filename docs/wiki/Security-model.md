@@ -79,7 +79,7 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   does not count. A skill is named as `skills/<name>`.
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
-  The refusal says so when the command holds such a `cp`.
+  The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
 - **Removing a control file or moving it away** waits for the same yes as writing it: with `rm`, `rmdir`, `unlink`, `mv`,
   `git rm` or `git mv`, by its name, with the folder that holds it (also as `.` inside it) or by a pattern that matches
   it. Several need one command and one yes each. The same goes for `git clean -f`, `git reset --hard`,
@@ -342,8 +342,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
   The refusal of a read names the file tool as the way to write such a text. The way around: search with the
   Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
-- False refusals the check keeps around folders: a search with no `--include` in a clean folder after `cd <folder>;`, one after two `cd`s or a group
-  other than `(cd <folder> && <search>)`, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
+- False refusals the check keeps around folders: a search with no `--include` in a clean folder after `cd <folder>;`, one after two `cd`s or in a group
+  other than one pair of brackets around a line that passes without them, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
   does not tell, such as one held in a variable (`cd "$REPO"`, `for d in a b; do (cd $d && ...); done`). The way
   around: `cd <folder> && grep -rn x .` alone on the line with the folder written out, or the folder as grep's argument.
 - `mask.py` counts only as the last stage of the pipe that prints: a `{ }` group in front of it, or a stage after it, is

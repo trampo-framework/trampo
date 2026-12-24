@@ -553,6 +553,7 @@ APART_CLEAR = (
     ('dirty', 'cd ../clean ; grep -rn x --include=*.ts --include=*.py . 2>/dev/null | head -5'),
     ('dirty', "cd CLEAN\ngrep -rn --include='*.ts' x"),
     ('dirty', '(cd ../clean; grep -rn x --include=*.ts .)'),
+    ('dirty', '(cd ../clean\ngrep -rn x --include=*.ts .)'),
     ('clean', 'cd ../dirty; grep -rn x --include=*.ts .'),
     ('dirty', 'cd sub; grep -rn x --include=*.{ts,tsx} ..'),
 )
@@ -574,6 +575,9 @@ APART_REACHES = (
     ('dirty', 'cd ../clean & grep -rn x --include=*.ts .'),
     ('dirty', 'cd ../clean\r\ngrep -rn x --include=*.ts .'),
     ('dirty', 'cd ../clean; cat .env'),
+    ('dirty', '(cd ../clean\ngrep -rn x .)'),
+    ('dirty', '(cd ../clean\ngrep -rn x --include=*.odd .)'),
+    ('dirty', '(cd ../clean\ngrep -rn x --include=*.ts .\ngrep -rn x .)'),
 )
 MASK_CLEAR = (f'cat .env | {MASKED}', f"jq '.a' w1.settings.json 2>&1 | {MASKED}", f'cat .env | sort | {MASKED}')
 MASK_REACHES = (
