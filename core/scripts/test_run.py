@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -2681,6 +2681,338 @@ class DeadWorker(WorkerWorld):
     def test_the_run_mode_says_to_look_for_a_worker_that_ended_without_a_word(self):
         mode = ' '.join((HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text().split())
         self.assertIn('A worker that dies writes no event and ends no wait', mode)
+
+
+class Clock:
+    """The time `run.py` sees: a sleep moves it on at once, and a test may change something at a moment of its own."""
+
+    def __init__(self, now):
+        self.now, self.start, self.slept, self.events = now, now, 0, []
+
+    def time(self):
+        return self.now
+
+    def monotonic(self):
+        return self.now - self.start
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.slept += 1
+        for event in [e for e in self.events if e[0] <= self.now]:
+            self.events.remove(event)
+            event[1]()
+
+
+class UsageLimit(WorkerWorld):
+    """A worker a usage limit stopped is sent on after the reset, and nothing else is taken for such a stop."""
+    WAITS, GOES, GRACE = 'nothing is to be done until then', 'a message to go on from its record', 60
+
+    def setUp(self):
+        super().setUp()
+        self.t = int(time.time())
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for var in (*common.SESSION_VARS, 'CLAUDE_CODE_MESSAGING_SOCKET'):
+            os.environ.pop(var, None)
+
+    def line(self, at, *blocks, **more):
+        return {'type': 'assistant', 'timestamp': run.stamp_of(at), 'message': {'content': [{'type': b, 'text': 'x'} for b in blocks]}, **more}
+
+    def notice(self, at, reset=None, **more):
+        quota = {} if reset is None else {'quotaLimits': {'status': 'rejected', 'resetsAt': reset, 'rateLimitType': 'five_hour'}}
+        return self.line(at, 'text', **{'isApiErrorMessage': True, 'error': 'rate_limit', **quota, **more})
+
+    def talk(self, n, *lines):
+        f = Path(self.tmp.name) / f'{sid(n)}.jsonl'
+        f.write_text(''.join((l if isinstance(l, str) else json.dumps(l)) + '\n' for l in lines))
+        common.pin_transcript(sid(n), str(f))
+
+    def read(self, *lines):
+        self.talk(5, *lines)
+        return common.limit_stop(sid(5))
+
+    def stopped_at(self, reset, word='blocked', n=1, **more):
+        """At Coding, with a worker that a limit stopped an hour ago."""
+        if run.Run(self.ws, 'export').phases().get('W-1') == 'Coding':
+            self.prompt(n)
+        else:
+            self.coding(n)
+        self.talk(n, self.line(self.t - 3700, 'tool_use'), self.notice(self.t - 3600, reset))
+        self.listed(self.row(n, word, **more))
+
+    def said(self):
+        """What both forms of `state` say of the item, which is the same."""
+        whole, one = self.cmd('state'), self.cmd('state', 'W-1')
+        for words in (self.WAITS, self.GOES):
+            self.assertEqual(whole.count(words), one.count(words))
+            self.assertLessEqual(whole.count(words), 1)
+        return whole
+
+    def wait(self, since=None, minutes=50, clock=None):
+        self.clock = clock or Clock(self.t)
+        with mock.patch.object(run, 'time', self.clock):
+            return self.cmd('wait', '--since', since or run.stamp_of(self.t), '--minutes', str(minutes))
+
+    def test_the_last_reply_being_a_limit_gives_its_stop_and_reset(self):
+        t, real = self.t, self.line(self.t - 9, 'tool_use')
+        self.assertEqual(self.read(real, self.notice(t, t + 900)), (t, t + 900, 1))
+        self.assertEqual(self.read(real, self.notice(t, t + 900), {'type': 'system'}, {'type': 'user'}, ''), (t, t + 900, 1))
+        self.assertEqual(self.read(self.notice(t, t + 900), self.line(t + 5, 'text', isSidechain=True)), (t, t + 900, 1))
+
+    def test_anything_else_at_the_end_is_no_limit_stop(self):
+        t = self.t
+        words = {'role': 'assistant', 'content': [{'type': 'text', 'text': 'rate_limit isApiErrorMessage resetsAt'}]}
+        for lines in ((), (self.notice(t, t + 900), self.line(t + 5, 'text')), (self.notice(t, t + 900, isSidechain=True),),
+                      (self.line(t, 'text'), self.notice(t, t + 900, isSidechain=True)),
+                      ({**self.line(t), 'message': words},),
+                      (self.line(t, 'tool_use'), {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': json.dumps(self.notice(t, t + 900))}]}}),
+                      (self.notice(t, t + 900, error='overloaded'),), (self.notice(t, t + 900, error='authentication_failed'),),
+                      (self.notice(t, t + 900, isApiErrorMessage=False),), (self.notice(t, t + 900, timestamp='soon'),),
+                      (self.notice(t, t + 900), '{"type": "assist'), (self.notice(t, t + 900), '[' * 200000), (self.notice(t, t + 900), '[]')):
+            with self.subTest(lines=str(lines)[:200]):
+                self.assertIsNone(self.read(*lines))
+        self.assertIsNone(common.limit_stop(sid(6)))
+        self.assertIsNone(common.limit_stop(''))
+
+    def test_a_reset_that_cannot_be_right_is_half_an_hour_after_the_stop(self):
+        t, day = self.t, 86400
+        for odd in (None, 'soon', True, t + 900.5, t - 1, t + 8 * day + 1, 0, 10 ** 30):
+            with self.subTest(odd=odd):
+                self.assertEqual(self.read(self.notice(t, odd)), (t, t + 1800, 1))
+        self.assertEqual(self.read(self.notice(t, None, quotaLimits='none'))[1], t + 1800)
+        self.assertEqual(self.read(self.notice(t, t + 8 * day))[1], t + 8 * day)
+
+    def test_stops_in_a_row_are_counted_back_to_the_last_tool_call(self):
+        t = self.t
+        n = [self.notice(t + i, t + 900) for i in range(4)]
+        self.assertEqual(self.read(n[0], self.line(t, 'text'), n[1], {'type': 'user'}, n[2])[2], 3)
+        self.assertEqual(self.read(n[0], n[1], self.line(t, 'text', 'tool_use'), n[2])[2], 1)
+        self.assertEqual(self.read(n[0], self.line(t, 'tool_use', isSidechain=True), n[2])[2], 2)
+        self.assertEqual(self.read('{', n[1], n[2])[2], 2)
+
+    def test_before_the_reset_state_says_when_it_is_and_that_nothing_is_to_be_done(self):
+        for n, word in ((1, 'blocked'), (2, 'done')):
+            self.stopped_at(self.t + 900, word, n)
+            said = self.said()
+            self.assertIn(self.WAITS, said)
+            self.assertIn(datetime.fromtimestamp(self.t + 900, timezone.utc).strftime(common.TS), said)
+            for advice in ('claude stop', '"parked"', 'dispatch it', self.GOES, 'still runs'):
+                self.assertNotIn(advice, said)
+
+    def test_after_the_reset_state_says_to_send_the_worker_on_and_prints_no_dispatch(self):
+        for n, word in ((1, 'blocked'), (2, 'done')):
+            self.stopped_at(self.t - 900, word, n)
+            said = self.said()
+            for words in (self.GOES, sid(n), f'claude attach {sid(n)[:8]}`', 'sessions/W-1/'):
+                self.assertIn(words, said)
+            for advice in ('claude stop', '"parked"', 'dispatch it', self.WAITS):
+                self.assertNotIn(advice, said)
+            self.refused('W-1 is at Coding', self.GOES, without=['"parked"'])
+
+    def test_three_stops_with_no_tool_call_between_them_park_the_item_and_tell_the_owner(self):
+        for n, word in ((1, 'done'), (2, 'blocked')):
+            self.stopped_at(self.t - 900, word, n)
+            stops = [self.notice(self.t - 3600 + i, self.t - 900) for i in range(3)]
+            self.talk(n, *stops[:2])
+            self.assertIn(self.GOES, self.said())
+            self.talk(n, *stops)
+            said = self.cmd('state')
+            self.assertNotIn(self.GOES, said)
+            self.assertIn('Tell the owner', said)
+            self.assertEqual(f'claude stop {sid(n)[:8]}`' in said, word == 'blocked')
+            self.park(self.cmd('state', 'W-1'))
+            self.assertIn('W-1: parked: a usage limit stopped it 3 times', self.cmd('state'))
+            if word == 'blocked':
+                DeadWorker.stop(self, said)
+            self.go()
+            self.to('Coding', 'dispatched')
+
+    def test_a_worker_no_limit_holds_reads_as_it_does_without_the_notice(self):
+        self.coding(1)
+        notice, real = self.notice(self.t - 3600, self.t - 900), self.line(self.t - 60, 'text')
+
+        def same(*row, lines=(notice,), **more):
+            self.listed(self.row(1, *row, **more))
+            self.talk(1, real)
+            plain = self.cmd('state'), self.cmd('state', 'W-1')
+            self.talk(1, *lines)
+            self.assertEqual((self.cmd('state'), self.cmd('state', 'W-1')), plain)
+        same('stopped')
+        same('done', pid=9)
+        same('working', status='busy')
+        same('done', lines=(notice, real))
+        same('blocked', lines=(notice, real))
+        self.to('parked')
+        same('done')
+        self.to('Coding')
+        self.to('Ready')
+        same('blocked')
+
+    def test_a_worker_that_parked_or_closed_its_record_is_not_sent_on(self):
+        self.stopped_at(self.t - 900)
+        self.assertIn(self.GOES, self.said())
+        for left in ('parked', 'closed'):
+            with mock.patch.object(run, 'record_left', return_value=left):
+                self.assertNotIn(self.GOES, self.said())
+
+    def test_the_cell_of_another_item_that_names_the_session_is_settled_first(self):
+        self.stopped_at(self.t - 900)
+        self.write({'op': 'item', 'item': 'W-2', 'set': {'worker': sid(1)}})
+        self.assertNotIn(self.GOES, self.cmd('state', 'W-1'))
+
+    def test_a_controller_with_another_address_is_still_told_that_the_worker_does_not_hear_it(self):
+        self.called(41)
+        for n, word in ((1, 'blocked'), (2, 'done')):
+            self.stopped_at(self.t - 900, word, n)
+            self.assertNotIn(DeadWorker.UNHEARD, self.said())
+            self.called(42)
+            for reset in (self.t - 900, self.t + 900):
+                self.talk(n, self.notice(self.t - 3600, reset))
+                self.assertEqual(self.said().count(DeadWorker.UNHEARD), 1)
+            self.called(41)
+
+    def called(self, n):
+        os.environ['CLAUDE_CODE_MESSAGING_SOCKET'] = f'/tmp/socks/{n}.sock'
+
+    def test_a_worker_stopped_before_its_first_call_is_not_told_to_be_ended_for_its_missing_gate(self):
+        self.go()
+        self.aged(1300, *common.binding_files())
+        self.prompt(1)
+        self.to('Coding')
+        self.listed(self.row(1, 'blocked', started=time.time() - 1200, cwd=str(self.tree)))
+        self.assertIn(Ungated.LINE, self.cmd('state'))
+        self.talk(1, self.notice(self.t - 1100, self.t + 900))
+        self.assertNotIn(Ungated.LINE, self.said())
+
+    def test_a_wait_ends_a_minute_after_the_reset_of_a_workers_limit_and_names_the_item(self):
+        self.stopped_at(self.t + 900)
+        said = self.wait()
+        self.assertIn('W-1: ', said)
+        self.assertIn(self.GOES, said)
+        self.assertNotIn('no worker turn ended', said)
+        self.assertGreaterEqual(self.clock.now, self.t + 900 + self.GRACE)
+        self.assertLess(self.clock.now, self.t + 900 + self.GRACE + 2 * run.WAIT_POLL_SECONDS)
+
+    def test_a_wait_does_not_end_again_for_the_same_stop_but_does_for_the_next_one(self):
+        self.stopped_at(self.t + 900)
+        since = re.search(r'--since (\S+)', self.wait())[1]
+        later = Clock(self.clock.now)
+        self.assertIn('no worker turn ended', self.wait(since=since, clock=later))
+        self.assertGreaterEqual(later.now, later.start + 3000)
+        self.assertIn('no worker turn ended', self.wait(since=run.stamp_of(later.now), minutes=1, clock=Clock(later.now)))
+        self.talk(1, self.notice(self.t - 3600, self.t + 900), self.notice(self.t + 1000, self.t + 2000))
+        self.assertIn(self.GOES, self.wait(since=since, clock=Clock(self.t + 1100)))
+
+    def test_a_worker_sent_on_after_the_reset_ends_no_wait_with_an_older_since(self):
+        self.stopped_at(self.t - 900, 'working', pid=9, status='busy')
+        self.assertIn('no worker turn ended', self.wait(since=run.stamp_of(self.t - 3000), minutes=5))
+        self.listed((1, 'blocked'))
+        self.talk(1, self.notice(self.t - 3600, self.t - 900), self.line(self.t, 'text'))
+        self.assertIn('no worker turn ended', self.wait(since=run.stamp_of(self.t - 3000), minutes=5))
+
+    def test_a_reset_between_two_waits_is_not_lost_with_the_since_the_first_one_prints(self):
+        self.stopped_at(self.t + 900)
+        since = re.search(r'--since (\S+)', self.wait(minutes=5))[1]
+        self.assertIn(self.GOES, self.wait(since=since, minutes=0, clock=Clock(self.t + 1200)))
+
+    def test_a_worker_that_was_stopped_or_whose_item_is_parked_ends_no_wait(self):
+        self.stopped_at(self.t + 60, 'stopped')
+        self.assertIn('no worker turn ended', self.wait(minutes=10))
+        self.assertLess(self.asked, 20)
+        self.listed((1, 'done'))
+        self.to('parked')
+        self.assertIn('no worker turn ended', self.wait(minutes=10))
+        self.to('Coding')
+        self.assertIn(self.GOES, self.wait(minutes=10))
+
+    def test_a_worker_whose_turn_ends_at_the_moment_of_a_reset_does_not_hide_it(self):
+        self.stopped_at(self.t + 905)
+        clock, mark = Clock(self.t), common.state_dir(self.ws) / 'worker-stop.W-2'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        clock.events.append((self.t + 970, lambda: mark.write_text(json.dumps({'at': run.stamp_of(self.t + 969), 'session': sid(2)}))))
+        said = self.wait(clock=clock)
+        self.assertIn("W-2: its worker's turn ended", said)
+        self.assertIn(self.GOES, said)
+        self.assertEqual(set(re.findall(r'--since (\S+)', said)), {run.stamp_of(self.t + 969)})
+
+    def controller(self, *lines):
+        os.environ[common.SESSION_VARS[0]] = sid(50)
+        self.talk(50, *lines)
+
+    def stop_mark(self, item='W-1'):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
+            hooks.sync_gate({'cwd': str(self.tree), 'session_id': sid(1), 'stop_hook_active': False})
+
+    def test_a_stopped_controller_is_not_woken_before_its_reset_by_a_worker_or_the_minutes(self):
+        self.coding(1)
+        self.listed((1, 'done'))
+        since = run.now_stamp()
+        self.controller(self.notice(self.t, self.t + 7200))
+        said = self.wait(since=since)
+        self.assertGreaterEqual(self.clock.now, self.t + 7200 + self.GRACE)
+        self.assertIn('no worker turn ended', said)
+        self.assertIn('has reset', said)
+        self.stop_mark()
+        said = self.wait(since=since)
+        self.assertGreaterEqual(self.clock.now, self.t + 7200 + self.GRACE)
+        self.assertIn("W-1: its worker's turn ended", said)
+        self.assertIn('has reset', said)
+
+    def test_a_stopped_controller_is_woken_after_its_reset_though_no_worker_stopped_and_only_once(self):
+        self.controller(self.notice(self.t, self.t + 900))
+        said = self.wait()
+        self.assertIn('has reset', said)
+        self.assertNotIn('no worker turn ended', said)
+        self.assertLess(self.clock.now, self.t + 1000)
+        since = re.search(r'--since (\S+)', said)[1]
+        self.assertNotIn('has reset', self.wait(since=since, clock=Clock(self.clock.now), minutes=5))
+
+    def test_a_controller_that_no_limit_stops_is_woken_at_once(self):
+        self.coding(1)
+        self.listed((1, 'done'))
+        since = run.now_stamp()
+        self.stop_mark()
+        for lines in ((self.line(self.t, 'tool_use'),), (self.notice(self.t, self.t + 900), self.line(self.t + 5, 'text'))):
+            self.controller(*lines)
+            said = self.wait(since=since)
+            self.assertIn("W-1: its worker's turn ended", said)
+            self.assertNotIn('has reset', said)
+            self.assertEqual(self.clock.slept, 0)
+
+    def test_a_controller_whose_limit_ends_early_is_woken_as_soon_as_it_replied(self):
+        self.controller(self.notice(self.t, self.t + 7200))
+        clock = Clock(self.t)
+        clock.events.append((self.t + 3300, lambda: self.controller(self.notice(self.t, self.t + 7200), self.line(self.t + 3300, 'text'))))
+        said = self.wait(clock=clock)
+        self.assertLess(clock.now, self.t + 3400)
+        self.assertNotIn('has reset', said)
+
+    def test_a_controller_and_its_worker_stopped_by_one_limit_are_both_named_with_one_since(self):
+        self.stopped_at(self.t + 900)
+        self.controller(self.notice(self.t, self.t + 900))
+        said = self.wait()
+        self.assertIn(self.GOES, said)
+        self.assertIn('has reset', said)
+        self.assertEqual(len(set(re.findall(r'--since (\S+)', said))), 1)
+
+    def test_a_wait_reads_a_transcript_again_only_when_it_changed(self):
+        self.coding(1)
+        self.listed((1, 'busy'))
+        self.talk(1, self.line(self.t, 'tool_use'))
+        self.controller(self.line(self.t, 'tool_use'))
+        clock = Clock(self.t)
+        clock.events.append((self.t + 100, lambda: self.talk(1, self.line(self.t, 'tool_use'), self.line(self.t + 100, 'text'))))
+        with mock.patch.object(common, 'pinned_transcript', wraps=common.pinned_transcript) as reads:
+            self.wait(clock=clock)
+        self.assertGreater(clock.slept, 100)
+        self.assertEqual(sorted(c.args[0] for c in reads.call_args_list), [sid(1), sid(1), sid(50)])
+        self.assertEqual(self.asked, 0)
+
+    def test_the_run_mode_says_how_a_run_goes_on_after_a_limit_and_what_is_not_covered(self):
+        mode = ' '.join((HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text().split())
+        for words in ('usage limit', 'Keep a `wait` running in the background'):
+            self.assertTrue(words in mode, words)
 
 
 class FinishedWorktrees(WorkerWorld):

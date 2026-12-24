@@ -4,7 +4,8 @@
   run.py --ws W --run R plan ITEM...            read each item from the tracker slot, write the run ledger, print the lanes
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
                                                 worker has ended, runs without the gate hook or waits for its work
-                                                area to be claimed, with what to do about it, and the finished worktrees
+                                                area to be claimed, or was stopped by a usage limit, with what to do
+                                                about it, and the finished worktrees
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start and that its hooks would find
@@ -19,6 +20,11 @@
   run.py --ws W --run R follow                  move each tracker item to the state its last phase earns,
                                                 and say each one that is ready on a proof older than its commit
   run.py --ws W --run R rails                   the rules a controller keeps, as the start hook says them
+  run.py --ws W --run R wait [--since T] [--minutes N]
+                                                block until a worker's turn ends, a minute after the reset of a usage limit
+                                                that stopped one, or for N minutes (50); while a limit stops the session
+                                                that runs it, until a minute after that reset. Run it in the background:
+                                                its end wakes that session. T is the time the last wait printed
 
 R names the run, never one of its items: a worker may write sessions/<item>/, so plan, write and dispatch refuse a
 run named after an item, and an item whose folder holds a run. The files are sessions/<R>/run-ledger.md, phase-log.md
@@ -589,9 +595,10 @@ def state(run, item=None):
         reason = next((why for _, item, _, _, why in reversed(run.moves()) if item == i), '') if phase == 'parked' else ''
         at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
         lines.append(f"{i}: {at}{'' if fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
-        if fate[0] != 'live' and record_left(run, i) != 'closed':
+        halted = phase in WORKED and limited(run, i, fate[0], fate[2])
+        if halted or fate[0] != 'live' and record_left(run, i) != 'closed':
             lines.append(f'  {i}: {worker_next(run, i, *fate)}')
-        deaf = phase in WORKED and fate[0] == 'live' and unheard(run, i, fate[2])
+        deaf = phase in WORKED and fate[0] == 'live' and not halted and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
         area = area_note(run, i, phase, seen)
         lines += [f'  {i}: {area}'] if area else []
@@ -870,9 +877,31 @@ def open_question(ws, item):
         e['ev'] == 'answer' and e.get('key') == key and any(common.same(str(e.get('by') or ''), a) for a in approvers) for e in events))
 
 
+LIMIT_STOPS = 3
+
+
+def limited(run, item, fate, row, read=common.limit_stop):
+    """What limit_stop gives of the item's worker while it may be sent on, or None."""
+    if (not row or row['process'] or row['state'] == 'stopped' or row['kind'] != 'background' or run.phases().get(item) not in WORKED
+            or fate == 'unsure' and others(run, item, row['session'])[1] or record_left(run, item)):
+        return None
+    return read(row['session'])
+
+
 def worker_next(run, item, fate, why, row):
     """What is known of the item's worker and what to do about it, with the commands to run."""
     ident = runtime.short(row['session'], row) if row else ''
+    halted = limited(run, item, fate, row)
+    if halted and halted[2] < LIMIT_STOPS:
+        stop, reset = (datetime.fromtimestamp(at, timezone.utc).strftime(common.TS) for at in halted[:2])
+        if time.time() < halted[1]:
+            said = f'a usage limit stopped its worker at {stop}. It resets at {reset}, and nothing is to be done until then.'
+        else:
+            said = (f'a usage limit stopped its worker at {stop} and reset at {reset}. Send session {row["session"]} a message to go on from '
+                    f'its record in sessions/{item}/ (`claude attach {ident}` opens it). It keeps its conversation and its worktree.')
+        return f'{said} {unheard(run, item, row)}'.rstrip()
+    if halted:
+        fate, why = 'limited', f'a usage limit stopped it {halted[2]} times in a row with no tool call between'
     if fate == 'live':
         return (f'its worker still runs: {why}. Send it back to that worker (`claude attach {ident}` opens it, also at a prompt it '
                 f'waits on). To replace it, end it first with `claude stop {ident}`. {unheard(run, item, row)}').rstrip()
@@ -897,6 +926,9 @@ def worker_next(run, item, fate, why, row):
         left = {'closed': 'and closed its record', 'parked': f'with its record parked: read why in sessions/{item}/ first'}
         known = (f"its worker has ended: {why}, and it ended {left.get(record_left(run, item), 'without closing its record')}."
                  + (f' `claude attach {ident}` can still send it on.' if ' as done' in why else ''))
+    if fate == 'limited':
+        known = (f'{why}, so it is not sent on again. Tell the owner.'
+                 + ('' if row['state'] in runtime.ENDED else f' End it with `claude stop {ident}` before another worker starts.'))
     return (known + (f' First send out what it handed over: `{me} publish {item}`.' if waiting else '')
             + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
             + f': `printf %s {shlex.quote(batch)} | {me} write -`.'
@@ -965,7 +997,7 @@ def ungated(run, item, listing, fate=None):
     if not last or run.phases().get(item) in CLOSED:
         return None
     fate, _, row = fate or worker_fate(run, item, listing)
-    if fate != 'live' or not row:
+    if fate != 'live' or not row or limited(run, item, fate, row):
         return None
     session, ident = row['session'], runtime.short(row['session'], row)
     # a cleared session has a new id, which its mark knows and the list may not
@@ -2277,8 +2309,12 @@ def follow(run):
 WAIT_POLL_SECONDS = 10
 
 
+def stamp_of(moment):
+    return datetime.fromtimestamp(moment, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+
+
 def now_stamp():
-    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+    return stamp_of(time.time())
 
 
 STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z')
@@ -2303,23 +2339,72 @@ def worker_stops(ws, items, since):
     return out
 
 
+LIMIT_GRACE_SECONDS = LIST_AGAIN_SECONDS = 60
+
+
+def limit_reader():
+    """common.limit_stop, which reads a transcript again only once its size or time changed."""
+    known = {}
+
+    def read(session):
+        try:
+            f = common.pinned_file(session)
+            now = f and (f, f.stat().st_size, f.stat().st_mtime_ns)
+        except OSError:
+            now = None
+        if now and known.get(session, (None,))[0] != now:
+            known[session] = now, common.limit_stop(session)
+        return known[session][1] if now else None
+    return read
+
+
+def limit_over(halted):
+    """The stamp from which a session that a limit stopped can go on, or ''."""
+    return stamp_of(halted[1] + LIMIT_GRACE_SECONDS) if halted else ''
+
+
+def limit_ends(run, since, read):
+    """(item, stamp, what to do) for each item whose worker a limit stopped and can go on since then."""
+    now, out = now_stamp(), []
+    for item, phase in run.phases().items():
+        if phase in WORKED and any(since < limit_over(read(session)) <= now for session in marked(run.ws, item)):
+            fresh = Run(run.ws, run.name)
+            fate = worker_fate(fresh, item, runtime.listing)
+            at = limit_over(limited(fresh, item, fate[0], fate[2], read))
+            out += [(item, at, worker_next(fresh, item, *fate))] if since < at <= now else []
+    return out
+
+
 def wait(run, since, minutes):
-    """Block until a worker of this run ends a turn, or the minutes pass. Run in the background, its exit wakes the
-    controller, which a background worker cannot do itself."""
-    deadline = time.monotonic() + minutes * 60
+    """Block until a worker of this run ends a turn or can go on after a usage limit, or the minutes pass. Run in the
+    background, its exit wakes the controller, so it does not exit while a limit would keep the controller asleep."""
+    look, read, me = time.monotonic(), limit_reader(), common.runtime_session_id()
+    deadline = look + minutes * 60
     while True:
-        stops = worker_stops(run.ws, list(run.ledger()), since)
-        if stops or time.monotonic() >= deadline:
-            break
+        mine = limit_over(read(me)) if me else ''
+        if mine <= now_stamp():
+            stops, resets, woken = worker_stops(run.ws, list(run.ledger()), since), [], mine > since
+            over = time.monotonic() >= deadline
+            ends = stops or woken or over
+            if ends or time.monotonic() >= look:
+                look = time.monotonic() + LIST_AGAIN_SECONDS
+                resets = limit_ends(run, since, read)
+            if ends or resets:
+                break
         time.sleep(WAIT_POLL_SECONDS)
-    if not stops:
-        return [f'no worker turn ended in {minutes} minutes: run.py state, then wait again']
     phases, seen, said = run.phases(), claims_once(run), []
+    # every line names the newest time, so none of them brings back what another one said
+    last = max([at for _, at, _ in (*stops, *resets)] + [mine] * woken, default=since)
     for item, at, session in stops:
         said.append(f"{item}: its worker's turn ended at {at} (session {session or 'unknown'}): read sessions/{item}/ and "
-                    f'run.py state, then wait again with --since {at}')
+                    f'run.py state, then wait again with --since {last}')
         area = area_note(run, item, phases.get(item, 'Open'), seen)
         said += [f'{item}: {area}'] if area else []
+    said += [f'{item}: {what} Then wait again with --since {last}' for item, _, what in resets]
+    if over and not said:
+        said.append(f'no worker turn ended in {minutes} minutes: run.py state, then wait again with --since {last}')
+    if woken:
+        said.append(f'the usage limit that stopped this session has reset: go on with the run. run.py state, then wait again with --since {last}')
     return said
 
 

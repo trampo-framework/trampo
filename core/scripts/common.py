@@ -309,17 +309,52 @@ def pinned_sessions(session):
         return []
 
 
-def pinned_transcript(session):
-    """The text of the transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names
-    more than one sitting."""
+def pinned_file(session):
+    """The transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names several."""
     found = pinned_sessions(session)
     if len(found) != 1:
         return None
     try:
         f = Path((config_dir() / 'pinned' / found[0]).read_text(encoding='utf-8').strip())
-        return f.read_text(encoding='utf-8', errors='replace') if f.is_file() and not f.is_symlink() else None
+        return f if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None
+
+
+def pinned_transcript(session):
+    """The text of the transcript pinned for this sitting, or None when there is none to read."""
+    f = pinned_file(session)
+    try:
+        return f and f.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+
+
+LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
+
+
+def limit_stop(session):
+    """(stop, reset, stops in a row with no tool call between) when a usage limit is the sitting's last reply, or None."""
+    stop, reset, stops = None, None, 0
+    for raw in reversed((pinned_transcript(session) or '').split('\n')):
+        if not raw.strip():
+            continue
+        try:
+            e = json.loads(raw)
+            if e.get('type') != 'assistant' or e.get('isSidechain'):
+                continue
+            if e.get('isApiErrorMessage') is True and e.get('error') == 'rate_limit':
+                if not stops:
+                    stop = datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')).timestamp()
+                    quota = e.get('quotaLimits')
+                    said = quota.get('resetsAt') if isinstance(quota, dict) else None
+                    reset = said if type(said) is int and stop <= said <= stop + LIMIT_LONGEST else stop + LIMIT_UNKNOWN
+                stops += 1
+            elif not stops or any(b.get('type') == 'tool_use' for b in e['message']['content'] if isinstance(b, dict)):
+                break
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            break
+    return (stop, reset, stops) if stops else None
 
 
 def config(ws, text=None):

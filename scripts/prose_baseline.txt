@@ -149,7 +149,6 @@ core/scripts/common.py load_events docstring 2 hpokgpdamcme
 core/scripts/common.py parse_yaml docstring 5 clmnigepegho
 core/scripts/common.py pin_transcript docstring 3 ackhgfoegjne
 core/scripts/common.py pinned_sessions docstring 2 llmfihpaoiie
-core/scripts/common.py pinned_transcript docstring 2 bhhfjhbbidld
 core/scripts/common.py read_only_git docstring 3 emleamdceeme
 core/scripts/common.py read_record docstring 2 fjljfgkdenie
 core/scripts/common.py review_unnamed docstring 3 pjclbncnjgfh
