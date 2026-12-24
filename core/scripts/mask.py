@@ -1,11 +1,4 @@
-"""Take what names a team out of text that is about to leave the machine.
-
-  mask(text, ws=None) -> text
-
-Allow by shape: a version, a date, a count and a path inside the workspace stay; a name, an address, a key, a secret and
-any absolute path go, and what a rule cannot tell is masked. With a workspace it also masks that team's own names: the
-workspace path, the home folder, its repositories and remotes, its approvers, the person at the keyboard and the team.
-"""
+# allows by shape: what no rule can tell is masked
 import re
 from pathlib import Path
 
@@ -29,7 +22,6 @@ REMOTE_FORM = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^@/\s]+@)?([^:/\s
 
 
 def names(ws):
-    """[(literal, placeholder)] for what only this workspace knows, longest first."""
     cfg = common.config(ws)
     found = [(str(ws), '<path>'), (str(Path(ws).resolve()), '<path>'), (str(Path.home()), '<path>')]
     repos = common.listed(cfg, 'repositories')

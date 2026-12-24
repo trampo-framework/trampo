@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""What a replay claims before it starts and what it leaves behind: the test environments it reads, a block of ports of its
-own, one named browser session, and the work area only when it writes a repository. All of them are claims in the
-workspace's shared state (claims.py, outward.py), so another replay, a deploy or another machine is held off by them.
-
-  replay.start(ws, item, holder, envs, browser, repo=None, paths=())   (plan, notes): plan is None while anything is held
-  replay.may_close(ws, name, item)                                     whether the item opened the browser session `name`
-  replay.py --ws WORKSPACE leftovers ITEM --cwd DIR [--stop]           what listens in the item's port block or in DIR, each
-                                                                       named; --stop then stops those and no other
-"""
 import argparse
 import os
 import signal
@@ -20,8 +11,7 @@ from untrusted import shown
 
 
 def start(ws, item, holder, envs, browser, repo=None, paths=()):
-    """(plan, notes): plan is {'envs', 'ports', 'browser'} once every claim is held, else None and a note naming what holds
-    the one that was not. A replay that waits holds nothing, so it never keeps another replay out while it waits."""
+    # one that waits holds nothing, so it never keeps another replay out
     import run
     taken = []
 
@@ -64,8 +54,6 @@ def lsof(*args):
 
 
 def snapshot():
-    """[(pid, command, port, working directory)] of every TCP listener on this machine, from lsof. A listener whose
-    working directory cannot be read has ''."""
     seen, pid, command = [], None, ''
     for line in lsof('-iTCP', '-sTCP:LISTEN', '-Fpcn').splitlines():
         if line[:1] == 'p':
@@ -84,8 +72,6 @@ def snapshot():
 
 
 def listeners(block, cwd, seen=snapshot):
-    """What listens in the replay's port block `(first, last)` or in its working directory: [{'pid', 'command', 'port',
-    'cwd', 'in_block'}], each once per pid and port."""
     first, last = block
     out = []
     for pid, command, port, where in seen():
@@ -102,8 +88,7 @@ def named(p):
 
 
 def stop(found, say, kill=None):
-    """Stop each process in `found`, after `say(named(it))`; only these. The ones a kill is refused for are returned, for the
-    controller, whose sandbox may allow it."""
+    # the refused ones go to the controller, whose sandbox may allow it
     refused = []
     for p in found:
         say(named(p))

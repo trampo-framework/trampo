@@ -32,8 +32,7 @@ SECRET_PATTERNS = [
     ('an api key', re.compile(r'\bsk-[A-Za-z0-9_-]{20,}\b')),
     ('a password assignment', re.compile(r'(?i)\b(password|passwd|secret|token)\s*[:=]\s*\S{6,}')),
 ]
-# ponytail: regex guesses, not detection. English street words and common phone shapes only, and a
-# person's name is never caught. Upgrade path: a per-team pattern list in workspace.yaml, or a PII library.
+# ponytail: regex guesses that miss a person's name; upgrade path: a per-team pattern list, or a PII library
 PERSONAL_PATTERNS = [
     ('an email address', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b')),
     ('a phone number', re.compile(r'(?<![\w.+-])(?:\+\d[\d ()-]{7,}\d|\(?0\d[\d ()-]{6,}\d|\d{3}[ .-]\d{3}[ .-]\d{4})(?![\w-])')),
@@ -59,8 +58,7 @@ OWN_FOLDERS = ('.git', '.trampo')
 
 
 def walk(ws):
-    """(real files, links) under the workspace. A link is listed and never followed, so no scan reads anything
-    outside the workspace. `.git` and this copy's own state are not the team's text."""
+    # a link is never followed, so no scan reads outside the workspace
     files, links = [], []
     for here, dirs, names in os.walk(ws):
         for name in list(dirs):
@@ -74,14 +72,12 @@ def walk(ws):
 
 
 def entries(text):
-    """(heading, body) of each `## ` entry of a memory file."""
     parts = re.split(r'(?m)^## +(.+)$', text)
     return list(zip(parts[1::2], parts[2::2]))
 
 
 def unstamped_claims(text):
-    """Headings that claim live state with no `As of <date> (<source>); re-check: <command>` line under them. The claim
-    is the heading: matching the body would flag every How to apply that mentions a deploy."""
+    # only the heading: matching the body would flag every How to apply that mentions a deploy
     return [head for head, body in entries(text) if LIVE_STATE.search(head) and not STAMP.search(body)]
 
 
@@ -100,12 +96,10 @@ def check_sensitive(ws, files, patterns):
 
 
 def loaded_at_start(ws, files):
-    """The workspace files the runtime loads at a session's start: its instruction files and what they import."""
     return instructions.imported(ws, instructions.loaded_by_itself(ws, files)) & set(files)
 
 
 def start_hook_names(ws, files, name):
-    """True when a start hook in the workspace's own settings names the file."""
     f = ws / '.claude' / 'settings.json'
     try:
         return f in files and name in json.dumps(json.loads(f.read_text(encoding='utf-8'))['hooks']['SessionStart'])
@@ -123,13 +117,11 @@ def check_team_rules(ws, files):
 
 
 def check_planted(ws):
-    """What would steer a session, where workers write: one that takes it follows a worker's words as the team's."""
     return [f'{folder}/{shown(rel)} is {instructions.STEERS}, in a folder workers write: a person reads it and removes it'
             for folder in instructions.WORKERS_WRITE for rel in instructions.planted(ws / folder)]
 
 
 def check_excludes(ws):
-    """Whether the team's settings keep a session from loading instructions out of the folders workers write."""
     line = f'"claudeMdExcludes": {json.dumps(instructions.SHARED_EXCLUDES)}'
     try:
         has = handover.value(handover.team_settings(ws), 'claudeMdExcludes')
@@ -166,7 +158,6 @@ def check_journal(ws, events, rebuild):
 
 
 def check_file_types(ws):
-    """Files git would take that the workspace never keeps by default. Only what the ignore file lets through is named."""
     ok, out = common.git(ws, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *(f'*.{x}' for x in NOT_FOR_GIT))
     return [f'{shown(p, 120)}: documents, archives, screenshots and recordings never go into git by default. Put one derived '
             'from production in the evidence slot (slot.py . evidence put <file> <subject>) and commit only the row it prints, '
@@ -183,7 +174,6 @@ def alert_hours_problem(cfg):
 
 
 def check_incidents(ws):
-    """An incident folder is a record only with its three files and its row in the index every triage is found by."""
     top = ws / 'incidents'
     index = (top / 'index.md').read_text(encoding='utf-8', errors='ignore') if (top / 'index.md').is_file() else ''
     fails = []
@@ -199,7 +189,6 @@ def check_incidents(ws):
 
 
 def check_runbook_watch(ws):
-    """A check title written twice in a system runbook's watch section: the first entry is used, so a person removes the other."""
     fails = []
     for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
         dup = checks.duplicates(f.read_text(encoding='utf-8', errors='replace'))
@@ -210,7 +199,6 @@ def check_runbook_watch(ws):
 
 
 def check_runbook_runs(ws):
-    """A watch entry whose `run:` line still holds a placeholder or a _(verify)_ mark: it would fail for ever."""
     warns = []
     for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
         for title, entry in checks.watch_parts(f.read_text(encoding='utf-8', errors='replace')):
@@ -229,14 +217,13 @@ def check_runbook_runs(ws):
     return warns
 
 
-# The totals line of `event.py stats`, as a review file quotes it. It names its own window, so it is counted again
+# the line names its own window, so it can be counted again
 STATS_LINE = re.compile(r'stats (?:all dates|since (\d{4}-\d{2}-\d{2})), as of (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z): '
                         r'[^\n`]*?counted by session')
 REVIEW_SECTIONS = ('Repeated causes', 'Standing warnings')
 
 
 def check_reviews(ws, events, files):
-    """Every review file holds both required sections, and the newest quotes a totals line the ledger still gives."""
     fails = []
     reviews = sorted(f for f in files if f.parent == ws / 'retros' and f.suffix == '.md')
     for f in reviews:
@@ -268,8 +255,6 @@ IMPROVEMENT_VERDICTS = ('too-early', 'confounded', 'helped', 'no observed effect
 
 
 def check_improvements(ws, files):
-    """Every row of the improvements table the weekly review keeps carries its date, the measure the edit should move, by how
-    much, a verdict and the cohort sizes on both sides of it: a row without them says nothing a later review can judge."""
     fails = []
     for f in (f for f in files if f.relative_to(ws).as_posix() == IMPROVEMENTS):
         rows = [[c.strip() for c in l.strip().strip('|').split('|')] for l in f.read_text(encoding='utf-8', errors='ignore').splitlines()
@@ -294,7 +279,6 @@ NO_BACKSTOP = re.compile(r'(?i)(?:nothing|none|no|not yet|n/?a|tbd|todo|unknown|
 
 
 def extra_checks(ws, cfg, events, files):
-    """(fails, warns) from the modules that own a file's rules."""
     import approval
     fails, warns = approval.grant_findings(ws, cfg)
     gated = cfg.get('gated_commands') if isinstance(cfg.get('gated_commands'), dict) else {}
@@ -336,8 +320,6 @@ def extra_checks(ws, cfg, events, files):
 
 
 def check_findings(ws):
-    """(fails, warns) of the team's findings setups: each that fails a check is not used, and for each that is, the sources
-    the findings slot lists and it classes nowhere are named once."""
     import agent
     import findings_setup
     read = {n: findings_setup.read(ws, n) for n in findings_setup.names(ws)}
@@ -361,7 +343,6 @@ def packages_filled(ws):
 
 
 def part_health(name):
-    """The scripts/health.py of an installed part, loaded, or None."""
     import importlib.util
     import setup
     top = setup.installed_parts().get(name)
@@ -375,8 +356,6 @@ def part_health(name):
 
 
 def part_checks(ws):
-    """(fails, warns, names) from each installed part that ships scripts/health.py. Only parts under modules/ beside
-    the core at the core's version load."""
     import setup
     fails, warns, names = [], [], []
     for name in sorted(setup.installed_parts()):
@@ -394,14 +373,12 @@ SUGGESTED_MAX = 20
 
 
 def block_lines(key, names):
-    """The lines of a block list a person writes in place of a list on one line, safe names only."""
     safe = [n for n in names if PART_NAME.fullmatch(n)][:SUGGESTED_MAX]
     return ', '.join([f'`{key}:`'] + [f'`  - {n}`' for n in safe]) if safe else ''
 
 
 def parts_warnings(cfg):
-    """Where the parts list reads differently from what a person meant. Each part's skills check this list and let the
-    part run whenever it cannot tell, so these are warnings: the doctor is where a person learns of them."""
+    # warnings, not failures: each part's skills let the part run whenever they cannot tell
     warns = []
     for key in ('parts', 'modes'):
         value = cfg.get(key)
@@ -442,9 +419,6 @@ PATH_END = r'[^\s`\'"()<>\[\],;|*]+'
 
 
 def check_stale_paths(ws, files, home=None):
-    """Warnings for absolute paths in the records that start in the home folder, outside this workspace, and lead
-    nowhere, grouped by the first folder on the way that is gone. Records name files by their full path, so moving or renaming the workspace or a
-    repository leaves every one of them pointing at the old place. Only existence is looked at, never content."""
     home = str(Path(home or Path.home()))
     pattern = re.compile(rf'(?<![\w.~/-]){re.escape(home)}/{PATH_END}')
     gone = {}
@@ -467,9 +441,6 @@ def check_stale_paths(ws, files, home=None):
 
 
 def check_unshared(ws):
-    """Warnings for a git workspace whose team branch is not on origin yet. Until it is, control files are read from this
-    copy, the stop hook has nothing to compare a push with, and the first push of the branch is not checked, so a
-    control-file change committed here with no recorded yes reaches the team unread. Read-only: it fetches nothing."""
     branch = common.branch_of(ws)
     if common.git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
         return []

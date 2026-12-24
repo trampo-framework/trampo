@@ -19,21 +19,18 @@ RAN = re.compile(r'^Ran (\d+) tests? in', re.M)
 
 
 def outcome(code, output):
-    """Whether one file passed, and how many tests it ran."""
     m = RAN.findall(output)
     ran = int(m[-1]) if m else 0
     return code == 0 and ran > 0 and re.search(r'^OK\b', output, re.M) is not None, ran
 
 
 def suite_files(names=()):
-    """The files to run, largest first."""
     files = [SUITES / (n if n.endswith('.py') else n + '.py') for n in names] or list(SUITES.glob('test_*.py'))
     return sorted(files, key=lambda f: f.stat().st_size, reverse=True)
 
 
 def units(files):
-    """Each test class in these files with its number of tests, the largest first: the longest start early, so the
-    last to finish is a short one."""
+    # the longest start early, so the last to finish is a short one
     sys.path.insert(0, str(SUITES))
     counts = {}
     for f in files:

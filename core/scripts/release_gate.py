@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""The ready-for-release gate: what must hold before an item goes out, and the one place that says so.
-
-A person signs every item before release, whatever its colour. The signature names the commit and the base branch it was
-measured against, and it survives a merge of that base branch and nothing else: the carry compares the change the item makes
-on top of its base at the signed commit with the one it makes at the head, so a second update round keeps it too. The record
-of an item is sessions/agents/releases/<item>.json, where no worker's sandbox may write.
-"""
 import hashlib
 import json
 import os
@@ -71,13 +64,11 @@ def git(repo, *args, data=None, raw=False):
 
 
 def resolve(repo, ref):
-    """The full commit id `ref` names, never read as an option."""
     return git(repo, 'rev-parse', '--verify', '--quiet', '--end-of-options', f'{ref}^{{commit}}').strip()
 
 
 def trusted(repo, base):
-    """The tip of the base branch as the team's shared remote has it, after a fetch. A local branch of the same name is never
-    read: whoever holds the clone can move it."""
+    # never a local branch of that name: whoever holds the clone can move it
     if not BASE.fullmatch(str(base)):
         raise Refused(f'{str(base)[:60]!r} is not a branch name')
     try:
@@ -91,14 +82,12 @@ def trusted(repo, base):
 
 
 def shared(repo, commit):
-    """Refuse a commit the team's remote does not hold: only what everyone can see is measured."""
     if not git(repo, 'for-each-ref', '--contains', commit, '--format=%(refname)', f'refs/remotes/{REMOTE}').strip():
         raise Refused(f'{commit[:12]} is not on the shared remote {REMOTE}, so nothing is measured from it')
 
 
 def own_diff(repo, tip, commit):
-    """(the commit the change is measured from, a digest of the change `commit` makes on top of `tip`). Every byte of the
-    diff counts but the line numbers of its hunks and the blob ids of its index lines, which move when the base does."""
+    # hunk line numbers and blob ids move when the base does
     mb = git(repo, 'merge-base', '--end-of-options', tip, commit).strip()
     diff = git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary', '--end-of-options', mb, commit, raw=True)
     return mb, hashlib.sha256(HUNK.sub(b'@@ @@', INDEX.sub(b'', diff))).hexdigest()
@@ -125,7 +114,6 @@ def sign(ws, item, repo, commit, base, by, now=None):
 
 
 def outside_days(ws, at):
-    """A warning when the time `at` is not within the team's release days, else None."""
     import approval
     import hours
     cfg = approval.approved_config(ws)
@@ -136,7 +124,6 @@ def outside_days(ws, at):
 
 
 def tell(ws, item, text):
-    """The warning on the item and in the notice. A slot that is not filled in leaves the warning in the verdict alone."""
     import run
     try:
         f = state_note(ws, 'release-note.txt', f'{item}: {text}\n')
@@ -147,7 +134,6 @@ def tell(ws, item, text):
 
 
 def notice(ws, text):
-    """The team is told through the card agent's own notice, the one sender of notices; a workspace with none is not told."""
     import agent
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
@@ -159,8 +145,6 @@ def notice(ws, text):
 
 
 def carried(repo, signature, head):
-    """(True, '') while the change the item makes on the shared base is the one that was signed, else (False, why). The
-    carry is measured from the signed commit's own base, which must still be part of the shared base branch."""
     if head == signature['commit']:
         return True, ''
     try:
@@ -205,8 +189,7 @@ def tests_check(row, head):
 
 
 def reviewed_at(ws, review, head):
-    """Whether a review agent finished its review of `review` at exactly `head`. The code host's approvals carry no head,
-    so an approval on its own never counts."""
+    # the code host's approvals carry no head, so an approval on its own never counts
     import agent
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
@@ -221,13 +204,12 @@ def reviewed_at(ws, review, head):
 
 
 def same_session(a, b):
-    """Whether two ids name one session: the runtime prints a short id and stamps the full one."""
+    # the runtime prints a short id and stamps the full one
     short, full = sorted((str(a), str(b)), key=len)
     return short == full or bool(SESSION.fullmatch(short)) and full.startswith(short)
 
 
 def other_review(ws, item, review, head):
-    """(whether a session other than the item's own finished a review of `review` at `head`, what the records say if none did)."""
     events, earlier, why = common.whole_ledger(ws), '', ''
     opened = [e for e in events if e.get('ev') == 'start' and e.get('subject') == item and e.get('kind') != 'review']
     wrote = {e['sid'] for e in opened}
@@ -259,7 +241,6 @@ def other_review(ws, item, review, head):
 
 
 def review_agents(ws):
-    """(whether the workspace keeps a review agent, the specs that cannot be read or name no kind)."""
     import agent
     found, odd = False, []
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
@@ -299,8 +280,6 @@ def proof_check(ws, item, head):
 
 
 def evidence(ws, item, head, review, now=None):
-    """The one writer of what the gate reads: read the three checks at `head` from the code host and the item's proof, and
-    record each pass or fail. The ready step runs it; the gate reads nothing else."""
     import run
     rows = run.slot_rows(ws, 'code-host', 'list')
     row = next((r for r in rows or [] if str(r.get('review')) == str(review)), None)
@@ -310,8 +289,6 @@ def evidence(ws, item, head, review, now=None):
 
 
 def decide(ws, item, head, repo=None, now=None):
-    """{'release', 'waits', 'warnings', 'colour', 'failed'}: whether the item at `head` may go out, and what a person is
-    waiting on when it may not. A failed Green check raises the item to Amber in its release record."""
     import outward
     rec = load(ws, item)
     colour = colours.effective(colours.load(ws, item))[1]
@@ -343,9 +320,6 @@ def decide(ws, item, head, repo=None, now=None):
 
 
 def hand_over(ws, name, item, verdict, now):
-    """(notes, files written) of what the gate does with a verdict for a person: a release it cannot let go is asked and
-    written as a blocker row in the same step, a held ask outside people hours included, and once only while the row is open.
-    A verdict that lets the release go clears the row."""
     import agent
     import hours
     import records
@@ -375,8 +349,6 @@ def hand_over(ws, name, item, verdict, now):
 
 
 def ready(ws, name, item, head, review, now):
-    """(notes, files written) of the ready step's part of the gate: the evidence is written by its one writer, then the
-    verdict is read, and a person is asked at once for what is missing."""
     import agent
     if not head:
         verdict = {'release': False, 'waits': ['its hand-over names no commit, so a person releases it by hand'], 'warnings': [],
@@ -394,7 +366,6 @@ def ready(ws, name, item, head, review, now):
 
 
 def unreadable(ws, name, item, error, now):
-    """(notes, files written) when the gate could not read what it needs: the item waits on a person, as a note and a blocker."""
     why = f'the release gate could not read what it needs ({str(error)[:100]})'
     verdict = {'release': False, 'waits': [why], 'warnings': [], 'colour': None, 'failed': []}
     try:

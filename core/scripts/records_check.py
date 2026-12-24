@@ -44,7 +44,6 @@ def at(ws, commit, rel):
 
 
 def added(ws, old, new, rel):
-    """The lines the push adds to this file. Unreadable when git cannot give a text diff of it."""
     out = git(ws, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', old, new, '--', rel)
     if re.search(r'(?m)^Binary files |^GIT binary patch', out):
         raise Unreadable('git holds it as a binary file')
@@ -52,7 +51,6 @@ def added(ws, old, new, rel):
 
 
 def taken(prefix, reservations, register=''):
-    """The numbers of this prefix in use: reserved in the file or opened as an entry in the register."""
     out = {int(m.group(1)) for m in re.finditer(rf'(?m)^{re.escape(prefix)}-(\d+) \|', reservations)}
     return out | {int(n) for p, n in HEADING.findall(register) if p == prefix}
 
