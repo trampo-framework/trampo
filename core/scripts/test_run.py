@@ -497,18 +497,17 @@ class OpenPoints(DispatchWorld):
                 ('the answer is open with a reason', dict(questions=ask, answers='1. TBC: Robin Vale is away\n')),
                 ('the default is open', dict(questions=ask, defaults='1. ?\n')),
                 ('the second of two', dict(questions='1. Which format?\n 2. Which regions?\n', answers='1. plain\n')),
-                ('in a second section', dict(questions='1. none\n\n## Questions (open):\n2. Which regions?\n')),
-                ('a heading in other letters', dict(questions=None, defaults='\n## QUESTIONS:\n1. Which regions?\n')))
+                ('in a second section', dict(questions='1. none\n\n## Questions\n2. Which regions?\n')))
         free = (('heading missing', dict(questions=None)),
                 ('heading empty', dict(questions='')),
                 *((f'said {said}', dict(questions=f'{said}\n'))
                   for said in ('None.', '- none', '**None**', '1. none', '1. None', '1. NONE.', '1) none')),
                 ('another item', dict(questions='1. W-3: Which regions?\n')),
-                ('other items and a wrapped line', dict(questions='1. W-2, W-3: Which regions,\nas W-1 has them\n\n   or all?\n')),
+                ('other items and a wrapped line', dict(questions='1. W-2, W-3: Which regions,\n  as W-1 has them\n\n   or all?\n')),
                 ('a smaller heading', dict(questions='1. none\n', defaults='\n### Questions\n1. Which regions?\n')),
                 ('answered', dict(questions=ask, answers='1. Robin Vale, run session: all\n')),
                 ('answered on a wrapped line', dict(questions=ask, answers='1. Robin Vale:\n   all\n')),
-                ('answered in a second section', dict(questions=ask, answers='2. all\n\n## answers\n1. all\n')),
+                ('answered in a second section', dict(questions=ask, answers='2. all\n\n## Answers\n1. all\n')),
                 ('defaulted', dict(questions=ask, defaults='1. all\n')),
                 ('open in one place and settled in the other', dict(questions=ask, answers='1. TBC\n', defaults='1. all\n')),
                 ('numbered choices under it', dict(questions=ask + '   1. all\n   2. the north\n', answers='1. all\n')))
@@ -533,16 +532,36 @@ class OpenPoints(DispatchWorld):
                     self.assertIn(run.QUESTION_RULE, said)
                     self.assertNotIn('Also open', said)
 
-    def test_a_marked_line_directly_below_a_question_is_never_its_continuation(self):
-        for line in ('2) Which regions?', '(2) Which regions?', '- Which regions?', '* Which regions?', '| 2 | Which regions? |',
-                     '### Which regions?', 'Q2. Which regions?', '**2.** Which regions?', '2.Which regions?'):
+    def test_only_an_indented_line_carries_a_question_or_an_answer_on(self):
+        for line in ('2) Which regions?', '- Which regions?', 'Q2. Which regions?', '2.Which regions?', 'or the short one?', '12 months or 24?'):
             with self.subTest(line):
                 self.ready(questions=f'1. Which title?\n{line}\n', answers='1. plain\n')
                 self.assertIn(f'question line "{line}"', self.go(status=1))
-        for line in ('12 months or 24?', '1.5 months or 2?', 'or the short one?', '(the short one?)', '   2) the short one', '  - the short one', '\t- the short one'):
-            with self.subTest(line):
-                self.ready(questions=f'1. Which title?\n{line}\n', answers='1. plain\n')
+                self.ready(questions=f'1. Which title?\n   {line}\n', answers='1. plain\n')
                 self.assertIn('--bg', self.go())
+        for heading in ('answers', 'defaults'):
+            with self.subTest(heading):
+                self.ready(questions='1. Which title?\n', **{heading: '1. Robin Vale:\nplain\n'})
+                self.assertIn('question 1 "Which title?"', self.go(status=1))
+
+    def test_a_heading_that_only_resembles_one_dispatch_reads_holds_every_item_and_is_quoted(self):
+        for heading in ('## Questions 2', '## Open questions', '##  Questions', '## questions', '## Questions:', '## Gates (proposed)',
+                        '## Accepted defaults (proposed, not accepted yet)', '## Accepted  Defaults', '## Answers from Robin Vale', '## Probes (results)',
+                        '## hosts', '## Domain  values', ' ## Questions'):
+            with self.subTest(heading):
+                self.ready(defaults=f'\n{heading}\n- W-1: none\n')
+                said = self.go(status=1)
+                self.assertIn('W-1 cannot start', said)
+                self.assertIn(f'heading "{" ".join(heading.split())}"', said)
+                self.assertNotIn('Also open', said)
+        for heading in ('## Decisions', '## Open', '## Left out', '## Capability checks', '### Questions about later', '## Investigates', '## Questions  '):
+            with self.subTest(heading):
+                self.ready(defaults=f'\n{heading}\n')
+                self.assertIn('--bg', self.go())
+
+    def test_a_default_under_a_heading_that_says_it_is_only_proposed_settles_nothing(self):
+        self.ready(questions='1. Which title?\n', defaults='\n## Accepted defaults (proposed, not accepted yet)\n1. plain\n')
+        self.assertIn('question 1 "Which title?"', self.go(status=1))
 
     def test_two_questions_with_one_number_hold_every_item_even_with_an_answer(self):
         for questions in ('1. W-3: Which title?\n1. W-2: Which regions?\n', '1. Which title?\n\n## Questions\n1. Which regions?\n'):
@@ -552,14 +571,15 @@ class OpenPoints(DispatchWorld):
 
     def test_every_section_of_a_heading_is_read(self):
         self.team('run:\n  allowed_domains:\n    - api.example.test\n')
-        more = '- W-2: none\n\n## {} (second):\n- W-1: none\n'.format
-        self.ready(hosts=more('hosts'), domain=more('domain VALUES'), gates=more('Gates'))
+        more = '- W-2: none\n\n## {}\n- W-1: none\n'.format
+        self.ready(hosts=more('Hosts'), domain=more('Domain values'), gates=more('Gates'))
         self.assertIn('--bg', self.go())
 
     def test_marks_around_a_gates_answer_or_its_opening_word_do_not_matter(self):
-        self.grant(('2026-01-05 test deploys', ''))
+        self.grant(('2026-01-05 test deploys', ''), ('2026-01-06 `web` **deploys**', ''))
         for answer in ('`yes Robin Vale, run session`', '**yes** Robin Vale, run session', '`yes` **Robin Vale**, run session', '`after done`',
-                       '**after done**.', '`grant 2026-01-05 test deploys`', '**grant** `2026-01-05 test deploys`'):
+                       '**after done**.', '`grant 2026-01-05 test deploys`', '**grant** `2026-01-05 test deploys`',
+                       '__yes__ Robin Vale, run session', 'grant 2026-01-06 web deploys', 'grant 2026-01-06 `web` **deploys**'):
             with self.subTest(answer):
                 self.ready(gates=f'- W-1: **deploy to test**: {answer}\n')
                 self.assertIn('--bg', self.go())

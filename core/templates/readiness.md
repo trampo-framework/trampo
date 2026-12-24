@@ -19,8 +19,9 @@ sandbox before any dispatch: `- <item>: <command>`. Every failure goes in the on
 
 ## Questions
 Each with a default. A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item,
-and a line `<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Write `1. none` when there is none:
-any other line here, this text too, or a number used twice, stops every dispatch.
+and a line `<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Indent the lines that carry one on.
+Write `1. none` when there is none: any other line here, this text too, or a number used twice, stops every dispatch. So
+does a heading that is almost one of these: keep the exact ones, or use a name of its own.
 
 ## Answers
 `<number>. <answer>`, with who answered and where (a typed message, or an ask-slot reply by an approver).

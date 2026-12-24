@@ -1242,11 +1242,22 @@ def old_python(env, *folders):
 HOSTS = '## Hosts'
 
 
+def record_text(run):
+    f = run.dir / 'readiness.md'
+    return f.read_text(encoding='utf-8') if f.is_file() else ''
+
+
 def under(run, heading):
     """The lines under every section of this heading in the run's readiness record."""
-    f = run.dir / 'readiness.md'
-    return ''.join(re.findall(rf'(?ims)^{heading}[ \t:]*(?:\([^)\n]*\))?[ \t:]*$(.*?)(?=^## |\Z)',
-                              f.read_text(encoding='utf-8') if f.is_file() else '')).splitlines()
+    return ''.join(re.findall(rf'(?ms)^{heading}[ \t]*$(.*?)(?=^## |\Z)', record_text(run))).splitlines()
+
+
+def odd_headings(run):
+    """Each heading that holds the name of one dispatch reads and is not exactly it."""
+    read = (HOSTS, DOMAIN, PROBES, GATES, QUESTIONS, *SETTLED)
+    names = '|'.join(h[3:].replace(' ', r'\s+') for h in read)
+    return [line for line in record_text(run).splitlines()
+            if re.match(rf'(?i) {{0,3}}##(?!#).*\b(?:{names})\b', line) and line.rstrip() not in read]
 
 
 def item_hosts(run, item):
@@ -1311,10 +1322,9 @@ GATES, QUESTIONS, SETTLED = '## Gates', '## Questions', ('## Answers', '## Accep
 GATE_RULE = ('A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in '
              'memory/shared/grants.md, or `after done` for a step that comes after the item is done')
 QUESTION_RULE = ('A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line '
-                 '`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it')
+                 '`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Indent the lines that carry one on')
 MARKS = re.compile(r'[`*]|__')
 GATE_ANSWER = re.compile(r'(?is).+?:\s*(yes|grant|after done)\b(.*)')
-MARKED = re.compile(r'[-*+]\s|\||#{1,6}\s|[*_]*\(?Q?\d+[.):](?!\d)', re.I)
 NUMBERED = re.compile(r' {0,2}(\d+)\.\s+(\S.*)')
 
 
@@ -1336,26 +1346,26 @@ def gate_settled(entry, approvers, standing):
 
 
 def numbered(run, heading):
-    """Each numbered line under the heading as [number, text], what carries it on included, and the lines that are neither."""
-    said, unread, after_blank = [], [], True
-    for line in under(run, heading):
+    """Each numbered line under the heading as [number, text], its indented lines included, and the lines that are neither."""
+    said, unread = [], []
+    for line in filter(str.strip, under(run, heading)):
         m = NUMBERED.fullmatch(line)
         if m:
             said.append([int(m.group(1)), m.group(2)])
-        elif line.strip():
-            if said and (line[0].isspace() or not after_blank and not (heading == QUESTIONS and MARKED.match(line))):
-                said[-1][1] += ' ' + line.strip()
-            else:
-                unread.append(line.strip())
-        after_blank = not line.strip()
+        elif said and line[0].isspace():
+            said[-1][1] += ' ' + line.strip()
+        else:
+            unread.append(line.strip())
     return said, unread
 
 
 def open_questions(run):
-    """(question, the items of the run it holds) for each one that is not settled or cannot be read."""
+    """(point, the items of the run it holds) for each question or heading not settled or not readable."""
     settled = {n for heading in SETTLED for n, text in numbered(run, heading)[0] if not (left_open(text) or left_open(f': {text}'))}
     items, (asked, unread) = list(run.ledger()), numbered(run, QUESTIONS)
     asked = [(n, text) for n, text in asked if not says_none(text)]
+    for line in odd_headings(run):
+        yield f'heading "{shown(line, 80)}", which is not read: write the exact heading or rename it', items
     for line in unread:
         if not says_none(line):
             yield f'question line "{shown(line, 200)}"', items
@@ -1405,7 +1415,7 @@ def unsettled(run, item):
     for other in run.ledger():
         if other != item and phases.get(other, 'Open') == 'Open':
             for point in [*asked_points(run, other, *known), *line_points(run, other)]:
-                if point not in mine or not point.startswith('question '):
+                if point not in mine or not point.startswith(('question ', 'heading ')):
                     others.setdefault(point, []).append(other)
     also = '; '.join(f"{', '.join(items)}: {point}" for point, items in others.items())
     return '. '.join([*why, *([f'Also open for items that have not started, for the same ask: {also}'] if also else [])])

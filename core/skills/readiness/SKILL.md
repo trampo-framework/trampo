@@ -91,10 +91,10 @@ merge, whose yes names a change request that does not exist yet. Anything else i
 not that they did. The line opens nothing: every gate still checks for itself, and an action that needs its typed yes
 still waits for it.
 A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line
-`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it, unless that answer is itself open as above.
-Only ids of the run before the first colon, with commas between, count as items: a range holds every item. A question may
-run on over indented lines, or lines directly below it that don't start with a list, table, heading or number mark. Any other text under `## Questions` but `1. none`, and a number
-on two questions, holds every item too.
+`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Indent the lines that carry one on.
+An answer that is itself open as above settles nothing. Only ids of the run before the first colon, with commas between,
+count as items: a range holds every item. Any other text under `## Questions` but `1. none`, and a number on two questions, holds every item too. So does a `## ` heading that holds the name of one dispatch reads and is not
+exactly it, such as `## Questions 2`: use the exact heading, as often as needed, or another name.
 `run.py dispatch` refuses an item with an open gate, no gates line, an open question or a host that is not under
 `run: allowed_domains`, and lists with it what is open for the items that have not started, their hosts, domain values and
 missing lines included: put all of it in one ask. Settled items start meanwhile.
