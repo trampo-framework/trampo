@@ -1390,6 +1390,37 @@ class Wake(DispatchWorld):
             self.assertIn('no worker turn ended', self.cmd('wait', '--since', before, '--minutes', '0'))
         self.assertIn('--since', self.cmd('wait', '--since', 'zzz', '--minutes', '0', status=1))
 
+    def test_a_since_in_the_future_is_refused_at_once_and_one_printed_a_moment_ago_is_not(self):
+        self.ready()
+        self.go()
+        for ahead in (run.CLOCK_SLACK_SECONDS + 60, 3600, 86400):
+            said = self.cmd('wait', '--since', run.stamp_of(time.time() + ahead), '--minutes', '0', status=1)
+            self.assertIn('is in the future', said)
+            self.assertIn('the time the last wait printed', said)
+        for at in (time.time(), time.time() + run.CLOCK_SLACK_SECONDS / 2):
+            self.assertIn('no worker turn ended', self.cmd('wait', '--since', run.stamp_of(at), '--minutes', '0'))
+
+    def test_a_stop_before_a_since_slightly_ahead_of_the_clock_is_not_skipped(self):
+        self.ready()
+        self.go()
+        clock = Clock(time.time())
+        mark = self.ws / '.trampo/state/worker-stop.W-1'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(json.dumps({'at': run.stamp_of(clock.now + 1), 'session': 'w9'}))
+        with mock.patch.object(run, 'time', clock):
+            said = self.cmd('wait', '--since', run.stamp_of(clock.now + run.CLOCK_SLACK_SECONDS), '--minutes', '1')
+        self.assertIn("W-1: its worker's turn ended", said)
+
+    def test_a_wait_prints_no_since_the_next_one_refuses_when_the_clock_is_set_back(self):
+        self.ready()
+        self.go()
+        clock = Clock(time.time())
+        clock.events.append((clock.now + 60, lambda: setattr(clock, 'now', clock.now - 7200)))
+        with mock.patch.object(run, 'time', clock), mock.patch.object(clock, 'monotonic', lambda: clock.slept * run.WAIT_POLL_SECONDS):
+            since = re.search(r'--since (\S+)', self.cmd('wait', '--minutes', '5'))[1]
+            self.assertLessEqual(since, run.now_stamp())
+            self.assertIn('no worker turn ended', self.cmd('wait', '--since', since, '--minutes', '0'))
+
     def test_a_persons_own_session_leaves_no_mark(self):
         self.ready()
         self.go()
@@ -2938,6 +2969,7 @@ class UsageLimit(WorkerWorld):
     def test_a_wait_does_not_end_again_for_the_same_stop_but_does_for_the_next_one(self):
         self.stopped_at(self.t + 900)
         since = re.search(r'--since (\S+)', self.wait())[1]
+        self.assertLessEqual(since, run.stamp_of(self.clock.now))
         later = Clock(self.clock.now)
         self.assertIn('no worker turn ended', self.wait(since=since, clock=later))
         self.assertGreaterEqual(later.now, later.start + 3000)
@@ -3417,6 +3449,8 @@ class Fence(DispatchWorld):
         goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
         self.assertIn('which message of your controller you wait for', goal)
         self.assertIn('no work left you can do', goal)
+        self.assertIn('That wait leaves it open; else close it there: --outcome done', goal)
+        self.assertNotIn('and close it there', goal)
         for path in sorted((str(Path(self.tmp.name).resolve()), str(self.tmp.name)), key=len, reverse=True):
             goal = goal.replace(path, '')
         self.assertLessEqual(len(goal), GOAL_CHARS)
@@ -3426,7 +3460,10 @@ class Fence(DispatchWorld):
         with mock.patch.dict(os.environ, {}):
             os.environ.pop('CLAUDE_CODE_MESSAGING_SOCKET', None)
             self.go()
-        self.assertNotIn('you wait for', (self.ws / 'sessions/export/workers/W-1.goal').read_text())
+        goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
+        self.assertNotIn('you wait for', goal)
+        self.assertNotIn('That wait', goal)
+        self.assertIn('and close it there: --outcome done', goal)
 
     def test_with_no_address_for_the_dispatcher_the_worker_follows_no_message(self):
         self.ready()

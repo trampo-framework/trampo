@@ -184,7 +184,7 @@ def step_lines(ws, was, core):
         out.append(f'The steps of the versions after {dotted(was)} up to {dotted(LAST_WITHOUT_FILE)} are not listed here: read their '
                    'upgrade notes in CHANGELOG.md first.')
     return out + ['', 'To do, in this order:', *todo, '',
-                  f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}.",
+                  f"Control files, so they wait for an approver's typed yes: step{'s' if len(waiting) > 1 else ''} {', '.join(waiting)}. {approval.TRY_IT}",
                   f'Already done: {done}. Not for this workspace: {absent}.', *older], len(todo), bool(older)
 
 

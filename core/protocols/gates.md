@@ -149,8 +149,9 @@ runs with no question.
 A gated command printed in the middle of a group whose output goes to a file (`{ cat x; echo ./send.sh B; } > do.sh`) is
 not asked about, and running a script file never is.
 
-When the hook reads a yes it writes an `approve` line to the ledger with a hash of the message it read;
-`event.py approvals` lists them. Nothing else writes that line, and `event.py emit` refuses to.
+The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
+line to the ledger with a hash of the message it read. So after a yes that names the subject, try the action, don't look
+for the line first, and ask again only when the gate refuses. `event.py approvals` lists the lines. Nothing else writes that line, and `event.py emit` refuses to.
 
 When an approve line is checked later, the typed message is looked up in the runtime's own transcript of that
 sitting, found by the sitting's id in the runtime's folder for this workspace. A path written in the ledger is never
