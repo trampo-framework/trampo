@@ -259,7 +259,7 @@ class Stacked(Repository):
     def test_main_alone_taken_in_again_says_that_a_person_compares(self):
         self.main_moves('new.py', 'main\n')
         self.not_compared('more than one merge base')
-        self.assertIn('a person compares the two', self.confirm(0))
+        self.assertIn('a person compares the two, since a merge can hold an edit of its own', self.confirm(0))
 
     def test_a_commit_that_changes_no_file_holds_nothing(self):
         self.commit(self.tree)

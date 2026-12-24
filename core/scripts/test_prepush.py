@@ -1942,6 +1942,106 @@ class MachineWideHooksWorld(unittest.TestCase):
         return proc.returncode
 
 
+class OddFilesAtTheHooksPath(MachineWideHooksWorld):
+    """A pipe holds whoever opens it, so every call here runs in a process with a time limit."""
+    PLACE = {'pipe': 'os.mkfifo(name)', 'socket': 'socket.socket(socket.AF_UNIX).bind(name)', 'link to a device': 'os.symlink(os.devnull, name)',
+             'folder': 'os.mkdir(name)'}
+
+    def limited(self, code, *args):
+        lead = f'import os, socket, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(HERE)!r})\nimport hooks, prepush\nws = Path(sys.argv[1])\n'
+        try:
+            r = subprocess.run([sys.executable, '-B', '-c', lead + code, str(self.ws), *args], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail('it still waited on the file after 30 seconds')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def put(self, kind, name):
+        # a socket's path may not be long, so it is made from inside the folder
+        self.limited(f'os.makedirs(ws / ".git/hooks", exist_ok=True)\nos.chdir(ws / ".git/hooks")\nname = sys.argv[2]\n{self.PLACE[kind]}', name)
+
+    INSTALL = 'print(*hooks.install_hooks(ws, [], {"transcript_path": str(ws.parent / "p" / "s.jsonl")}), sep="\\n")'
+
+    def test_a_file_no_one_can_read_as_text_names_no_workspace_and_no_install(self):
+        for kind in self.PLACE:
+            with self.subTest(kind):
+                self.put(kind, 'pre-push')
+                said = self.limited('print(prepush.standing(ws, []), prepush.other_install(ws), prepush.is_stub(ws / ".git/hooks/pre-push"))')
+                self.assertEqual(said.split(), ['[]', 'None', 'False'])
+                (self.own / 'pre-push').rename(self.own / f'was {kind}')
+
+    def test_the_install_puts_the_check_in_its_place_keeps_it_aside_and_tells_the_person(self):
+        self.hook('pre-push.next', '#!/bin/sh\nexit 0\n', self.own)
+        for kind in self.PLACE:
+            for name in prepush.STUBS:
+                with self.subTest(f'{kind} {name}'):
+                    (self.own / name).unlink(missing_ok=True)
+                    self.put(kind, name)
+                    said = self.limited(self.INSTALL)
+                    self.assertIn(prepush.MARK, (self.own / name).read_text())
+                    self.assertRegex(said, rf'(?m)^Trampo: .*{name} .*{name}\.aside.* Tell the person\.$')
+                    aside = self.own / f'{name}.aside'
+                    self.assertTrue(os.path.lexists(aside) and not aside.is_file())
+                    aside.rename(self.own / f'{name} was {kind}')
+                    self.assertNotIn('aside', self.limited(self.INSTALL))
+        self.assertEqual((self.own / 'pre-push.next').read_text(), '#!/bin/sh\nexit 0\n')
+
+    def test_what_was_put_aside_before_is_never_replaced(self):
+        self.hook('pre-push.aside', 'mine', self.own)
+        (self.own / 'pre-push.aside.2').mkdir()
+        (self.own / 'pre-push.aside.2' / 'keep').write_text('mine too')
+        (self.own / 'pre-push.aside.3').symlink_to('gone')
+        self.put('folder', 'pre-push')
+        said = self.limited(self.INSTALL)
+        self.assertIn('pre-push.aside.4', said)
+        self.assertIn(prepush.MARK, (self.own / 'pre-push').read_text())
+        self.assertEqual((self.own / 'pre-push.aside').read_text(), 'mine')
+        self.assertEqual((self.own / 'pre-push.aside.2' / 'keep').read_text(), 'mine too')
+        self.assertTrue((self.own / 'pre-push.aside.3').is_symlink() and (self.own / 'pre-push.aside.4').is_dir())
+
+    def test_a_move_that_fails_stops_no_other_hook_and_is_said(self):
+        for stuck, other in (('pre-push', 'prepare-commit-msg'), ('prepare-commit-msg', 'pre-push'), (prepush.OUTSIDE, 'pre-push')):
+            with self.subTest(stuck):
+                for name in (stuck, other):
+                    (self.own / name).unlink(missing_ok=True)
+                self.put('pipe', stuck)
+                said = self.limited('move = Path.rename\ndef rename(self, to):\n    if self.name == sys.argv[2]:\n        raise PermissionError("no")\n'
+                                    '    return move(self, to)\nPath.rename = rename\n' + self.INSTALL, stuck)
+                self.assertRegex(said, rf'(?m)^Trampo: {stuck} in .* could not be moved .* Tell the person\.$')
+                self.assertEqual('pushes from here are not checked' in said, stuck == 'pre-push')
+                self.assertIn(prepush.MARK, (self.own / other).read_text())
+                self.assertTrue((self.own / stuck).is_fifo())
+                (self.own / stuck).unlink()
+
+    def test_the_note_of_the_machines_folder_is_never_opened_when_it_is_no_file(self):
+        for kind in self.PLACE:
+            for machine in (self.shared, None):
+                with self.subTest(f'{kind} {machine}'):
+                    self.point_at(machine)
+                    (self.own / prepush.OUTSIDE).unlink(missing_ok=True)
+                    self.put(kind, prepush.OUTSIDE)
+                    self.assertEqual(self.limited('print(prepush.recorded(ws))').strip(), 'None')
+                    self.assertIn(f'{prepush.OUTSIDE}.aside', self.limited(self.INSTALL))
+                    self.assertEqual(prepush.recorded(self.ws), machine)
+                    self.assertIn(prepush.MARK, (self.own / 'pre-push').read_text())
+
+    def test_a_hook_that_is_a_file_is_moved_to_next_as_before(self):
+        self.hook('pre-push', '#!/bin/sh\nexit 0\n', self.own)
+        self.assertNotIn('aside', self.limited(self.INSTALL))
+        self.assertTrue((self.own / 'pre-push.next').is_file())
+        self.assertFalse((self.own / 'pre-push.aside').exists())
+
+    def test_a_pipe_where_a_machine_hook_passes_through_is_kept_and_said(self):
+        self.hook('pre-commit', '#!/bin/sh\nexit 0\n')
+        self.put('pipe', 'pre-commit')
+        self.assertIn('pre-commit in ', self.limited(self.INSTALL))
+        self.assertTrue((self.own / 'pre-commit').is_fifo())
+
+    def test_an_install_by_hand_says_it_too(self):
+        self.put('pipe', 'pre-push')
+        self.assertIn('pre-push.aside', self.limited('sys.exit(prepush.main(["install", str(ws)]))'))
+
+
 class MachineWideHooks(MachineWideHooksWorld):
     def test_a_machine_wide_hooks_folder_is_left_byte_for_byte_as_it_was(self):
         self.hook('pre-commit', f'#!/bin/sh\necho "machine pre-commit" >> {self.log}\n')

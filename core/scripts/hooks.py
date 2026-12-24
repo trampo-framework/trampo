@@ -1340,6 +1340,7 @@ def read_only_why(cmd, raw, path):
 MASK = Path(__file__).resolve().parent / 'mask.py'
 SECRET_FILE = re.compile(r'''(?<![\w.-])\.env(?!\.(?:example|sample)(?![\w.-]))(?:\.[\w-]+)*(?![\w-])'''
                          r'''|(?<![\w-])\.(?:claude|pi(?:/agent)?)/settings(?:\.local)?\.json|[\w-]\.settings\.json''', re.I)
+NAMED_IN_A_NOTE = re.compile(SECRET_FILE.pattern + r'|settings(?:\.local)?\.json', re.I)
 SECRET_NAME = r'\w*(?:token|secret|password|api_?key|private_?key|credential)\w*'
 VAR_USE = re.compile(r'\$(\{#?)?(\w+)(:?\+)?')
 NO_OUTPUT = {'cp', 'mv', 'rm', 'ls', 'touch', 'chmod', 'chown', 'stat', 'test', '[', 'ln', 'mkdir', 'source', '.', 'echo', 'printf',
@@ -1823,6 +1824,42 @@ def data_bodies_muted(cmd):
     return shellread.HEREDOC.sub(mute, cmd)
 
 
+# what a call that writes a note may hold outside it: a form that is not listed leaves every name in the note counted
+NOTE_OPENER = re.compile(r"""<<-? *(['"])[A-Za-z0-9_]+\1""")
+NOTE_CHAR = r'[\w./@%+,:=-]'
+# a note written over one of these programs would be run by the next part
+NOT_A_PROGRAM = ''.join(rf"""(?<![\s/>'"](?i:{name}))""" for name in ('cat', 'tee', 'mkdir', 'ls', 'git'))
+NOTE_WORD = rf"""(?:(?!=){NOTE_CHAR}++{NOT_A_PROGRAM}|'(?:{NOTE_CHAR}| )*+{NOT_A_PROGRAM}'|"(?:{NOTE_CHAR}| )*+{NOT_A_PROGRAM}")"""
+NOTE_PART = re.compile(rf'(?:cd|cat|tee|mkdir|echo|ls|true)(?:[ \t]++(?:>>?[ \t]*+)?{NOTE_WORD})*+', re.A)
+COMMIT_FLAGS = r'(?:[ \t]++(?:-q|--quiet|-a|-s|--allow-empty))*'
+NOTE_COMMIT = re.compile(rf'git[ \t]++(?:commit{COMMIT_FLAGS}[ \t]++(?:-F[ \t]++-|--file=-){COMMIT_FLAGS}(?:[ \t]++--(?:[ \t]++{NOTE_WORD})++)?'
+                         rf'|tag[ \t]++-a[ \t]++(?!-){NOTE_CHAR}++[ \t]++-F[ \t]++-)', re.A)
+
+
+def notes_apart(cmd):
+    """(cmd with no secret file named in its notes, cmd without the notes), or None unless the whole call is a listed form."""
+    found = shellread.HEREDOC.found(cmd)
+    if not found or '\0' in cmd:
+        return None
+    for m in found:
+        head = m.group(0).split('\n', 1)[0]
+        opener = head[len(m.group(1)):len(head) - len(m.group(4))]
+        if not NOTE_OPENER.fullmatch(opener) or m.group(1)[-1:] not in (' ', '\t'):
+            return None
+    rest = shellread.HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)
+    parts = [part.strip(' \t') for part in re.split(r'&&|[;\n]', rest)]
+    commits = [part for part in parts if part and not NOTE_PART.fullmatch(part)]
+    if commits and (len(commits) > 1 or len(found) > 1 or not NOTE_COMMIT.fullmatch(commits[0]) or NAMED_IN_A_NOTE.search(commits[0])
+                    or any('>' in part or part.startswith('tee') for part in parts)):
+        return None
+    starts = [m.start() + m.group(0).index('\n') + 1 for m in found]
+    if [(at, m.end()) for at, m in zip(starts, found)] != [(start, closed) for _, start, _, closed in shellread.read_shell(cmd)[1]]:
+        return None
+    halves = lambda m: m.group(0).split('\n', 1)
+    return (shellread.HEREDOC.sub(lambda m: halves(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', halves(m)[1]), cmd),
+            shellread.HEREDOC.sub(lambda m: halves(m)[0], cmd))
+
+
 def secret_what(tool, given, cwd):
     """What a call would print that holds a secret, or None. Read from the call's text, never from its output."""
     cmd = shell_text(tool, given)
@@ -1834,8 +1871,10 @@ def secret_what(tool, given, cwd):
         cmd = unbracketed(cmd)
         if one_clean_search(cmd, cwd):
             return None
-        cmd = data_bodies_muted(cmd)
-        return shell_leak(cmd, cwd) or (leak_after_a_move(cmd, [cwd], set()) if MOVE.search(cmd) else None)
+        # another tool may join several texts or hold another language, where these lines are no heredoc
+        one_text = tool.lower() == 'bash' and not given.get('code') and not given.get('commands')
+        readings = map(data_bodies_muted, one_text and notes_apart(cmd) or [cmd])
+        return next(filter(None, (shell_leak(c, cwd) or (leak_after_a_move(c, [cwd], set()) if MOVE.search(c) else None) for c in readings)), None)
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
     if low in ('read', 'ctx_execute_file') and path and secret_path(path):
@@ -1859,9 +1898,10 @@ def secret_why(data, cwd):
         return mode == 'block'
     ws = common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
+    note = "; a text that only mentions such a file is written with the runtime's file tool" if what == SECRET_READ else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
-            '{ } group in front and nothing after') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
+            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
 
 
 PENDING = []
@@ -2434,9 +2474,10 @@ def install_hooks(ws, beside, data, when='session start'):
     # the runtime's own word for where its transcripts are, not a variable a later command could set
     given = data.get('transcript_path')
     named = isinstance(given, str) and os.path.isabs(given) and given.endswith('.jsonl')
-    kept, other = [], prepush.other_install(ws)
-    prepush.install(ws, Path(given).parent.parent if named else None, kept=kept, beside=beside)
+    kept, aside, other = [], [], prepush.other_install(ws)
+    prepush.install(ws, Path(given).parent.parent if named else None, kept=kept, beside=beside, aside=aside)
     said = [f'Trampo: {prepush.kept_note(prepush.hooks_dir(ws), kept)}. Tell the person.'] if kept else []
+    said += [f'Trampo: {note}. Tell the person.' for note in aside]
     if other:
         back = ' To put the other one back, start a session that loads the plugin from that folder.' if os.path.isdir(other) else ''
         said.append(f"Trampo: this {when} replaced git's pre-push check {prepush.named_install(other)} with the one "

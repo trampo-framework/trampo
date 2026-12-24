@@ -151,7 +151,7 @@ def differing(repo, seen, head):
     except SeveralBases as why:
         paths, found = unshared(repo, main, seen, head)
         if not found:
-            raise Unread(f'{why}, and no commit but merges lies between the two: a person compares the two')
+            raise Unread(f'{why}, and no commit but merges lies between the two: a person compares the two, since a merge can hold an edit of its own')
         return Found(sorted(paths), ref, found)
     renamed = {f.source: path for path, f in files(repo, *bases).items() if f.status == 'R'}
     before = {renamed.get(p, p): f._replace(source=renamed.get(f.source, f.source)) for p, f in files(repo, bases[0], seen).items()}

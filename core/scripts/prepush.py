@@ -629,7 +629,7 @@ def same_folder(a, b):
 def recorded(ws):
     """The outside hooks folder the last install wrote down, or None."""
     try:
-        text = (hooks_dir(ws) / OUTSIDE).read_text(encoding='utf-8').strip()
+        text = head_of(hooks_dir(ws) / OUTSIDE).strip()
     except OSError:
         return None
     return Path(text) if text else None
@@ -637,7 +637,7 @@ def recorded(ws):
 
 def is_stub(path):
     try:
-        text = Path(path).read_text(encoding='utf-8', errors='replace')
+        text = head_of(path)
     except OSError:
         return False
     return any(m in text for m in OUR_MARKS)
@@ -654,7 +654,7 @@ def passing(ws):
 
 def passes(hook):
     try:
-        text = hook.read_text(encoding='utf-8', errors='replace')
+        text = head_of(hook)
     except OSError:
         return False
     return PASS in text
@@ -664,9 +664,27 @@ def chain_mark(name):
     return 'TRAMPO_PASS_' + name.upper().replace('-', '_')
 
 
+def in_the_way(path, said):
+    """Whether what stands at the path is no file and could not be moved to a free name beside it; `said` gets the words."""
+    if path.is_file() or not os.path.lexists(path):
+        return False
+    names = itertools.chain([f'{path.name}.aside'], (f'{path.name}.aside.{n}' for n in itertools.count(2)))
+    free = next(n for n in names if not os.path.lexists(path.with_name(n)))
+    what = f'{path.name} in {path.parent}'
+    try:
+        path.rename(path.with_name(free))
+    except OSError as e:
+        unchecked = ' and pushes from here are not checked' if path.name == 'pre-push' else ''
+        said.append(f"{what} is no file and could not be moved ({e}), so Trampo's own is not in place{unchecked}: a person removes it and starts a new session")
+        return True
+    said.append(f"{what} was no file (a pipe, a socket, a device, a folder or a dead link). It is now {free} there and never runs, and Trampo's "
+                'own is put in its place')
+    return False
+
+
 def put_stub(hook, body):
     """In one step, so that a push never meets half a check, also when two sessions put it in at once or one is stopped."""
-    if hook.exists() and hook.read_text(encoding='utf-8', errors='replace') == body and os.access(hook, os.X_OK):
+    if hook.exists() and head_of(hook) == body and os.access(hook, os.X_OK):
         return
     new = hook.with_name(f'.{hook.name}.{os.getpid()}.tmp')
     try:
@@ -740,7 +758,7 @@ STUBS = {'pre-push': ('run', 'sys.exit(f"push refused: the pre-push check {check
          'prepare-commit-msg': ('message', 'sys.exit(0)')}
 
 
-def install(ws, transcripts=None, kept=None, beside=()):
+def install(ws, transcripts=None, kept=None, beside=(), aside=None):
     """Put git's hooks in place. The interpreter, this file's folder and the runtime's transcript folder are written
     in, so no shell, no PATH and no variable of the pushing process sit between git and the check; after the plugin
     or the runtime's config folder moves, the session start step installs them again. The session start step names
@@ -758,18 +776,23 @@ def install(ws, transcripts=None, kept=None, beside=()):
     if outside and same_folder(outside, home):
         outside = None
     home.mkdir(parents=True, exist_ok=True)
+    aside = aside if aside is not None else []
+    blocked = in_the_way(home / OUTSIDE, aside)
     if outside:
-        (home / OUTSIDE).write_text(f'{outside}\n', encoding='utf-8')
+        if not blocked:
+            (home / OUTSIDE).write_text(f'{outside}\n', encoding='utf-8')
         if not own:
             # git then runs the stubs for this repository alone; the folder outside stays as it is and is run from here
             git(ws, 'config', '--local', 'core.hooksPath', str(home))
-    else:
+    elif not blocked:
         (home / OUTSIDE).unlink(missing_ok=True)
     pass_through(home, outside, kept if kept is not None else [])
     others = standing(ws, beside)
     for name, (command, on_error) in STUBS.items():
         hook = home / name
-        if hook.exists() and MARK not in hook.read_text(encoding='utf-8', errors='replace'):
+        if in_the_way(hook, aside):
+            continue
+        if hook.exists() and MARK not in head_of(hook):
             hook.rename(hook.with_name(f'{name}.next'))
         body = (f'{SHEBANG}\n# {MARK}: installed by prepush.py install; edit nothing here\n'
                 'import sys\n'
@@ -818,7 +841,7 @@ RUNS_FOR = re.compile(r"""^sys\.exit\(prepush\.main\(\['run', ('[^\n]*?'|"[^\n]*
 def standing(ws, also):
     """The folders besides `ws` the push check may ask too: these, and those the hook in place names that are still there."""
     try:
-        named = RUNS_FOR.search((hooks_dir(ws) / 'pre-push').read_text(encoding='utf-8', errors='replace'))
+        named = RUNS_FOR.search(head_of(hooks_dir(ws) / 'pre-push'))
         held = [ast.literal_eval(named[1]), *ast.literal_eval(named[2] or '[]')] if named else []
     except (OSError, ValueError, SyntaxError):
         held = []
@@ -924,8 +947,9 @@ def main(argv=None, beside=()):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) >= 2 and argv[0] == 'install':
         try:
-            kept = []
-            print(f'installed {install(argv[1], kept=kept)}')
+            kept, aside = [], []
+            print(f'installed {install(argv[1], kept=kept, aside=aside)}')
+            print(*aside, sep='\n', end='\n' if aside else '')
             if kept:
                 print(kept_note(hooks_dir(argv[1]), kept))
         except CannotTell as e:

@@ -183,7 +183,9 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - Git's hooks are installed by a session start, inside the workspace repository's own `.git/hooks` folder. Nothing
   outside the repository is written.
 - The install writes `pre-push` and `prepare-commit-msg`. A hook already there is renamed to `<name>.next` and
-  still runs after the installed one.
+  still runs after the installed one. What is no file there (a pipe, a socket, a device, a folder or a dead link) is never
+  opened: it is renamed to the first free name of `<name>.aside`, `<name>.aside.2` and so on, never runs, and the person
+  is told. When it can't be moved, the person is told that too, and the other hook is still put in.
 - The installed hooks start Python isolated and in UTF-8: `PYTHONPATH`, `PYTHONHOME` and modules in the current folder have
   no say in them.
 - Each session start installs its own version's hooks, also over those of a newer one. When the pre-push check in place was
@@ -264,7 +266,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   tool and language, a script of that name in another folder and one whose name starts with `-` are judged like any other
   program. A command substitution
   inside a heredoc body that is data (a quoted delimiter, fed to `cat`, `tee` or a commit message, on a line where
-  nothing else runs text) is not read as one, since bash never expands it. It reads the call's text, never its output,
+  nothing else runs text) is not read as one, since bash never expands it. A secret file's name does not count in a note,
+  a heredoc in one of the listed forms below. It reads the call's text, never its output,
   so it narrows the commonest leaks and is not a sandbox: a program that reads the file itself, or a variable whose
   name says nothing, gets past it.
 - What stops a read the `secret-read` check lets through: in a person's own session, nothing from Trampo, since that
@@ -319,8 +322,23 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. The one call it does tell is Trampo's own check of a yes, described above. The way around: search with the Grep tool, give the pattern after `-e` in quotes or in a pattern file, and
-  write a script that names the file with the file tool.
+  read. It does tell two calls: Trampo's own check of a yes, described above, and a note, which is
+  the body of a closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
+  - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
+    `&&` or a new line;
+  - the same without `tee` or a `>`, with one `git commit -F -` (or `--file=-`), which may carry `-q`, `--quiet`, `-a`, `-s`,
+    `--allow-empty` and `-- <paths>`, or one `git tag -a <name> -F -`, and one note.
+
+  Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
+  `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
+  A call of a listed form is judged once more as if the note were not there, so a read before, after or beside it is
+  refused. Any other call is judged as before, names in its notes included, so these are refused: a text written through
+  `python3 - <<'E'`, a message inside `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or
+  `printf`. Still missed there: a read after a note with an odd quote, such as `head` of such a file after a note that
+  says `echo it isn't so`.
+
+  The refusal of a read names the file tool as the way to write such a text. The way around: search with the
+  Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
 - False refusals the check keeps around folders: a search in a clean folder after `cd <folder>;`, two `cd`s or a group
   other than `(cd <folder> && <search>)`, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
   does not tell, such as one held in a variable (`cd "$REPO"`, `for d in a b; do (cd $d && ...); done`). The way

@@ -850,6 +850,154 @@ class QuotedHeredocs(unittest.TestCase):
                 self.assertEqual(hooks.secret_what('Bash', {'command': cmd}, str(self.ws)), 'the whole environment')
 
 
+NOTED = ('The file .env holds it.', f'The file {TICK}.env{TICK} holds it.', 'See .claude/settings.json for it.',
+         f'See {TICK}~/.claude/settings.json{TICK}, and W-1.settings.json.', "It isn't in .env.local; cat .env | head shows $(cat .env)")
+NOTES = tuple(form.format(f"<<'E'\n{text}\nE") for text in NOTED for form in (
+    'cat > notes.md {}', 'tee notes.md {}', 'git commit -F - {}', 'git tag -a v1 -F - {}', 'ls; cat > notes.md {}', 'cat x; cat > notes.md {}',
+    'cat > notes.md {}\necho done', 'ls; cat x; tee -a notes.md {}\necho done', 'git commit -F - {}\necho done')) + (
+    "cat > a.md <<'E'\nin .env\nE\ncat > b.md <<\"F\"\nin .env\nF",
+    "cat > a.md <<-'E'\n\tin .env\n\tE",
+    "cat > a.md <<'E' && echo done\nin .env\nE",
+    'cat > a.md <<\'E\'\nbash -c "cat .env"\nE',
+    "cat <<'E' > a.md\nin .env\nE",
+    "cat << 'E' >> 'my notes.md'; ls -la a.md\nin .env\nE\ncat a.md && echo \"all done\"",
+    "mkdir -p docs && cd docs && cat > a.md <<'E'\nin .env\nE",
+    "git commit -q -a -s --allow-empty --file=- -- a.md 'b c.md' <<'E'\nin .env\nE",
+    "cd app && git commit -F - <<'E' && echo done\nin .env\nE\nls",
+)
+NOTE = "cat > n.md <<'E'\nThe file .env holds it.\nE"
+APOSTROPHE = "cat > n.md <<'E'\n{}\nE"
+SCRIPT = "cat > x.sh <<'E'\ncat .env\nE"
+NOT_NOTES = (
+    'cat .env',
+    f'cat .env\n{NOTE}',
+    f'cat .env; {NOTE}',
+    f'{NOTE}\ncat .env',
+    f'{NOTE}\necho "$(cat .env)"',
+    "cat > n.md <<'E' ; cat .env\nThe file .env holds it.\nE",
+    "cat > n.md <<'E' && head .env\nThe file .env holds it.\nE",
+    APOSTROPHE.format("It isn't in .env") + '\ncat .env',
+    APOSTROPHE.format("echo it isn't in .env") + '\ncat .env',
+    APOSTROPHE.format('ls "') + '\ncat .env',
+    *(f"{runner} <<'E'\ncat .env\nE" for runner in ('bash', 'sh', 'zsh', '/bin/sh', 'bash -s', 'ssh host', 'xargs cat', 'source /dev/stdin',
+                                                   '. /dev/stdin', 'env bash', 'X=1 cat', 'sudo tee n.md', 'sed p', 'xargs')),
+    "python3 - <<'E'\nprint(open('.env').read())\nE",
+    "python3 - <<'E'\nopen('n.md', 'w').write('The file .env holds it.')\nE",
+    "eval \"$(cat <<'E'\ncat .env\nE\n)\"",
+    'git commit -m "$(cat <<\'E\'\nThe file .env holds it.\nE\n)"',
+    *(f"cat <<'E' {pipe}\ncat .env\nE" for pipe in ('| bash', '| sh', '|& bash', '| tee x | sh', '| python3', '| ssh host', '| xargs cat',
+                                                    '> >(bash)', '| (bash)', '| { bash; }', '| env sh')),
+    "cat <<'E' |\ncat .env\nE\nbash",
+    *(f'{SCRIPT}\n{run}' for run in ('bash x.sh', 'sh x.sh', '. x.sh', 'source x.sh', './x.sh', 'chmod +x x.sh && ./x.sh', 'cat x.sh | sh',
+                                     'bash < x.sh', 'echo "$(bash x.sh)"', 'cat <(bash x.sh)', 'if bash x.sh; then ls; fi',
+                                     'cat <<F\n$(bash x.sh)\nF', f'cat <<F\n{TICK}bash x.sh{TICK}\nF', 'cat () ( bash x.sh )\ncat')),
+    "cat > .git/hooks/pre-commit <<'E'\ncat .env\nE\ngit commit -m x",
+    "tee .git/hooks/commit-msg <<'E'\ncat .env\nE\ngit commit -m x",
+    "cat () ( bash )\ncat <<'E'\ncat .env\nE",
+    "cat > n.md <<E\n$(cat .env)\nE",
+    f"cat > n.md <<E\n{TICK}cat .env{TICK}\nE",
+    "git commit -F - <<E\n$(cat .env)\nE",
+    "cat > n.md <<E\nThe file .env holds it.\nE",
+    *(f"{start}\ncat > n.md <<'E'\n{end}; cat .env\nE\n" for start, end in (('echo "', '"'), ("echo '", "'"))),
+    "cat > a <<'E'\n'\nE\necho '\ncat <<'F'\n' ; cat .env ; echo '\nF\n'",
+    f"{SCRIPT}\necho '\ncat <<'F'\n' ; bash x.sh ; echo '\nF\n'",
+    "echo hi # it's\ncat <<'E' # '\ncat .env\nE",
+    "cat > n.md <<'E'\nThe file .env holds it.",
+    "cat > n.md <<'E'\nThe file .env holds it.\n E",
+    "cat > n.md <<'E'\nE\ncat .env\nE",
+    "cat > n.md <<'E'\nnote\nE\ncat .env\nE",
+    "git commit -F - <<'E' ; cat \\\n.env\ntext\nE",
+    "cat > n.md <<'E'\nin .env\nE\nbash <<'F'\ncat .env\nF",
+    f"{NOTE}\necho hi # it's\ncat .env",
+    f"cat <<E\n{NOTE}\n$(cat .env)",
+    f"cat <<X\ncat <<'F'\na note\nF\n{TICK}cat .env{TICK}",
+    "cat <<E\ncat > n.md <<'F'\n$(cat .env)\nF",
+    *(f"{start} <<'E'{ch}{end}\nhi\nE{ch}{end}\ncat .env\nE" for start in ('cat > n.md', 'tee n.md', 'git commit --allow-empty -F -')
+      for ch in '\r\v\f\x1c\x85\xa0\u2003\u2028' for end in ('-', 'foo')),
+    *(f"{start} ${{x:+<<'E'\n}}\ncat .env\nE" for start in ('cat', 'tee n.md', 'git commit --allow-empty -m m')),
+    "echo ${x:+\ncat <<'E'\n}\ncat .env\nE",
+    "cat $[1<<'E'\n]\ncat .env\nE",
+    *(f"{commit} <<'E'\ncat .env\nE" for commit in (
+        'git commit --allow-empty -e -F -', 'git commit --allow-empty -eF-', 'git commit --allow-empty -F - --edit', 'git tag -a -e v1 -F -',
+        'git tag -e -a v1 -F -', 'git commit --allow-empty', 'git commit -t x -F -', 'git commit --amend -F -', 'git commit -v -F -',
+        'printf -v GIT_EDITOR sh; git commit --allow-empty -F -', 'git -c core.editor=sh commit -F -', 'git commit -F msg.txt',
+        'git commit --dry-run -v --pathspec-from-file=-', 'git commit -F - -- .env', 'git commit -F - -F msg.txt')),
+    "git commit --allow-empty -F - <<'E'; git commit --allow-empty --amend\ncat .env\nE",
+    "git commit --allow-empty -F - <<'E'\ncat .env\nE\ngit commit --allow-empty --amend",
+    "git commit --dry-run -v --pathspec-from-file=- <<'E'\n.env\nE",
+    "git commit -F - <<'E' > .git/hooks/x\ncat .env\nE",
+    "git commit -F - <<'E'; tee .git/hooks/x\ncat .env\nE",
+    "printf -v PATH b; cat > n.md <<'E'\ncat .env\nE",
+    "mkdir -p b; printf > n.md -v PATH b; cat <<'E'\ncat .env\nE",
+    *(f"cat > {target} <<'E'\ncat .env\nE\nls" for target in ('/opt/bin/ls', 'LS', '"/opt/my bin/ls"')),
+    "tee bin/cat <<'E'\ncat .env\nE\ncat n.md",
+    "PATH=. cat <<'E'\ncat .env\nE",
+    "./cat <<'E'\ncat .env\nE",
+    "cat <<'E' &\ncat .env\nE",
+    "cat > n.md 3<<'E'\ncat .env\nE",
+    "cat > n.md <<'E'\n.env\0\nE",
+    "cat <<'E' <<'F'\ncat .env\nE\ncat .env\nF",
+    "bash <<'E' ; cat <<'F'\ncat .env\nE\nin .env\nF",
+    "cat .env - <<'E'\na note\nE",
+    "cat .env - <<'E'\nThe file .env holds it.\nE",
+    "cat - .claude/settings.json > n.md <<'E'\na note\nE",
+    "cat > .env <<'E'\nin .env\nE",
+)
+NO_ONE_SHELL_TEXT = (
+    ('mcp__x__ctx_execute', {'language': 'javascript', 'code': "echo = 1\necho <<'E'\nconsole.log(read('.env'))\nE"}),
+    ('mcp__x__ctx_batch_execute', {'commands': ["cat <<'E'", 'cat .env', 'E']}),
+    ('mcp__x__ctx_batch_execute', {'commands': [{'command': "cat <<'E'"}, {'command': 'cat .env\nE'}]}),
+    ('PowerShell', {'command': "cat <<'E'\ncat .env\nE"}),
+    ('Bash', {'command': "cat <<'E'", 'code': 'cat .env\nE'}),
+)
+
+
+class NotesThatNameASecretFile(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def why(self, tool, given, cwd=None):
+        return hooks.gate_why({'tool_name': tool, 'tool_input': given, 'cwd': str(cwd or self.ws), 'session_id': 'c1'})
+
+    def test_a_name_in_a_heredoc_body_that_is_only_data_does_not_count(self):
+        for cmd in NOTES:
+            with self.subTest(cmd):
+                self.assertIsNone(hooks.secret_what('Bash', {'command': cmd}, str(self.ws)))
+                self.assertIsNone(self.why('Bash', {'command': cmd}))
+
+    def test_a_bare_settings_file_name_does_not_count_either_in_a_folder_where_it_is_a_secret_file(self):
+        tree = self.ws / '.claude' / 'worktrees' / 'one'
+        tree.mkdir(parents=True)
+        self.assertIsNone(hooks.secret_what('Bash', {'command': "cat > n.md <<'E'\nSee settings.json here\nE"}, str(tree)))
+        self.assertTrue(hooks.secret_what('Bash', {'command': "cat > n.md <<'E'\nSee settings.json here\nE\ncat settings.json"}, str(tree)))
+
+    def test_a_real_read_beside_a_note_and_a_body_something_runs_stay_refused(self):
+        for cmd in NOT_NOTES:
+            with self.subTest(cmd):
+                self.assertTrue(hooks.secret_what('Bash', {'command': cmd}, str(self.ws)))
+
+    def test_a_body_counts_as_data_only_when_the_call_is_one_shell_text(self):
+        for tool, given in NO_ONE_SHELL_TEXT:
+            with self.subTest(given):
+                self.assertTrue(hooks.secret_what(tool, given, str(self.ws)))
+
+    def test_a_note_onto_a_control_file_is_still_asked_about_by_the_check_of_control_files(self):
+        for target in ('constitution.md', '.claude/settings.json'):
+            for cmd in (f"cat > {target} <<'E'\nin .env\nE", f"tee {target} <<'E'\nin .env\nE"):
+                with self.subTest(cmd):
+                    self.assertTrue(self.why('Bash', {'command': cmd}))
+
+    def test_the_refusal_names_the_file_tool_beside_the_ways_to_read(self):
+        why = self.why('Bash', {'command': "python3 - <<'E'\nprint('in .env')\nE"})
+        for way in ("jq '.<key>'", "grep '^<NAME>='", 'mask.py', "written with the runtime's file tool"):
+            self.assertIn(way, why)
+        self.assertNotIn('file tool', self.why('Bash', {'command': 'printenv'}))
+
+
 CHECK = f'python3 -B {HERE / "approval.py"} check'
 SPOKEN = 'yes, change .claude/settings.json and AGENTS.md'
 CHECKS_OF_A_YES = (
