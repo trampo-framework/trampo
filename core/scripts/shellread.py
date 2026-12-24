@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""The one place that reads shell command text for the hooks.
-
-It is a reader of typed text, not a shell. A command can reach a file, a program or a push in ways no reading of
-its text shows: a script file, a name built at run time, another language. The hooks that use it are tripwires for
-the forms an assistant reaches for, and the boundary that holds is elsewhere (git's own pre-push hook, the health
-check). The known ways around are tests in test_shellread.py, class Ceilings, and a list in docs/decisions.md.
-"""
 import bisect
 import functools
 import os
@@ -15,8 +8,6 @@ from collections import deque
 
 SEPARATORS = ';&|\n'
 SEPARATOR = re.compile(r'[;&|\n]')
-# Two shapes of text that cannot run, and only when nothing in them executes: a heredoc with a quoted delimiter read
-# by cat or tee on a line with no pipe, and the whole segment of a search command
 PRINTER = re.compile(r'\b(?:cat|tee)\b')
 QUOTED_OPENER = re.compile(r'''<<-?\s*(['"])(\w+)\1''')
 LINE_LEFT = re.compile(r'[^\n|`]*')
@@ -31,13 +22,10 @@ CONFUSES = re.compile(r'[\'"#`$]|<<|[^\S \t\n]')
 
 
 def joined(text):
-    """The text with each line that ends in an odd number of backslashes joined to the next. It knows no quotes, comments
-    or heredocs, so it is exact only when CONFUSES finds nothing in it."""
     return CONTINUED.sub(r'\1', text)
 
 
 def _piece(*ends):
-    """One escaped character or quoted string: it captures its end, and nothing when the text ends inside a quote."""
     escaping = [rf"""{re.escape(e)}[^{re.escape(e[-1])}\\]*+(?:\\.[^{re.escape(e[-1])}\\]*+)*+(?:\\\Z)?({e[-1]})?""" for e in ends]
     return re.compile('|'.join([r'(\\(?:.|\Z))', *escaping, "'[^']*+(')?"]), re.S)
 
@@ -48,6 +36,7 @@ PLAIN_QUOTES = re.compile(r"""'[^']*+(')?|"[^"]*+(")?""")
 
 
 def _masked(text, pieces):
+    # a piece captures nothing only when the text ends inside the quote it opens
     mask, last = bytearray(len(text)), None
     for last in pieces.finditer(text):
         start, end = last.span()
@@ -56,22 +45,17 @@ def _masked(text, pieces):
 
 
 def quoted(text, backticks=True):
-    """([whether each character is quoted or escaped], whether the text ends inside a quote), by bash's rules: a backslash
-    outside single quotes takes the next character, '...' takes everything to the next ', $'...' and "..." let a
-    backslash take a quote, and a backtick, when `backticks`, runs to the next unescaped backtick."""
     return _masked(text, BASH_QUOTES[backticks])
 
 
 def plain_quoted(text):
-    """The older, simpler reading: ' and " only, no backslash. Kept beside quoted() so the reader never splits less or
-    cuts a comment sooner than it did: what the two readings disagree on, the reader takes the reading that sees more."""
+    # kept beside quoted(): where the two disagree, a caller takes the reading that sees more
     return _masked(text, PLAIN_QUOTES)
 
 
 @functools.lru_cache(maxsize=16)
 def _splits(text):
-    """The indexes of the separators segments() splits at: outside quotes by either reading. A backtick holds commands
-    that run, so its text is split like any other."""
+    # a backtick holds commands that run, so its text is split like any other
     found = [m.start() for m in SEPARATOR.finditer(text)]
     if not found:
         return ()
@@ -89,7 +73,6 @@ def _splits(text):
 
 
 def segments(text):
-    """The command split at ; & | and line breaks that sit outside quotes."""
     out, start = [], 0
     for i in _splits(text):
         out.append(text[start:i])
@@ -98,7 +81,6 @@ def segments(text):
 
 
 def feeds_a_pipe(text):
-    """For each part segments() gives, whether its output goes into a pipe."""
     out, start = [], 0
     for i in _splits(text):
         out.append(text[i] == '|' and text[i + 1:i + 2] != '|' and not text[start:i].endswith('|'))
@@ -111,15 +93,12 @@ def _comments(text, mask):
 
 
 def comment_or_open_quote(text):
-    """Whether either reading finds a comment, a # starting a word outside quotes, or an open quote at the end."""
     (bash, open_bash), (plain, open_plain) = quoted(text), plain_quoted(text)
     return bool(_comments(text, bash) or _comments(text, plain)) or open_bash or open_plain
 
 
 def uncommented(seg):
-    """The segment up to its comment. A shell starts one only at a # that begins a word outside quotes, so a # inside a
-    word (a review id such as repo#7, or $#) is part of the word; the text is cut only at a # both readings call a
-    comment, so it never loses words either reading keeps."""
+    # cut only where both readings find a comment, so no word that either of them keeps is lost
     if '#' not in seg:
         return seg
     both = _comments(seg, quoted(seg)[0]) & _comments(seg, escaped_mask(seg))
@@ -127,7 +106,6 @@ def uncommented(seg):
 
 
 def escaped_mask(text):
-    """plain_quoted() with a backslash outside single quotes taking the next character, as the comment rule always read."""
     return _masked(text, SHELL_QUOTES)[0]
 
 
@@ -143,7 +121,7 @@ def _bare(part):
 
 
 def split_words(text, comments=False):
-    """What shlex.split gives, a ValueError included, in time that grows with the text and not with the square of a word."""
+    # in place of shlex.split, whose time grows with the square of a word
     out, at, word = [], 0, SHELL_WORD[comments]
     while (at := BLANK.match(text, at).end()) < len(text):
         if comments and text[at] == '#':
@@ -158,12 +136,10 @@ def split_words(text, comments=False):
 
 
 def without_inert_heredocs(text):
-    """The text with each heredoc that cat or tee reads as plain data cut to its first line, in linear time."""
     return _inert_heredocs(text)[0]
 
 
 def _inert_heredocs(text):
-    """(that text, [(start of the body, end of its closing line)] of what was found)"""
     if '<<' not in text:
         return text, []
     lines, starts, closing = text.split('\n'), [0], {}
@@ -199,7 +175,6 @@ def _inert_heredocs(text):
 
 @functools.lru_cache(maxsize=8)
 def live(cmd):
-    """The command without the text in it that cannot run. Anything that could still reach a shell stays in."""
     text = without_inert_heredocs(cmd)
     return '\n'.join(s for s in segments(text) if not (SEARCH.search(s) and not RUNS_INSIDE.search(s)))
 
@@ -219,13 +194,11 @@ TOKEN = r'''["']?[^\s;&|<>"']*'''
 
 
 def words(cmd):
-    """typed_words(), then each command that placed() says a group holds or moved. The order says no folder: placed() does."""
+    # the order says nothing about the folder a command runs in: placed() does
     return [*typed_words(cmd), *(toks for _, toks, grouped in placed(cmd) if grouped)]
 
 
 def typed_words(cmd):
-    """The command as the arguments of each part, with the comments dropped: what a command line says it runs on, as
-    opposed to every character in it."""
     return [*_typed_words(cmd)]
 
 
@@ -256,7 +229,6 @@ BEFORE_THE_PROGRAM = re.compile(r'\w+=.*|-\w+|\d+[smhd]?')
 
 
 def unwrapped(toks):
-    """The words from the program on, past variable settings and the wrappers a program is commonly started behind."""
     at = 0
     while at < len(toks) and (BEFORE_THE_PROGRAM.fullmatch(toks[at]) or toks[at].rsplit('/', 1)[-1] in WRAPPERS):
         at += 2 if toks[at] == '-u' else 1  # env -u NAME
@@ -264,9 +236,6 @@ def unwrapped(toks):
 
 
 def sets_git_name(cmd):
-    """Whether the command sets, adds or removes the git user name: the one place a person's identity is read from on
-    a git workspace. A courtesy check on the form an assistant reaches for, not a guard: a file written by another
-    route, or a name given in an environment variable the hook never sees, passes."""
     for toks in words(live(cmd)):
         at = next((i for i, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'git'), None)
         if at is None:
@@ -284,8 +253,7 @@ def sets_git_name(cmd):
     return False
 
 
-# A name git reads as, or resolves before, a ref under refs/remotes/ or refs/replace/: a short origin/<branch> is looked
-# up under refs/origin/, refs/tags/ and refs/heads/ first. Case is ignored: a disk that ignores it opens the same file.
+# git looks a short origin/<branch> up as refs/origin/, a tag and a head before refs/remotes/; a disk may ignore case
 TEAM_REF = re.compile(r'(?i)^\+?(?:refs/)?(?:(?:heads/|tags/)?origin/|remotes/|replace/)')
 # where origin is, what a fetch from it updates, and a file that may say either
 TEAM_CONFIG = re.compile(r'(?i)(?:^|\W)(?:remote\.|url\.|include\.|includeif\.|branch\.\S+\.(?:remote|merge)\b)')
@@ -311,8 +279,6 @@ DELETES = {'branch': ('-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', 
 
 
 def options(args, takes):
-    """({option: its value or ''}, operands) of a git subcommand's words, as git's own option parser splits them: a
-    bundle of short options one by one, and the value an option in `takes` has attached, after `=` or in the next word."""
     opts, ops, i = {}, [], 0
     while i < len(args):
         a, i = args[i], i + 1
@@ -337,7 +303,6 @@ def options(args, takes):
 
 
 def git_move(verb, args):
-    """What this git subcommand does to the team copy, or None."""
     opts, ops = options(args, TAKES_VALUE.get(verb, ()))
     has = set(opts).intersection
     if verb in ('fast-import', 'filter-branch') or verb == 'replace' and (ops and not has(('-l', '--list')) or set(opts) - {'-l', '--list', '--format'}):
@@ -376,7 +341,7 @@ def git_move(verb, args):
 
 
 def eval_text(rest):
-    """What an eval runs, past the evals it starts with when reading them one by one would change none of its words."""
+    # a run of evals is passed in one step, since each would otherwise be read again; never where that changes a word
     at = 1
     for n, word in enumerate(rest[1:], 1):
         program = word.rsplit('/', 1)[-1]
@@ -388,10 +353,6 @@ def eval_text(rest):
 
 
 def moves_team_copy(cmd):
-    """What the command does to origin's branch as this checkout knows it, or to where that comes from, or None: a ref
-    under refs/remotes/ or refs/replace/ or one named origin/..., a replace object, a remote, the config that says where
-    origin is (also set for one command with -c, --config-env or GIT_CONFIG_KEY_<n>), a fetch into a named ref. Read
-    behind quotes, git's own options, variable settings, wrappers and `sh -c`; a script or another language is not."""
     for toks in words(live(cmd)):
         rest = unwrapped(toks)
         env = dict(t.split('=', 1) for t in toks[:len(toks) - len(rest)] if re.fullmatch(r'\w+=.*', t))
@@ -424,17 +385,11 @@ def moves_team_copy(cmd):
 
 
 def shell_write(cmd, names, raw=False, by_target=False):
-    """Whether the command writes onto a file with one of these names, in a form an assistant reaches for: a
-    redirect, tee, an in-place edit, a copy or move onto it, truncate, or an interpreter that names it and a write
-    call. A variable assigned the name counts as the name. Reads pass. `raw` takes the names as patterns.
-    `by_target` is for saying who wrote a file, not for a gate: an interpreter counts only when the name is a whole
-    string of its own, so a script that writes prose mentioning the path does not count as writing it."""
+    # `by_target` is for saying who wrote a file, never for a gate: a script has to hold the name as a string of its own
     return any(write_rules(cmd, names, raw, by_target))
 
 
 def text_only(cmd, names, raw=False):
-    """Whether shell_write holds the command only because a script with a write call shares its line and the name sits
-    in other text, never as a string of its own the script could open."""
     form, interpreter = write_rules(cmd, names, raw)
     return interpreter and not form and not write_rules(cmd, names, raw, by_target=True)[1]
 
@@ -445,9 +400,7 @@ INERT_QUOTE = re.compile('\'[^\']*\'|"[^"`$]*"')
 
 
 def joined_outputs_split(cmd):
-    """The command with a download's output option and a value joined to it (`curl -sSLo<path>`) spaced apart, so a
-    name that must start a word is seen as the target it is. A part changes from its first curl or wget outside a
-    string that runs nothing: the same words in a message, an echo string or a search pattern are not a download."""
+    # a name is looked for where a word starts, so a value joined to its option is spaced apart
     if not DOWNLOADER.search(cmd):
         return cmd
     masked = INERT_QUOTE.sub(lambda q: ' ' * len(q.group(0)), cmd)
@@ -463,9 +416,8 @@ def joined_outputs_split(cmd):
 
 
 class Split(str):
-    """write_texts output: its downloads are already spelled out, and its word copies no longer show where a word ends."""
-
-
+    # already spelled out by write_texts, whose copies of the words no longer show where one ends
+    pass
 # stands between the parts of a line put together: no word or name crosses it, and each one before it has ended
 APART = ';\n;'
 LONG_RUN = re.compile(r"""[^\s;&|<>"']{256,}+""")
@@ -474,7 +426,6 @@ SETS = re.compile(r'(?:^|[\s;&(])(\w+)=')
 USES = re.compile(r"""(?<=\$)(\{?)(\w+)(?=\}?["']?(?:[\s;&|)]|\Z))""")
 VALUE = re.compile(r"""["']?[^\s;&|<>"']*+""")
 CLASS = r'\[(?:\\.|[^\]\\])*\]'
-# what a group that only looks around holds, or a piece of an expression that can match a character
 PIECES = re.compile(rf'\(\?<?[=!]((?:{CLASS}|\\.|[^()\[\]\\])*)\)|({CLASS}|\(\?>|\\.|.)', re.S)
 # a - inside a class is a range, and one between other signs may span a quote
 KEEPS_THE_RUN = re.compile(r"""\[(?!\^)-?(?:\\[wd-]|[a-zA-Z]-[a-zA-Z]|[0-9]-[0-9]|\\?[^\w\s;&|<>"'\\-]|\w)*-?\]|\\(?:[wd]|[^\w\s;&|<>"'])|\(\?>|[^\s;&<>"'\\.\[]""")
@@ -485,7 +436,7 @@ IN_PLACE = re.compile(r'\s-\w*i')
 
 @functools.lru_cache(maxsize=16)
 def without_dead_runs(text):
-    """The text with each long run of word characters that no written name can end in blanked, so no rule reads it again."""
+    # for speed only: no written name can end in such a run, and each rule would read it again
     def dead(m):
         return not (')' in m[0] or ENDS_A_NAME.match(text, m.end()) or OPTION_WORD.fullmatch(m[0]))
     return LONG_RUN.sub(lambda m: '_' * len(m[0]) if dead(m) else m[0], text)
@@ -493,7 +444,6 @@ def without_dead_runs(text):
 
 @functools.lru_cache(maxsize=16)
 def write_forms(cmd):
-    """({form: the text its target may stand in}, whether an interpreter shares the line with a write call)."""
     parts, forms = re.split(r'[;&|\n]', cmd), {}
     for form, programs in WRITERS.items():
         program, tails = re.compile(rf'(?<![\w-])(?:{programs})\b'), []
@@ -511,14 +461,13 @@ def write_forms(cmd):
 
 @functools.lru_cache(maxsize=64)
 def in_one_run(name):
-    """Whether no match of the expression can hold a quote, a space or a separator, or look past one; no when that can't be told."""
+    # no when that can't be told, and the text is then read whole
     def keeps(piece):
         return {r'\s', *';&|<>"\''} <= {c if c == r'\s' else c[-1] for c in re.findall(r'(?s)\\.|.', piece)} if piece.startswith('[^') else KEEPS_THE_RUN.fullmatch(piece)
     return all(keeps(piece) if piece else re.fullmatch(CLASS, looks) or in_one_run(looks) for looks, piece in PIECES.findall(name))
 
 
 def names_set(cmd, name):
-    """(variable, where the word stands) for each variable the command sets to a word that ends in the name."""
     out, at, passed, value = [], 0, 0, re.compile(f'({TOKEN}{name}){END}')
     for m in SETS.finditer(cmd):
         # a run that holds no such name after one of its = holds none after its later ones
@@ -560,7 +509,7 @@ def write_rule(form, target):
 
 
 def written_among(cmd, paths, start):
-    """The paths the command writes onto, as shell_write tells of each alone, read once for them all. Each begins with a match of `start`."""
+    # reads the command once for all paths; the caller gives only paths that begin with a match of `start`
     cmd = cmd if isinstance(cmd, Split) else spelled_out(cmd)
     forms, interpreter = write_forms(cmd)
     if interpreter or not paths:
@@ -587,7 +536,6 @@ def written_among(cmd, paths, start):
 
 
 def joined_or_apart(letter, target):
-    """An output option before its target: from the first such letter of a word when joined, from its last when apart."""
     return rf"""\s-(?>[a-zA-Z]*?{letter}){target}|\s-[a-zA-Z]*{letter}(?=[\s"'$])\s*{target}"""
 
 
@@ -596,23 +544,21 @@ def spelled_out(cmd):
     return joined_outputs_split(cmd) + downloads_spelled_out(cmd)
 
 
-# ponytail: no parse ends the list of spellings (an alias, a pipe into a shell, another language's exec), so a line
-# that names push and one of these words reads as a push that skips git's hooks, whatever it pushes
+# ponytail: no parse ends the list of spellings, so a line with a push and one of these reads as skipping git's hooks
 BYPASS_WORD = re.compile(r'--no-veri|hookspath|git_config|alias\.|claude_config_dir|pi_coding_agent_dir|(?<!\w)(?:home|xdg_config_home|git_dir|git_exec_path)=')
 PUSH = re.compile(r'(?<![\w-])(?:git-)?push(?![\w-])')
 RUNS_TEXT = re.compile(r'\$\(|`|<\(|>\(')
-# what a search's output going to a file looks like to the gated-command and push checks: stderr kept in a log is not it
+# an error log is not output going to a file
 WRITES_STDOUT = re.compile(r'(?<![<>&\d])>{1,2}\s*(?!/dev/null|&)[^\s>&]')
 WRITES_FILE = re.compile(r'(?<!>)>{1,2}\|?\s*(?!\s|/dev/null|&\s*(?:[\d-]|/dev/null))&?\s*[^\s>&|]')
-# a quoted target is still a target: a quote is put in place of, not deleted with, what it holds
+# a quoted target is still a target, so a quote is replaced and not deleted
 UNQUOTED = lambda seg: QUOTED.sub(lambda q: '/dev/null' if q.group(0)[1:-1] == '/dev/null' else 'q', seg)
 SAYS = re.compile(r'^\s*(?:echo|printf)\b')
 MESSAGE = re.compile(r'''\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)(?:"[^"]*"|'[^']*'|\S+)''')
 COMMIT = re.compile(r'^\s*git\s+(?:commit|tag)\b')
 
 class Found:
-    """A match of the heredoc pattern: the groups are the line before the opener, its quote, its delimiter, the rest."""
-
+    # the groups are the line before the opener, its quote, its delimiter and the rest of the line
     def __init__(self, text, start, end, *groups):
         self.text, self.groups, self.span = text, groups, (start, end)
 
@@ -627,7 +573,7 @@ class Found:
 
 
 class HeredocPattern:
-    """^([^\\n]*)<<-?\\s*(['"]?)(\\w+)\\2([^\\n]*)\\n[\\s\\S]*?\\n[ \\t]*\\3[ \\t]*(?=\\n|$) as re.M reads it, in linear time."""
+    # in place of ^([^\n]*)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$) with re.M, in linear time
     TAIL = re.compile(r'''<<-?\s*(?:(['"])(\w+)\1|(\w+))''')
 
     @staticmethod
@@ -681,10 +627,6 @@ class HeredocPattern:
 
 HEREDOC = HeredocPattern()
 QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
-# The few programs whose text is only recorded or printed: the event script's notes, a commit or tag message, and a
-# part that reads or prints with its output going nowhere but the screen. Every other program is tested on all its words.
-# The event script counts only where a program stands: after any variable assignments, an optional python and an
-# optional path. A mention of its name further along is an argument of some other program.
 EVENT = r"""\s*(?:\w+=\S*\s+)*(?:(?:\S*/)?python[\d.]*\s+(?:-[BIEsSuOqv]+\s+)*)?(?:\S*/)?event\.py\s"""
 RECORDS = re.compile('^' + EVENT)
 KEEPS_ITS_INPUT = re.compile(r'^\s*(?:cat|tee)\b|^' + EVENT + r'|^\s*git\s+(?:commit|tag)\b')
@@ -692,21 +634,15 @@ HANDS_ON = re.compile(r'(?<![\w./-])(?:(?:ba|z|da|k)?sh|eval|xargs|ssh)(?![\w.-]
 # No variable may be set in front: GIT_EXTERNAL_DIFF, LESSOPEN and their kind make these programs run another.
 ONLY_READS = re.compile(r'^\s*(?:\S*/)?(?:cat|head|tail|less|more|ls|wc|file|stat|diff|cmp|echo|printf|'
                         r'grep|egrep|fgrep|rg|git\s+(?:show|diff|status|blame|ls-files|grep|log))(?=\s|$)')
-# what one part prints, another part of the same line may run
 PIPED_TO_A_RUNNER = re.compile(r'\|\s*(?:\w+\s+)?(?:[^\s|]*/)?(?:(?:ba|z|da|k)?sh|xargs|python[\d.]*|node|ruby|perl)\b')
 
 
 def only_kept(before, rest):
-    """Whether a heredoc's body is only stored, printed or recorded, by its opener's line before and after the opener."""
     line = before + rest
     return bool(KEEPS_ITS_INPUT.search(segments(before)[-1] + rest)) and not re.search(r'\||\$\(|`', line) and not HANDS_ON.search(line)
 
 
 def run(cmd):
-    """What the command runs, as (text, words) for each part: the text a gate pattern is tested against, and every argument
-    with its redirects dropped. Left out of the text: a part that only reads or prints and sends its output to no file, a
-    commit or tag message, the quoted notes handed to the event script, and a heredoc body one of those keeps. A part that
-    redirects its output is tested whole, the file it writes included."""
     def said(m):
         return m.group(1) + m.group(4) if only_kept(m.group(1), m.group(4)) else m.group(0)
 
@@ -726,13 +662,11 @@ def run(cmd):
 
 # what may stand on a line beside a heredoc that is kept as data: none of these runs text it is given
 INERT_PART = re.compile(r'^\s*(?:cd|cat|tee|mkdir|echo|printf|ls|true)(?=\s|$)|^\s*$')
-# quoting this reader does not model: a backslash before a quote or in a word, an ANSI-C string
 UNMODELLED = re.compile(r"\\|\$'")
 OUTPUT_OPTION = re.compile(r'\s--outp[a-z]*(?:=|\s)')
 
 
 def heredoc_data(cmd):
-    """A test of a HEREDOC match of cmd: whether its body is data that no program on the line runs."""
     bare = HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)
     piped = bool(PIPED_TO_A_RUNNER.search(bare))
     inert = not UNMODELLED.search(bare) and not piped and not RUNS_TEXT.search(bare) and all(INERT_PART.search(s) for s in segments(bare))
@@ -768,7 +702,6 @@ STDOUT_TO = re.compile(r'&>>?|>[>|&]?')
 
 
 def ansi_c(text):
-    """What the inside of a $'...' string stands for."""
     text = SHORT_CODE.sub(lambda m: f'\\{m[1]}{m[2].zfill(2 if m[1] == "x" else 4)}' if m[1] else m[0], text)
     try:
         return text.encode('latin-1', 'backslashreplace').decode('unicode_escape')
@@ -777,7 +710,6 @@ def ansi_c(text):
 
 
 def unquoted_word(raw):
-    """One word as the shell reads it once its quotes and backslashes are gone."""
     def plain(m):
         if m.group(2) is not None:
             return ansi_c(m.group(2))
@@ -785,7 +717,7 @@ def unquoted_word(raw):
     return QUOTED_PIECE.sub(plain, raw)
 
 
-# the shell's own words in front of a command, and what each adds to the number of groups open after it
+# what each adds to the number of groups open after it
 GROUPING = {'{': 1, 'if': 1, 'while': 1, 'until': 1, '}': -1, 'fi': -1, 'done': -1, 'esac': -1, '!': 0, 'then': 0, 'elif': 0, 'else': 0,
             'do': 0, 'time': 0, 'coproc': 0, 'function': 0}
 HEADERS = ('for', 'select', 'case')
@@ -793,13 +725,11 @@ OPERATOR = re.compile(r';;&?|;&|&&|\|[|&]?|[;&\n]')
 
 
 class Command(list):
-    """Its words, whether it writes a file, how many words stand before the end of its last ( ), and how many take() took."""
+    # body: how many words stand before the end of its last ( ); taken: how many take() took
     writes, body, taken = False, 0, 0
 
 
 class Opened:
-    """A bracket, a substitution or a heredoc body that opens after `count` words of `toks`; bash runs what it holds or not."""
-
     def __init__(self, opener, runs, function, toks):
         self.opener, self.runs, self.function, self.toks, self.count, self.body = opener, runs, function, toks, len(toks), toks.body
 
@@ -810,8 +740,7 @@ class Closed:
 
 
 class Level:
-    """The folder in a group: now, where its line, its pipeline and its branch began, and where earlier branches ended."""
-
+    # here is the folder now; line, pipe and base are where the line, the pipeline and the branch began
     def __init__(self, here, function=False, body=False, case=False):
         self.function, self.body, self.case, self.start, self.ends = function, body, case, here, []
         self.moved = False
@@ -843,18 +772,14 @@ class Level:
         return None
 
     def end(self):
-        """The folder after the group, or None when its branches end in different ones or a function's body moves."""
         ends = {*self.ends, *([] if self.empty else [self.here])}
         return ends.pop() if len(ends) == 1 and (not self.body or ends == {self.start}) else None
 
 
 class Expanded(str):
-    """A heredoc body the shell expands: its quotes are plain text and only its substitutions run."""
-
-
+    # a heredoc body the shell expands: its quotes are plain text and only its substitutions run
+    pass
 class Opener:
-    """What a heredoc's opener says: the line's text before it, its first quote or '', its delimiter, the line's rest."""
-
     def __init__(self, text, start, end, delimiter):
         self.text, self.start, self.end, self.delimiter = text, start, end, delimiter
         self.quote = next((c for c in text[start:end] if c in '\'"\\'), '')
@@ -870,13 +795,10 @@ class Opener:
 
 
 class Endings:
-    """Where each line of a text starts, by what the line says, so a heredoc's end is found without reading on for it."""
-
     def __init__(self, text):
         self.text, self.held = text, {}
 
     def after(self, at, delimiter, tabs, expanded):
-        """(start, end) of the first line from `at` on that ends a heredoc with this delimiter, or None."""
         if (tabs, expanded) not in self.held:
             self.held[tabs, expanded] = self.lines(tabs, expanded)
         found = self.held[tabs, expanded].get(delimiter, ())
@@ -896,7 +818,7 @@ class Endings:
 
 @functools.lru_cache(maxsize=16, typed=True)
 def read_shell(text):
-    """(commands, heredocs as (opener, body start, body end, closing line's end), commands with what stands between), by bash's rules."""
+    # heredocs holds (opener, body start, body end, end of the closing line); steps the commands and what stands between
     out, heredocs, steps, outer, waiting, endings = [], [], [], [], deque(), Endings(text)
     toks, word, start, to_file, sums = Command(), None, 0, None, False
     in_body = in_double = isinstance(text, Expanded)
@@ -1052,7 +974,6 @@ def read_shell(text):
 
 
 def commands(text):
-    """The words of each command as bash quotes them, substitutions included, without comments and redirect files."""
     return read_shell(text)[0]
 
 
@@ -1062,12 +983,11 @@ SHORTENED = '/.'
 
 
 def too_long(folder):
-    """Whether the system opens no folder of this text, or it is the '' that a relative `cd` from such a one leads to."""
+    # '' is where a relative `cd` from a folder too long to open leads
     return folder is not None and (not folder or len(folder) >= LONGEST_PATH)
 
 
 def step(here, to):
-    """The folder `to` leads to, spelled as typed until that is too long and then without the names that lead nowhere."""
     if too_long(here) and not os.path.isabs(to):
         return ''
     path = os.path.join(here, to)
@@ -1087,14 +1007,12 @@ def step(here, to):
 
 
 def moved_to(here, args, step=step):
-    """The folder `cd` leads to, or None when the text can't tell."""
     to = os.path.expanduser(next((a for a in args if not re.fullmatch(r'-[LPe@]+|--', a)), '~'))
     return None if here is None and not os.path.isabs(to) else step(here or '', to)
 
 
-# a folder the text doesn't tell
 UNTOLD = re.compile(r'[$`*?\[{]')
-# `|| exit` or `|| { echo ...; exit; }`, with \0 between words and \x02 after each step; one that a pipe or & ends leaves the shell running
+# \0 stands between words and \x02 after each step; an exit that a pipe or & ends leaves the shell running
 GIVES_UP = re.compile(r'(?s)\|\|\x02(?:exit(?:\0\d+)?(?=\x02(?!\||&\x02).)|\{(?:\0|\x02\n\x02)(?:(?:echo|printf)\0[^\x02{]*\x02[;\n]\x02)*exit(?:\0\d+)?(?=\x02[;\n]\x02\}\x02(?!\||&\x02).))')
 
 
@@ -1106,13 +1024,12 @@ def enterable(folder):
 
 @functools.lru_cache(maxsize=None)
 def enters(path):
-    """Whether `cd` works by both readings of `..`: a shell takes it off the text once what stands before it is there, the system follows links."""
+    # `..` is read two ways: a shell takes it off the text once what stands before it is there, the system follows links
     left = [m.start() for m in re.finditer(r'/\.\.(?=/|$)', path)]
     return (not left or enterable(path)) and all(enterable(os.path.normpath(path[:end])) for end in [*left, None])
 
 
 def take(toks, count, levels, header):
-    """Takes the shell's own words off the first `count` words of a command, opening and closing the groups they name."""
     while toks.taken < count and (toks.taken < header or toks[toks.taken] in GROUPING):
         at, level = toks.taken, levels[-1]
         word = toks[at]
@@ -1137,8 +1054,7 @@ def take(toks, count, levels, header):
 
 @functools.lru_cache(maxsize=8)
 def placed(text, cwd='.', stays=False):
-    """(folder, or None when the text can't tell it and '' when it is too long to, words, in a group or after one that moved) of each command that bash runs.
-    Every `cd` is read as one that works, or with `stays` as one that fails when its folder can't be entered now: None is then also what doesn't run."""
+    # None: the text can't tell the folder, or with `stays` the command doesn't run; '': the folder is too long to open
     out, bodies, inside, last = [], [], [(None, True, [Level(cwd)])], None
     steps = [*read_shell(text)[2], ';']
     # a line break after && or || ends nothing
@@ -1189,7 +1105,6 @@ def placed(text, cwd='.', stays=False):
 
 
 def placed_within(text, cwd, stays=False, depth=0):
-    """(folder, words) of each command of the text and of the texts it hands to a shell, eval, trap or a heredoc."""
     out = [(folder, toks) for folder, toks, _ in placed(text, cwd, stays)]
     if depth == RUN_TEXT_DEPTH:
         return out
@@ -1202,7 +1117,6 @@ def placed_within(text, cwd, stays=False, depth=0):
 
 @functools.lru_cache(maxsize=8)
 def placed_if_cd_fails(text, cwd):
-    """placed_within() with each `cd` that would fail now read so, or [] when that puts no command in another folder."""
     stayed = placed_within(text, cwd, True)
     return stayed if any(there and there != here for (there, _), (here, _) in zip(stayed, placed_within(text, cwd))) else []
 
@@ -1211,7 +1125,6 @@ TO_GIT = re.compile(r'^git\s+(?:commit|tag|add)\b')
 
 
 def runs_no_text(line):
-    """Whether no command of the line can run a text it is given: each only prints, or commits on a line that writes no file."""
     found = commands(line)
     said = [' '.join(c) for c in found if not all(re.match(r'\w+=', w) for w in c)]
     commits = [s for s in said if TO_GIT.search(s)]
@@ -1220,7 +1133,6 @@ def runs_no_text(line):
 
 
 def split_heredocs(cmd, data=None):
-    """(cmd without its heredocs, the bodies it may run, each Expanded for its substitutions and plain unless data(opener))."""
     found, spans = read_shell(cmd)[1], []
     for opener, start, end, closed in found:
         spans += [(opener.start, opener.end), (start, closed)]
@@ -1252,7 +1164,6 @@ RUNS_WITH_C = re.compile(rf'(?:\S*/)?(?:{SHELL.pattern}|su)')
 
 
 def program_at(toks):
-    """The index of the word that names the program a command runs."""
     at = 0
     while at < len(toks) and BEFORE_PROGRAM.fullmatch(toks[at]):
         at += 2 if toks[at] in ('-u', '-g', '-I') else 1
@@ -1260,13 +1171,11 @@ def program_at(toks):
 
 
 def mentions(toks, end):
-    """Whether the words before `end` belong to a program that only prints, searches or records the words after it."""
     lead = ' '.join(toks[program_at(toks):end])
     return bool(ONLY_READS.search(lead) or COMMIT.search(lead))
 
 
 def texts_to_run(toks):
-    """Each text the command hands to eval, to trap or to the -c of a shell or su, whatever starts that shell."""
     at = program_at(toks)
     if toks[at:at + 1] == ['eval']:
         return [' '.join(toks[at + 1:])]
@@ -1292,7 +1201,6 @@ IN_AN_ARGUMENT = re.compile(r'"\$\(\s*cat\s*$')
 
 
 def carried(opener):
-    """Whether a heredoc's body is text its line only keeps or passes on as an argument, and runs nowhere."""
     if opener.text.rfind('<<', opener.text.rfind('\n', 0, opener.start) + 1, opener.start) >= 0:
         return False
     before, rest = opener.before, opener.rest
@@ -1314,16 +1222,14 @@ STAGE_QUOTES = re.compile(r"""(\\(?:.|\Z))|'[^']*+(')?|"[^"]*+(")?""", re.S)
 
 
 class Frame:
-    """What the text stands in, by how it opens: 'a(' is an array, '((' and '$[' a sum, '' the whole text."""
-
+    # the kind is what opened it: 'a(' is an array, '((' and '$[' a sum, '' the whole text
     def __init__(self, kind, pending):
         self.kind, self.pending = kind, pending
         self.word = None
 
 
 class ShellReading:
-    """A text written out so that the readers above take for text only what the shell does (docs/decisions.md, issue #374)."""
-
+    # why the text is written out and the readers above are not corrected one by one: docs/decisions.md, issue #374
     def __init__(self, text, sums, closes):
         self.text, self.sums, self.closes = text, sums, closes
         self.out, self.marks, self.heredocs, self.misled = [], [], [], False
@@ -1333,7 +1239,6 @@ class ShellReading:
             self.step()
 
     def result(self):
-        """(the text written out, [(a separator's place in the text, its place in the one written out)])"""
         ends, size = [], 0
         for piece in self.out:
             ends.append(size)
@@ -1357,7 +1262,7 @@ class ShellReading:
         self.i += taken
 
     def character(self, quote, taken):
-        """Writes a quote that is only a character so that every reading takes it for one."""
+        # the quote is only a character here, written so that every reader above takes it for one
         if not self.strings:
             said = f"'{quote}'" if quote == '"' else f'"{quote}"'
         elif self.strings == 1:
@@ -1504,7 +1409,7 @@ class ShellReading:
         return self.put('  ', found.end() - i)
 
     def bodies(self, pending):
-        """Writes the heredocs of the line that just ended; the opener of one no shell reads stays blank."""
+        # the opener of a heredoc no shell reads stays blank
         while pending:
             slot, opener, tabs = pending.popleft()
             closing = self.endings.after(self.i, opener.delimiter, tabs, not opener.quote)
@@ -1522,7 +1427,6 @@ class ShellReading:
             self.put((said or '\n') + name, closing[1] - start)
 
     def cut_short(self, start, end):
-        """Whether the substitution the heredoc stands in ends before the heredoc does."""
         if self.ticks and BACKQUOTE.search(self.text, start, end):
             return True
         depth = 0
@@ -1534,7 +1438,6 @@ class ShellReading:
 
 
 def _old_heredocs(text):
-    """(start of the body, end of its closing line) of each heredoc the older readings find."""
     found = {(m.start() + m.group(0).index('\n') + 1, m.end()) for m in HEREDOC.found(text)}
     return found.union(_inert_heredocs(text)[1], ((start, closed) for _, start, _, closed in read_shell(text)[1]))
 
@@ -1546,7 +1449,6 @@ def _splits_stages(text):
 
 @functools.lru_cache(maxsize=16)
 def as_shells_read(cmd, stages=False, depth=0):
-    """The command and each text it hands to a shell, as bash and zsh read it, where a reader above misses what they run."""
     if not MAY_MISLEAD.search(cmd):
         return []
     out, inner, seen = [], [], _splits_stages if stages else lambda text: set(_splits(text))
@@ -1567,7 +1469,6 @@ def as_shells_read(cmd, stages=False, depth=0):
 
 
 def commands_within(text, depth=0):
-    """The commands of a text, those in its heredocs and in the text it hands to a shell, eval or trap on their own."""
     if depth > RUN_TEXT_DEPTH:
         return []
     out, bodies = commands(text), split_heredocs(text, carried)[1] if '<<' in text else []
@@ -1578,7 +1479,6 @@ def commands_within(text, depth=0):
 
 @functools.lru_cache(maxsize=8)
 def calls(cmd):
-    """(text, words) of each command the shell would run, nested ones on their own, without comments and redirects."""
     fed, out = bool(PIPED_TO_A_RUNNER.search(cmd)), []
     for toks in commands_within(cmd):
         text = ' '.join(toks)
@@ -1593,7 +1493,6 @@ def calls(cmd):
 
 
 def files_downloaded(text, depth=0):
-    """(curl or wget, the file) for each output file of a download the text runs, however the shell's quotes spell it."""
     out, (line, bodies) = [], split_heredocs(text)
     inner = [b for b in bodies if not isinstance(b, Expanded)]
     for toks in [c for part in (line, *(b for b in bodies if isinstance(b, Expanded))) for c in commands(part)]:
@@ -1617,7 +1516,6 @@ def files_downloaded(text, depth=0):
 
 @functools.lru_cache(maxsize=8)
 def downloads_spelled_out(cmd):
-    """A plain `curl -o <file>` line for each file the command downloads onto, to read beside the command."""
     bare = re.sub(r"""\\\n|["'\\]|\$(?=["'])""", '', cmd)
     if not re.search('curl|wget', bare) and "$'" not in cmd:
         return ''
@@ -1626,10 +1524,6 @@ def downloads_spelled_out(cmd):
 
 @functools.lru_cache(maxsize=8)
 def write_texts(cmd):
-    """The command as a check on what it writes reads it: each part as typed and as the shell splits it into words,
-    so a name spelled with quotes or backslashes inside it is still the name, and each heredoc body it keeps, whole.
-    Left out: a part outside a heredoc body that only reads or prints to the screen and runs nothing, and the body of
-    each heredoc heredoc_data reads as data."""
     data, downloads = heredoc_data(cmd), downloads_spelled_out(cmd)
     piped = bool(PIPED_TO_A_RUNNER.search(HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)))
     shell, bodies, at = [], [], 0
@@ -1654,9 +1548,7 @@ def write_texts(cmd):
 
 @functools.lru_cache(maxsize=8)
 def spoken(cmd):
-    """The line as the push tripwire reads it. On a line that pipes nothing, substitutes nothing and writes no file,
-    echo and printf text, a search pattern, a commit message and an inert heredoc only name words, so they are
-    dropped. Any other line is read whole: whether something on it runs the text is the parse this does not do."""
+    # a line that pipes, substitutes or writes a file may run the text on it, so it is read whole
     bare = re.sub(r'''"[^"]*"|'[^']*\'''', '', cmd)
     if RUNS_TEXT.search(cmd) or WRITES_STDOUT.search(bare) or re.search(r'(?<!\|)\|(?!\|)', bare):
         return cmd
@@ -1669,8 +1561,6 @@ def spoken(cmd):
 
 
 def push_bypass(cmd):
-    """Whether the line pushes and names a way to skip git's hooks, where the boundary check runs, or the variable
-    that moves the runtime's transcript folder or git's own configuration and programs."""
     flat = re.sub(r'''['"\\]''', '', spoken(cmd)).lower()
     return bool(PUSH.search(flat) and BYPASS_WORD.search(flat))
 
@@ -1681,8 +1571,7 @@ GIT_WORD, PUSH_WORD = re.compile(r'(?<![\w-])git\s'), re.compile(r'(?<![\w-])pus
 
 
 def piped_push(cmd):
-    """Whether the line pipes a push, or the pre-push check run by hand, into another program: the shell reports the last
-    program's status, so a refusal does not show. A line that sets pipefail passes."""
+    # the shell reports the last program's status, so a refusal behind a pipe does not show
     bare = re.sub(r'\|&', '|', re.sub(r'(?:(?<!\d)\d+)?>&\d*', ' ', QUOTED.sub('', spoken(cmd))))
     # a line break after either program's name does not part it from its words here
     bare = re.sub(r'(?<![\w-])git\n', '\ngit ', CHECK_BY_HAND.sub('\nprepush.py ', bare))

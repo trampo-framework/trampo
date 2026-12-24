@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""The push proof: a card's push of code with no passing check for its head, or one that adds stubs, is written to the
-card's `sessions/<card>/push-log.md` for a person to read before signing. It reads the typed `git push`, asks git what
-the push carries, and writes a line or nothing. `push-proof: block` refuses only a push it read in full. The card check
-is a property of the card, not of a commit: `card-check: block` refuses every push of a repository other than the
-workspace's own while the card check is not PASS, whatever the push carries or however much of it was read (no new
-commit, `--all`, `--tags`, `--mirror`, a target built at run time, a folder that is no repository). Deleting a branch
-(`--delete`, `-d`, a `:name` refspec) is never read as a push. The workspace's own repository stays with the pre-push
-hook."""
 import fnmatch
 import os
 import re
@@ -23,7 +15,6 @@ TEST_NAMES = ['test*', '*test', '*tests', '*spec']
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbd09b2c'
 PLACES = 10
 BUDGET = 5
-# one git call per fixed commit inside the hook's few seconds: a record naming more could run the check out of time
 FIXED_MAX = 20
 PUSH_TAKES = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
 PART = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
@@ -54,7 +45,6 @@ def is_test(path, names):
 
 
 def added(deadline, repo, base, sha, words, names):
-    """['file:line', ...] of every line the range adds, outside test files, that names a stub word as a whole part."""
     ok, diff = git(deadline, repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, sha)
     if not ok:
         raise Unread('git could not read the change')
@@ -72,8 +62,7 @@ def added(deadline, repo, base, sha, words, names):
 
 
 def pushes(cmd, cwd):
-    """[(repo folder, remote, refspecs)] of each typed git push. A push this cannot read in full is
-    (repo folder, None, Unread), so the repository is known; a command it cannot read at all raises Unread."""
+    # a push not read in full is (repo folder, None, Unread), so its repository is still known
     out = []
     typed = [(None, toks) for toks in shellread.typed_words(shellread.spoken(cmd))]
     for folder, toks in typed + [(f, toks) for f, toks, grouped in shellread.placed(cmd, cwd) if grouped and f]:
@@ -102,7 +91,6 @@ def pushes(cmd, cwd):
 
 
 def resolve(deadline, repo, specs):
-    """[(branch, full sha)] a push carries."""
     ok, here = git(deadline, repo, 'symbolic-ref', '--short', 'HEAD')
     out = []
     for spec in specs or ['HEAD']:
@@ -120,12 +108,10 @@ def resolve(deadline, repo, specs):
 
 
 def once(line):
-    """A card check line or a QA independence flag says the same thing on every push of a card, so the push log keeps it once."""
     return (line.startswith('Pushed') and ' The card check ' in line) or line.startswith('QA independence:')
 
 
 def where(deadline, ws, repo):
-    """'own' for the workspace's own repository, 'repo' for another, 'none' for a folder that is no repository."""
     try:
         ok, top = git(deadline, repo, 'rev-parse', '--show-toplevel') if repo else (False, '')
     except Unread:
@@ -136,8 +122,7 @@ def where(deadline, ws, repo):
 
 
 def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
-    """Write what each push in `cmds`, the forms one command is read in, earns to the card's push log. Returns the refusals, which are empty unless `mode` is
-    block (`push-proof`) or `card-check` is block and the card check is not PASS. Nothing in it raises."""
+    # `cmds` are the forms one command is read in, so a push found in two of them counts once
     rel = f'sessions/{subject}/push-log.md'
     deadline = time.monotonic() + BUDGET if deadline is None else deadline
     refused = []
@@ -156,6 +141,7 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
     for repo, remote, specs in found:
         unread = specs if isinstance(specs, Unread) else None
         place = where(deadline, ws, repo) if problem else 'own'
+        # the check is a property of the card, so a push read only partly or carrying nothing new is refused too
         if place != 'own' and card == 'block':
             if problem not in refused:
                 refused.append(problem)
@@ -185,8 +171,7 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
 
 
 def proof(ws, subject, sha):
-    """('pass', None), ('skip', reason), ('mutation', why the pass at this head needs a mutation line and has none) or
-    ('none', head the last pass checked), for the commit being pushed."""
+    # beside the state: the reason of the skip, why a mutation line is needed, or the head the last pass checked
     head, line = event.qa_head(ws, subject)
     if line == 'PASS' and head and sha.lower().startswith(head):
         gap = event.mutation_gap(ws, subject)
@@ -198,9 +183,7 @@ def proof(ws, subject, sha):
 
 
 def self_review_problem(deadline, ws, subject, repo, sha, short):
-    """None when the last self review that ran names the commit being pushed, gives every finding a verdict and names only
-    fixed commits in that commit's history; otherwise the refusal. Finding text is never quoted: the record is the
-    implementer's to write."""
+    # finding text is never quoted: the record is the implementer's to write
     record = event.self_review(ws, subject)
     if not record or not sha.lower().startswith(record.head):
         return f'No self review at {short}. Run the self review on this head and record it in sessions/{subject}/self-review.md.'
@@ -220,7 +203,6 @@ def self_review_problem(deadline, ws, subject, repo, sha, short):
 
 
 def logged(problem, short):
-    """The push log's words for a self-review problem: its first sentence, or that none is on record."""
     if not problem or problem.startswith('No self review'):
         return f'no self review at {short}'
     first = problem.split('. ')[0].rstrip('.')
