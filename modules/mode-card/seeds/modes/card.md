@@ -144,8 +144,10 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 ## 3. Full check, then share for review
 
 1. **A full pass over every acceptance criterion** by an independent helper, briefed with the criteria and the whole
-   base-to-head diff, never the implementer's summary. A green suite and a clean lint are the condition for starting
-   it, not the pass. Where nothing can run locally, use the path that can run, or record the skip in `qa-report.md` as `Verdict: SKIPPED: no way to check it now, <reason>` with
+   base-to-head diff, never the implementer's summary. Lint and the tests related to the change (its own, and those of
+   the code that calls what it changed) pass before it starts; they are not the pass. **The full suite runs once, on the
+   code host**, when it runs there on each change: a run here as well only keeps other work waiting for the machine. The
+   record names the related tests and their result. Where the code host runs no checks, the full suite runs here. Where nothing can run locally, use the path that can run, or record the skip in `qa-report.md` as `Verdict: SKIPPED: no way to check it now, <reason>` with
    the reason; a skip permits the push, not a claim that QA passed.
 2. **A finding that names a reachable trigger is fixed, or refuted with evidence** (a trace, a test, a reproduction),
    before the push. "Theoretical" is not a refutation. Write each finding's verdict beside it: `fixed <commit>`,
@@ -184,8 +186,10 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    does not enforce it. A finding that says something does not exist is checked against the history before any code
    is added. **Silence never approves:** no findings, a green build, a timeout or a verdict on an earlier commit is not
    a pass for this one; record "not yet reviewed" with the time of the last check.
-7. Before a pipeline run whose result you will interpret, write one sentence predicting it. Verify with the commands
-   the pipeline itself runs, not only the tests the diff touched. A red pipeline is not automatically a bad commit:
+7. **The full suite on the code host decides whether the change can merge**: it passed on the exact commit that merges,
+   with the main branch merged in. A check that was skipped, is missing or ran on another commit is no pass, whatever
+   colour the code host shows. Before a pipeline run whose result you will interpret, write one sentence predicting it.
+   Run the related tests with the commands the pipeline itself runs. A red pipeline is not automatically a bad commit:
    reproduce the failure before changing code.
 
 ## 4. Staging and release
