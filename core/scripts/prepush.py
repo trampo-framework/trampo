@@ -637,7 +637,7 @@ def recorded(ws):
 
 def is_stub(path):
     try:
-        text = Path(path).read_text(encoding='utf-8', errors='replace')
+        text = head_of(path)
     except OSError:
         return False
     return any(m in text for m in OUR_MARKS)
@@ -654,7 +654,7 @@ def passing(ws):
 
 def passes(hook):
     try:
-        text = hook.read_text(encoding='utf-8', errors='replace')
+        text = head_of(hook)
     except OSError:
         return False
     return PASS in text
@@ -666,7 +666,7 @@ def chain_mark(name):
 
 def put_stub(hook, body):
     """In one step, so that a push never meets half a check, also when two sessions put it in at once or one is stopped."""
-    if hook.exists() and hook.read_text(encoding='utf-8', errors='replace') == body and os.access(hook, os.X_OK):
+    if hook.exists() and head_of(hook) == body and os.access(hook, os.X_OK):
         return
     new = hook.with_name(f'.{hook.name}.{os.getpid()}.tmp')
     try:
@@ -740,7 +740,7 @@ STUBS = {'pre-push': ('run', 'sys.exit(f"push refused: the pre-push check {check
          'prepare-commit-msg': ('message', 'sys.exit(0)')}
 
 
-def install(ws, transcripts=None, kept=None, beside=()):
+def install(ws, transcripts=None, kept=None, beside=(), aside=None):
     """Put git's hooks in place. The interpreter, this file's folder and the runtime's transcript folder are written
     in, so no shell, no PATH and no variable of the pushing process sit between git and the check; after the plugin
     or the runtime's config folder moves, the session start step installs them again. The session start step names
@@ -769,7 +769,13 @@ def install(ws, transcripts=None, kept=None, beside=()):
     others = standing(ws, beside)
     for name, (command, on_error) in STUBS.items():
         hook = home / name
-        if hook.exists() and MARK not in hook.read_text(encoding='utf-8', errors='replace'):
+        if os.path.lexists(hook) and not hook.is_file():
+            # never `.next`, where a hook that still runs may stand
+            hook.rename(hook.with_name(f'{name}.aside'))
+            if aside is not None:
+                aside.append(f'{name} in {home} was no file git could run (a pipe, a device, a folder or a dead link). It is now {name}.aside '
+                             'there and never runs, and the check stands in its place')
+        elif hook.exists() and MARK not in head_of(hook):
             hook.rename(hook.with_name(f'{name}.next'))
         body = (f'{SHEBANG}\n# {MARK}: installed by prepush.py install; edit nothing here\n'
                 'import sys\n'
@@ -818,7 +824,7 @@ RUNS_FOR = re.compile(r"""^sys\.exit\(prepush\.main\(\['run', ('[^\n]*?'|"[^\n]*
 def standing(ws, also):
     """The folders besides `ws` the push check may ask too: these, and those the hook in place names that are still there."""
     try:
-        named = RUNS_FOR.search((hooks_dir(ws) / 'pre-push').read_text(encoding='utf-8', errors='replace'))
+        named = RUNS_FOR.search(head_of(hooks_dir(ws) / 'pre-push'))
         held = [ast.literal_eval(named[1]), *ast.literal_eval(named[2] or '[]')] if named else []
     except (OSError, ValueError, SyntaxError):
         held = []
@@ -924,8 +930,9 @@ def main(argv=None, beside=()):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) >= 2 and argv[0] == 'install':
         try:
-            kept = []
-            print(f'installed {install(argv[1], kept=kept)}')
+            kept, aside = [], []
+            print(f'installed {install(argv[1], kept=kept, aside=aside)}')
+            print(*aside, sep='\n', end='\n' if aside else '')
             if kept:
                 print(kept_note(hooks_dir(argv[1]), kept))
         except CannotTell as e:

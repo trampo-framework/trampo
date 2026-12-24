@@ -183,7 +183,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - Git's hooks are installed by a session start, inside the workspace repository's own `.git/hooks` folder. Nothing
   outside the repository is written.
 - The install writes `pre-push` and `prepare-commit-msg`. A hook already there is renamed to `<name>.next` and
-  still runs after the installed one.
+  still runs after the installed one. What is no file there (a pipe, a socket, a device, a folder or a dead link) is never
+  opened: it is renamed to `<name>.aside`, never runs, and the person is told.
 - The installed hooks start Python isolated and in UTF-8: `PYTHONPATH`, `PYTHONHOME` and modules in the current folder have
   no say in them.
 - Each session start installs its own version's hooks, also over those of a newer one. When the pre-push check in place was
@@ -264,7 +265,14 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   tool and language, a script of that name in another folder and one whose name starts with `-` are judged like any other
   program. A command substitution
   inside a heredoc body that is data (a quoted delimiter, fed to `cat`, `tee` or a commit message, on a line where
-  nothing else runs text) is not read as one, since bash never expands it. It reads the call's text, never its output,
+  nothing else runs text) is not read as one, since bash never expands it. The name of a secret file in a note does not
+  count either (new). A note is the body of a closed heredoc with a quoted delimiter, fed to one of two things: `cat` or
+  `tee`, on a line whose other parts are only `cd`, `cat`, `tee`, `mkdir`, `echo`, `printf`, `ls` or `true`; or
+  `git commit` or `git tag` as the message, as the line's one heredoc, beside only those parts or more commits, on a line
+  that writes no file. This holds for the Bash tool alone, when every heredoc of the call is such a note and nothing
+  outside them holds a substitution, a bracket, a comment or, with `cat` and `tee`, a backslash. What stands outside the
+  notes is judged as before, and once more as if the notes were not there, so `cat .env` before, after or beside a note
+  is refused. It reads the call's text, never its output,
   so it narrows the commonest leaks and is not a sandbox: a program that reads the file itself, or a variable whose
   name says nothing, gets past it.
 - What stops a read the `secret-read` check lets through: in a person's own session, nothing from Trampo, since that
@@ -319,7 +327,14 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. The one call it does tell is Trampo's own check of a yes, described above. The way around: search with the Grep tool, give the pattern after `-e` in quotes or in a pattern file, and
+  read. The calls it does tell are Trampo's own check of a yes and a note in a heredoc, both described above. Still
+  refused are:
+  - a text written through `python3 - <<'E'` or any other program;
+  - a commit message inside `-m "$(cat <<'E' ...)"`: give it with `git commit -F - <<'E'`;
+  - a note on a line that also runs another program, such as `git add`, or `git commit -F <file>` of the file just
+    written: run that as a call of its own.
+
+  The refusal of a read names the file tool as the way to write such a text. The way around: search with the Grep tool, give the pattern after `-e` in quotes or in a pattern file, and
   write a script that names the file with the file tool.
 - False refusals the check keeps around folders: a search in a clean folder after `cd <folder>;`, two `cd`s or a group
   other than `(cd <folder> && <search>)`, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text

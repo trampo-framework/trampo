@@ -16,6 +16,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 - A mutation proof written as a list item counts (issue #358) (new). An item that needs one could not close or be pushed when the QA report had the line as `- Mutation: ...`, though the proof was whole. One `- ` or `* ` at the start of the line is now read as if it weren't there, by the close and by the push check. The rest is as strict as before: all five fields, `applied: yes`, `failed`, no placeholder, and not in a code fence, a comment or a quote. **Upgrade:** nothing to set.
+- A note that only mentions a secret file can be written through the shell (issue #366) (new). `cat > notes.md <<'E'` with a text that names a `.env` or a settings file was refused as a read, and the refusal named no way that helps. A name in the body of a closed heredoc with a quoted delimiter no longer counts when the body goes to `cat`, `tee` or a commit message and nothing else on the line can run it. A real read before, after or beside the note is refused, now also after a note with an odd quote in it, which got past the check. A text written through `python3 - <<'E'` is still refused, and the refusal of a read now names the runtime's file tool as the way to write such a text. **Upgrade:** nothing to set.
+- A pipe in place of git's push hook no longer holds a session start (issue #365). The install opened whatever stood at the hook's path, and a named pipe there never answered. What is no file (a pipe, a socket, a device, a folder or a dead link) is now never opened. It is renamed to `<name>.aside`, the check takes its place, and the person is told. **Upgrade:** nothing to set.
 
 ## [0.15.0] - 2026-12-23
 
