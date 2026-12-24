@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Removing a control file, or moving it away, waits for the same yes as writing it (issue #215)."""
 import os
 import random
 import re
@@ -186,7 +185,7 @@ mkdir slots; echo a > slots/a; git add .; git commit -qm a; echo a > slots/b; gi
 
 
 class TakenByGit(test_approval.Case):
-    """Each command also runs in a real shell, so a wrong idea of what git does fails here."""
+    # each command also runs in a real shell, so a wrong idea of what git does fails here
     CONTROLS = ('workspace.yaml', 'slots/tracked', 'slots/staged', 'slots/new', 'slots/x.ign', 'agents/feature.yaml', '.claude/skills/new-one/SKILL.md')
 
     def setUp(self):

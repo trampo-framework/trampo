@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""A worker writes no outward state: it leaves its commit, proof and question as files in its own record, and the
-controller or the agent's tick does every outward act from them, deploying only while it holds the test environment's
-one lock."""
 import contextlib
 import io
 import json
@@ -46,7 +43,6 @@ def programs(ws, top):
 
 
 def machine(home=None):
-    """The environments locked on a machine: this test process's own, or the one whose config folder is `home`."""
     d = (Path(home) / 'trampo' if home else common.config_dir()) / 'locks'
     return sorted(f.stem for f in d.glob('*.json'))
 
@@ -62,7 +58,6 @@ def area(ws, item, text):
 
 
 def hand(ws, item, commit=None, proof=None, ask=None, final=True):
-    """What a worker leaves in its own record before its last word."""
     d = ws / 'sessions' / item
     d.mkdir(parents=True, exist_ok=True)
     proof = f'{proof}Status: final\n' if proof and final else proof
@@ -115,8 +110,6 @@ class Classified(unittest.TestCase):
 
 
 class Publish(test_run.Case):
-    """The controller's side: `run.py publish` does every outward act from the worker's files."""
-
     def setUp(self):
         super().setUp()
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
@@ -250,7 +243,6 @@ class Publish(test_run.Case):
         self.assertIn('its work area waits to be claimed', self.cmd('state'))
 
     def proved(self, proof='**W-1: works**\n'):
-        """W-1 with its proof posted and its claims released, not moved yet."""
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'dispatched'})
         area(self.ws, 'W-1', 'app\nsrc\n')
         self.cmd('publish', 'W-1')
@@ -300,7 +292,6 @@ class Publish(test_run.Case):
         f.write_text(json.dumps(done))
 
     def opened(self, where='app (src)'):
-        """state, wait and publish agree that a new round needs the area, and it is claimed once."""
         for said in (self.cmd('state'), self.cmd('state', 'W-1'), self.wakes('W-1')):
             self.assertIn('its work area waits to be claimed', said)
         self.assertIn(f'claimed the work area {where}', self.cmd('publish', 'W-1'))
@@ -437,7 +428,6 @@ class Publish(test_run.Case):
 
 
 class Handed(test_run.Case):
-    """What publish does with each file a worker may have left, one at a time and together."""
     PROOF = '**W-1: the export works**\n'
     SHARES = 'run:\n  publish: agents/publish.sh\n'
 
@@ -449,7 +439,6 @@ class Handed(test_run.Case):
         self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
 
     def publish(self, item='W-1', status=0):
-        """(what it printed, each slot call it made as (slot, verb, what it had printed by then))"""
         calls, real = [], run.slot_rows
 
         def spy(ws, slot, verb, *args):
@@ -530,7 +519,6 @@ class Handed(test_run.Case):
         self.assertEqual((lines(self.top / 'published'), lines(self.top / 'deployed')), (['W-1 aaa1111'], ['W-1 aaa1111 staging']))
 
     def second_round(self, team):
-        """Round 1 is posted. Round 2 keeps its area and is not Ready until its own proof is posted, whatever is run between."""
         self.team(team)
         area(self.ws, 'W-1', 'app\n')
         self.publish()
@@ -580,7 +568,6 @@ class Handed(test_run.Case):
         self.assertIn('move it on to Ready', said)
 
     def upgraded(self, **record):
-        """The item as an earlier version left it: its proof posted, the record holding the digest of the whole file."""
         store, _ = outward.progress(self.ws)
         store.parent.mkdir(parents=True, exist_ok=True)
         store.write_text(json.dumps({'W-1': {'proof': outward.digest(self.PROOF), **record}}))
@@ -711,7 +698,6 @@ class Handed(test_run.Case):
 
 
 class Rounds(test_run.Case):
-    """A run's item through two rounds, every record included: it is Ready only on a proof of its newest shared commit."""
     review_finished = test_run.Confirm.review_finished
 
     def setUp(self):
@@ -796,7 +782,7 @@ DAMAGED = {
 
 
 def damage(ws, text):
-    """Put `text` in the place of the record; None leaves a record no one may read, which holds for root too as a folder."""
+    # None leaves a folder there, which root cannot read as a file either
     f = agent.kept(ws) / 'outward.json'
     f.parent.mkdir(parents=True, exist_ok=True)
     if text is not None:
@@ -835,7 +821,6 @@ class AtReady(test_run.Case):
         self.assertEqual(self.tracker()['state'], 'ready for release')
 
     def typed(self, said, words):
-        """Run the printed command that holds these words, as a shell would."""
         command = next(c for c in re.findall(r'`([^`]+)`', said) if words in c)
         r = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=self.top)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -843,7 +828,6 @@ class AtReady(test_run.Case):
 
 
 class ReadyThenCommit(AtReady):
-    """An item at Ready for release whose newest shared commit its posted proof does not cover is said, never moved alone."""
     seed, orders = 199, 8
 
     def test_every_command_says_a_commit_shared_after_the_proof_and_none_moves_the_item(self):
@@ -1002,12 +986,10 @@ class ReadyThenCommit(AtReady):
 
 
 class ReadyWithoutProof(AtReady):
-    """An item whose proof.md holds a text that was never posted is refused at Ready, with the command that posts it."""
     WHY = 'the present text of sessions/W-1/proof.md was never posted on the item from this copy of the workspace'
     PROOF = '**W-1: aaa1111 works**\n'
 
     def held(self, *ways):
-        """Every way to Ready says why and prints the command."""
         for args, status in ways or ((('confirm', 'W-1'), 1), (('follow',), 0), (('state', 'W-1'), 0), (('merge', 'W-1'), 1)):
             with self.subTest(args=args), mock.patch('slot.merge_refusal', return_value='not under test'):
                 said = self.cmd(*args, status=status)
@@ -1171,7 +1153,6 @@ class ReadyWithoutProof(AtReady):
 
 
 class PublishNamesRepository(test_run.Case):
-    """With more than one repository, the publish program is told the item's repository and prints <repository>#<number>."""
     SAID = 'name the repository: <repository>#<number>'
 
     def setUp(self):
@@ -1263,12 +1244,10 @@ def with_origin(ws, top):
 
 
 def start_over(ws):
-    """The sync a refused push left waiting, dropped, where this version leaves one."""
     subprocess.run([sys.executable, '-B', str(HERE / 'sync.py'), str(ws), '--abort'], capture_output=True)
 
 
 class ClaimNotShared(test_run.Case):
-    """What publish says when its own claim never reached the team's copy."""
     REFUSAL = 'the check says: a date has no time'
 
     def setUp(self):
@@ -1397,7 +1376,6 @@ class ClaimNotShared(test_run.Case):
 
 
 class ReleaseEvery(test_run.Case):
-    """A release frees every claim of its item on the team's copy, whichever of them were ever committed."""
     EVERY = {('area', 'app'), ('env', 'staging'), ('ports', '20000'), ('worker', 'item:W-1')}
 
     def setUp(self):
@@ -1411,7 +1389,6 @@ class ReleaseEvery(test_run.Case):
             (outward.take(self.ws, key, item, 'run r') if kind == 'env' else claims.take(self.ws, kind, key, item, 'run r'))
 
     def held(self, item='W-1'):
-        """The item's claims, on the team's copy and in this one."""
         testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
         return tuple({(r['kind'], r['key']) for _, r in rows if r['item'] == item} for rows in (claims.shared(self.ws), claims.local(self.ws)))
 
@@ -1486,7 +1463,6 @@ class ReleaseEvery(test_run.Case):
         self.assertEqual((agent.share(self.ws, 'card-agent', time.time()), self.held()), ([], (set(), set())))
 
     def taken_over(self, trouble):
-        """The agent let W-1 go while git refused its state commit, or has not ticked yet, and a run publishes W-1."""
         agents = 'agent card-agent'
         programs(self.ws, self.top)
         self.team(TEAM)
@@ -1666,8 +1642,6 @@ class ReleaseEvery(test_run.Case):
 
 
 class Card(test_agent.World):
-    """The agent's side: the tick does every outward act from the worker's files, and its card workers deploy one at a time."""
-
     def setUp(self):
         super().setUp()
         self.top = Path(self.tmp.name)
@@ -1733,7 +1707,6 @@ class Card(test_agent.World):
             self.assertEqual(len(told()), n)
 
     def refused_move(self, ticks):
-        """The proof is posted and the tracker refuses the move once: `ticks` more hand-overs finish the item, as before."""
         first = self.items[0]
         cfg, real = self.bot / 'agents/card-agent.yaml', agent.written
         cfg.write_text(cfg.read_text().replace('cap: 2', 'cap: 3'))
@@ -1764,7 +1737,6 @@ class Card(test_agent.World):
         self.refused_move(2)
 
     def two_rounds(self):
-        """A person sends the item back. The tick moves it to ready again only on a proof of the newest commit."""
         cfg = self.bot / 'agents/card-agent.yaml'
         cfg.write_text(cfg.read_text().replace('cap: 2', 'cap: 3'))
         first, second = self.items[:2]
@@ -2011,9 +1983,6 @@ class Card(test_agent.World):
 
 
 class OneMachine(test_agent.World):
-    """Two workspaces on one machine that deploy to one test environment: the machine's own lock keeps them apart, as the
-    shared claim keeps two machines apart."""
-
     def setUp(self):
         super().setUp()
         self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
@@ -2081,8 +2050,6 @@ class OneMachine(test_agent.World):
 
 
 class Machines(unittest.TestCase):
-    """Two machines, each with its own clone of one workspace and its own machine folder."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         top = Path(self.tmp.name)
@@ -2157,8 +2124,6 @@ class Machines(unittest.TestCase):
 
 
 class Areas(unittest.TestCase):
-    """A work area is a repository or a folder, and the paths in it an item touches: none for all of it."""
-
     def test_areas_clash_only_where_their_paths_overlap(self):
         import claims
         a = lambda key, *paths, item='A': {'kind': 'area', 'key': key, 'paths': claims.paths_of(paths), 'item': item, 'copy': 'c'}
@@ -2254,7 +2219,7 @@ class Monitor(test_agent.World):
 
 
 class Seeds(unittest.TestCase):
-    """Workspace mode files are not rewritten on upgrade: these are the lines a team copies."""
+    # workspace mode files are not rewritten on upgrade: these are the lines a team copies
 
     def text(self, rel):
         return ' '.join((HERE.parent.parent / rel).read_text().split())

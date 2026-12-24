@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""What an unattended agent's workers cost and achieve, measured from their own sessions: the session id kept at launch, one
-usage line when a worker ends, a stop only when nothing is left unshared, a stuck call read from the transcript, and the
-weekly review's two coverage measures."""
 import contextlib
 import io
 import json
@@ -298,7 +295,6 @@ class Stopped(Base):
         yaml.write_text(yaml.read_text() + 'stop: agents/stop.sh\n')
 
     def tree(self, item, unshared):
-        """A worker's checkout, bound to its item, with `unshared` commits its upstream lacks."""
         top = Path(self.tmp.name)
         remote, tree = top / 'code.git', top / 'code'
         if not remote.exists():

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The card check: a record's goal list, requirement-to-test map and misuse table read into PASS or at most three gaps."""
 import contextlib
 import io
 import json
@@ -23,7 +22,6 @@ REFUSAL = '| a stranger | a path with `..` | a path outside the folder | test_do
 
 
 def record(touches='none', goal=(SLICE,), tests=TESTS, misuse=None, verdict='Card check: PASS', head=True):
-    """A card record as the template lays it out. `misuse` None leaves the heading out, a list gives its rows."""
     top = f'| Field | Value |\n| --- | --- |\n| Card | X-1 |\n' + (f'| Touches | {touches} |\n' if touches is not None else '')
     text = f'# X-1: export\n\n{top}\n## Readiness\n\n{verdict}\n\n## Goal list\n\n' + (GOAL if head else '') + '\n'.join(goal)
     text += '\n\n## Requirement-to-test map\n\n' + MAP + '\n'.join(tests) + '\n\n## Path table\n\n| Path | Test |\n| --- | --- |\n'

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A worker and a read worker cannot change what a later session of the workspace loads as its instructions."""
 import json
 import re
 import sys
@@ -24,7 +23,6 @@ CONTROL = ('CLAUDE.md', 'AGENTS.md', 'constitution.md', 'memory.md', 'workspace.
 
 
 def matches(entry, path):
-    """Whether a deny entry, a name or a pattern, covers the path or a folder above it."""
     out, i = '', 0
     while i < len(entry):
         if entry.startswith('**/', i):
@@ -38,7 +36,7 @@ def matches(entry, path):
 
 
 def names(entries):
-    """The entries Linux enforces: a write denial there is a plain path."""
+    # Linux enforces a write denial only on a plain path
     return [e for e in entries if not set(e) & set('*?[')]
 
 
@@ -128,7 +126,7 @@ class FileTools(Case):
 
 
 class Planted(Case):
-    """A folder built elsewhere and moved into a record brings its instruction files past the sandbox's own list."""
+    # a folder built elsewhere and moved into a record brings its instruction files past the sandbox's own list
 
     def test_an_instruction_file_or_folder_anywhere_in_a_record_is_found_in_any_letter_case(self):
         for rel in ('CLAUDE.md', 'x/claude.md', 'x/.h/AGENTS.md', 'x/.claude/skills/y/SKILL.md', 'x/.mcp.json', 'x/CLAUDE.local.md'):

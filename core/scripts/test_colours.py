@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Approval colours: the two grades an item carries, who may write them, where they come from and what an agent does with them."""
 import json
 import subprocess
 import sys

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Every script a person, a skill, a hook, a slot or a timer starts ends with one line under an older Python."""
 import ast
 import contextlib
 import io
@@ -40,7 +39,6 @@ def line_for(version, executable):
 
 
 def old_pythons():
-    """{(major, minor): (path, version)} for each Python before 3.12 on this machine."""
     found = {}
     for name in ('python3.9', 'python3.10', 'python3.11', '/usr/bin/python3'):
         path = shutil.which(name)
@@ -55,7 +53,7 @@ OLD = old_pythons()
 
 
 def newer_syntax(text):
-    """What stops Python 3.9 from reading this source: the parser's own answer, then the f-strings it does not judge."""
+    # the parser judges no f-string by feature_version, so those are read by token
     try:
         ast.parse(text, feature_version=(3, 9))
     except SyntaxError as e:
@@ -76,7 +74,6 @@ def newer_syntax(text):
 
 
 def loaded_before_the_check(script):
-    """(files Python reads up to the version check, whether it gets there), following the top-level imports in order."""
     read = []
 
     def follow(f):
@@ -131,7 +128,6 @@ class Patched(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def run_as(self, version, *argv, script=CHECK, stdin=''):
-        """(what it exits with or None, stdout, stderr) of loading the check as if `argv` was started by that Python."""
         out, err, code = io.StringIO(), io.StringIO(), None
         with mock.patch.object(sys, 'version_info', version), mock.patch.object(sys, 'argv', list(argv)), \
                 mock.patch.object(sys, 'stdin', io.StringIO(stdin)), mock.patch.object(tempfile, 'tempdir', self.tmp.name), \
@@ -172,7 +168,6 @@ class Patched(unittest.TestCase):
 
 class SessionStart(unittest.TestCase):
     def start(self, version, extra='', **data):
-        """(what the start step says, the commands it started) under that Python."""
         ran, line = [], line_for('.'.join(map(str, version)), '/bin/python3')
         with tempfile.TemporaryDirectory() as tmp:
             ws = testenv.workspace(Path(tmp) / 'ws', extra=extra)
@@ -197,8 +192,6 @@ class SessionStart(unittest.TestCase):
 
 
 class Real(unittest.TestCase):
-    """The same under the older Pythons on this machine. CI installs 3.10 and 3.11 for it."""
-
     def setUp(self):
         if not {(3, 10), (3, 11)} <= set(OLD) and os.environ.get('GITHUB_ACTIONS'):
             self.fail('CI has no Python 3.10 and 3.11 to try')

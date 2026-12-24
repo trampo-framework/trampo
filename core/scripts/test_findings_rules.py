@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""The rule book: an approved rule settles its findings unattended, through the slot, under its approver and an expiry; a
-rule only in this copy runs dry; a field a finding lacks never matches a rule and always protects; a rule never reaches
-past the setup's ranks, its sources or a guard; and the same decisions can be read offline from a file of rows."""
 import contextlib
 import io
 import json
@@ -122,8 +119,6 @@ class Decide(unittest.TestCase):
 
 
 class Workspace(unittest.TestCase):
-    """A setup the team agreed on its branch, a copy with one rule more, and a findings slot that records each call."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         top = Path(self.tmp.name)

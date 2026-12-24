@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The ledger: what emit writes and refuses, the done rule, open and close, the report, and the journal that
-storage: files keeps."""
 import contextlib
 import io
 import json
@@ -1093,7 +1091,6 @@ class CardClose(Case):
         self.assertIn('promoted runbooks/systems/CHANGES.md', self.close_again())
 
     def follow(self, line):
-        """Do what a refusal prints, word for word; the staged name the file then has, or None when it prints no step."""
         ws, home = Path(self.ws), None
         for gone in re.findall(r'delete (\S+\.md), whose', line):
             (ws / gone).unlink()
@@ -1163,7 +1160,7 @@ class CardClose(Case):
         'another item': 'runbook: sessions/item-9/runbooks/ledger.md, sessions/item-9/runbooks/audit.md', 'a flow of the name': 'runbook: flows/ledger.md, flows/audit.md'}
 
     def forget_promotions(self):
-        """A round that takes the runbooks back takes their ledger lines too, or each reads as a text a person cut."""
+        # runbooks taken back without their ledger lines would each read as a text a person cut
         for ledger in (Path(self.ws) / 'telemetry/events').glob('*.jsonl'):
             ledger.write_text(''.join(l for l in ledger.read_text().splitlines(True) if json.loads(l)['ev'] != 'write'))
 
@@ -1421,7 +1418,6 @@ class CardClose(Case):
 
 
 class PromotionHalfway(Case):
-    """A promotion stopped between its ledger line and the move that puts the text in place."""
     card, stage, record, open, DONE = CardClose.card, CardClose.stage, CardClose.record, OpenClose.open, CardClose.DONE
     notices = CardClose.notices
     BILLING, FACT = 'runbooks/systems/billing.md', '- the export moved\n'
@@ -1507,7 +1503,6 @@ class PromotionHalfway(Case):
         self.assertEqual((self.book.parent / 's0.md').read_text(), '# s\n')
 
     def forge(self, name, count, day='2020-01-01'):
-        """`count` false promotion lines, each for a runbook of its own that is not there."""
         with (Path(self.ws) / 'telemetry/events/zz.jsonl').open('a') as f:
             f.writelines(json.dumps({'ts': f'{day}T00:00:00Z', 'ns': n, 'event_id': f'{name}{n}', 'sid': 'zz', 'ev': 'write', 'prev_sha': '', 'text': 'x',
                                      'path': f'runbooks/systems/{name}{n}.md', 'note': f'runbook promotion: sessions/item-12/runbooks/{name}{n}.md {"a" * 64}'}) + '\n'
@@ -1622,7 +1617,6 @@ class PromotionHalfwayOnFiles(PromotionHalfway):
 
 
 class RefusedOutsidePeopleHours(Case):
-    """Runbook refusals go out under a name no agent ticks under."""
     storage = 'files'
     card, stage, record, notices, DONE = CardClose.card, CardClose.stage, CardClose.record, CardClose.notices, CardClose.DONE
     open = OpenClose.open
@@ -1883,7 +1877,6 @@ class QaBeforeDone(Case):
 
 
 class QaSkipped(Case):
-    """QA recorded as skipped (no way to check it now) lets a card close as done once an approver said yes to closing it."""
     open, card, DONE = OpenClose.open, CardClose.card, CardClose.DONE
     SKIPPED = '## Pass 1\n\nVerdict: SKIPPED: no way to check it now, the export runs only on the test site\n'
     CLOSE = 'python3 core/scripts/event.py close --session c1 --outcome done --goal-met "the export matches"'
@@ -1966,8 +1959,6 @@ SELF = ('## Self review 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD,
 
 
 class SelfReviewRecord(Case):
-    """sessions/<item>/self-review.md: one section per run, read by one small reader."""
-
     def read(self, *lines):
         return event.self_review_head_of('\n'.join(lines))
 
@@ -2071,14 +2062,11 @@ class SelfReviewRecord(Case):
 
 
 def section(*findings, inline=''):
-    """One self review section at HEAD that ran, with these lines in its Findings block."""
     return ('## Self review 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD, '', 'Read: app/a.py', '',
             f'Findings:{" " + inline if inline else ""}', *findings, '', 'Self review: ran', '')
 
 
 class SelfReviewVerdicts(Case):
-    """Every finding of the last self review that ran carries one verdict, and its fixed commits are listed for the push proof."""
-
     def read(self, *lines):
         return event.self_review_of('\n'.join(lines))
 
@@ -2161,7 +2149,6 @@ class SelfReviewVerdicts(Case):
 
 
 class MutationProof(Case):
-    """A PASS on an item that touches money, personal data or a security surface, or fixes a bug, shows a mutation that failed a test."""
     open, card, DONE = OpenClose.open, CardClose.card, CardClose.DONE
     LINE = 'Mutation: app/filter.py | the redaction call | applied: yes | test_filter_redacts | failed'
 
@@ -2305,7 +2292,6 @@ class MutationProof(Case):
 
 
 class CardModeLessons(unittest.TestCase):
-    """A scope correction counts and keeps its lesson; what the session settled alone is written down as assumed."""
     CARD = Path(__file__).resolve().parent.parent.parent / 'modules/mode-card'
 
     def text(self, rel):

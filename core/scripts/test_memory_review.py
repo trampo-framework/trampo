@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""One flagged and one clean case per memory-review check."""
 import sys
 import tempfile
 import unittest

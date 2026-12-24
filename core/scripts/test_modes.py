@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The three person-run modes and the slots they reach the outside through: what ships, that every manifest carries the
-core's version, that a mode names an outside system only as a slot, and that a slot's answer is printed as data."""
 import contextlib
 import io
 import json
@@ -22,7 +20,7 @@ import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
 
 ROOT = HERE.parent.parent
-# a diff over this many changed lines gets a second self review; the card mode and the run brief both state it
+# the card mode and the run brief both state this number
 SECOND_SELF_REVIEW_LINES = 400
 MODES = {'adhoc': ['templates/session.md'],
          'card': ['templates/session.md', 'templates/proof.md'],
@@ -536,7 +534,6 @@ class CardBuildRules(unittest.TestCase):
 
 
 class ProofRecords(unittest.TestCase):
-    """The self review and QA records the push proof and the close read."""
     CARD = 'modules/mode-card/seeds/modes/card.md'
     FILES = ('modules/mode-card/templates/self-review.md', 'modules/mode-card/templates/qa-report.md', CARD, 'docs/review-and-qa.md')
 

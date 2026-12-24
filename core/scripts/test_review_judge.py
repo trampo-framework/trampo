@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Judge a change to the reviewer before it lands: a held-out set frozen once, a replay only for a reviewer change and under
-its cost cap, and a change kept only when it beats the noise of two runs on both judges."""
 import contextlib
 import io
 import json

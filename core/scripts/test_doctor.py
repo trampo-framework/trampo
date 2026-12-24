@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The health check: what fails, what only warns, and what it can rebuild from the journal."""
 import json
 import os
 import sys
@@ -308,9 +307,6 @@ class TimeZone(Case):
 
 
 class PartsList(Case):
-    """The parts list in workspace.yaml: the doctor warns when it reads differently from what a person meant. It only
-    warns: the check each part's skills run lets a part run whenever it cannot tell."""
-
     def add(self, text):
         (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + text)
         return self.check()
@@ -417,9 +413,6 @@ class PartsList(Case):
         self.assertEqual(self.add('parts:\n  - mode-run\n'), ([], []))
 
 class Unshared(Case):
-    """A git workspace whose team branch never reached origin: the doctor says so, and names control-file commits the
-    first push would let through unread."""
-
     def commit(self, message):
         testenv.sh(self.ws, 'git', 'add', '-A')
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
@@ -453,8 +446,6 @@ class Unshared(Case):
 
 
 class StalePaths(Case):
-    """Records name files by full path: a moved workspace leaves them pointing at a folder that is gone."""
-
     def test_paths_under_a_moved_folder_are_grouped_by_the_folder_that_is_gone(self):
         home = Path(self.tmp.name) / 'home'
         (home / 'Projects' / 'new-name').mkdir(parents=True)
@@ -473,8 +464,6 @@ class StalePaths(Case):
 
 
 class TeamRules(Case):
-    """The team's own rules are in force only when the runtime loads constitution.md at the start of a session."""
-
     def setUp(self):
         super().setUp()
         self.put('constitution.md', '# Harbour Books: team constitution\n\n- **Tides:** name the tide table read.\n')

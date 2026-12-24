@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The numbers that keep or drop unattended Green delivery: one event per step of a Green item, the report line built
-from them, and the bar the line is read against."""
 import json
 import sys
 import time

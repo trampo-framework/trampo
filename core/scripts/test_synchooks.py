@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The session start step and the stop gate for storage: git: what a session wrote must be committed and on origin
-before it stops, and what the last sync set aside is said at the start."""
 import contextlib
 import io
 import json
@@ -253,7 +251,6 @@ class Start(Case):
 
 
 class ReplacedCheck(Case):
-    """What a session start says when the push check in place was another install's."""
     start = Start.start
     OURS = f'version {testenv.VERSION} in {HERE.parent.parent}'
 
@@ -263,7 +260,6 @@ class ReplacedCheck(Case):
         self.other = Path(os.path.realpath(self.tmp.name)) / 'other install'
 
     def installed(self, manifest=None):
-        """The push check as another install's session start left it, with this text as that install's manifest."""
         self.start()
         scripts = self.other / 'core/scripts'
         scripts.mkdir(parents=True, exist_ok=True)
@@ -277,7 +273,6 @@ class ReplacedCheck(Case):
         self.assertNotIn(f'insert(0, {str(HERE)!r})', self.hook.read_text())
 
     def said(self):
-        """The one line of the step, which puts its own check in place whatever was there."""
         said = (self.start()[0] or {}).get('say', '')
         self.assertIn(f'insert(0, {str(HERE)!r})', self.hook.read_text())
         self.assertNotIn('\n', said)

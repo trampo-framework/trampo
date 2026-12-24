@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The push check on the numbered registers and the triage records: reserved ids, one row per triage, a time on a row."""
 import subprocess
 import sys
 import tempfile
@@ -74,7 +73,7 @@ class Case(unittest.TestCase):
         return testenv.pushed(self.ws, self.origin)
 
     def land(self, rel, text, add=True):
-        """A clone that has no hook puts this on the shared branch, as one does; this checkout then takes it."""
+        # the clone has no hook, so what the push check would refuse lands
         testenv.sh(self.clone, 'git', 'pull', '-q', '--no-rebase', 'origin', 'main')
         self.write(rel, text, add=add, where=self.clone)
         testenv.sh(self.clone, 'git', 'add', rel)

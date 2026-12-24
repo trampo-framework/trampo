@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The habits a hook keeps: one touch per prompt with where the prompt came from, a "Needs you" item that carries its
-own consequence, the memory routes and gate rules said at every start, and the seeds a new workspace begins with."""
 import contextlib
 import io
 import json
@@ -193,7 +191,6 @@ class NeedsYou(Case):
 
 
 class LateAsk(Case):
-    """A long answer that asks the person something at its end, with no "Needs you" block second, is sent back once."""
     stop = NeedsYou.stop
     LONG = 'Detail of the work. ' * 90
     HEAD = '**Merged the export fix.**\n\n'
@@ -236,7 +233,6 @@ class LateAsk(Case):
 
 
 class ControllerNeedsYou(Case):
-    """A controller's turn (session kind run) always ends with a "Needs you" block, even when it says nothing."""
     stop = NeedsYou.stop
     rows = LateAsk.rows
     PLAIN = 'Dispatched the third item and checked the register.'

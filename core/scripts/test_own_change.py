@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A QA pass counts at the close-out only while the item's own change is still the one QA saw."""
 import hashlib
 import os
 import subprocess
@@ -19,12 +18,10 @@ LINES = [f'line {n}' for n in range(1, 41)]
 
 
 def text(**changed):
-    """Forty numbered lines, with `l7='...'` in place of line 7."""
     return ''.join(changed.get(f'l{n}', line) + '\n' for n, line in enumerate(LINES, 1))
 
 
 class Repository(test_run.Case):
-    """An item whose branch is a real one: main holds app.py, and QA passed at the item's first commit."""
     formats = ()
 
     def repo(self, code, tree):
@@ -221,8 +218,6 @@ class SameChange(Repository):
 
 
 class Stacked(Repository):
-    """The item's branch starts from another item's, takes main in, and then main takes the other item."""
-
     def setUp(self):
         super().setUp()
         self.git('branch', 'parent')

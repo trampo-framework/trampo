@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""People hours and agent hours: when a person is asked and when unattended agents pick up work."""
 import shutil
 import sys
 import unittest

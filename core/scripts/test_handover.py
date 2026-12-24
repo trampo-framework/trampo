@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A worker that starts in its record folder is handed what the runtime loads only from the workspace's own folder."""
 import json
 import subprocess
 import sys
@@ -163,7 +162,6 @@ class Hooks(Case):
     folder = "the team's ws"
 
     def ran(self, hook):
-        """What the handed-over hook prints when the runtime runs it from the record folder."""
         self.put('tools/hook.sh', '#!/bin/sh\necho "$PWD|$CLAUDE_PROJECT_DIR|$*"\ncat\n')
         (self.ws / 'tools/hook.sh').chmod(0o755)
         own = self.ws / 'sessions' / 'W-1'

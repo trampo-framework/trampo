@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Trampo ships as one plugin whose root is the repository: the host copies that folder alone into its plugin cache, so
-every path a skill or a hook names must resolve inside it, and no part may name another plugin."""
 import json
 import re
 import sys
@@ -87,7 +85,7 @@ class OnePlugin(unittest.TestCase):
             for m in re.finditer(r'--plugin-dir\s+(\S+(?: \S+){0,4})', text):
                 self.assertNotIn('core', m.group(1), f'{f.relative_to(ROOT)}: {m.group(0)}')
             self.assertIsNone(re.search(r"core plugin(?:'s folder|, named in the printed command by its folder)", text), f.relative_to(ROOT))
-        # the migration lives with the one-plugin entry, under Unreleased before a release and under its version after
+        # the entry is under Unreleased before a release and under its version after
         sections = (ROOT / 'CHANGELOG.md').read_text().split('\n## [')
         entry = next(s for s in sections if 'Trampo installs as one plugin' in s)
         self.assertRegex(' '.join(entry.split()), r'`launch` program[^.]*--plugin-dir[^.]*repository root')

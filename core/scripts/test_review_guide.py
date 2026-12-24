@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The PR and QA guide: its chain table, the evidence and status in every row, and the roadmap row that lists the slices."""
 import re
 import unittest
 from pathlib import Path

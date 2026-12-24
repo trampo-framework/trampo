@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A running session whose core changes under it: noticed once, on record, with the push check of the version that runs."""
 import contextlib
 import io
 import json
@@ -61,7 +60,6 @@ class Case(unittest.TestCase):
         self.old_check()
 
     def old_check(self):
-        """The push check as an install of another folder left it."""
         stub = self.stub()
         if stub.is_file():
             (self.top / 'old/core/scripts').mkdir(parents=True, exist_ok=True)
@@ -154,7 +152,7 @@ class Noticed(Case):
 
 
 class FirstMove(Case):
-    """No start of this version ever ran in the session, so only its ledger may tell."""
+    # no start of this version ever ran in the session, so only its ledger may tell
 
     def test_the_start_line_of_its_own_ledger_tells(self):
         self.open()

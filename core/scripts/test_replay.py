@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Replays: what a replay claims before it starts, what it leaves running, when a lock still counts, and the call-path
-gate that stands before an item for a dependency bump."""
 import os
 import sys
 import tempfile
@@ -393,7 +391,6 @@ def words(rel):
 
 
 class Rules(unittest.TestCase):
-    """The rules a replay and a dependency bump follow, said once at the place each applies."""
     CARD = 'modules/mode-card/seeds/modes/card.md'
     AGENTS = 'modules/mode-agents/seeds/modes/agents.md'
     BRIEF = 'modules/runbooks/templates/replay-brief.md'

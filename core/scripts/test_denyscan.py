@@ -1,4 +1,3 @@
-"""The publishing scan finds the shapes no public file needs, on every system it runs on."""
 import os
 import subprocess
 import tempfile
