@@ -18,16 +18,20 @@ One line per tool command an item's worker needs, run by `run.py probe <item> --
 sandbox before any dispatch: `- <item>: <command>`. Every failure goes in the one ask below.
 
 ## Questions
-Numbered, each with a default.
+Numbered, each with a default. Name the items a question holds: one that names none holds every item.
 
 ## Answers
-Who answered each, and where (a typed message, or an ask-slot reply by an approver).
+`<number>. <answer>`, with who answered and where (a typed message, or an ask-slot reply by an approver). Dispatch refuses an
+item while a question that holds it has no line of its number here or under Accepted defaults, or one that is still open.
 
 ## Accepted defaults
-Questions the owner left to the default.
+Questions the owner left to the default: `<number>. <default>`.
 
 ## Gates
-Each gated action the run will reach, and who holds the yes.
+One line per item: each gated action it will reach, and how it is settled. `- <item>: <action>: <how>; <action>: <how>`, or
+`- <item>: none`. A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in
+memory/shared/grants.md, or `after done` for a step that comes after the item is done. Anything else is open, a bare
+name too, and dispatch refuses the item. The line opens nothing: every gate still checks for itself.
 
 ## Left out
 Items not ready and why.

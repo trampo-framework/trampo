@@ -95,11 +95,14 @@ class Case(unittest.TestCase):
     def write(self, *records, status=0):
         return self.cmd('write', '-', stdin=json.dumps({'message': 'run export: tick', 'records': list(records)}), status=status)
 
-    def ready(self, verdict='READY', hosts='- W-1: none\n- W-2: none\n- W-3: none\n', domain='- W-1: none\n- W-2: none\n- W-3: none\n'):
+    def ready(self, verdict='READY', hosts='- W-1: none\n- W-2: none\n- W-3: none\n', domain='- W-1: none\n- W-2: none\n- W-3: none\n',
+              gates='- W-1: none\n- W-2: none\n- W-3: none\n', questions='None.\n', answers='', defaults=''):
+        parts = {'Hosts': hosts, 'Domain values': domain, 'Questions': questions, 'Answers': answers, 'Accepted defaults': defaults,
+                 'Gates': gates}
         (self.ws / 'sessions/export').mkdir(parents=True, exist_ok=True)
-        (self.ws / 'sessions/export/readiness.md').write_text(f'# Readiness: export   2026-01-05   Verdict: {verdict}\n\n'
-                                                               f'## Hosts\n{hosts}\n## Domain values\n{domain}\n'
-                                                               '## Questions\n1. none\n')
+        (self.ws / 'sessions/export/readiness.md').write_text(
+            f'# Readiness: export   2026-01-05   Verdict: {verdict}\n\n'
+            + '\n'.join(f'## {name}\n{text}' for name, text in parts.items() if text is not None))
 
     def team(self, text):
         cfg = self.ws / 'workspace.yaml'
@@ -404,6 +407,144 @@ class Dispatch(DispatchWorld):
                                 'approvers:\n  - Robin Vale\n')
         self.assertEqual(cfg['run'], {'allowed_domains': ['a.example.test', 'b.example.test'], 'states': ''})
         self.assertEqual(cfg['approvers'], ['Robin Vale'])
+
+
+class OpenPoints(DispatchWorld):
+    GRANT = ('## {title}\nGate: deploy to test\nScope: code\nHolder: card\nApproved-by: Robin Vale session run-1\n{more}\n')
+
+    def grant(self, *entries):
+        f = self.ws / 'memory/shared/grants.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('# Standing grants\n\n' + ''.join(self.GRANT.format(title=t, more=m) for t, m in entries))
+
+    def test_an_item_with_no_gates_line_is_refused_with_the_line_to_add(self):
+        for state, gates in (('heading missing', None), ('heading empty', ''), ('another item', '- W-2: none\n'),
+                             ('a longer id', '- W-10: none\n'), ('line empty', '- W-1:\n')):
+            with self.subTest(state):
+                self.ready(gates=gates)
+                said = self.go(status=1)
+                self.assertIn('W-1 cannot start', said)
+                self.assertIn('no line under ## Gates', said)
+                self.assertIn('"- W-1: <action>: <how it is settled>; <action>: ..."', said)
+                self.assertIn('"- W-1: none"', said)
+                self.assertIn(run.GATE_RULE, said)
+
+    def test_a_gate_counts_as_settled_only_by_a_yes_a_standing_grant_or_a_step_after_the_item(self):
+        self.grant(('2026-01-05 test deploys', ''), ('2026-01-06 old deploys', 'Expires: 2026-01-07'),
+                   ('2026-01-07 later deploys', 'Expires: 2099-01-01'))
+        settled = ('yes Robin Vale, run session 2026-01-05', 'yes, robin vale, ask-12', 'Yes Robin Vale ask-12',
+                   'grant 2026-01-05 test deploys', 'grant 2026-01-05 Test Deploys.', 'grant `2026-01-07 later deploys`',
+                   'after done', 'After done.', 'after done, the release monitor watches it')
+        still_open = ('Robin Vale', 'ask Robin Vale', 'yes', 'yes, in the run session', 'yes Robin Vale', 'yes Robin Vale, TBC',
+                      'yes Robin Valery, run session', 'yes Tin Agent, run session', 'yesterday Robin Vale, run session',
+                      'grant', 'grant test deploys', 'grant 2026-01-06 old deploys', 'grant 2026-01-09 no such grant',
+                      'granted by Robin Vale', 'after done?', 'after done, TBC', 'after', 'none', '', '?', 'TBC', 'unknown', 'assumed')
+        for want, answers in ((0, settled), (1, still_open)):
+            for answer in answers:
+                with self.subTest(open=bool(want), answer=answer):
+                    self.ready(gates=f'- W-1: deploy to test: {answer}\n')
+                    said = self.go(status=want)
+                    if want:
+                        self.assertIn('deploy to test', said)
+                        self.assertIn('Robin Vale can approve it', said)
+                        self.assertIn('W-1 cannot start', said)
+
+    def test_a_grant_that_does_not_stand_settles_nothing(self):
+        self.grant(('2026-01-05 test deploys', ''))
+        f = self.ws / 'memory/shared/grants.md'
+        f.write_text(f.read_text().replace('Approved-by: Robin Vale session run-1', 'Approved-by: Tin Agent session run-1'))
+        self.ready(gates='- W-1: deploy to test: grant 2026-01-05 test deploys\n')
+        self.assertIn('deploy to test', self.go(status=1))
+
+    def test_every_entry_of_the_item_is_read_on_whatever_line_it_stands(self):
+        yes = 'yes Robin Vale, run session'
+        for gates, loose in ((f'- W-1: deploy to test: {yes}; post the notice: Robin Vale\n', 'post the notice'),
+                             (f'- W-1: deploy to test: {yes}\n- W-2: none\n- W-1: post the notice: ?\n', 'post the notice'),
+                             (f'- W-1:\n  - deploy to test: {yes}\n  - post the notice: Robin Vale\n', 'post the notice'),
+                             ('- W-1: none\n- W-1: post the notice: Robin Vale\n', 'post the notice'),
+                             ('- W-1: post the notice\n', 'post the notice'),
+                             ('- W-1: none?\n', 'none?'),
+                             ('- W-1: none\n', None),
+                             ('- W-1: None.\n- W-2: post the notice: Robin Vale\n', None),
+                             (f'- W-1: publish: the notice: {yes}; deploy to test: after done\n', None),
+                             ('- W-1:\n  - deploy to test: yes Robin Vale,\n    run session\n  - release: after done\n', None)):
+            with self.subTest(gates):
+                self.ready(gates=gates)
+                said = self.go(status=1 if loose else 0)
+                if loose:
+                    self.assertIn(f'gate "{loose}', said)
+                    self.assertNotIn('gate "deploy', said)
+
+    def test_a_question_holds_the_items_it_names_or_every_item_until_its_number_is_answered(self):
+        ask = '1. Which regions does the export of W-1 cover? Default: all.\n'
+        held = (('names the item', dict(questions=ask)),
+                ('names several', dict(questions='1. Do W-3 and W-1 share a file?\n')),
+                ('names none', dict(questions='1. Which regions?\n')),
+                ('names a longer id only', dict(questions='1. Which regions for W-10 and W-1.2?\n')),
+                ('marks around the number', dict(questions='**1.** Which regions?\n')),
+                ('named on a wrapped line', dict(questions='1. Which regions, for\n   W-1 and W-3?\n')),
+                ('no answers heading', dict(questions=ask, answers=None, defaults=None)),
+                ('another number answered', dict(questions=ask, answers='2. all\n11. all\n')),
+                ('the number only in prose', dict(questions=ask, answers='Robin Vale settled 1. of these, and the 1 below\n')),
+                ('the answer is empty', dict(questions=ask, answers='1.\n')),
+                ('the answer is open', dict(questions=ask, answers='1. TBC\n')),
+                ('the answer is open after who gives it', dict(questions=ask, answers='1. Robin Vale: to be confirmed\n')),
+                ('the answer is open with a reason', dict(questions=ask, answers='1. TBC: Robin Vale is away\n')),
+                ('the default is open', dict(questions=ask, defaults='1. ?\n')),
+                ('the second of two', dict(questions='1. Which format?\n' + ask.replace('1.', '2.', 1), answers='1. plain\n')),
+                ('prose after it names another item', dict(questions='1. Which regions?\n\nW-3 has none.\n')))
+        free = (('heading missing', dict(questions=None)),
+                ('none', dict(questions='None.\n')),
+                ('names another item', dict(questions='1. Which regions for W-3?\n')),
+                ('names another on a wrapped line', dict(questions='1. Which regions, for\n   W-3?\n')),
+                ('answered', dict(questions=ask, answers='1. Robin Vale, run session: all\n')),
+                ('answered in a list', dict(questions=ask, answers='- 1) all\n')),
+                ('answered on a wrapped line', dict(questions=ask, answers='1. Robin Vale:\n   all\n')),
+                ('defaulted', dict(questions=ask, defaults='1. all\n')),
+                ('open in one place and settled in the other', dict(questions=ask, answers='1. TBC\n', defaults='1. all\n')),
+                ('numbered choices under it', dict(questions=ask + '   1. all\n   2. the north\n', answers='1. all\n')),
+                ('prose with a number', dict(questions='The 3 items share 1 format.\n')))
+        for want, states in ((1, held), (0, free)):
+            for state, record_of in states:
+                with self.subTest(state):
+                    self.ready(**record_of)
+                    said = self.go(status=want)
+                    if want:
+                        self.assertIn('W-1 cannot start', said)
+                        self.assertRegex(said, r'question [12] "(Which regions|Do W-3)')
+
+    def test_the_refusal_lists_once_what_is_open_for_the_items_that_have_not_started_and_the_settled_one_starts(self):
+        self.write({'op': 'move', 'item': 'W-3', 'to': 'Intake', 'why': 'dispatched'})
+        self.ready(questions='1. Which regions?\n2. Which title for W-2?\n3. Which footer for W-3?\n', answers='1. all\n',
+                   gates='- W-1: post the notice: Robin Vale\n- W-3: change the footer: Robin Vale\n',
+                   domain='- W-1: none\n- W-2: format: TBC\n')
+        said = self.go(status=1)
+        own, others = said.split('Also open')
+        self.assertIn('post the notice', own)
+        self.assertNotIn('W-2', own)
+        for point in ('W-2', 'question 2 "Which title for W-2?"', 'no line under ## Gates', 'the value "format: TBC"'):
+            self.assertIn(point, others)
+        for settled in ('Which regions', 'footer', 'post the notice'):
+            self.assertNotIn(settled, others)
+        self.ready(questions='1. Which title?\n', gates='- W-1: none\n')
+        self.assertEqual(self.go(status=1).count('Which title?'), 1)
+        self.ready(questions='1. Which title for W-2?\n', gates='- W-1: none\n')
+        self.assertIn('--bg', self.go())
+
+    def test_a_gate_two_items_share_is_listed_for_both(self):
+        self.ready(gates='- W-1: post the notice: Robin Vale\n- W-2: post the notice: Robin Vale\n- W-3: none\n')
+        self.assertIn('W-2: the gate "post the notice', self.go(status=1).split('Also open')[1])
+
+    def test_with_nothing_else_open_the_refusal_names_no_other_item(self):
+        self.ready(gates='- W-1: post the notice: Robin Vale\n- W-2: none\n- W-3: none\n')
+        self.assertNotIn('Also open', self.go(status=1))
+
+    def test_the_template_the_skill_and_the_docs_state_the_rule_the_refusal_states(self):
+        for f in ('core/templates/readiness.md', 'core/skills/readiness/SKILL.md', 'docs/agents.md'):
+            text = ' '.join((HERE.parent.parent / f).read_text().split())
+            self.assertIn(run.GATE_RULE, text, f)
+            for heading in (run.GATES, run.QUESTIONS, *run.SETTLED):
+                self.assertIn(heading, text, f)
 
 
 class CardCheckDispatch(DispatchWorld):

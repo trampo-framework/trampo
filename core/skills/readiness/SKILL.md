@@ -69,7 +69,8 @@ One numbered list in the answer shape of `AGENTS.md`, each line answerable on it
 line puts one decision and gives a worked example: one concrete case from this item showing what each answer changes
 ("a: the card ships Monday with the test data; b: it waits for the owner's own data"). Collecting every question in one
 sitting stays the rule: the example changes how a line is written, never how many are asked at once. Then
-the defaults that apply unless the owner objects, then the gates. The owner may answer tersely ("1 yes, 3 b, rest
+the defaults that apply unless the owner objects, then the gates: for each gated action an item reaches before it is
+done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it. The owner may answer tersely ("1 yes, 3 b, rest
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.
 
@@ -83,6 +84,16 @@ Under `## Domain values`, one line per item settles each value its criteria left
 several apart by `; `, or on lines indented under it, or `- <item>: none`): dispatch refuses an item with no line, or with an
 answer that is empty, `?` or unknown, or that starts with TBC, TBD, to confirm, to be confirmed or assumed (a hyphen or
 slash that joins the marker to the next word, as in `assumed-role`, makes it an ordinary word).
+Under `## Gates`, one line per item settles each gated action it will reach (`- <item>: <action>: <how>; <action>: <how>`,
+or `- <item>: none`). A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in
+memory/shared/grants.md, or `after done` for a step that comes after the item is done, such as signing a release, or its
+merge, whose yes names a change request that does not exist yet. Anything else is open: a bare name says who can say yes,
+not that they did. The line opens nothing: every gate still checks for itself, and an action that needs its typed yes
+still waits for it.
+Number each line under `## Questions` and name the items it holds: one that names none holds every item. It is settled by
+a line of the same number under `## Answers` or `## Accepted defaults` whose text is not itself open as above.
+`run.py dispatch` refuses an item with an open gate, no gates line or an open question, and lists with it what is open for
+the items that have not started: put all of it in one ask. Settled items start meanwhile.
 `run.py dispatch` refuses a worker without READY for its item. A run is named for its epic, never for one of its
 items: each worker may write its own item's folder, so `run.py` refuses that name.
 
