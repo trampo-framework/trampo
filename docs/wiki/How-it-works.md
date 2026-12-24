@@ -141,6 +141,17 @@ and names the files when something there is in no commit. What a killed sync lef
 removes a folder only when that is provably its own replay; otherwise it touches nothing and says what to type.
 `--abort` drops the replay and every conflict settled in it.
 
+An uncommitted edit to a file that origin also changed would stop the branch from moving. The sync takes such a file out
+of the way in three cases. Origin's copy already holds it, or did at some time; for a `.jsonl` or `.tsv` file it is enough
+that origin's copy holds every line. Or it only adds to origin's copy, or is an event ledger with lines origin lacks: what
+was added is copied under the git folder and put back once the branch has moved. Or origin's newest version of the file
+came after the file was last written: the file is then moved to a folder under the git folder, which the sync names, and
+is not put back. Any other such edit stops the sync before the branch moves, with the files named; commits it
+sent before that stay shared.
+
+A sync that was killed while it set up its replay leaves a worktree with a setup lock. A later sync removes it once that
+lock is an hour old, since by then no git of the killed sync still writes there.
+
 Only one sync runs at a time in a checkout. A sync run by hand, `--continue` and `--abort` included, waits up to 60
 seconds for the other one, says so once, and compares with origin only after that; then it stops with exit 3. The sync of
 a session start and those an agent or `run.py publish` runs do not wait. A lock whose process is gone is taken at once.
