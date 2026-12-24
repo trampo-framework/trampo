@@ -1107,7 +1107,7 @@ class ChecksOfAYes(unittest.TestCase):
 
 
 COMMITS_THAT_SHOW_A_SECRET_FILE = (
-    *(f'git commit {how}' for how in (
+    'git commit -F /dev/fd/3 3<.env', 'git commit -F /dev/fd/10 10<.env', *(f'git commit {how}' for how in (
         '-F .env', '-F.env', '--file=.env', '--file .env', '--fil=.env', '-qF .env', '-aqF.env', '-t .env', '-t.env', '--template=.env', '--template .env',
         '--templ .env', '-F ".env"', "-F .e'n'v", '-F app/.env.local', '-m x -F .env', '-F - < .env', '-F - <.env', '--pathspec-from-file=.env',
         '--dry-run -v .env', '-v --dry-run -- .env', '--dry-run --verbose .env', '--dry-run -qv .env', '--short -v .env', '--porcelain -v .env', '-z -v .env', '--null -v .env', '--long -v .env',

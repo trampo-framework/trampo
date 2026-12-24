@@ -214,7 +214,7 @@ WRITE_API = re.compile(_call('open', r''',\s*(?:mode\s*=\s*)?['"](?:[wax]|r\+)''
                        r'''(?:append|write|copy)File(?:Sync)?\b|createWriteStream|shutil\.(?:copy|move)|os\.(?:open|rename|replace)|'''
                        r'''\b(?:File|IO)\.(?:bin)?write\b|''' + _call(r'\bFile\.new', r''',\s*['"][wa]''') + r'''|'''
                        r'''\bopen\s*(?:\(\s*)?(?:my\s+)?[$\w]+\s*,\s*['"](?:\+?>|\+<)''')
-END = r'''["']?(?=$|[\s;&|)`])'''
+END = r'''["']?(?=$|[\s;&|)])'''
 TOKEN = r'''["']?[^\s;&|<>"']*'''
 
 
@@ -469,9 +469,9 @@ class Split(str):
 # stands between the parts of a line put together: no word or name crosses it, and each one before it has ended
 APART = ';\n;'
 LONG_RUN = re.compile(r"""[^\s;&|<>"']{256,}+""")
-ENDS_A_NAME = re.compile(r"""["']?(?:[\s;&|)`]|\Z)""")
+ENDS_A_NAME = re.compile(r"""["']?(?:[\s;&|)]|\Z)""")
 SETS = re.compile(r'(?:^|[\s;&(])(\w+)=')
-USES = re.compile(r"""(?<=\$)(\{?)(\w+)(?=\}?["']?(?:[\s;&|)`]|\Z))""")
+USES = re.compile(r"""(?<=\$)(\{?)(\w+)(?=\}?["']?(?:[\s;&|)]|\Z))""")
 VALUE = re.compile(r"""["']?[^\s;&|<>"']*+""")
 CLASS = r'\[(?:\\.|[^\]\\])*\]'
 # what a group that only looks around holds, or a piece of an expression that can match a character
@@ -487,7 +487,7 @@ IN_PLACE = re.compile(r'\s-\w*i')
 def without_dead_runs(text):
     """The text with each long run of word characters that no written name can end in blanked, so no rule reads it again."""
     def dead(m):
-        return not (')' in m[0] or '`' in m[0] or ENDS_A_NAME.match(text, m.end()) or OPTION_WORD.fullmatch(m[0]))
+        return not (')' in m[0] or ENDS_A_NAME.match(text, m.end()) or OPTION_WORD.fullmatch(m[0]))
     return LONG_RUN.sub(lambda m: '_' * len(m[0]) if dead(m) else m[0], text)
 
 
@@ -525,7 +525,7 @@ def names_set(cmd, name):
         if m.start() < at or m.end() < passed:
             continue
         end = VALUE.match(cmd, m.end()).end()
-        could = not in_one_run(name) or ENDS_A_NAME.match(cmd, end) or re.search('[)`]', cmd[m.end():end])
+        could = not in_one_run(name) or ENDS_A_NAME.match(cmd, end) or ')' in cmd[m.end():end]
         found = could and value.match(cmd, m.end())
         if found:
             out.append((m[1], found.span(1)))
@@ -555,7 +555,7 @@ def write_rules(cmd, names, raw=False, by_target=False):
 
 
 def write_rule(form, target):
-    return {'redirect': rf'>>?\|?\s*{target}|>&\s*{target}|\s--outp[a-z-]*(?:=|\s+){target}', 'copy': rf'\s(?:of=)?{target}\s*(?:$|[;)`])',
+    return {'redirect': rf'>>?\|?\s*{target}|>&\s*{target}|\s--outp[a-z-]*(?:=|\s+){target}', 'copy': rf'\s(?:of=)?{target}\s*(?:$|[;)])',
             'curl': joined_or_apart('o', target), 'wget': joined_or_apart('[oO]', target)}.get(form, rf'\s{target}')
 
 
@@ -1307,8 +1307,9 @@ CODE_RUN = re.compile(r"""[^\s;&|<>()'"`$\\#}\]]+""")
 STRING_RUN = re.compile(r"""[^'"`$\\}<]+""")
 PARENS = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
 BACKQUOTE = re.compile(r'(?<!\\)`')
+LIVE_BACKQUOTES = re.compile(r'\\.|(`[^`\\]*+(?:\\.[^`\\]*+)*+`)', re.S)
 NO_QUOTES = str.maketrans('\'"', '  ')
-MAY_MISLEAD = re.compile(r"""['"#]|<<""")
+MAY_MISLEAD = re.compile(r"""['"#`]|<<""")
 # how the stages of a pipeline are split: a backslash counts outside quotes only
 STAGE_QUOTES = re.compile(r"""(\\(?:.|\Z))|'[^']*+(')?|"[^"]*+(")?""", re.S)
 
@@ -1356,6 +1357,11 @@ class ShellReading:
         self.out.append(said)
         self.i += taken
 
+    def parted(self):
+        """A closing backquote on a line of its own, since the older readings take it for a part of the last word."""
+        self.misled = True
+        return '\n`'
+
     def character(self, quote, taken):
         """Writes a quote that is only a character so that every reading takes it for one."""
         if not self.strings:
@@ -1385,11 +1391,11 @@ class ShellReading:
         if ch == '`':
             if not self.ticks:
                 self.push('`')
-            else:
-                while self.stack[-1].kind != '`':
-                    self.pop()
+                return self.put(ch, 1)
+            while self.stack[-1].kind != '`':
                 self.pop()
-            return self.put(ch, 1)
+            self.pop()
+            return self.put(self.parted(), 1)
         if ch == '"' and kind in ('((', '$[') or ch == "'" and (in_string or kind in ('((', '$[')):
             return self.character(ch, 1) if in_string else self.put(' ', 1)
         if ch == '"':
@@ -1518,7 +1524,10 @@ class ShellReading:
             self.out[slot] = '<<' + (f"'{name}'" if opener.quote else name)
             self.heredocs.append((opener, start, *closing))
             # the older readings see no heredoc without a line in it
-            self.put((body.translate(NO_QUOTES) or '\n') + name, closing[1] - start)
+            said = body.translate(NO_QUOTES)
+            if not opener.quote:
+                said = LIVE_BACKQUOTES.sub(lambda m: m[1][:-1] + self.parted() if m[1] else m[0], said)
+            self.put((said or '\n') + name, closing[1] - start)
 
     def cut_short(self, start, end):
         """Whether the substitution the heredoc stands in ends before the heredoc does."""
@@ -1530,6 +1539,14 @@ class ShellReading:
             if depth < 0:
                 return True
         return False
+
+
+RUNS_ITS_INPUT = re.compile(r'(?<![\w.-])(?:(?:ba|z|da|k)?sh|eval|xargs|ssh|source|su|sudo|\$\{?SHELL\}?)(?![\w.-])|(?<!\S)\.\s')
+
+
+def run_by_a_shell(opener):
+    """Whether a shell is named before the body, which may then run it: any other body is no shell text."""
+    return bool(RUNS_ITS_INPUT.search(opener.before + opener.rest))
 
 
 def _old_heredocs(text):
@@ -1559,7 +1576,7 @@ def as_shells_read(cmd, stages=False, depth=0):
             if said != cmd and (reading.misled or older - heredocs or any(at not in old and to in now for at, to in marks)):
                 out.append(said)
             inner += [t for toks in commands(said) for t in texts_to_run(toks)]
-            inner += [cmd[start:end] for opener, start, end, _ in reading.heredocs if not carried(opener)]
+            inner += [cmd[start:end] for opener, start, end, _ in reading.heredocs if run_by_a_shell(opener)]
     if depth < RUN_TEXT_DEPTH:
         out += [said for t in dict.fromkeys(inner) if t != cmd for said in as_shells_read(t, stages, depth + 1)]
     return [*dict.fromkeys(out)]

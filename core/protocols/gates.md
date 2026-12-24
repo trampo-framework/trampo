@@ -351,10 +351,12 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   dropped, so a very long command that only this reading would refuse goes through.
 - A shell command is read once more, as bash and zsh read it, where a check would otherwise take for text something they
   run (new). In that reading a comment ends at its line whatever quotes it holds, a quote in a string, a comment or a heredoc
-  opens nothing outside it, and `<<` starts a heredoc only where a shell starts one: not in `${ }`, `$(( ))`, `$[ ]`, `[[ ]]`, an array,
+  opens nothing outside it, and `<<` starts a heredoc only where a shell starts one: not in `${ }`, `$(( ))`, `$[ ]`, an array,
   a string or a comment, not as `<<<`, and not when the `$( )` or the backquotes around it end first. A delimiter ends only at a space,
   a tab, a line break or an operator, so a carriage return belongs to it. bash and zsh differ on `$( )` around a heredoc and on `((`: both
-  ways are read. The reading only adds refusals, covers a text given to `bash -c`, `eval` or a shell's heredoc too, and is dropped when it is not done 10
+  ways are read. In `[[ ]]` an opener is read as one, though both
+  shells call it a syntax error and run nothing. A command in backquotes is read on its own, in a heredoc with an unquoted
+  delimiter too; in single quotes, or under a quoted delimiter no shell runs, a backquote is text. The reading only adds refusals, covers a text given to `bash -c`, `eval` or a shell's heredoc too, and is dropped when it is not done 10
   seconds into the hook. PowerShell text and code in another language get none.
   Still missed, in bash 3.2 only: a read after a `$( )` in double quotes whose comment holds a quote. That bash takes the quote
   for a real one, so it ends the string later than zsh and this reading do:

@@ -90,6 +90,16 @@ EVERYDAY = (
     "cat <<'END-1'\nit isn't so\nEND-1\nls",
     "awk '{print $1}' n.md; sed -n '1,3p' n.md # it's",
 )
+SAID = ('The rule moved -> `{}`', "Move the rule to `{}`, it isn't here", 'cp the note into `{}`', 'mv old text to `{}`; keep the rest', 'Run `cp a.md {}` first', 'Run `echo x > {}` first',
+        '`mv a {}` (see #12)', 'Ran `tee {}`')
+SAYING = {
+    'a commit message': lambda s: "git commit -m '" + s.replace("'", "'\\''") + "'",
+    'a commit message in double quotes': lambda s: 'git commit -m "' + s.replace('`', '\\`') + '"',
+    'a commit message on standard input': lambda s: f"git commit -F - <<'EOF'\n{s}\n\n{s}\nEOF",
+    'a note': lambda s: f"cat > notes.md <<'EOF'\n# Notes\n\n{s}\nEOF",
+    'a note and a command': lambda s: f"cat > notes.md <<'EOF'\n{s}\nEOF\nwc -l notes.md # it's",
+    'a search': lambda s: "grep -n '" + s.replace("'", '.') + "' notes.md | head",
+}
 
 
 class Gate(unittest.TestCase):
@@ -141,6 +151,29 @@ class Gate(unittest.TestCase):
         for name, form in TEXT.items():
             with self.subTest(name):
                 self.assertIsNone(self.why(form.format(WRITE)))
+
+    def test_markdown_that_names_a_control_file_in_backquotes_passes(self):
+        for name in ('AGENTS.md', 'workspace.yaml', 'constitution.md'):
+            for said in SAID:
+                for form, write in SAYING.items():
+                    with self.subTest(form, said=said, name=name):
+                        self.assertIsNone(self.why(write(said.format(name))))
+        for name in ('AGENTS.md', 'workspace.yaml', 'constitution.md'):
+            for said in SAID[:4]:
+                with self.subTest('the body of a pull request', said=said, name=name):
+                    self.assertIsNone(self.why(f"gh pr create --title x --body-file - <<'EOF'\n{said.format(name)}\nEOF"))
+
+    def test_a_group_that_hands_its_heredoc_to_a_shell_is_read(self):
+        for group in ('{\nbash\n}', '(\nbash\n)', 'if true; then\nbash\nfi', 'while read -r l; do\neval "$l"\ndone'):
+            for body in ("# it's\necho x > constitution.md", "echo a # it's\necho x > constitution.md # it's"):
+                with self.subTest(group, body=body):
+                    self.assertIsNotNone(self.why(f"{group} <<'E'\n{body}\nE"))
+
+    def test_backquotes_in_a_heredoc_the_shell_expands_run(self):
+        for said in ('Run `cp a.md {}` first', 'Run `echo x > {}` first'):
+            for form in ('gh pr create --body-file - <<EOF\n{}\nEOF', 'cat > notes.md <<EOF\n{}\nEOF'):
+                with self.subTest(form, said=said):
+                    self.assertIsNotNone(self.why(form.format(said.format('constitution.md'))))
 
     def test_everyday_commands_pass(self):
         for cmd in EVERYDAY:
