@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""The monitoring slot for a team with no monitoring service: it runs the commands a system runbook lists, and nothing else.
-
-Copy this file to slots/monitoring. Each system runbook (runbooks/systems/<system>.md) has a "Production watch" section with
-one `### <check>` entry per check, and in it a `run: <command>` line, optionally `timeout: <seconds>` (1 to 60, 20 by default),
-and the `action:` and `security:` lines the release agent reads. A command is split into words and run with no shell, in the
-workspace, with no input; an exit code of 0 is passing and any other, or a run past its own time limit, is failing; a command that could not be started is `unknown`. Output is
-never passed on beyond a detail of one short line, and a passing check gives none; at most 64 KB of it is read and the rest is
-discarded, with the exit code kept. A command gets only PATH, HOME and LANG, and its whole process group is stopped when it ends.
-The whole call has a time budget of 45 seconds: a check not started inside it, or cut short by it, is reported `unknown`, never
-failing and never dropped, because the monitor does not know whether the system is healthy.
-
-`checks <system>` runs each listed command. `check <system> <check>` runs one, and refuses a name the runbook does not list.
-`alarms` is the checks failing now, and those the monitor could not judge (state `unknown`, which keeps an alarm open and starts none),
-over every system with a runbook, and `alarm <id>` reads one of them. Its ids are
-`<system>/<slug of the check's title>` (lowercase letters, digits and dashes), and the row's title is the title as written. A
-title that has no letter or digit gets no usable id. It keeps no logs, so `query` answers no rows.
-
-Read-only by contract: there is no verb that takes a command, so what runs is what the runbook lists, and a person reviews the
-runbook like any other file of the workspace. Exit: 0 done, 3 a verb this slot does not have, 1 refused (reason on standard error).
-"""
+# a team copies this file alone, so it keeps its own copy of the entry reader in core/scripts/checks.py
 import json
 import math
 import os
@@ -108,7 +89,6 @@ def detail(text):
 
 
 def limit_of(entry):
-    """The seconds a check may run: its `timeout:` when that is a finite number, held between 1 and 60, else 20."""
     low, high, default = TIMEOUT
     try:
         value = float(entry.get('timeout') or default)
@@ -128,9 +108,7 @@ def stop(p):
 
 
 def drain(fd, kept, room, until):
-    """Read what the pipe holds now, never waiting for more and never past `until`: a process that left the check's group and
-    kept the pipe open, even one writing nonstop, must not hold the call. Returns the room left under the cap; the rest is
-    read and discarded, so a command that prints more than the cap still ends."""
+    # a process that left the check's group and writes nonstop must not hold the call
     while time.time() < until and select.select([fd], [], [], 0)[0]:
         try:
             chunk = os.read(fd, 65536)
@@ -139,16 +117,13 @@ def drain(fd, kept, room, until):
         if not chunk:
             break
         kept.append(chunk[:room])
+        # past the cap it is read and thrown away, so a command that prints more still ends
         room = max(0, room - len(chunk))
     return room
 
 
 def run_check(system, name, entry):
-    """One check's row: its command run as listed, in a minimal environment, with a time limit, at most 64 KB of its output read,
-    and its process group stopped when it ends. Nothing here waits past the limit: the output is read without blocking, so a
-    process that escaped the group holding the pipe cannot keep the call. `failing` is a check that ran and failed or ran past
-    its own time limit; `unknown` is one that could not be judged: not started, kept from running by the time budget, or cut
-    short by it."""
+    # `unknown`, never `failing`, when the check could not be judged
     row = {'system': system, 'check': name, 'at': now()}
     own = limit_of(entry)
     limit = min(own, DEADLINE - time.time())
@@ -193,7 +168,7 @@ def check_rows(system):
 
 
 def unsettled():
-    """The checks failing now and those that could not be judged: an alarm that turns unknown is still open."""
+    # an alarm that turns unknown is still open
     rows = []
     top = Path('runbooks/systems')
     for f in sorted(top.glob('*.md')) if top.is_dir() and not linked(top / 'x.md') else []:

@@ -172,7 +172,8 @@ a person's yes.
 `slots/monitoring`, answers `checks <system>` by running the `run:` commands in the "Production watch" section of
 `runbooks/systems/<system>.md` (one command per `###` entry, run with no shell and no input, `timeout:` seconds at most 60,
 20 by default; exit 0 is passing and anything else, or a run past its limit, is failing; a command that could not be started, or that
-the time budget cut short or kept from running, is `unknown`, never failing; a failing check gives one short line of detail and a passing one none), and `alarms` as the checks failing now (and those unknown, as state `unknown`), with the id `<system>/<check>`. It has no verb that takes
+the time budget cut short or kept from running, is `unknown`, never failing; a failing check gives one short line of detail and a passing one none), and `alarms` as the checks failing now (and those unknown, as state `unknown`), with the id `<system>/<check>`, the check's title in lowercase letters, digits and dashes (a title with no letter or digit gives no usable id). A command runs in the
+workspace with only `PATH`, `HOME` and `LANG` set, at most 64 KB of its output is read, and one call has 45 seconds in all. It has no verb that takes
 a command, so it runs only what the runbook lists, and `check <system> <check>` refuses a name the runbook does not list. It keeps
 no logs, so `query` answers no rows.
 
@@ -260,7 +261,8 @@ first table of each markdown file, in the folder the first line of `slots/findin
 Each file is a source named by its file name; its header row names the columns (`id`, `label`, `subject` and `status`
 needed, `link` optional, any other a plain field). A blank status is open, and `list` shows every row not settled or
 closed, so a status the slot does not know refuses the answer instead of hiding the row. Its `settle` writes the
-status, rule, approver and expiry back into the row, adding a column the sheet lacks; it has no `recheck` and no `at`.
+status, rule, approver and expiry back into the row, adding a column the sheet lacks; it has no `recheck` and no `at`. A
+source's `read_at` is when its file last changed.
 
 ## packages
 

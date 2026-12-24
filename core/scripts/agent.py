@@ -1,63 +1,4 @@
 #!/usr/bin/env python3
-"""The timed loop an unattended agent runs: one tick, deterministic, with the decisions in code and the thinking in a launched worker.
-
-  agent.py --ws W run NAME        one tick of agent NAME, of the kind agents/NAME.yaml names; what a timer runs
-  agent.py --ws W new NAME KIND   write agents/NAME.yaml with the fields KIND takes and their defaults
-  agent.py --ws W tick|monitor|release|review NAME
-                                  one tick of the card agent, agents monitor, release monitor or review agent NAME
-  agent.py --ws W reviewed NAME REVIEW --findings FILE --diff FILE
-  agent.py --ws W not-reviewed NAME REVIEW WHY   a review worker's last word (review_agent.py)
-  agent.py --ws W freeze|replay|judge NAME [--current]
-                                  judge a change to the reviewer before it lands (review_judge.py): a person's verbs, never a worker's
-  agent.py --ws W monitor|release NAME --dry-run
-                                  a trial tick: prints what it would tell; posts, shares and remembers nothing
-  agent.py --ws W handover NAME ITEM  a card worker's last word: its commit, proof or question are files in sessions/ITEM/,
-                                  and the next tick does every outward act from them (outward.py)
-  agent.py --ws W wait NAME ITEM KEY   a worker's own word that ITEM waits on the answer to the question it asked as KEY
-  agent.py --ws W recover NAME --controller ID
-                                  once per controller start: resume each worker the runtime no longer runs from its recorded session
-  agent.py --ws W close-watch NAME ITEM  close a failed release watch: its record needs a `check:` line (checks.py)
-  agent.py --ws W pause NAME      stop NAME's ticks until `resume`; a person's switch
-  agent.py --ws W resume NAME
-  agent.py --ws W last NAME       the one word the last tick left
-  agent.py --ws W questions NAME  each question still open, with the paths and ids it rests on (its research), then its last 20 notices in full
-                                  and what it holds until people hours start
-
-agents/NAME.yaml:
-  kind: card | monitor | release | review, or a kind an installed part declares (`declared`), such as findings
-  assignee: the tracker name the agent's items are assigned to, and for a review agent the name the code host shows on its
-            comments (default NAME)
-  cap: most units worked at once (default 1)
-  interval: minutes between ticks (default 15)
-  launch: a program in the workspace that starts one worker for a unit (args: UNIT), run by the tick
-  review_minutes / intake_hours / max_comments: (review) see review_agent.py
-  replay / replay_minutes / judges / judge_minutes: (review) the programs that replay the held-out set and grade it, see review_judge.py
-  watches: (monitor) one agent name per line
-  stuck_hours / dirty_hours: (monitor) limits, default 8 and 1
-  claim_hours: (monitor) a claim taken this many hours before its holder's last tick is told to a person once (default 8)
-  systems / window_hours: (release) the systems whose checks are read, and how long an item is watched after it is done (default 24)
-  checkpoints_hours: (release) a sorted list of hours after the window opens: the checks are read at each, and it replaces window_hours
-  revert: (release) a program in the workspace that prepares a revert branch (args: ITEM COMMIT...); a failed watch opens a review request for it
-  alert_action_hours: (release) how long an alarm may fire with no action recorded before the approvers are told (default 24)
-  undeployed_days: (release) how long a done item waits for the production deploy the code host reports before it is left
-                   unwatched and a person told (default 14); only with the code host's deploys step
-
-The foundation every agent goes through: `begin` (definition, beat, pause), `start` (one worker under the cap), `tell`
-(a person told at most once per subject per window), `question` and `replies` (a question whose answer is read from the
-ask slot's records), `item_rows` (a read of the tracker), `ledger`, `diary` (the agent's one ledger a day), `candidate`
-(a memory entry a person accepts or declines), `share` and `finish`. A kind is a tick function, here or in a core module
-named in KINDS, or a module a part declares under agent_kinds: in its module.md, with the fields its definition takes.
-Workers of the card agent and the findings agents share one pool when the team sets run: pool, items first (`start`,
-`room`). The contract is in docs/agents.md.
-
-The card agent picks up items assigned to it (never one whose approval colour is Red on either side: it skips it and tells a
-person once, colours.py), claims an open one, starts a worker through `launch` while under the cap, and
-records its tick. Its worker writes no outward state: the tick shares the commit the worker hands over, deploys it to the test
-environment under that environment's lock, posts the proof and the question, and moves the item to ready for release. It never
-merges, approves, moves an item to done, reads production or creates an item: this script has no code path that does, and the
-slots' own rules refuse the rest. A tick with nothing to do writes one word to
-.trampo/agents/agent-NAME.last and prints nothing else.
-"""
 import argparse
 import hashlib
 import importlib
@@ -139,7 +80,7 @@ WORD_MAX = 64 * 1024
 
 
 def kept(ws):
-    """Where every file an agent keeps lives: beside .trampo/state, which a worker's sandbox may write, never inside it."""
+    # beside .trampo/state, never inside it: a worker's sandbox may write there
     return common.state_dir(ws).parent / 'agents'
 
 
@@ -156,8 +97,7 @@ MOVED = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'beat
 
 
 def carried(name, data):
-    """A review's launch worktree is where its evidence is read from, and a worker could have written this copy: the review
-    loses it, so its evidence is never read from a folder a worker chose."""
+    # evidence is read from a review's launch worktree, and a worker could have written this copy
     try:
         recs = json.loads(data) if name.endswith('.reviews') else None
     except ValueError:
@@ -171,7 +111,7 @@ def carried(name, data):
 
 
 def moved_once(ws):
-    """Copied into fresh files, never moved: a moved link or hard link would carry a file a worker chose into the agent's."""
+    # copied, never moved: a moved link or hard link would carry a file a worker chose into the agent's
     d = kept(ws)
     if (d / 'moved').exists():
         return
@@ -223,7 +163,7 @@ def when(text):
 
 
 def shared(ws, name):
-    """The agent's state as the team's repository carries it, for a monitor that runs in another clone."""
+    # the copy a monitor in another clone reads
     f = Path(ws) / 'sessions' / 'agents' / f'{name}.json'
     try:
         state = json.loads(f.read_text(encoding='utf-8'))
@@ -233,7 +173,6 @@ def shared(ws, name):
 
 
 def synced(ws):
-    """(sync.py's exit code, what it printed): 0 with nothing to sync with, None when it ran out of time."""
     if common.storage_of(ws) != 'git' or not common.git(ws, 'remote', 'get-url', 'origin')[0]:
         return 0, ''
     try:
@@ -244,7 +183,7 @@ def synced(ws):
 
 
 def level(ws):
-    """Bring this clone level with the team's copy, when it has one. A failure is the caller's to mention, never to stop on."""
+    # a failure is the caller's to mention, never to stop on
     return synced(ws)[0] == 0
 
 
@@ -252,8 +191,7 @@ COMMIT_SECONDS = 60
 
 
 def committed(ws, args):
-    """True when the git call succeeded, False when it failed, None when it ran past COMMIT_SECONDS: then it and everything
-    it started are killed, and the index lock it left is removed."""
+    # None when it ran out of time and was killed: a git hook may have been waiting
     git_path = common.git(ws, 'rev-parse', '--git-path', 'index.lock')[1]
     lock = Path(ws) / git_path if git_path else None
     proc = subprocess.Popen([*common.GIT, '-C', str(ws), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -269,9 +207,7 @@ def committed(ws, args):
 
 
 def share(ws, name, now, also=()):
-    """Write the agent's state into the tracked file and send it: one commit for a tick that changed something, none
-    for one that did not. The beat alone is shared once an hour. Every claim the agent holds for a unit that left its
-    pool is released first: at ready, at a park and at a takeover alike."""
+    # reads the saved pool to release the claims of units that left it, so the caller saves the pool first
     freed = {}
     outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')), hold=freed)
     f, old = shared(ws, name)
@@ -296,7 +232,6 @@ def share(ws, name, now, also=()):
 
 
 def share_promoted(ws, name, now, also):
-    """`share` plus every runbook a promotion left uncommitted; the notes name each one it could not share."""
     ours, held = event.unshared_promotions(ws)
     said = share(ws, name, now, [*also, *(Path(ws) / rel for rel in ours), *sorted(set().union(*ours.values()))])
     keys = {rel: f'unshared-runbook:{rel}:{why}:{text}' for rel, (why, text) in held.items()}
@@ -323,8 +258,7 @@ def launched_file(ws, name):
 
 
 def holds(ws, name):
-    """Every unit whose sessions/<unit>/ this agent's workers may write: working, waiting on an answer, or launched and not
-    yet stopped. Damaged when a state file cannot be read."""
+    # launched too: a worker out of the pool and not yet stopped can still write in its folder
     return {u for suffix in ('pool', 'waits', 'launched') for u in load(ws, name, suffix)}
 
 
@@ -332,7 +266,6 @@ TAIL_LINES = 20
 
 
 def program(ws, cfg, field, item, env=None):
-    """(True, the last line it printed) when the team's program ran, else (False, why)."""
     why = collides(ws, item, agent=cfg['name'])
     if why:
         return False, why
@@ -352,15 +285,12 @@ def program(ws, cfg, field, item, env=None):
 
 
 def launch_env(ws, name, read=False):
-    """What a launch program is given: the tick's own environment with run: credential_env, or for a read worker without it."""
+    # a read worker gets no variable of run: credential_env, even one this tick holds
     scoped = credential_env(worker_config(ws))[0]
     return {**({k: v for k, v in os.environ.items() if k not in scoped} if read else {**os.environ, **scoped}), AGENT_ENV: name}
 
 
 def launch(ws, cfg, item, ports=(), brief=None, extra=None):
-    """Run the definition's launch program for one unit. With a brief, its worker is a read worker (reader.py): the program
-    gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds. `extra`
-    is more variables for a worker that is not a read worker: a resume's id and its interrupted line."""
     if brief is None:
         return program(ws, cfg, 'launch', item, env={**launch_env(ws, cfg['name']), **ported(ports), **(extra or {})})
     import reader
@@ -376,7 +306,6 @@ QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
 
 
 def claiming(ws, who):
-    """[(file stem, its definition, or None when it cannot be read)] of every agent definition that names `who`."""
     out = []
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')) if who else []:
         try:
@@ -396,11 +325,9 @@ def is_monitor(ws, who):
 
 
 def not_the_monitor(ws, clone=False):
-    """Who the caller is when it may not start, stop, pause or schedule an agent, else None (a person, or the agents
-    monitor). The variable a tick gives its worker decides first: the runtime started with it, outside the clone. Then the
-    mark a dispatched or read worker's settings give it; then, for a session, the identity its clone declares. What no one
-    definition proves to be the monitor is not the monitor. The permission mode decides nothing: a person may run in any."""
+    # the permission mode decides nothing: a person may run in any
     import reader
+    # the tick's own variable decides first: the runtime started with it, outside the clone
     named = os.environ.get(AGENT_ENV, '').strip()
     if named:
         return None if is_monitor(ws, named) else f'the agent {named}'
@@ -421,7 +348,6 @@ def launch_refusal(who, judging=False):
 
 
 def acting(ws):
-    """The tracker name of the agent this clone acts as, by the identity it declares, or None in a person's clone."""
     who = common.identity(ws)
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')) if who else []:
         try:
@@ -434,8 +360,7 @@ def acting(ws):
 
 
 def not_ours(ws, assignee, item):
-    """Why the agent `assignee` must not write to this item now, read again from the tracker at the moment of the write, or
-    None. A person's takeover holds from the moment they make it, not from the next tick that stops the worker."""
+    # read again at the write: a person's takeover holds from the moment they make it
     rows = slot_rows(ws, 'tracker', 'read', str(item)) if ITEM_ID.fullmatch(str(item)) else None
     if not rows:
         return f'{shown(item, 60)} could not be read again from the tracker, so nothing is written to it'
@@ -448,7 +373,7 @@ def not_ours(ws, assignee, item):
 
 
 def written(ws, cfg, verb, item, *rest):
-    """(rows, None) of one write to a tracker item, or (None, why): the only way agent code writes to the tracker."""
+    # the only way agent code writes to the tracker
     why = not_ours(ws, cfg['assignee'], item)
     if why:
         return None, why
@@ -457,8 +382,7 @@ def written(ws, cfg, verb, item, *rest):
 
 
 def begin(ws, name, now, dry=False):
-    """Every tick opens here: its definition, the beat the monitor reads, and why it must not act: 'damaged' when a state
-    file cannot be read (a person is told once), 'paused' when a person paused it, else None."""
+    # every tick opens here, whatever its kind: with a word beside the definition the tick must not act
     cfg = spec(ws, name)
     if not dry:
         moved_once(ws)
@@ -489,7 +413,6 @@ def begin(ws, name, now, dry=False):
 
 
 def tell_skipped(ws, name):
-    """Tell a person of each skipped ledger file once for all agents here, and again when it was mended and breaks anew."""
     skipped, f = set(common.skipped_files(common.load_events(ws)[1])), kept(ws) / 'ledger-skipped'
     told = set(f.read_text(encoding='utf-8').splitlines()) if f.is_file() else set()
     if skipped - told and not notify(ws, name, 'a ledger file cannot be read and is skipped. Until a person mends it no runbook text is '
@@ -500,9 +423,6 @@ def tell_skipped(ws, name):
 
 
 def start(ws, cfg, pool, unit, now, lane=None, brief=None):
-    """One worker for one unit through the definition's launch program; the unit holds a place under the cap, and in the
-    one worker pool when the agent's workers share it (`lane`). With a brief it is a read worker, which needs no port.
-    Nothing starts while the worker credentials are not proven."""
     unproven = credentials_unproven(ws)
     if unproven:
         return False, shown('; '.join(unproven), NOTICE_CHARS)
@@ -530,8 +450,6 @@ SHORT_ID = re.compile(r'(?<![\w/.-])[0-9a-f]{8,}(?![\w/-]|\.\w)')
 
 
 def printed_session(lines):
-    """The session id in what a launch program printed: a full UUID when one is there, else a short id of 8 or more hex
-    characters standing as its own word, else a last line that is itself an id. Later lines win over earlier ones."""
     text = '\n'.join(lines)
     for pattern in (FULL_ID, SHORT_ID):
         found = pattern.findall(text)
@@ -541,29 +459,28 @@ def printed_session(lines):
 
 
 def listed(ws):
-    """(the runtime's background sessions, why not): rows is None when the list cannot be read."""
     return runtime.sessions(runtime.of(worker_config(ws)))
 
 
 def recorded(ws, name, unit):
-    """The session of the unit's last start or resume, kept after its place and its claim are gone; '' when it is not known."""
+    # still known after the unit's place and its claim are gone
     opened = load(ws, name, 'opened')
     return opened[unit] if unit in opened else (load(ws, name, 'sessions').get(unit) or {}).get('session') or ''
 
 
 def record(ws, name, unit, session):
-    """The one writer of a unit's session, in `opened` and in its worker claim: unknown when it has not the shape of an id."""
+    # the one writer of a unit's session: its claim and `opened` must name the same one
     session = session if runtime.is_id(session) else None
     claims.update(ws, 'worker', f'item:{unit}', unit, session=session)
     mark(ws, name, 'opened', json.dumps({**load(ws, name, 'opened'), unit: session or ''}))
 
 
 class Held(str):
-    """The note of an act held back, which the next tick tries again."""
+    # the note of an act held back, which the next tick tries again
+    pass
 
 
 def left(ws, name, unit, act, why, now, research='', command=''):
-    """Tell a person, once a day, that the unit's worker was left alone, why, and what settles it, unless `command` is None."""
     ends = 'Close that session and the agent goes on.' if why == runtime.OPEN else (
         'The id that would stop it may be that of the worker that goes on, so no command is given.' if command is None else
         'If that worker is over, the command in the research line settles it.')
@@ -574,7 +491,6 @@ def left(ws, name, unit, act, why, now, research='', command=''):
 
 
 def judged(ws, name, unit):
-    """(answer, why, row, research) of `runtime.may_act` for the unit's last recorded start, on a list read now."""
     (rows, unread), session = listed(ws), recorded(ws, name, unit)
     answer, why = runtime.may_act(rows, session)
     # with no id to look for, a list with no person's row still proves that no person has it open
@@ -584,7 +500,7 @@ def judged(ws, name, unit):
 
 
 def held_back(ws, name, unit, act, now, state=None):
-    """Why the agent must not act on the unit's session now, or None; `state` is the one that called for the act."""
+    # `state` is the one that called for the act: a worker that went on since is left alone
     answer, why, row, research = judged(ws, name, unit)
     if answer != 'yes':
         return left(ws, name, unit, act, why, now, research)
@@ -592,27 +508,22 @@ def held_back(ws, name, unit, act, now, state=None):
 
 
 def begun(ws, name, unit):
-    """Whether a start of the unit is on record, whatever id it left."""
     return any(unit in load(ws, name, suffix) for suffix in ('opened', 'sessions', 'pool', 'retry'))
 
 
 def restart_held(ws, cfg, unit, now):
-    """`held_back` for a unit's next worker; never a first one, nor under a runtime with no list, where none would ever start."""
+    # never under a runtime with no session list, where none would ever start
     known = runtime.of(worker_config(ws)) == 'claude' and begun(ws, cfg['name'], unit)
     return held_back(ws, cfg['name'], unit, 'replaced', now) if known else None
 
 
 def prune(ws, name, over):
-    """Forget the recorded start of each unit that is `over`."""
     opened = load(ws, name, 'opened')
     if any(map(over, opened)):
         mark(ws, name, 'opened', json.dumps({u: s for u, s in opened.items() if not over(u)}))
 
 
 def spawned(ws, cfg, unit, said, now):
-    """Keep the runtime's session id the launch program printed, as the runtime's list names it in full when the list can,
-    beside the worker's place and in its worker claim, and say it in the agent's day ledger. A program that printed no id
-    leaves the session unknown, which the line says."""
     session = printed_session(cfg.get('tail') or [said])
     name = cfg['name']
     row = runtime.find(listed(ws)[0], session) if session else None
@@ -626,10 +537,7 @@ PRICED = ('input', 'output', 'cache_read', 'cache_write', 'cache_write_1h')
 
 
 def cost_of(ws, models):
-    """What `models` (each one's tokens) cost at the prices the team set under prices: in workspace.yaml, one line per model
-    giving its dollars per million tokens for input, output, cache read and cache write, in that order, and optionally a
-    fifth figure for a 1-hour cache write: with four, every write is priced at the cache write figure. None when any model
-    it used has no such line: nothing is priced by guess."""
+    # None when a model has no price line: nothing is priced by guess
     prices = approval.approved_config(ws).get('prices')
     total = 0
     for model, tokens in models.items():
@@ -648,9 +556,6 @@ def cost_of(ws, models):
 
 
 def measured(ws, name, kind, unit, now, launched=None, **more):
-    """The one usage line of a worker that ended, in the agent's day ledger: its session, the tokens and the minutes its own
-    transcript gives, and a cost when the team set prices. A worker whose transcript is not found is said so, with the minutes
-    since its launch. The path, or None when the agent kept no record of this worker."""
     held = load(ws, name, 'sessions')
     rec = held.pop(unit, None)
     if rec is None and launched is None:
@@ -675,27 +580,23 @@ def measured(ws, name, kind, unit, now, launched=None, **more):
 
 
 def quiet_for(rec, now):
-    """Seconds since the last line of the worker's own transcript, or None when its session or transcript is not known."""
     text = common.pinned_transcript((rec or {}).get('session')) if (rec or {}).get('session') else None
     got = common.transcript_numbers(text) if text else None
     return max(0, now - got['last']) if got else None
 
 
 def settle(ws, name, cfg, pool, now):
-    """A usage line for each worker the agent kept a session for whose place has left the pool: the ledger files written."""
     return [f for unit in sorted(set(load(ws, name, 'sessions')) - set(pool)) for f in [measured(ws, name, cfg['kind'], unit, now)] if f]
 
 
 def bound_tree(ws, unit):
-    """The checkout `run.py dispatch` tied to this item in this workspace on this machine, or None."""
     here = os.path.realpath(ws)
     trees = [Path(str(b.get('worktree'))) for b in common.bindings() if os.path.realpath(str(b.get('workspace'))) == here and b.get('item') == unit]
     return next((t for t in reversed(trees) if t.is_dir()), None)
 
 
 def unshared(tree):
-    """How many commits the checkout's branch holds that its upstream does not, or that no remote holds when it has no
-    upstream; None when git cannot say."""
+    # None when git cannot say, which is not zero
     ok, out = common.git(tree, 'rev-list', '--count', '@{u}..HEAD')
     if not ok:
         ok, out = common.git(tree, 'rev-list', '--count', 'HEAD', '--not', '--remotes')
@@ -703,12 +604,7 @@ def unshared(tree):
 
 
 def let_go(ws, name, cfg, units, now, skip=(), released=()):
-    """Stop each ended worker in `units` through the launch program's `stop`, unless its checkout holds commits its upstream
-    does not: those are never removed, a blocker row names the item and the count, and a person is told once. A row clears,
-    and the worker is stopped, once the commits are shared. A worker with no readable binding is held under its own row
-    while a file named as a binding cannot be read. A held worker is let go only on evidence: its checkout reads again, or
-    a person's word through `let-go` (the units in `released`); a binding that went away proves nothing about its commits.
-    (the ledger and record files written, the notes)"""
+    # commits its upstream lacks are never removed, and a binding that went away proves nothing about them
     held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
     before = json.dumps(held, sort_keys=True)
     log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
@@ -770,9 +666,7 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
 
 
 def let_go_held(ws, name, item, now):
-    """A person's word that the held worker of `item` has no commits left to keep: its hold rows clear and it is stopped.
-    Refused when nothing holds it, or when its checkout reads and still holds commits its upstream does not. A worker whose
-    session cannot be told is forgotten and never stopped, so the item's next one can start."""
+    # a worker whose session cannot be told is forgotten, never stopped, so the item's next one can start
     held, cfg = load(ws, name, 'blockers'), spec(ws, name)
     answer, why, _, _ = judged(ws, name, item)
     if answer == 'no':
@@ -804,8 +698,6 @@ def plural(n, noun):
 
 
 def pool_sizes(ws):
-    """(the one worker pool's size, the most of it items take) as the team agreed them under run: in workspace.yaml, or
-    (None, None) when it sets no pool. Items may take the whole pool unless `items` says less."""
     cfg = worker_config(ws)
     size, items = cfg.get('pool'), cfg.get('items')
     if not (isinstance(size, int) and size > 0):
@@ -814,26 +706,21 @@ def pool_sizes(ws):
 
 
 def places(ws):
-    """{lane: places held} in the one worker pool now, every copy's, as the shared claims say."""
     return Counter(str(r.get('key')).partition(':')[0] for _, r in claims.shared(ws) if r.get('kind') == 'worker')
 
 
 def items_room(ws):
-    """Whether an item may take one more place in the pool: always while the team sets no pool."""
     size, items = pool_sizes(ws)
     return size is None or places(ws)['item'] < items
 
 
 def room(ws, cfg, pool):
-    """How many more workers an agent whose units are not items may start now: items first, so the pool's size less
-    every place held; with no pool set, its own cap less its workers."""
     size = pool_sizes(ws)[0]
     return int(cfg['cap']) - len(pool) if size is None else size - sum(places(ws).values())
 
 
 def place(ws, cfg, unit, lane):
-    """None when the unit's worker holds a place in the one pool now, or there is no pool or lane; else why it holds none.
-    An item's place is its own; the other lanes take numbered places, so two copies never fill one."""
+    # the other lanes take numbered places, so two copies never fill one
     size = pool_sizes(ws)[0]
     if size is None or lane is None:
         return None
@@ -855,7 +742,6 @@ NO_PYTHON = "its workers' hooks find no Python 3.12 or later"
 
 
 def python_or_told(ws, name, now, read=False):
-    """NO_PYTHON while it holds, told to a person once with the path kept for `questions`, else empty."""
     old = old_python(launch_env(ws, name, read), ws)
     told_until(ws, name, OLD_PYTHON, old and f'{name} claims and starts nothing until its workers\' hooks find Python 3.12 or later', now,
                research=old or '')
@@ -863,7 +749,6 @@ def python_or_told(ws, name, now, read=False):
 
 
 def proven_or_told(ws, name, now, read=False):
-    """Why no worker may be claimed for now, each reason told to a person once until it no longer holds; empty when none does."""
     unproven = credentials_unproven(ws)
     told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven, as '
                f'{len(unproven)} credential check{"s" * (len(unproven) != 1)} failed', now, research='; '.join(unproven))
@@ -872,7 +757,6 @@ def proven_or_told(ws, name, now, read=False):
 
 
 def told_until(ws, name, key, text, now, research=''):
-    """Tell a person once while `text` says what is wrong, and again only after a call with no text says it holds."""
     if text:
         tell(ws, name, [key], text, now, every=float('inf'), research=research)
         return
@@ -885,8 +769,7 @@ UNANSWERED = 'findings-unanswered'
 
 
 def answered(ws, slot, verb, *args, form=FINDING_ID):
-    """(what the slot printed, '') to one read verb now, or (None, why) when it gave no answer. Every argument matches
-    `form`, a plain id by default, since it comes from another system."""
+    # the arguments come from another system, so each must match `form`
     prog = Path(ws) / 'slots' / slot
     if not prog.is_file():
         return None, 'it is not filled in'
@@ -905,10 +788,7 @@ def answered(ws, slot, verb, *args, form=FINDING_ID):
 
 
 def findings_answer(ws, now, verb, *args, unranked=None, aside=None):
-    """(rows, '', what it printed) of the findings slot's answer to one read verb now, each row checked as data and ranked by
-    the team's mapping, an unmapped label added to unranked; or (None, why, '') when it gave no answer that is read. The
-    agents' one way to read the slot. With a list as `aside`, a row that cannot be used is left out and named there
-    (`slot.finding_rows`) instead of refusing the answer."""
+    # the agents' one way to read the findings slot, so every row is checked as data
     text, why = answered(ws, 'findings', verb, *args)
     if text is None:
         # a slot that has no sources is one the team has not filled in, as the stub answers
@@ -918,15 +798,12 @@ def findings_answer(ws, now, verb, *args, unranked=None, aside=None):
 
 
 def findings_sources(ws, now):
-    """(rows, '') of the sources the findings slot answered now, checked as data, or (None, why) when it did not answer
-    with one it reads."""
     rows, why, _ = findings_answer(ws, now, 'sources')
     return (rows, '') if rows else (None, why or 'it names no source it reads')
 
 
 def findings_probe(ws, name, now):
-    """(the sources the findings slot answered now, ''), or (None, why it did not), told to a person once as not a pass
-    until it answers again. An agent that reads findings calls it before it starts any work."""
+    # an agent that reads findings calls this before it starts any work
     rows, why = findings_sources(ws, now)
     # the verdict comes first, so the notice's length cap never cuts it
     told_until(ws, name, UNANSWERED, why and f'{NOT_A_PASS}: {name} reads no finding, as the findings slot did not answer its '
@@ -935,13 +812,12 @@ def findings_probe(ws, name, now):
 
 
 def words(ws, name, unit):
-    """Where the worker on a unit leaves its word: in sessions/<unit>/, the one folder only that unit's worker may write, so a
-    word found there is that worker's, about that unit, whatever it says."""
+    # the one folder only that unit's worker may write, so a word here is that worker's, whatever it says
     return Path(ws) / 'sessions' / unit / 'agent-words' / name
 
 
 def say(ws, name, verb, unit, **fields):
-    """A worker's word for the next tick that is neither paused nor damaged, which applies it and decides what follows."""
+    # the next tick that is neither paused nor damaged applies it and decides what follows
     d = words(ws, name, unit)
     d.mkdir(parents=True, exist_ok=True)
     f = d / f'{time.time_ns()}-{os.getpid()}'
@@ -950,15 +826,12 @@ def say(ws, name, verb, unit, **fields):
 
 
 def inbox(ws, name, unit):
-    """A descriptor on a unit's words folder, each part a worker can write opened without following a link."""
+    # a worker can write each part of this path, so none is opened through a link
     return walked(Path(ws) / 'sessions', (unit, 'agent-words', name))
 
 
 def heard(ws, name, units, now):
-    """(unit, entry, word) of each word the workers on these units left, oldest first per unit. Each folder is in its worker's
-    reach, so each entry is checked on its open descriptor: a link, a hard link, anything but a regular file or one over
-    WORD_MAX is never read, stays where it is, and is told to a person once. A word is removed with `forget` once the tick
-    has applied it and saved its state."""
+    # the caller removes a word with `forget` only once it has applied it and saved its state
     return [(unit, entry, said) for unit in units if ITEM_ID.fullmatch(str(unit)) for entry, said in unit_words(ws, name, unit, now)]
 
 
@@ -1004,7 +877,6 @@ def forget(ws, name, unit, entry):
 
 
 def once(ws, name, key, now):
-    """True the first time `key` is asked about, and never again: for a note the agent writes once."""
     told = load(ws, name, 'told')
     if key in told:
         return False
@@ -1013,15 +885,12 @@ def once(ws, name, key, now):
 
 
 def not_an_approver(ws, name, row, units, now):
-    """The note that a reply to a question a unit waits on is not an approver's, so the wait stays: one for each unit, on the tick
-    that first reads that reply and never again for it."""
     return [f"{u}: {shown(row.get('by'), 60)} replied to {row.get('key')} and is not an approver, so the wait stays"
             for u in units if once(ws, name, f"outsider:{row.get('id')}:{u}", now)]
 
 
 def tell(ws, name, keys, text, now, every=DAY, research='', urgent=False):
-    """Tell a person through the ask slot, unless every subject in keys was told within `every` seconds. True when sent, or
-    held for people hours when it is not urgent."""
+    # True when sent, and also when held for people hours
     told = load(ws, name, 'told')
     if all(k in told and now - told[k] < every for k in keys) or not notify(ws, name, text, research, urgent, now):
         return False
@@ -1030,15 +899,12 @@ def tell(ws, name, keys, text, now, every=DAY, research='', urgent=False):
 
 
 def unranked(ws, name, labels, now):
-    """Tell a person once of each severity label that ranked critical because it maps to no rank."""
     for label in sorted(labels):
         tell(ws, name, [f'unranked:{shown(label, 40)}'], severity.unmapped(label), now, every=float('inf'))
 
 
 def question(ws, name, subject, text, research='', now=None):
-    """Put one question, in the shape `shaped` builds, to the approvers through the ask slot: its key, which `replies` reads
-    the answers by, or None when the slot took none or the question is out of its form, and then a person is told once that
-    it was not asked. `research` is what the question rests on, paths and ids a person is not shown: `questions` prints it."""
+    # None when nobody was asked, so there is no answer to wait for
     text = f'{name}: {text}'
     why = unfit(text, asking=True)
     if why:
@@ -1053,15 +919,13 @@ def question(ws, name, subject, text, research='', now=None):
 
 
 def open_questions(ws, name):
-    """[(key, subject, research)] of the questions asked under this agent's name that no approver has replied to."""
     said = {str(e.get('key')) for e in replies(ws)
             if any(common.same(str(e.get('by') or ''), a) for a in common.listed(approval.approved_config(ws), 'approvers'))}
     return [(k, q['subject'], q['research']) for k, q in load(ws, name, 'research').items() if k not in said]
 
 
 def replies(ws):
-    """Every reply in the ask slot's records, oldest first, once `ask poll` has fetched the new ones into them. A poll prints
-    only what the records lack, so a reply another agent's poll fetched first is read here, never lost."""
+    # a poll prints only what the records lack, so one another agent's poll fetched is read from the records
     slot_rows(ws, 'ask', 'poll')
     try:
         return [e for events in approval.bridge_events(ws) for e in events if e.get('ev') == 'answer']
@@ -1070,8 +934,7 @@ def replies(ws):
 
 
 def item_rows(ws, verb, word):
-    """(rows, '') of one tracker read, `search <word>` or `read <id>`, each row with a plain id; (None, '') when the team
-    fills no tracker; (None, why) when it did not answer. A read only: an agent writes to an item through `written`."""
+    # a read only: an agent writes to an item through `written`
     if verb not in ('search', 'read'):
         raise ValueError(f'item_rows reads, and {verb} is not a read')
     text, why = answered(ws, 'tracker', verb, word)
@@ -1088,7 +951,6 @@ def item_rows(ws, verb, word):
 
 
 def items_agent(ws):
-    """The tracker name of the agent that works this workspace's items, or None when it runs none."""
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
             cfg = spec(ws, f.stem)
@@ -1100,7 +962,6 @@ def items_agent(ws):
 
 
 def masked(text):
-    """`text` with each file path, hash and state key of it named by its kind; links stay."""
     def mask(piece):
         for pattern, word in MASKS:
             piece = pattern.sub(lambda m: (m.group(0)[0] if m.group(0)[0] in ' ([`"\'' else '') + word, piece)
@@ -1116,9 +977,7 @@ def hold(ws, name, text, research=''):
 
 
 def release_held(ws, name, now):
-    """What was held outside people hours goes out as one notice when they start, and each is kept in full for `questions`. It
-    stays held when the ask slot fails; with no ask slot the record is all there is. One try an hour, of no more than that
-    record holds: a slot can post and then fail, and a person needs time to read one lot before the next pushes it out."""
+    # one try an hour: a slot can post and then fail, and a person needs time to read one lot
     held, told = load(ws, name, 'held'), load(ws, name, 'told')
     if not held or not hours.open_now(ws, 'people_hours', now):
         return
@@ -1137,7 +996,6 @@ def release_held(ws, name, now):
 
 
 def keep_notice(ws, name, text, research):
-    """The full text as sent, in the record `questions` prints."""
     full, held = shown(f'{name}: {text}', RECORD_CHARS), load(ws, name, 'notices')
     seq = max((int(k) for k in held), default=0) + 1
     kept = dict(list(held.items())[-(NOTICES_KEPT - 1):])
@@ -1146,10 +1004,7 @@ def keep_notice(ws, name, text, research):
 
 
 def notify(ws, name, text, research='', urgent=False, now=None):
-    """How anything here tells the team, as one line naming the sender; only `release_held` sends besides it, what was held.
-    A notice says which thing, its state and one line of why: it reaches a channel more people read than the item, so no body, comment, reply or payload goes in, and the
-    line and its cap bound whatever a caller lets slip. A file path, hash or state key in it goes out as its kind in words:
-    the full text and its `research` stay in the record `questions` prints."""
+    # a notice reaches more people than its item: no body, comment, reply or payload goes in
     if not urgent and not hours.open_now(ws, 'people_hours', now):
         hold(ws, name, text, research)
         return True
@@ -1162,21 +1017,17 @@ def post(ws, name, text):
 
 
 def shaped(question, risk, flagged, options, recommended, why):
-    """The text of a question in the one shape: the question, `Risk:`, `Flagged:`, two or three lettered answers and
-    `Recommended:`, each line cut to what `unfit` allows."""
     lines = [question, f'Risk: {risk}', f'Flagged: {flagged}', *(f'{c}) {o}' for c, o in zip('abc', options)),
              f"Recommended: {recommended}, {str(why).rstrip('.')}."]
     return ''.join(shown(l, ASK_CHARS) + '\n' for l in lines)
 
 
 def internal(text):
-    """What kind of internal name `text` holds, or None: a state key, a file path or a hash. Item ids and links are not."""
     plain = URL.sub(' ', str(text))
     return next((kind for kind, pattern in INTERNAL if pattern.search(plain)), None)
 
 
 def unshaped(lines):
-    """Why a question's lines are out of the shape, or None."""
     letters = [l.strip()[0] for l in lines if OPTION.match(l)]
     if letters not in (list('ab'), list('abc')):
         return f'it offers {len(letters)} lettered answers, and a question under an agent\'s name offers two or three answers (a, b, c)'
@@ -1193,15 +1044,12 @@ def unshaped(lines):
 
 
 def lettered(text):
-    """A question with its answer letters, and the recommended one, in lower case, as every ask slot reads them."""
+    # every ask slot reads the answer letters in lower case
     question, end, rest = str(text).lstrip().partition('\n')
     return question + end + UPPER_LETTER.sub(lambda m: m[0][:-1] + m[0][-1].lower(), rest)
 
 
 def unfit(text, asking=False):
-    """Why a notice, or a question, written under an agent's name is out of its form, or None. A notice is one line. A
-    question is the question, `Risk:`, `Flagged:`, two or three lettered answers and `Recommended:`, each line at most
-    ASK_CHARS. Neither holds a file path, a hash or the agent's own state key."""
     lines = [l for l in str(text).splitlines() if l.strip()]
     kind = internal(text)
     if kind:
@@ -1219,7 +1067,7 @@ def unfit(text, asking=False):
 
 
 def ledger(ws, sid, kind, ev, **fields):
-    """One line in the session ledger `sid`; the path, so the tick shares it."""
+    # returns the path for the tick to share: `share` itself adds only the ledger of the day
     event.emit(ws, event.emit_args(sid=sid, kind=kind, ev=ev, **fields))
     return Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
 
@@ -1229,7 +1077,7 @@ def day_file(ws, name, now):
 
 
 def day_sid(ws, name, now):
-    """The name of the agent's ledger of the day, with an x added while a file of that name cannot be read."""
+    # a file that cannot be read is left for a person, and the day goes on in one with an x added
     sid = f'{name}-{datetime.fromtimestamp(now, timezone.utc):%Y%m%d}'
     while common.skipped_files(common.session_ledger(ws, sid)[1]):
         sid += 'x'
@@ -1237,7 +1085,6 @@ def day_sid(ws, name, now):
 
 
 def day_ledger(ws, name, kind, now):
-    """The sid of the agent's ledger of the day, opened with its start line when the caller has a line to write."""
     sid = day_sid(ws, name, now)
     if not any(e.get('ev') == 'start' for e in common.session_events(ws, sid)):
         ledger(ws, sid, kind, 'start', subject=name)
@@ -1245,8 +1092,6 @@ def day_ledger(ws, name, kind, now):
 
 
 def diary(ws, name, kind, now, ev, **fields):
-    """One line in the agent's ledger of the day, which the day's first line opens, so a tick that writes none opens none.
-    Its workers keep no ledger of their own: their start, end and usage go here. The path, so the tick shares it."""
     return ledger(ws, day_ledger(ws, name, kind, now), kind, ev, **fields)
 
 
@@ -1255,7 +1100,7 @@ def green_step(ws, name, kind, now, step, item, **fields):
 
 
 def remembered(ws, sid, rel, text):
-    """Write a memory file through the write rules: the journal on a shared folder, a file the tick commits on git."""
+    # on git the file is only written here: the tick that calls it commits it
     f = Path(ws) / rel
     if common.storage_of(ws) == 'files':
         event.journal_write(ws, sid, rel, text)
@@ -1271,7 +1116,7 @@ def memory_text(ws, rel, seed):
 
 
 def candidate(ws, sid, rel, seed, entry):
-    """Append a candidate entry to a memory file. A candidate is never a standard: a person accepts or declines it."""
+    # never a standard: a person accepts or declines it
     return remembered(ws, sid, rel, memory_text(ws, rel, seed) + entry)
 
 
@@ -1281,12 +1126,7 @@ ISSUE = re.compile(r'^## issue-(\d+):', re.M)
 
 
 def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply, seen='seen again', urgent=False, worker=False, number=None):
-    """A new entry in the known-issues register under the agent's ledger of the day, as the register's write rules say,
-    and its line at the top of For review: the path. When an entry carries the fingerprint already it gets one dated
-    sighting line naming the ledger, at most one a day and none on the day it was made, and its status and its For review
-    line stay as they are: the path, or None when there is no sighting to add. `urgent` marks the entry escalated, on a new
-    entry and on an existing one. A `worker` entry says it is a worker's unverified report, and an entry that says so never
-    stands in for one the agent makes, nor the reverse. The entry claims live state, so it carries its stamp."""
+    # a worker's unverified entry never stands in for one the agent makes, nor the reverse
     text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
     sid, day = day_ledger(ws, name, kind, now), f'{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}'
     failure = UNVERIFIED * worker + failure
@@ -1307,14 +1147,10 @@ def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, ap
 
 
 def escalation(urgent, day):
-    """The words an urgent entry adds to its status line: `escalated`, or `escalated-pending` for one whose notice shares the tick's
-    one notice with another."""
     return f", {'escalated-pending' if urgent == 'pending' else 'escalated'} (approvers, {day})" if urgent else ''
 
 
 def find_entry(text, fingerprint, worker):
-    """Where the entry that carries `fingerprint` starts, or None: of a worker's unverified reports when `worker`, else of the
-    entries the agent made."""
     for found in re.finditer(rf'^## issue-\d+: (.*)\nFingerprint: {re.escape(fingerprint)}\n', text, re.M):
         if found[1].startswith(UNVERIFIED) == worker:
             return found.start()
@@ -1322,8 +1158,6 @@ def find_entry(text, fingerprint, worker):
 
 
 def sighted(ws, sid, text, start, day, seen, urgent):
-    """The register's `text` with one sighting added to the entry that starts at `start`, written; None when the entry
-    already has one that day or was made that day and is not newly escalated. Only an entry still for review is escalated."""
     end = text.find('\n## ', start)
     end = len(text) if end < 0 else end + 1
     block = text[start:end]
@@ -1363,8 +1197,7 @@ FAILURE_LINE = re.compile(r"[A-Za-z0-9][\w .,:;'()#@+/=-]{0,159}", re.ASCII)
 
 
 def outside_fault(entries, fd):
-    """Why a worker's outside list is refused, in words that quote none of its values, else None. `fd` is its folder, where
-    each evidence hash must name a file that hashes to it."""
+    # names the fault and never quotes a value: the list is a worker's text
     if not isinstance(entries, list):
         return 'it is not a list'
     if len(entries) > OUTSIDE_LIMIT:
@@ -1392,12 +1225,11 @@ NOTICE_ROOM, NOTICE_SPARE = 280, 20
 
 
 def worker_fingerprint(name, fingerprint):
-    """A worker's fingerprint under the agent's own namespace, so it never matches one the agent writes for itself."""
+    # never matches one the agent writes for itself
     return f'outside:{name}:{fingerprint}'
 
 
 def entry_of(ws, fingerprint):
-    """(number, failure, status) of the worker's unverified entry that carries the fingerprint, or None."""
     text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
     at = find_entry(text, fingerprint, True)
     found = at is not None and re.match(r'## issue-(\d+): ' + re.escape(UNVERIFIED) + r'(.*) \(\d{4}-\d\d-\d\d, [^()\n]*\)\nFingerprint: .*\nStatus: (.*)\n', text[at:])
@@ -1405,8 +1237,7 @@ def entry_of(ws, fingerprint):
 
 
 def issue_number(ws, failure):
-    """The number of a new known-issues entry, reserved the way a session reserves one. A reservation the team branch refuses
-    leaves the highest local number plus one, which the push check then refuses with its reason."""
+    # the fallback is a number nobody reserved, which the push check refuses with its reason
     title = mask.mask(re.sub(r'[\x00-\x1f\x7f|]+', ' ', failure)).strip()[:120] or 'known issue'
     try:
         return int(ids.reserve(ws, 'issue', title).rsplit('-', 1)[1])
@@ -1416,12 +1247,7 @@ def issue_number(ws, failure):
 
 
 def outside(ws, name, cfg, units, now):
-    """(register files written, notes) of the defects the workers of these units saw outside their items, read from
-    `sessions/<unit>/outside.json` after the tick saved each item's own state. Every entry and sighting says it is a worker's
-    unverified report. At most one urgent notice goes per call: the first new urgent entry is escalated and named in it with its
-    one plain failure line, the others are recorded `escalated-pending` and listed in it by fingerprint. Nothing in a worker's
-    folder stops the tick: whatever breaks is told once, never with a value of the file, and the file is left in place, read
-    again only when a caller passes its unit again (an agent passes a unit on the tick its worker hands over)."""
+    # the caller saves each item's state first; a file left in place is read again only when its unit is passed again
     files, notes, fresh, waiting = [], [], [], []
     for unit in units:
         try:
@@ -1447,7 +1273,6 @@ def broke(ws, name, unit, e, now):
 
 
 def alert(ws, name, fresh, now):
-    """True when the one urgent notice of the tick is sent, naming the first new urgent entry and listing the rest by fingerprint."""
     (unit, number, failure, fp), rest = fresh[0], fresh[1:]
     head, tail = f'{unit}: urgent defect outside its item, from a worker of {name}: ', f' (issue-{number}, {fp}).'
     text = head + shown(failure, max(20, min(80, NOTICE_CHARS - NOTICE_SPARE - len(head) - len(tail)))) + tail
@@ -1468,13 +1293,7 @@ def set_aside_as(fd, to):
 
 
 def read_outside(ws, name, cfg, unit, now, fresh):
-    """(register files written, notes, what to do once the urgent notice is sent or None) of one worker's outside list: each
-    entry a known-issues entry or, when its fingerprint is there, a dated sighting that changes nothing else of that entry; an
-    urgent one escalates an entry only while it is still for review, and a new urgent one is appended to `fresh` for the notice.
-    A file that is not valid is refused whole, told once without a value of it, and kept as `outside.refused`; the item's own
-    report is never touched. A file is taken once by the hash of its bytes, kept in the agent's state, so a name the worker
-    made a folder, which no rename can replace, never has it taken twice. The file is worker text: only its plain fields go
-    anywhere, and nothing in it is run."""
+    # taken once by the hash of its bytes: a worker can put a folder at the new name, and no rename replaces it
     try:
         fd = walked(Path(ws) / 'sessions', (unit,))
     except OSError:
@@ -1684,17 +1503,13 @@ NO_LIST = 'the session list was not read'
 
 
 def last_turn(ws, session):
-    """What a session last said, from the runtime's log of it: its last few lines as one line a person reads, or ''."""
     text = runtime.log(session, runtime.of(worker_config(ws)))[0]
     lines = [l.strip() for l in str(text or '').splitlines() if l.strip()]
     return shown(' '.join(lines[-TURN_LINES:]), NOTICE_CHARS)
 
 
 def prompts(ws, name, cfg, pool, waits, now):
-    """A worker the runtime lists as waiting is waiting on a prompt nobody is there to answer: what it asked is read from its
-    log and parked on its item, a blocker row of cause `prompt` and a `block` line in one step, and the worker is stopped. The
-    item waits until a person fixes its brief. A blocked worker is no such wait: its last turn is read and told, and it is left
-    running. A list that cannot be read changes nothing. (the notes, the ledger and record files written)"""
+    # a blocked worker waits on no prompt, so it is told and left running
     watched = {u: recorded(ws, name, u) for u in sorted(pool) if runtime.is_id(recorded(ws, name, u))}
     if not watched:
         return [], []
@@ -1746,10 +1561,7 @@ def run_cell(text):
 
 
 def recovery_plan(ws, name):
-    """{unit: (outcome, detail)} for each unit that holds a worker: `live` (its session runs), `finished` (the runtime says it
-    is done), `resume` (stopped, or the list no longer names it), `held` (not an agent's to act on, detail why) or `unknown`
-    (no id recorded, judged from the unit's records: detail `finished` when its report names a commit, else `new`). None
-    when the session list cannot be read."""
+    # None when the session list cannot be read, which says nothing about any worker
     rows = listed(ws)[0]
     if rows is None:
         return None
@@ -1772,7 +1584,6 @@ def recovery_plan(ws, name):
 
 
 def not_resumed(ws, name, unit, old, now):
-    """The note of a worker that a list read now does not call for resuming, or None."""
     outcome, detail = (recovery_plan(ws, name) or {}).get(unit, ('held', NO_LIST))
     if outcome == 'resume':
         return None
@@ -1780,9 +1591,6 @@ def not_resumed(ws, name, unit, old, now):
 
 
 def resumed(ws, name, cfg, unit, old, pool, now):
-    """The note for one worker relaunched from its recorded session: with the interrupted line, the id recorded anew, and the
-    replaced session stopped when the runtime still lists it running under another id. A resume that fails starts a new worker
-    from the unit's records."""
     if python_or_told(ws, name, now):
         return Held(f'{unit}: not resumed yet, as {NO_PYTHON}. It keeps its place and the next tick tries again.')
     turn = last_turn(ws, runtime.short(old))
@@ -1834,9 +1642,7 @@ def resumed(ws, name, cfg, unit, old, pool, now):
 
 
 def recover(ws, name, controller, now=None):
-    """Once per controller start, sort each unit that holds a worker into resume, finished, live or unknown and act on it: a
-    `resume` relaunches the worker from its recorded session (`resumed`), an unknown one with no finished work in its records
-    is left for the tick to start fresh. A list that cannot be read refuses and changes nothing. (the word, the notes)"""
+    # once per controller start; a list that cannot be read changes nothing, and a later tick tries again
     now = now or time.time()
     spec(ws, name)
     moved_once(ws)
@@ -1876,8 +1682,7 @@ def recover(ws, name, controller, now=None):
 
 
 def handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
-    """Apply a card worker's handover: every outward act from its files, through the one place that does them. False when
-    its commit waits for the test environment's lock, so its word stays for the next tick."""
+    # False keeps the worker's word for the next tick, which tries the handover again
     sent = {}
     went_in = colours.in_colour(ws, item)
     if went_in != 'green':
@@ -1927,8 +1732,7 @@ def asked(ws):
 
 
 def wait(ws, name, item, key):
-    """A worker's word that its item waits on a person, left for the tick. The item then leaves the pool, so the answer
-    starts a worker for it again, and keeps its place under the cap until then."""
+    # the item leaves the pool at the next tick, so the answer starts a worker for it again
     spec(ws, name)
     if item not in load(ws, name, 'pool'):
         raise SystemExit(f'agent.py: {name} has no worker on {item}, so there is nothing to hold')
@@ -1939,8 +1743,7 @@ def wait(ws, name, item, key):
 
 
 def handover(ws, name, item):
-    """A card worker's last word, left for the tick: its commit, proof and question are already files in its record, and
-    acting outward from the worker would skip the pause, the damaged-state check and the lock the tick holds."""
+    # acting outward from the worker would skip the pause, the damaged-state check and the tick's lock
     spec(ws, name)
     if item not in load(ws, name, 'pool'):
         raise SystemExit(f'agent.py: {name} has no worker on {item}, so there is nothing to hand over')
@@ -1961,15 +1764,13 @@ def age_hours(ws, rel, now):
 
 
 def ticked(ws, name):
-    """(when agent `name` last ticked, whether it ticks in this clone, the state it shared). An agent in this clone is read
-    from its own files; one in another clone from what it shared, an hour coarser."""
+    # an agent in another clone is read from what it shared, which can be an hour old
     beat, far = mark(ws, name, 'beat'), shared(ws, name)[1]
     here = beat.exists() and beat.stat().st_mtime >= when(far.get('beat'))
     return (beat.stat().st_mtime if here else when(far.get('beat'))), here, far
 
 
 def holder_ticked(ws, holder):
-    """When the agent that holds a claim last ticked, or None for a holder that is not one of this workspace's agents."""
     name = str(holder).removeprefix('agent ')
     if name == holder or not re.fullmatch(r'\w[\w.-]*', name) or not (Path(ws) / 'agents' / f'{name}.yaml').is_file():
         return None
@@ -1982,8 +1783,6 @@ def closed(ws, item):
 
 
 def swept(ws, cfg, now, dry):
-    """The claims sweep: released lines for claims whose item is done, and (subject, line) for each stale claim. A done
-    item's test-environment lock on this machine goes once its claim is released, and that line says it."""
     hours, done = float(cfg.get('claim_hours', 8)), lambda item: closed(ws, item)
     lines, stale = outward.swept(ws, done, hours, now, dry)
     more, later = claims.swept(ws, done, lambda holder: holder_ticked(ws, holder), hours, now, dry)
@@ -1997,8 +1796,6 @@ NEVER_DAYS = 7
 
 
 def team_commits(ws, since, now):
-    """(tip, [(commit, author)]) of the team branch's commits after `since`, or in the last NEVER_DAYS days when there is
-    none to start from, oldest first. (None, []) when the branch cannot be read."""
     tip = next((t for ref in (common.team_ref(ws), f'refs/heads/{common.branch_of(ws)}')
                 for ok, t in [common.git(ws, 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}')] if ok), None)
     if not tip:
@@ -2010,8 +1807,7 @@ def team_commits(ws, since, now):
 
 
 def approved(ws, commit, paths):
-    """Whether the commit carries the yes the push hook accepts for each control path it changes. Its records are on the
-    team's copy already, so each is read as the hook reads a standing one."""
+    # its records are on the team's copy already, so each is read as the push hook reads a standing one
     try:
         approvers = common.listed(common.parse_yaml(prepush.at(ws, f'{commit}^', 'workspace.yaml')), 'approvers')
         ledger, [message] = prepush.records(ws, commit), prepush.messages(ws, '-1', commit).values()
@@ -2024,9 +1820,7 @@ def approved(ws, commit, paths):
 
 
 def never_changed(ws, name, now, dry):
-    """(rank, text, key) for each commit on the team branch that changes a control path with no approver's yes, whoever
-    it names as author: an agent with a shell can write any author name. Each commit is read once: the last one read,
-    and those found and not yet told, stay in the monitor's own state, where no worker writes."""
+    # whoever the commit names as author: an agent with a shell can write any name
     scan = load(ws, name, 'scanned')
     told = load(ws, name, 'told')
     flagged = {k: v for k, v in (scan.get('flagged') or {}).items() if k not in told}
@@ -2089,7 +1883,6 @@ def findings(ws, name, now, fetch=True, dry=False):
 
 
 def monitor(ws, name, now=None, dry=False):
-    """`dry` is a trial tick: it says what it would tell, and posts, shares and remembers nothing."""
     now = now or time.time()
     if dry:
         freed, stale = swept(ws, spec(ws, name), now, True)
@@ -2111,8 +1904,7 @@ def monitor(ws, name, now=None, dry=False):
 
 
 def deploys(ws, item, now):
-    """(rows, None): the item's production deploys from the code host's optional step, oldest first, none while it is not
-    live; (None, None) when the team has not filled the step; (None, why) when its answer cannot be used."""
+    # (None, None) when the team has not filled the step, no rows while the item is not live
     prog = Path(ws) / 'slots' / 'code-host'
     if not prog.is_file():
         return None, None
@@ -2129,9 +1921,6 @@ def deploys(ws, item, now):
 
 
 def opened(ws, item, now):
-    """(watch, why): the item's window opens at its latest production deploy and names the builds production ran before its
-    change; at this tick when the team has not filled the step, or when its answer cannot be used, which `why` says. The
-    watch is None while the item is not live."""
     rows, why = deploys(ws, item, now)
     if not rows:
         return (None, None) if rows == [] else ({'since': now}, why)
@@ -2142,7 +1931,7 @@ def opened(ws, item, now):
 
 
 REVERT = 'git revert -m 1'
-# the code host answers open-review with its own request id: a bare name or number (`R7`, `12`) or `<repo>#<n>`; it starts with a letter or digit
+# the code host's own id for the request it opened: `R7`, `12` or `<repo>#<n>`
 REVIEW_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}(?:#[0-9]{1,20})?', re.ASCII)
 REVERT_BRANCH = re.compile(r'revert/[\w.#-]{1,100}', re.ASCII)
 ALARM_ID = re.compile(r'\w[\w./#:-]{0,79}', re.ASCII)
@@ -2161,9 +1950,6 @@ def untell(ws, name, key):
 
 
 def checked(ws, name, cfg, now, dry, cache):
-    """(failing, unknown): one line each for the checks of every system the definition lists that are failing, and for those
-    the monitoring could not give a verdict on (a check that never ran, a slot that gave no answer or no checks). A system is
-    asked once for a tick: `cache` holds what it answered. A slot with no answer is told once per outage."""
     bad, unknown = [], []
     systems = common.listed(cfg, 'systems')
     if not systems:
@@ -2196,10 +1982,6 @@ def checked(ws, name, cfg, now, dry, cache):
 
 
 def checkpoint_read(ws, name, cfg, points, watch, now, dry, cache):
-    """(verdict, failing, unknown, the checkpoints now recorded) of one item at this tick. A checkpoint reached is read once;
-    one a later checkpoint was reached before this tick is missed, never read late as if nothing was skipped. A read that gives
-    no verdict (a check that never ran, a monitor that did not answer) records nothing and is read again at the next tick, until
-    UNREAD_HOURS have passed and the checkpoint is missed."""
     since, recorded = float(watch['since']), {k: dict(v) for k, v in (watch.get('checkpoints') or {}).items()}
     due = [h for h in points if f'{h:g}' not in recorded and now >= since + h * 3600]
     bad, unknown = list(watch.get('bad') or []), list(watch.get('unknown') or [])
@@ -2233,9 +2015,7 @@ def checkpoint_lines(points, since, recorded, interval_minutes):
 
 
 def revert_draft(ws, name, cfg, item, commits, reason, now):
-    """(what the notice says, the record's lines, the review request or None) of the revert a failed watch drafts. It runs the
-    definition's revert program for a branch and opens a review request for it; it never merges and never pushes: a person
-    merges the request or not."""
+    # never merges and never pushes: a person merges the request or not
     command = f"{REVERT} {' '.join(commits)}" if commits else f"{REVERT} <the change's merge commit>"
     lines = ['## Revert', '',
              f"Merge commits of the change: {' '.join(commits)}" if commits else f'The code host names no commit for {item}: it names no commit for its deploys, so read it from the review request that carried the change.',
@@ -2276,8 +2056,7 @@ def revert_draft(ws, name, cfg, item, commits, reason, now):
 
 
 def kept_check(ws, name, item, rec):
-    """The close of a watch, written from the agent's own `closed` state, never read back from the record: the text a code
-    host or a monitor sent cannot forge it. Before a close, the `check:` line a person wrote in the record is kept."""
+    # a close comes from the agent's own state: text from outside could forge one in the record
     closed = load(ws, name, 'closed').get(item)
     if isinstance(closed, dict):
         return f"\ncheck: {closed.get('check', '')}\n\nClosed: {closed.get('at', '')}\n"
@@ -2397,8 +2176,6 @@ def release(ws, name, now=None, dry=False):
 
 
 def close_watch(ws, name, item):
-    """None once the failed watch of `item` is closed, else why it is not: a close needs the `check:` line a person wrote in
-    the record, naming the check that would catch the failure next time (checks.py)."""
     rec = Path(ws) / 'sessions' / 'release-monitor' / f'{item}.md'
     if not ITEM_ID.fullmatch(str(item)) or not rec.is_file():
         return f'there is no watch record for {shown(item, 60)}'
@@ -2424,10 +2201,6 @@ def alarm_field(text, field):
 
 
 def alarm_pass(ws, name, cfg, now, dry):
-    """The alarms of the systems this definition lists. Each firing gets a record a person writes the action taken in; an alarm
-    whose runbook entry names no action is told once when it starts, and one that has fired over `alert_action_hours` with
-    no action recorded goes to the approvers once. A check with 3 false alarms, or 3 windows with no action, in 30 days is
-    proposed for a fix or removal once, unless its runbook entry says `security: yes`: that is only told, never removed."""
     notes = []
 
     def say(keys, text, research=''):
@@ -2521,7 +2294,7 @@ def alarm_pass(ws, name, cfg, now, dry):
     return notes
 
 
-# the core's own kinds: a tick here, or the core module that holds tick and FIELDS. A part declares the rest (`declared`).
+# the core's own kinds: a tick here, or the module that holds tick and FIELDS; a part declares the rest
 KINDS = {'card': tick, 'monitor': monitor, 'release': release, 'review': 'review_agent'}
 FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
           'monitor': 'interval: 15\nwatches:\n  - <agent name>\nstuck_hours: 8\ndirty_hours: 1\n',
@@ -2529,9 +2302,7 @@ FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nlaunch: agents/launch
 
 
 def declared():
-    """({kind: its module file}, {kind: why it is refused}) of the agent kinds the installed parts declare under
-    agent_kinds: in their module.md, each a kind and the file in the part that holds its tick and FIELDS. Only parts
-    installed beside the core at its version count, never a folder in the workspace, which a worker can write."""
+    # never from a folder in the workspace, which a worker can write
     import setup
     by = {}
     for part, top in sorted(setup.installed_parts().items()):
@@ -2559,13 +2330,10 @@ def declared():
 
 
 def kinds():
-    """Every kind an agent can be now: the core's, then those the installed parts declare."""
     return [*KINDS, *declared()[0]]
 
 
 def kind_module(kind):
-    """The module that holds a kind's tick and FIELDS, None for a tick in this file; SystemExit saying why for a kind there
-    is not, or one refused."""
     if kind in KINDS:
         return importlib.import_module(KINDS[kind]) if isinstance(KINDS[kind], str) else None
     found, refused = declared()
@@ -2582,14 +2350,11 @@ def kind_module(kind):
 
 
 def kind_of(kind):
-    """(tick function, definition fields) of a kind, or SystemExit naming the kinds there are."""
     mod = kind_module(kind)
     return (mod.tick, mod.FIELDS) if mod else (KINDS[kind], FIELDS[kind])
 
 
 def interval(ws, cfg):
-    """Minutes between an agent's ticks: its kind's own reading of them when the kind has one (a findings agent's is its
-    setup's), else its definition's."""
     try:
         own = getattr(kind_module(str(cfg.get('kind'))), 'interval', None)
     except SystemExit:
@@ -2602,7 +2367,7 @@ def run_tick(ws, name, now=None):
 
 
 def new(ws, name, kind):
-    """agents/NAME.yaml from the kind's fields. A control file: the gate asks an approver before it is shared."""
+    # a control file: the gate asks an approver before it is shared
     fields = kind_of(kind)[1]
     f = Path(ws) / 'agents' / f'{name}.yaml'
     if f.exists():

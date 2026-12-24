@@ -60,7 +60,7 @@ def out(*rows):
 
 
 def credential_file(path):
-    """The hook list's rule for a file named like a credential, kept small: this file is copied alone into a team's slots."""
+    # the hook list's rule kept small, as a team copies this file alone: core/scripts/hooks.py has the whole one
     parts, name = Path(path.casefold()).parts, Path(path.casefold()).name
     env = re.fullmatch(r'\.env(?:\.[\w.-]+)?', name) and not re.fullmatch(r'\.env\.(?:example|sample)', name)
     return bool(env or name.endswith('.settings.json') or (name in ('settings.json', 'settings.local.json') and {'.claude', '.pi'} & set(parts))
@@ -77,14 +77,13 @@ def text_of(path):
 
 
 def headed(text):
-    """A draft as (fields, body): `name: value` lines up to the first blank line, then the body."""
     head, _, body = text.partition('\n\n')
     fields = dict(re.findall(r'(?m)^([a-z-]+):[ \t]*(.*)$', head))
     return (fields, body.strip()) if fields else ({}, text.strip())
 
 
 class Store:
-    """One JSON file under the shared folder, changed under a lock so two clones never lose each other's write."""
+    # changed under a lock, so two clones never lose each other's write
     def __init__(self, name, empty):
         self.path, self.empty = home() / f'{name}.json', empty
 
@@ -466,7 +465,6 @@ def evidence(verb, args):
 
 
 def settling(args):
-    """The four parts of a settle, or Refused: each named, and the expiry a date after today and at most 90 days out."""
     named = [*args, '', '', '', ''][:4]
     missing = [what for what, a in zip(('the finding id', 'the rule id', 'the approver', 'the expiry date'), named) if not a.strip()]
     if missing:

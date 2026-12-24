@@ -34,7 +34,7 @@ def git(repo, *args):
 
 
 def pin(source, today=None):
-    """What a stamp cites for one source: its folder name and its commit, never where it sits on this machine."""
+    # never where it sits on this machine: the stamp is read on others
     source = Path(source).resolve()
     ref = git(source, 'rev-parse', '--short=12', 'HEAD') if (source / '.git').exists() else None
     if ref:
@@ -75,7 +75,6 @@ def inventory_problems(text):
 
 
 def replay_setting(ws):
-    """(on or off, the test environment's name), from `runbooks:` in workspace.yaml. Absent is off."""
     f = Path(ws) / 'workspace.yaml'
     block = re.search(r'(?m)^runbooks:[^\n]*\n((?:[ \t]+[^\n]*\n?|\n)*)', f.read_text(encoding='utf-8') if f.is_file() else '')
     keys = dict(re.findall(r'(?m)^[ \t]+(\w+):[ \t]*([^#\n]*)', block.group(1))) if block else {}
@@ -99,7 +98,6 @@ def inside(ws, rel):
 
 
 def verify(ws, flow_rel, record_rel, today=None):
-    """Why the flow was not set to verified, or None once it was."""
     on, env = replay_setting(ws)
     if on != 'on':
         return ('replay is off in this workspace, so no flow becomes verified here. A person turns it on under runbooks: in '
@@ -143,10 +141,6 @@ OVERRIDES = 'sessions/callpath-overrides.md'
 
 
 def callpath(ws, bump, flows, untouched=(), override=None, today=None):
-    """(ok, lines): whether an item for the dependency bump `bump` may be made. Every flow named must be verified and not
-    edited since its replay; a flow with no runbook counts as not replayed. The steps the bump does not touch are always
-    listed as not proven. `override` is (who, why): with both given the gate opens and the override is appended to
-    sessions/callpath-overrides.md; with either empty it refuses."""
     lines, missing = [], []
     for name in flows:
         f = Path(ws) / 'runbooks' / 'flows' / f'{name}.md'

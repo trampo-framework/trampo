@@ -1829,6 +1829,22 @@ class Card(test_agent.World):
     def test_an_item_raised_to_red_while_the_worker_runs_has_its_handover_held(self):
         self.held_handover('red')
 
+    def test_a_ledger_a_worker_left_running_after_its_held_handover_wrote_is_not_read_as_a_run(self):
+        first = self.items[0]
+        self.tick()
+        self.raise_colour(first, 'amber')
+        self.hand(first, 'aaa1111')
+        self.tick()
+        self.assertNotIn(first, {**agent.load(self.bot, 'card-agent', 'pool'), **agent.load(self.bot, 'card-agent', 'waits')})
+        self.assertIn(first, agent.load(self.bot, 'card-agent', 'launched'))
+        for folder in (first, 'run-1'):
+            (self.bot / 'sessions' / folder).mkdir(parents=True, exist_ok=True)
+            (self.bot / 'sessions' / folder / 'run-ledger.md').write_text(
+                '| item | title | needs | worker | branch | review | next |\n| --- | --- | --- | --- | --- | --- | --- |\n'
+                '| W-77 | t |  | w | b | R-9 | n |\n')
+        runs, conflicts, damaged = run.trusted_runs(self.bot)
+        self.assertEqual(([r.name for r in runs], conflicts, damaged), (['run-1'], [first], []))
+
     def test_a_workers_question_is_asked_by_the_tick_and_the_waiting_item_holds_no_lock(self):
         first = self.items[0]
         self.tick()

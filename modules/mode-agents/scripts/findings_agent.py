@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""The findings agent, a kind this part declares: each tick reads the team's findings through the findings slot, as the
-setup the team agreed says, and starts one read worker (reader.py) per finding it takes up, from the one worker pool,
-items first. The worker proves the finding the setup's way and leaves one report, which a later tick reads, checks and
-records. It tells and asks; it never creates, claims or works an item, and writes nothing to where the findings come from.
-
-  agent.py --ws W run NAME     one tick (agents/NAME.yaml says kind: findings and setup: the name of findings/<name>.yaml)
-
-agents/NAME.yaml (kind: findings): setup, launch (a program that starts one read worker for a finding, its argument the
-finding's id, and the line that starts it in TRAMPO_START) and cap (its places while the team sets no pool). The
-setup's interval is the agent's.
-
-Each tick keeps a snapshot of what it read and gives every open finding at an acted rank, from a source the setup acts
-on, one disposition: a kind in DISPOSED, kept until it lapses. While any lacks one, the tick is not a pass.
-
-A finding whose worker reported a candidate reaches a person as the setup's output says: `item`, a draft in the form
-`tracker create` reads, one per source while it waits, with one ask and the item a person made from it read back;
-`ask`, one ask with the proof; `report`, one line in the file under reports/ the setup names. A no from an approver
-declines a draft's findings for good. Nothing is written to an item, and no item is created.
-"""
 import hashlib
 import json
 import os
@@ -108,21 +89,17 @@ def plural(n, noun, one='', many=''):
 
 
 def disposition(kind, given, lapses, now, reason=''):
-    """One finding's disposition as the agent keeps it, or None for a hold set to lapse more than HOLD_DAYS out."""
     if kind == 'hold' and lapses > now + HOLD_DAYS * DAY:
         return None
     return {'kind': kind, 'given': stamp(given), 'lapses': stamp(lapses), **({'reason': reason} if reason else {})}
 
 
 def counted(kept, now):
-    """Whether a kept disposition still disposes of its finding: a kind there is, and not lapsed."""
     return bool(kept) and kept.get('kind') in DISPOSED and when(kept.get('lapses')) > now
 
 
 def snapshot(ws, name, rows, raw, now):
-    """The open findings this tick read, kept in the agent's own state: ids, ranks, sources and statuses with the hash of
-    the slot's raw answer, never a subject or other field, which may carry advice or a secret. The day's first is
-    shared, for a later fix's proof to cite."""
+    # never a subject or another field, which may carry advice or a secret
     text = json.dumps({'at': stamp(now), 'sha256': hashlib.sha256(raw.encode('utf-8')).hexdigest(),
                        'findings': [{f: r[f] for f in ('id', 'rank', 'source', 'status')} for r in rows]}, indent=1) + '\n'
     mark(ws, name, 'snapshot', text)
@@ -134,9 +111,6 @@ def snapshot(ws, name, rows, raw, now):
 
 
 def stale(ws, name, cfg, setup, sources, now):
-    """({source: why} of each source the setup acts on whose reading no longer covers what it says, as the slot's `stale`
-    says, [the register, when an entry went in]). A coverage defect: one entry in the known-issues register and one ask,
-    told again only after the source covers it once more."""
     cut, wrote = {}, []
     for s in sources:
         key, why = f"stale:{s['source']}", s.get('stale')
@@ -157,9 +131,6 @@ def stale(ws, name, cfg, setup, sources, now):
 
 
 def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=None):
-    """({finding id: its disposition}, the notes listing each new or changed one) of this tick: the rule that settled it,
-    the ask a person has, a hold while a worker is on it or it waits under the cap, or its worker's proof or candidate,
-    which lasts while the finding is listed. Kept in the agent's state, and listed, never left there alone."""
     told, given, asked = load(ws, name, 'told'), {}, asked or {}
     for i, expires in settles.items():
         given[i] = disposition('rule', now, datetime.fromisoformat(expires).replace(tzinfo=timezone.utc).timestamp(), now)
@@ -188,8 +159,6 @@ def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=
 
 
 def unseen(ws, name, lacking, now):
-    """The not-a-pass line for the findings with no disposition, whatever else the tick did, told to a person once per
-    finding until it has one."""
     told, keys = load(ws, name, 'told'), {UNDISPOSED + i for i in lacking}
     gone = [k for k in told if k.startswith(UNDISPOSED) and k not in keys]
     if gone:
@@ -204,8 +173,7 @@ def unseen(ws, name, lacking, now):
 
 
 def set_aside(ws, name, aside, now):
-    """The not-a-pass note for the rows of the findings list that were left out, and each one told to a person once, by its id
-    or position and the field at fault, never a value: the other rows are used."""
+    # names the field at fault, never its value
     for label, field, why in aside:
         tell(ws, name, [f'aside:{label}:{field}'], f"{NOT_A_PASS}: {name} reads none of {label} as the findings slot printed it, "
              f"{why}; every other finding is read", now, every=float('inf'))
@@ -233,8 +201,6 @@ def narrow(setup, cls):
 
 
 def brief(ws, name, setup, row, cls):
-    """What the worker reads first, in the one file of its folder the tick writes: the finding, its class, the proof and
-    the output the setup names, and for a narrow source the sentence the worker judges it against."""
     try:
         (Path(ws) / 'sessions' / row['id']).mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -245,8 +211,7 @@ def brief(ws, name, setup, row, cls):
 
 
 def published(ws, name, row, now):
-    """(the brief's section on the package the finding's row names, a not-a-pass note or None). The tick reads its published
-    versions through the packages slot here, outside the worker's sandbox, which reaches no host."""
+    # read here, as the worker's sandbox reaches no host
     package, rows, why = row.get('package'), None, 'its row names no package'
     named = isinstance(package, str) and bool(package)
     if named:
@@ -272,8 +237,6 @@ def published(ws, name, row, now):
 
 
 def instructions(ws, cfg, setup, row, cls, versions=''):
-    """The read worker's brief: the core's brief for the setup's proof, the team's own method when it keeps one, the finding
-    and its package's published versions as data, and the one report it leaves."""
     parts = [findings_setup.proof_brief(setup['proof']).strip()]
     own = findings_setup.method(ws, cfg['setup'])
     if own:
@@ -284,8 +247,7 @@ def instructions(ws, cfg, setup, row, cls, versions=''):
 
 
 def cleared(ws, unit):
-    """Why an earlier report could not be removed before a new worker starts on the unit, else None: left there, it would
-    be read as the new worker's."""
+    # an earlier report left there would be read as the new worker's
     try:
         fd = walked(Path(ws) / 'sessions', (unit,))
     except FileNotFoundError:
@@ -304,7 +266,6 @@ def cleared(ws, unit):
 
 
 def shape(rec, unit):
-    """Why a report is not in its fixed shape, read the way slot.finding_rows reads a row, else None."""
     if not isinstance(rec, dict) or sorted(rec) != sorted(KEYS):
         return f"its keys are not {', '.join(KEYS)}"
     if not all(isinstance(v, str) for v in rec.values()):
@@ -328,8 +289,7 @@ def shape(rec, unit):
 
 
 def report(ws, unit):
-    """(the report the unit's worker left, None), or (None, why it is refused). The tick runs outside every sandbox, so
-    nothing is read through a link, and the evidence must hash to the name the report gives it."""
+    # the tick runs outside every sandbox, so nothing is read through a link
     try:
         fd = walked(Path(ws) / 'sessions', (unit,))
     except OSError:
@@ -356,14 +316,12 @@ def report(ws, unit):
 
 
 def reached(ws, name, keys, text, now):
-    """True when a person has the ask: told now, or within a day."""
     told = load(ws, name, 'told')
     return all(k in told and now - told[k] < DAY for k in keys) or tell(ws, name, keys, text, now)
 
 
 def put(ws, name, finding, kind, text, now, research=''):
-    """True when a person has a keyed question about the finding: one already open, or one asked now. The key is what
-    `answers_read` reads the replies by; with none, the finding's report waits for the next tick."""
+    # False when nobody was asked: the finding is asked about again on a later tick
     asked = load(ws, name, QUESTIONS)
     if finding in asked:
         return True
@@ -374,22 +332,17 @@ def put(ws, name, finding, kind, text, now, research=''):
 
 
 def worded(text, key):
-    """The reply with a bare answer letter read as its word: a is yes and b is no, as the questions of this agent offer them."""
+    # a is yes and b is no, as this agent's questions offer them
     letter = re.fullmatch(r'[\W_]*([ab])[\W_]*', re.sub(rf'(?<![\w-]){re.escape(key)}(?![\w-])', ' ', str(text or ''), flags=re.I), re.I)
     return {'a': 'yes', 'b': 'no'}[letter.group(1).lower()] if letter else str(text or '')
 
 
 def latest(answers, key, approvers):
-    """{approver: their latest reply on the question `key`}: a reply of anyone else is not one."""
     return {str(a.get('by')): a for a in answers if a.get('key') == key
             and any(common.same(str(a.get('by') or ''), who) for who in approvers)}
 
 
 def answers_read(ws, name, keep, now):
-    """The notes of the keyed questions about findings an approver answered since the last tick. A bare no declines the
-    finding, as a no on a draft does; a bare yes is recorded as that approver's decision, and the finding stays as it was
-    proven or escalated; a reply from someone who is not an approver, a reason or a question back leaves the question open.
-    Questions about a finding that left the list are dropped."""
     asked = {f: q for f, q in load(ws, name, QUESTIONS).items() if f in keep}
     open_ = {f: q for f, q in asked.items() if not q.get('answer')}
     notes, no = [], declined(ws, name)
@@ -415,10 +368,7 @@ def answers_read(ws, name, keep, now):
 
 
 def proved(ws, name, cfg, setup, pool, proofs, rows, now):
-    """Read the report of each worker in the pool that left one, record it in `proofs` and take it out of the pool, and ask
-    a person what needs one: an escalate, a report refused, and under no-major-upgrade each major candidate, one ask per
-    source and package. Nothing is written to where the finding comes from. A unit whose ask reached nobody stays in the
-    pool with its report unread, for the next tick. (the ledger lines written, the tick's notes)"""
+    # a unit whose ask reached nobody stays in the pool with its report unread, for the next tick
     read = {u: report(ws, u) for u in sorted(pool) if os.path.lexists(Path(ws) / 'sessions' / u / REPORT)}
     asks, majors = [], {}
     for unit, (rec, why) in read.items():
@@ -458,15 +408,12 @@ def proved(ws, name, cfg, setup, pool, proofs, rows, now):
 
 
 def proofs(ws, name):
-    """{finding id: {verdict, size, evidence, change, impact, asked, at}} for each listed finding whose worker left a report:
-    the verdict, size, evidence sha256, change and impact it gave, all None for a report refused; asked when it went to a
-    person (an escalate, a report refused, a major under no-major-upgrade); at, when it was read. What a later step reads to
-    settle a finding and to say what it proves."""
+    # a refused report holds None in all but `asked` and `at`
     return load(ws, name, 'proofs')
 
 
 def declined(ws, name):
-    """{finding id: when} of each finding an approver declined: never drafted again, and kept for good."""
+    # kept for good: never drafted again
     return load(ws, name, DECLINED)
 
 
@@ -475,19 +422,15 @@ def best(rec):
 
 
 def waiting_rows(ready):
-    """{row id: row} of the drafts a person has still to act on: no item made from them, none declined, a finding listed."""
     return {r: rec for r, rec in ready.items() if not (rec['item'] or rec.get('declined') or rec.get('gone'))}
 
 
 def queue(ws, name):
-    """[(row id, row)] of the ready queue: the drafts waiting for a person, worst rank first, then more findings, then the
-    oldest."""
     return sorted(waiting_rows(load(ws, name, READY)).items(),
                   key=lambda w: (best(w[1]), -len(w[1]['findings']), when(w[1]['defined']), int(w[0][1:])))
 
 
 def said_no(answers, key, approvers):
-    """Whether an approver's latest reply on the ask `key` is a bare no. A reply of anyone else, or a question back, is not."""
     latest = {str(a.get('by')): a for a in answers if a.get('key') == key
               and any(common.same(str(a.get('by') or ''), who) for who in approvers)}
     return any(approval.says_no(worded(a.get('text'), key), key) for a in latest.values())
@@ -498,8 +441,7 @@ def named(item, word):
 
 
 def looked(ws, words):
-    """({word: the items its search finds, each read whole}, why the tracker did not answer, whether none is filled). A read
-    only: nothing here writes to an item."""
+    # a read only: nothing here writes to an item
     out = {}
     for word in words:
         found, why = item_rows(ws, 'search', word)
@@ -526,8 +468,7 @@ def finding_line(f, p, setup):
 
 
 def draft_text(name, row, rec, setup, assignee, platform):
-    """The draft in the form `tracker create` reads. Its text is the finding's id, rank, source and link and the worker's
-    checked change, impact and evidence name: the finding's subject and other free text from its source never go in."""
+    # never the finding's subject or other free text of its source: an item agent reads this as its brief
     n, top = len(rec['findings']), best(rec)
     head = [f"title: {rec['source']}: {n} proven finding{'s' * (n != 1)}, highest {severity.RANKS[top]}"]
     head += [f'assignee: {assignee}'] if assignee and rec['line'] else []
@@ -539,8 +480,7 @@ def draft_text(name, row, rec, setup, assignee, platform):
 
 
 def register(ws, name, cfg, setup, row, rec, now):
-    """(the register file written or None, the entry's id) for a draft with no tracker to take it: one entry in the
-    known-issues register that says what the draft would, fingerprinted by its row so a later tick adds no second."""
+    # fingerprinted by its row, so a later tick adds no second
     fp, n = f'findings:draft:{row}', len(rec['findings'])
     found = '; '.join(finding_line(f, p, setup) for f, p in rec['findings'].items())
     platform = f' {PLATFORM}' if findings_setup.source_class(setup, rec['source']) == 'platform' else ''
@@ -556,12 +496,7 @@ def register(ws, name, cfg, setup, row, rec, now):
 
 
 def drafted(ws, name, cfg, setup, candidates, listed, now, away=()):
-    """(notes, files written) of `output: item`. Each tick: an approver's no declines a draft's findings for good; a draft
-    whose findings left the list is dropped from the queue; the tracker is read back for the item a person made from each
-    waiting draft, and searched for an open item that names a finding, which is never touched; each other proven finding
-    joins the waiting draft of its source or starts one, which is written, and asked about once. The tracker not answering
-    ends the tick's work here, not a pass: no row changes, nothing is written, and a person is told once until it has
-    answered again. With no tracker filled a draft is one register entry."""
+    # a tracker that does not answer ends the work here: no draft is made or joined
     ready, no, notes, wrote = load(ws, name, READY), declined(ws, name), [], []
     asking = any(rec['ask'] for rec in waiting_rows(ready).values())
     answers, approvers = replies(ws) if asking else [], common.listed(approval.approved_config(ws), 'approvers')
@@ -644,8 +579,6 @@ def drafted(ws, name, cfg, setup, candidates, listed, now, away=()):
 
 
 def proven_ask(ws, name, cfg, setup, candidates, listed, now, away=()):
-    """(notes, files written) of `output: ask`: each proven finding goes to the approvers once, as a keyed question with its
-    proof, which a no declines."""
     for f, p in sorted(candidates.items()):
         put(ws, name, f, 'ask', shaped(
             f"A {listed[f]['rank']} finding from {listed[f]['source']} is proven: {p.get('change') or 'no change given'} ({p['size']}). "
@@ -658,7 +591,6 @@ def proven_ask(ws, name, cfg, setup, candidates, listed, now, away=()):
 
 
 def reported(ws, name, cfg, setup, candidates, listed, now, away=()):
-    """(notes, files written) of `output: report`: one line in the setup's report file for each proven finding, once."""
     kept = load(ws, name, REPORTED)
     new = sorted(f for f in candidates if f not in kept)
     if not new:
@@ -676,8 +608,7 @@ def reported(ws, name, cfg, setup, candidates, listed, now, away=()):
 
 
 def appended(ws, rel, head, text):
-    """Why `text` could not be added to the workspace file `rel`, which starts with `head` when it is new, else None. The tick
-    runs outside every sandbox, so no part of the path is followed through a link, which could point anywhere."""
+    # the tick runs outside every sandbox, so no part of the path is followed through a link
     *folders, leaf = Path(rel).parts
     shown_rel = shown(rel, 80)
     try:
@@ -703,9 +634,7 @@ def appended(ws, rel, head, text):
 
 
 def rebuilt(ws, name, cfg, candidates, listed, now):
-    """(notes, files written) of the candidates whose whole fix is a rebuild on the current base: no item, ask or report
-    line, as nobody is to be handed "rebuild the image". Each is one entry in the known-issues register, and a person is
-    told once per source of the ones not told before."""
+    # nobody is to be handed an item that says "rebuild the image"
     wrote, by_source = [], {}
     for f in sorted(candidates):
         source = listed[f]['source']
@@ -722,8 +651,7 @@ def rebuilt(ws, name, cfg, candidates, listed, now):
 
 
 def outputs(ws, name, cfg, setup, done, listed, now, away=()):
-    """(notes, files written) of what each proven finding becomes, as the setup's output says. Only a worker's `candidate`
-    that went to no person is proven here: a not-affected clears its finding, and an escalate is already told to a person."""
+    # what already went to a person is not sent again
     candidates = {f: p for f, p in done.items() if p['verdict'] == 'candidate' and not p['asked']}
     notes, wrote = rebuilt(ws, name, cfg, {f: p for f, p in candidates.items() if p['size'] == REBUILD}, listed, now)
     made = {'item': drafted, 'ask': proven_ask, 'report': reported}[setup['output']](
@@ -732,8 +660,6 @@ def outputs(ws, name, cfg, setup, done, listed, now, away=()):
 
 
 def awaited(ws, name, setup, done, listed):
-    """The findings proven a candidate whose draft still waits for a person: not yet drafted, or drafted and no item made
-    from it and none declined. Only `output: item` drafts; a rebuild is never drafted."""
     if setup['output'] != 'item':
         return set()
     ready = load(ws, name, READY)
@@ -743,9 +669,6 @@ def awaited(ws, name, setup, done, listed):
 
 
 def ruled(ws, name, cfg, setup, waiting, now):
-    """`waiting` without the findings an agreed rule settled, why the slot refused each settle it did not make, the
-    ledger each settle and each dry count went on, the agent's of the day, and {finding id: its expiry} of each settle.
-    With no usable copy here, no rule runs."""
     here = findings_setup.read(ws, cfg['setup'])[0]
     if not (here and (setup['rules'] or here['rules'])):
         return waiting, {}, set(), {}
@@ -761,8 +684,7 @@ def ruled(ws, name, cfg, setup, waiting, now):
 
 
 def asked(ws, name, setup, left, now):
-    """Each finding taken up that no worker started goes to a person: each critical its own ask in this tick, the rest
-    together in one. The verdict leads, so the notice's length cap never cuts it."""
+    # that a person is wanted comes first, so the notice's length cap never cuts it
     for row, cls, why in left:
         if row['rank'] == 'critical':
             tell(ws, name, [f"taken:{row['id']}"], f"finding {row['id']} (critical, from {row['source']}) waits for a person"
@@ -774,8 +696,7 @@ def asked(ws, name, setup, left, now):
 
 
 def coverage(ws, name, setup, sources, rows, now):
-    """Each source the slot named, as the coverage record shows it: its class, what it covers, whether it is stale and how many
-    open findings it lists. `since` moves only when one of those does, so a tick that read the same writes the same lines."""
+    # `since` moves only when another field does, so a tick that read the same writes the same lines
     kept, out = load(ws, name, 'coverage'), {}
     for s in sources:
         src = str(s['source'])
@@ -794,8 +715,6 @@ def waits_on(d):
 
 
 def triage_notes(ws, name, notes, now):
-    """The lines of triage-notes.md: one dated line for each note this tick has that the last tick did not, the newest
-    NOTES_KEPT kept."""
     kept = load(ws, name, 'noted')
     new = [n for n in dict.fromkeys(notes) if n not in kept.get('last', [])]
     if not new and kept.get('last', []) == notes:
@@ -806,8 +725,6 @@ def triage_notes(ws, name, notes, now):
 
 
 def wanted_blockers(ws, name, now):
-    """{key: (what is missing, its findings, ask class)} of each wait on a person the agent's state holds: an unanswered
-    question about a finding, a draft no item was made from and none declined, a finding asked about with no question."""
     asked, wants = load(ws, name, QUESTIONS), {}
     for f, q in sorted(asked.items()):
         if not q.get('answer'):
@@ -821,8 +738,6 @@ def wanted_blockers(ws, name, now):
 
 
 def blocked(ws, name, kind, now):
-    """Keep the register of waits on a person level with the state: a row and a `block` line for each wait that began, a
-    cleared row and a `clear` line for each that ended. The ledger files written."""
     held, wants, wrote, day = load(ws, name, 'blockers'), wanted_blockers(ws, name, now), [], stamp(now)[:10]
 
     def log(ev, **fields):
@@ -840,9 +755,6 @@ def blocked(ws, name, kind, now):
 
 
 def lane_line(ws, cfg, before, after, behind, held):
-    """The one line a changing tick adds to its notes: the places used before and after against the cap, and for each empty
-    place the blocker row it waits on, or that it is free. A place is held empty only by findings a wait on a person
-    keeps back."""
     size = pool_sizes(ws)[0]
     cap = size or int(cfg['cap'])
     held_now = sum(places(ws).values()) if size else len(before | after)
@@ -855,8 +767,6 @@ def lane_line(ws, cfg, before, after, behind, held):
 
 
 def recorded_markdown(ws, name, setup, sources, rows, notes, held, now):
-    """The records a person reads, written from the agent's state: the ready queue, the ignore queue, each disposition, the
-    coverage of each source, the register of waits on a person and the triage notes. The files written, ledger lines included."""
     given, no = load(ws, name, 'dispositions'), declined(ws, name)
     lapse = lambda d: 'while listed' if d['lapses'] == stamp(LISTED) else d['lapses']
     ignored = [[f, 'declined by an approver', at, 'never asked again'] for f, at in sorted(no.items())] + [
