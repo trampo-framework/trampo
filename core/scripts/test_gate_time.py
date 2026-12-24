@@ -63,6 +63,14 @@ class Grows(unittest.TestCase):
             with self.subTest(piece):
                 self.assertIn('control file', self.linear(self.gate, piece, after='\n' + CONTROL) or '')
 
+    def test_the_text_as_the_shell_reads_it_is_written_out_in_time(self):
+        for piece in ("# '\n", 'echo "it\'s" # \'\n', '$(', '((', '`', '"$(', '${x:-', 'a[1<<2', "$'\\''", 'x=$(cat <<E\n(\n', '`<<E\n', "$(<<E\n'", "bash <<E\n# '\n", 'E\n<<E\n'):
+            with self.subTest(piece):
+                self.linear(shellread.as_shells_read, piece, 'echo "" ', '\nE\nls')
+        for piece in ("# '\n", "cat > n <<'E' ; ls\nit's\nE\n"):
+            with self.subTest(piece):
+                self.assertIn('control file', self.linear(self.gate, piece, after="# '\n" + CONTROL) or '')
+
     def test_a_program_named_many_times_on_one_line(self):
         guard = lambda cmd: hooks.guard_why(self.ws, self.data, cmd, None)
         records = lambda cmd: hooks.records_why(self.ws, cmd, None)

@@ -334,8 +334,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   A call of a listed form is judged once more as if the note were not there, so a read before, after or beside it is
   refused. Any other call is judged as before, names in its notes included, so these are refused: a text written through
   `python3 - <<'E'`, a message inside `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or
-  `printf`. Still missed there: a read after a note with an odd quote, such as `head` of such a file after a note that
-  says `echo it isn't so`.
+  `printf`.
 
   The refusal of a read names the file tool as the way to write such a text. The way around: search with the
   Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
@@ -374,9 +373,20 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   that the text as written refuses: a gated command with its item on the next line (`./send.sh \` and then the item), when
   the item has its yes and the command holds no quote, `#`, backtick, `$`, `<<` or unusual space. PowerShell text and
   code in another language are read only as written.
-  What the one-line form of a command gets past a check, its split form may too. A command after a comment that ends in
-  a backslash is missed by the `secret-read` check. A second reading that is not done 10 seconds into the hook is
+  What the one-line form of a command gets past a check, its split form may too. A second reading that is not done 10 seconds into the hook is
   dropped, so a very long command that only this reading would refuse goes through.
+- A shell command is read once more, as bash and zsh read it, where a check would otherwise take for text something they
+  run (new). In that reading a comment ends at its line whatever quotes it holds, a quote in a string, a comment or a heredoc
+  opens nothing outside it, and `<<` starts a heredoc only where a shell starts one: not in `${ }`, `$(( ))`, `$[ ]`, `[[ ]]`, an array,
+  a string or a comment, not as `<<<`, and not when the `$( )` or the backquotes around it end first. A delimiter ends only at a space,
+  a tab, a line break or an operator, so a carriage return belongs to it. bash and zsh differ on `$( )` around a heredoc and on `((`: both
+  ways are read. The reading only adds refusals, covers a text given to `bash -c`, `eval` or a shell's heredoc too, and is dropped when it is not done 10
+  seconds into the hook. PowerShell text and code in another language get none.
+- The `secret-read` check refuses a `git commit` that takes text from a secret file (`-F`, `--file`, `-t`, `--template`,
+  `--pathspec-from-file`, or `-F - < .env`) or that only prints the diff of one it names (`--dry-run -v .env`) (new). Known ways
+  past: the other git commands that print a diff beside their work, such as `git status -v` and `git add -p .env`, since the check
+  takes `status`, `add`, `checkout`, `restore` and `reset` for commands that print no content; and a commit that names no such file
+  and prints or stores one through git's own configuration (`commit.template`, `commit.verbose`) or a variable.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the

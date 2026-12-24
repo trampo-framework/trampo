@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A write to a control file no longer passes as the text of a heredoc the shell ends earlier or never starts (issue #374) (new). `cat <<'E'` with a carriage return, a form feed or a no-break space stuck to the delimiter, an opener inside `${...}`, an array, a string, a sum or a comment, a here-string, an empty note, and an opener whose `$( )` or backquotes end before the note does all hid the commands after them from every check of the gate. A command that a check would misread this way is now read once more as bash and zsh read it, and refused when either reading is. Notes with Windows line ends pass as before. **Upgrade:** nothing to set.
+- The `secret-read` check sees a read after a quote that opens nothing, and a commit of a secret file (issue #373) (new). `echo hi # '` on one line hid a `cat .env` on the next, and so did an odd quote in a note, an escaped quote in a string (`echo "\""; cat .env`) and a comment that ends in a backslash. The checks for control files, pushes and git's settings gain the same. `git commit` with `-F`, `--file`, `-t`, `--template` or `--pathspec-from-file` on a secret file, or with `--dry-run -v` and one named, is refused too. `core/protocols/gates.md` names the git commands that still print one, such as `git status -v`. **Upgrade:** nothing to set. If a command of yours takes a commit message from a file named like a secret file, rename that file.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added

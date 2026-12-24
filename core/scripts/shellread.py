@@ -159,8 +159,13 @@ def split_words(text, comments=False):
 
 def without_inert_heredocs(text):
     """The text with each heredoc that cat or tee reads as plain data cut to its first line, in linear time."""
+    return _inert_heredocs(text)[0]
+
+
+def _inert_heredocs(text):
+    """(that text, [(start of the body, end of its closing line)] of what was found)"""
     if '<<' not in text:
-        return text
+        return text, []
     lines, starts, closing = text.split('\n'), [0], {}
     for n, line in enumerate(lines):
         starts.append(starts[-1] + len(line) + 1)
@@ -181,14 +186,15 @@ def without_inert_heredocs(text):
                     return rows[n]
             at = text.find('<<', at + 1, clear)
         return None
-    out, row = [], 0
+    out, spans, row = [], [], 0
     while row < len(lines):
         out.append(lines[row])
         last = closes_at(row)
+        spans += [] if last is None else [(starts[row + 1], starts[last + 1] - 1)]
         if last is not None and '$(' in '\n'.join(lines[row:last + 1]):
             out += lines[row + 1:last + 1]
         row = row + 1 if last is None else last + 1
-    return '\n'.join(out)
+    return '\n'.join(out), spans
 
 
 @functools.lru_cache(maxsize=8)
@@ -1291,6 +1297,294 @@ def carried(opener):
     before, rest = opener.before, opener.rest
     argument = IN_AN_ARGUMENT.search(before) and '|' not in before + rest and not HANDS_ON.search(before + rest)
     return bool(argument) or only_kept(before, rest)
+
+
+# only these end a word in bash and zsh: any other white space is part of it
+BLANKS = ' \t\n'
+SHELL_OPENER = re.compile(r"""<<(?![<>])(-?)(?:[ \t]|\\\n)*((?:\$\([^()\n'"]*\)|`[^`\n'"]*`|""" + HEREDOC_OPENER.pattern.partition('((?:')[2].replace(r'[^\s', r'[^ \t\n'), re.S)
+CODE_RUN = re.compile(r"""[^\s;&|<>()'"`$\\#}\]]+""")
+STRING_RUN = re.compile(r"""[^'"`$\\}<]+""")
+PARENS = re.compile(r'[()]')
+PARENS_OUTSIDE_QUOTES = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
+BACKQUOTE = re.compile(r'(?<!\\)`')
+NO_QUOTES = str.maketrans('\'"', '  ')
+MAY_MISLEAD = re.compile(r"""['"]|<<|[^\S \t\n]#|[({\[].*#""")
+# how the stages of a pipeline are split: a backslash counts outside quotes only
+STAGE_QUOTES = re.compile(r"""(\\(?:.|\Z))|'[^']*+(')?|"[^"]*+(")?""", re.S)
+
+
+class Frame:
+    """What the text stands in, by how it opens: 'a(' is an array, '((' and '$[' a sum, '' the whole text."""
+
+    def __init__(self, kind, pending):
+        self.kind, self.pending = kind, pending
+        self.word, self.head, self.indexed, self.test = None, True, False, False
+
+
+class ShellReading:
+    """A text written out so that the readers above take for text only what the shell does (docs/decisions.md, issue #374)."""
+
+    def __init__(self, text, sums, closes):
+        self.text, self.sums, self.closes = text, sums, closes
+        self.out, self.marks, self.heredocs, self.misled = [], [], [], False
+        self.stack, self.strings, self.ticks, self.inner = [Frame('', deque())], 0, 0, 0
+        self.endings, self.i = Endings(text), 0
+        while self.i < len(text):
+            self.step()
+
+    def result(self):
+        """(the text written out, [(a separator's place in the text, its place in the one written out)])"""
+        ends, size = [], 0
+        for piece in self.out:
+            ends.append(size)
+            size += len(piece)
+        return ''.join(self.out), [(at, ends[n]) for at, n in self.marks]
+
+    def push(self, kind, pending=None):
+        self.stack.append(Frame(kind, deque() if pending is None else pending))
+        self.count(kind, 1)
+
+    def pop(self):
+        self.count(self.stack.pop().kind, -1)
+
+    def count(self, kind, by):
+        self.strings += by * (kind == '"')
+        self.ticks += by * (kind == '`')
+        self.inner += by * (kind == '$(')
+
+    def put(self, said, taken):
+        self.out.append(said)
+        self.i += taken
+
+    def character(self, quote, taken):
+        """Writes a quote that is only a character so that every reading takes it for one."""
+        if not self.strings:
+            said = f"'{quote}'" if quote == '"' else f'"{quote}"'
+        elif self.strings == 1:
+            said = quote if quote == "'" else '"\'"\'"'
+        else:
+            said = ' '
+        self.put(said, taken)
+
+    def end_word(self):
+        top = self.stack[-1]
+        if top.word is None:
+            return
+        word, top.word, top.indexed = self.text[top.word:self.i], None, False
+        if word == '[[' and top.head:
+            top.test = True
+        elif word == ']]':
+            top.test = False
+        top.head = top.head and (word in GROUPING or bool(re.match(r'\w+\+?=', word)))
+
+    def step(self):
+        text, i, top = self.text, self.i, self.stack[-1]
+        ch, two, kind = text[i], text[i:i + 2], top.kind
+        in_string = kind == '"' or kind == '${' and self.strings > 0
+        code = kind in ('', '(', '$(', '`', 'a(')
+        if two == '\\\n':
+            return self.put('', 2)
+        if code and top.word is None and ch not in ' \t\n;&|<>()#':
+            top.word = i
+        if ch == '\\':
+            if two[1:] == '"' or two[1:] == "'" and not in_string:
+                return self.character(two[1], 2)
+            if two[1:] == "'":
+                self.put('\\', 1)
+                return self.character("'", 1)
+            return self.put(two, 2)
+        if ch == '`':
+            if not self.ticks:
+                self.push('`')
+            else:
+                while self.stack[-1].kind != '`':
+                    self.pop()
+                self.pop()
+            return self.put(ch, 1)
+        if ch == '"' and kind in ('((', '$[') or ch == "'" and (in_string or kind in ('((', '$[')):
+            return self.character(ch, 1) if in_string else self.put(' ', 1)
+        if ch == '"':
+            self.pop() if kind == '"' else self.push('"')
+            return self.put(ch, 1)
+        if ch == "'":
+            return self.single()
+        if ch == '$':
+            return self.dollar(two, kind, in_string)
+        if two == '<<' and not code:
+            return self.put('  ', 2)
+        if kind == '"':
+            run = STRING_RUN.match(text, i)
+            return self.put(run[0], len(run[0])) if run else self.put(ch, 1)
+        if ch == {'${': '}', '$[': ']', '((': ')'}.get(kind):
+            self.pop()
+            return self.put(ch, 1)
+        if kind == '((' and ch == '(':
+            self.push('((')
+            return self.put(ch, 1)
+        if ch == '#' and not code and text[i - 1] in ' \t\n;&|(':
+            self.misled = True
+            return self.put('_', 1)
+        if ch in SEPARATORS and kind != '${':
+            return self.separator(ch, top, code)
+        return self.code(ch, two, top) if code else self.put(ch, 1)
+
+    def single(self):
+        text, i = self.text, self.i
+        end = text.find("'", i + 1)
+        end = len(text) if end < 0 else end
+        # backquotes end at the next one, whatever stands around it
+        tick = BACKQUOTE.search(text, i + 1, end) if self.ticks else None
+        said = text[i + 1:tick.start() if tick else end].replace('<<', '  ')
+        if tick:
+            return self.put(' ' + said.translate(NO_QUOTES), tick.start() - i)
+        return self.put("'" + (said.replace('"', ' ') if self.strings else said) + "'", end + 1 - i)
+
+    def dollar(self, two, kind, in_string):
+        text, i = self.text, self.i
+        if two == '$(' and self.sums and text[i + 2:i + 3] == '(':
+            self.push('((')
+            self.push('((')
+            return self.put('$((', 3)
+        if two in ('$(', '${', '$['):
+            self.push(two)
+            return self.put(two, 2)
+        if two == "$'" and not in_string:
+            run = ANSI_C.match(text, i)
+            said = ansi_c(run[1]).replace('<<', '  ')
+            said = said.translate(NO_QUOTES) if self.strings else said.replace("'", "'\"'\"'")
+            return self.put(f"'{said}'", len(run[0]))
+        return self.put('' if two == '$"' and not in_string else '$', 1)
+
+    def separator(self, ch, top, code):
+        if code:
+            self.end_word()
+            top.head, top.test = True, top.test and ch in '&|\n'
+        self.marks.append((self.i, len(self.out)))
+        self.put(ch, 1)
+        if ch == '\n' and code:
+            self.bodies(top.pending)
+
+    def code(self, ch, two, top):
+        text, i = self.text, self.i
+        if ch == '#' and top.word is None:
+            end = text.find('\n', i)
+            end = len(text) if end < 0 else end
+            tick = BACKQUOTE.search(text, i, end) if self.ticks else None
+            return self.put('', (tick.start() if tick else end) - i)
+        if ch in ' \t':
+            self.end_word()
+            return self.put(ch, 1)
+        if ch.isspace():
+            # the older readings end a word here, and take a # behind it for a comment
+            self.misled = self.misled or text[i + 1:i + 2] == '#'
+            return self.put('_', 1)
+        if two in ('<(', '>('):
+            top.word = i if top.word is None else top.word
+            self.push('$(')
+            return self.put(two, 2)
+        if two == '<<':
+            return self.opener(top)
+        if ch in '<>':
+            self.end_word()
+            return self.put(ch, 1)
+        if ch == '(':
+            if top.word is not None and text[i - 1] == '=':
+                self.push('a(')
+                return self.put(ch, 1)
+            self.end_word()
+            if self.sums and two == '((':
+                self.push('((')
+                self.push('((')
+                return self.put(two, 2)
+            self.push('(', top.pending)
+            return self.put(ch, 1)
+        if ch == ')':
+            self.end_word()
+            if top.kind in ('(', '$(', 'a('):
+                self.pop()
+            else:
+                top.head = True
+            return self.put(ch, 1)
+        run = CODE_RUN.match(text, i)
+        top.word = i if top.word is None else top.word
+        return self.put(run[0], len(run[0])) if run else self.put(ch, 1)
+
+    def opener(self, top):
+        text, i = self.text, self.i
+        word = text[top.word:i] if top.word is not None and not top.indexed else ''
+        top.indexed = top.indexed or top.head and word.count('[') > word.count(']')
+        if top.indexed or top.test or top.kind == 'a(':
+            return self.put('  ', 2)
+        self.end_word()
+        found = SHELL_OPENER.match(text, i)
+        if not found:
+            return self.put('   ' if text[i:i + 3] == '<<<' else '  ', 3 if text[i:i + 3] == '<<<' else 2)
+        opener = Opener(text, i, found.end(), unquoted_word(found[2]))
+        top.pending.append((len(self.out), opener, bool(found[1]), '[' in word))
+        return self.put('  ', found.end() - i)
+
+    def bodies(self, pending):
+        """Writes the heredocs of the line that just ended; the opener of one no shell reads stays blank."""
+        while pending:
+            slot, opener, tabs, apart = pending.popleft()
+            closing = self.endings.after(self.i, opener.delimiter, tabs, not opener.quote)
+            if not closing or self.cut_short(self.i, closing[0]):
+                continue
+            body, start = self.text[self.i:closing[0]], self.i
+            lines, name = {line.strip(' \t') for line in body.split('\n')}, opener.delimiter
+            if name in lines or not re.fullmatch(r'\w+', name, re.A):
+                name = next(f'E{n}' for n in range(len(lines) + 1) if f'E{n}' not in lines)
+            self.out[slot] = ' ' * apart + '<<' + (f"'{name}'" if opener.quote else name)
+            self.heredocs.append((opener, start, *closing))
+            # the older readings see no heredoc without a line in it
+            self.put((body.translate(NO_QUOTES) or '\n') + name, closing[1] - start)
+            if pending and self.i < len(self.text):
+                self.put('\n', 1)
+
+    def cut_short(self, start, end):
+        """Whether the substitution the heredoc stands in ends before the heredoc does."""
+        if self.ticks and BACKQUOTE.search(self.text, start, end):
+            return True
+        for parens in (PARENS, PARENS_OUTSIDE_QUOTES) if self.closes and self.inner else ():
+            depth = 0
+            for m in parens.finditer(self.text, start, end):
+                depth += (m[0] == '(') - (m[0] == ')')
+                if depth < 0:
+                    return True
+        return False
+
+
+def _old_heredocs(text):
+    """(start of the body, end of its closing line) of each heredoc the older readings find."""
+    found = {(m.start() + m.group(0).index('\n') + 1, m.end()) for m in HEREDOC.found(text)}
+    return found.union(_inert_heredocs(text)[1], ((start, closed) for _, start, _, closed in read_shell(text)[1]))
+
+
+def _splits_stages(text):
+    mask = _masked(text, STAGE_QUOTES)[0]
+    return {m.start() for m in SEPARATOR.finditer(text) if not mask[m.start()]}
+
+
+@functools.lru_cache(maxsize=16)
+def as_shells_read(cmd, stages=False, depth=0):
+    """The command and each text it hands to a shell, as bash and zsh read it, where a reader above misses what they run."""
+    if not MAY_MISLEAD.search(cmd):
+        return []
+    out, inner, seen = [], [], _splits_stages if stages else lambda text: set(_splits(text))
+    old, older = seen(cmd), _old_heredocs(cmd)
+    # `((` opens a sum or two groups, and bash and zsh differ on what ends a heredoc in $( )
+    for sums in (True, False) if '((' in cmd else (True,):
+        for closes in (False, True) if '<<' in cmd and re.search(r'[$<>]\(', cmd) else (False,):
+            reading = ShellReading(cmd, sums, closes)
+            said, marks = reading.result()
+            now, heredocs = seen(said), {(start, closed) for _, start, _, closed in reading.heredocs}
+            if said != cmd and (reading.misled or older - heredocs or any(at not in old and to in now for at, to in marks)):
+                out.append(said)
+            inner += [t for toks in commands(said) for t in texts_to_run(toks)]
+            inner += [cmd[start:end] for opener, start, end, _ in reading.heredocs if not carried(opener)]
+    if depth < RUN_TEXT_DEPTH:
+        out += [said for t in dict.fromkeys(inner) if t != cmd for said in as_shells_read(t, stages, depth + 1)]
+    return [*dict.fromkeys(out)]
 
 
 def commands_within(text, depth=0):

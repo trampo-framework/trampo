@@ -1106,6 +1106,36 @@ class ChecksOfAYes(unittest.TestCase):
             self.assertNotIn('what only the file says', out.stdout + out.stderr)
 
 
+COMMITS_THAT_SHOW_A_SECRET_FILE = (
+    *(f'git commit {how}' for how in (
+        '-F .env', '-F.env', '--file=.env', '--file .env', '--fil=.env', '-qF .env', '-aqF.env', '-t .env', '-t.env', '--template=.env', '--template .env',
+        '--templ .env', '-F ".env"', "-F .e'n'v", '-F app/.env.local', '-m x -F .env', '-F - < .env', '-F - <.env', '--pathspec-from-file=.env',
+        '--dry-run -v .env', '-v --dry-run -- .env', '--dry-run --verbose .env', '--dry-run -qv .env', '--short -v .env', '--porcelain -v .env')),
+    'git --no-pager commit -F .env',
+    'git add n.md && git commit -F .env',
+    'X=1 git commit -F .env',
+)
+COMMITS_THAT_SHOW_NONE = tuple(f'git commit {how}' for how in (
+    '-m "keep .env out of git"', '-m "-F .env"', '-F msg.txt', '-F - < msg.txt', '-F .env.example', '-t .env.sample', '-m x -- .env', '-v -m x -- .env',
+    '--dry-run -v n.md', '--dry-run', '-am "read .env -v --dry-run"', '--message=.env --dry-run -v', '--fixup HEAD', '-C HEAD --dry-run -v'))
+
+
+class CommitsOfASecretFile(unittest.TestCase):
+    def what(self, cmd):
+        with tempfile.TemporaryDirectory() as folder:
+            return hooks.secret_what('Bash', {'command': cmd}, folder)
+
+    def test_a_commit_that_takes_its_message_from_a_secret_file_or_prints_one_is_refused(self):
+        for cmd in COMMITS_THAT_SHOW_A_SECRET_FILE:
+            with self.subTest(cmd):
+                self.assertTrue(self.what(cmd))
+
+    def test_a_commit_that_only_names_one_passes(self):
+        for cmd in COMMITS_THAT_SHOW_NONE:
+            with self.subTest(cmd):
+                self.assertIsNone(self.what(cmd))
+
+
 class CredentialNames(unittest.TestCase):
     def test_a_path_is_compared_without_case_whole_so_a_differently_spelled_one_is_still_a_credential(self):
         for path in ('.ENV', '.Env.local', 'app/.ENV.production', '.SSH/id_rsa', '.Aws/credentials', '.GnuPG/pubring.kbx',
