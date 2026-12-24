@@ -309,6 +309,7 @@ def update(ws, kind, key, item, **fields):
 
 
 def drop(ws, names, message, hold=None):
+    # with a dict as hold nothing is committed: the caller commits the paths in it, then calls put_back
     rels, kept = [f'{DIR}/{n}' for n in names], {} if hold is None else hold
     # git refuses a whole commit that names a file it never had, so a claim that was only staged leaves the index first
     why = ran(ws, 'release the claims', 'reset', '-q', '--', *rels) if on_git(ws) and rels else ''

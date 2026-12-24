@@ -1,9 +1,12 @@
+import contextlib
 import importlib.util
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -73,6 +76,11 @@ class Program(Pair):
     def test_a_changed_f_string_fails(self):
         self.edit(' in all', ' in sum', 'program')
 
+    def test_an_async_function_is_compared_like_any_other(self):
+        source = 'async def f():\n    """Do it."""\n    return 1\n'
+        self.same(source, source.replace('    """Do it."""\n', ''))
+        self.differs(source, source.replace('return 1', 'return 2'), 'program')
+
     def test_a_dropped_statement_fails(self):
         self.edit("    print('adding')\n", '', 'program')
 
@@ -92,6 +100,15 @@ class Program(Pair):
 class Help(Pair):
     def test_an_edited_help_text_fails(self):
         self.differs(HELP, HELP.replace('FILE', 'PATH'), 'help')
+
+    def test_help_text_that_differs_only_in_its_spaces_fails(self):
+        indented = HELP.replace('FILE', 'FILE\n    --all')
+        self.differs(indented, indented.replace('    --all', '  --all'), 'help')
+
+    def test_a_help_text_that_moved_to_another_function_fails(self):
+        bodies = ('    """Do it."""\n    return 1\n', '    return 1\n')
+        source = 'def f():\n{}\n\ndef g():\n{}\n\nprint(f.__doc__)\n'
+        self.differs(source.format(*bodies), source.format(*reversed(bodies)), 'help')
 
     def test_a_deleted_help_text_fails(self):
         self.differs(HELP, HELP.replace('"""Usage: x.py FILE"""\n', ''), 'help')
@@ -113,9 +130,17 @@ class Help(Pair):
 class Markers(Pair):
     def test_a_lost_marker_fails_and_is_named(self):
         for line, marker in (('import os  # noqa: F401', 'noqa: F401'), ('x = []  # type: ignore', 'type: ignore'),
-                             ('x = 1  # pragma: no cover', 'pragma: no cover'), ('# -*- coding: utf-8 -*-', 'coding: utf-8')):
+                             ('x = 1  # pragma: no cover', 'pragma: no cover'), ('x = 1  # NOQA', 'NOQA'),
+                             ('x = 1  # ruff: noqa', 'ruff: noqa'), ('# fmt: off', 'fmt: off'), ('x = 1  # nosec B101', 'nosec'),
+                             ('x = 1  # pylint: disable=all', 'pylint: disable=all'), ('# -*- coding: utf-8 -*-', 'coding: utf-8')):
             with self.subTest(marker):
                 self.differs(f'{line}\n', line.split('#')[0].rstrip() + '\n', marker)
+
+    def test_an_added_marker_fails_and_is_named(self):
+        self.differs('x = 1\n', 'x = 1  # noqa\n', 'added', 'noqa')
+
+    def test_one_of_two_equal_markers_lost_fails(self):
+        self.differs('# fmt: off\nx = 1\n# fmt: off\n', '# fmt: off\nx = 1\n', 'lost', 'fmt: off')
 
     def test_a_marker_moved_to_another_line_fails(self):
         self.differs('import os  # noqa\nimport re\n', 'import os\nimport re  # noqa\n', 'noqa')
@@ -180,14 +205,41 @@ class Tree(unittest.TestCase):
         self.write('b.sh', 'exit 0\n')
         self.assertEqual(self.check(), ([], ['b.sh'], []))
 
+    def test_a_python_file_is_known_by_its_shebang_too(self):
+        self.git('switch', '-q', 'main')
+        self.write('tool', SCRIPT)
+        self.commit()
+        self.git('switch', '-q', '-C', 'work')
+        self.write('tool', SCRIPT.replace('    """Add them."""\n', ''))
+        self.assertEqual(self.check(), (['tool'], [], []))
+        self.write('tool', SCRIPT.replace('a + b', 'a - b'))
+        self.fails('tool', 'program')
+        self.write('tool', SCRIPT.replace('#!/usr/bin/env python3\n', ''))
+        self.fails('tool', 'shebang')
+        (self.root / 'tool').unlink()
+        self.fails('tool', 'deleted')
+        self.commit()
+        self.write('other', SCRIPT)
+        self.assertEqual(len(self.check()[2]), 2)
+
     def test_a_lost_file_mode_fails(self):
         (self.root / 'a.py').chmod(0o755)
         self.fails('a.py', 'mode')
 
-    def test_the_proof_script_and_its_test_may_be_added(self):
-        for path in same.OWN:
+    def test_only_the_proof_script_and_its_test_may_be_added(self):
+        for path in ('scripts/same_program.py', 'core/scripts/test_same_program.py'):
             self.write(path, 'x = 1\n')
         self.assertEqual(self.check()[2], [])
+        for path in ('scripts/same.py', 'core/scripts/test_same.py', 'same_program.py'):
+            self.write(path, 'x = 1\n')
+        self.assertEqual(len(self.check()[2]), 3)
+
+    def test_the_command_exits_1_on_a_problem_and_0_without(self):
+        with mock.patch.object(same, 'ROOT', self.root), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(same.main(['main']), 0)
+            self.write('a.py', SCRIPT.replace('a + b', 'a - b'))
+            self.assertEqual(same.main(['main']), 1)
+        self.assertIn('a.py is not the same program', out.getvalue())
 
     def test_a_change_on_the_base_after_the_branch_left_it_is_not_this_branch(self):
         self.git('switch', '-q', 'main')

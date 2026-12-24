@@ -239,7 +239,7 @@ def pin_transcript(session, path, replace=False):
 
 
 def transcript_numbers(text):
-    # the text is a worker's own, so only numbers leave here
+    # the text is a worker's own: only numbers leave here, and each model's name, which nothing has checked
     stamps, seen = [], {}
     for raw in str(text).split('\n'):
         try:

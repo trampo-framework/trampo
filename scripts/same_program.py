@@ -2,8 +2,9 @@
 """Prove that a branch changed only comments and docstrings in its Python files.
     scripts/same_program.py [BASE]     BASE is origin/main unless given
 Compares the working tree with the commit where the branch left BASE. A file passes when both sides parse to the same
-program without docstrings, print the same help text and keep every marker a tool reads. An added, deleted or renamed
-file fails. Files that are not Python are listed and not compared. Exits 1 when a file fails."""
+program without docstrings, print the same help text and keep the markers a tool reads. An added, deleted or renamed
+file fails. A Python file is one that ends in .py or starts with a Python shebang; the others are listed and not
+compared. Exits 1 when a file fails."""
 import argparse
 import ast
 import io
@@ -17,7 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 OWN = ('scripts/same_program.py', 'core/scripts/test_same_program.py')
 OWNERS = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 READERS = ('getdoc', 'getsource', 'getcomments', 'help')
-MARKER = re.compile(r'#\s*(noqa\b(?::\s*[A-Z]+\d+(?:\s*,\s*[A-Z]+\d+)*)?|type:\s*\S+|pragma\b.*|(?:-\*-\s*)?coding[:=]\s*[-\w.]+)')
+MARKER = re.compile(r'#\s*(noqa\b(?::\s*[A-Z]+\d+(?:\s*,\s*[A-Z]+\d+)*)?|type:\s*\S+|pragma\b.*|(?:ruff|fmt|pylint):.*|nosec\b.*|'
+                    r'(?:-\*-\s*)?coding[:=]\s*[-\w.]+)', re.I)
+PYTHON = re.compile(rb'#!.*\bpython')
 
 
 def git(root, *args):
@@ -42,7 +45,7 @@ def program_and_help(source):
         if isinstance(n, OWNERS):
             doc = ast.get_docstring(n, clean=False)
             if through or (own and n is tree):
-                printed.append((getattr(n, 'name', ''), doc))
+                printed.append(doc)
             if doc is not None:
                 n.body = n.body[1:] or [ast.Pass()]
     return ast.dump(tree), printed
@@ -67,11 +70,12 @@ def differences(old, new):
         before, after = markers(old), markers(new)
     except (SyntaxError, ValueError, tokenize.TokenError) as e:
         return [f'cannot be parsed: {e}']
-    lost = [m for m in before if before.count(m) > after.count(m)]
+    moved = [('lost', m) for m in sorted(set(before)) if before.count(m) > after.count(m)]
+    moved += [('added', m) for m in sorted(set(after)) if after.count(m) > before.count(m)]
     return [*(['is not the same program'] if was != now else []),
             *(['prints another help text'] if helped != helps else []),
             *(['lost or changed its shebang'] if shebang(old) != shebang(new) else []),
-            *(f'lost the marker "{marker}" on: {code or "a line of its own"}' for code, marker in lost)]
+            *(f'{what} the marker "{marker}" on: {code or "a line of its own"}' for what, (code, marker) in moved)]
 
 
 def changed(root, base):
@@ -88,13 +92,15 @@ def check(root, base):
     left = git(root, 'merge-base', base, 'HEAD').decode().strip()
     compared, skipped, problems = [], [], []
     for path, state in changed(root, left):
-        if not path.endswith('.py'):
+        old = b'' if state == 'was added' else git(root, 'show', f'{left}:{path}')
+        new = (root / path).read_bytes() if (root / path).is_file() else b''
+        if not (path.endswith('.py') or PYTHON.match(old) or PYTHON.match(new)):
             skipped.append(path)
         elif state:
             problems += [f'{path} {state}'] if path not in OWN else []
         else:
             compared.append(path)
-            problems += [f'{path} {d}' for d in differences(git(root, 'show', f'{left}:{path}'), (root / path).read_bytes())]
+            problems += [f'{path} {d}' for d in differences(old, new)]
     return compared, skipped, problems
 
 
