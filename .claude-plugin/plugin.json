@@ -1,6 +1,6 @@
 {
   "name": "trampo",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "A team's working system with an assistant, made reusable: the core rules, hooks and setup, the modes, runbooks, planning and practices, in one plugin",
   "author": {
     "name": "Trampo maintainers"

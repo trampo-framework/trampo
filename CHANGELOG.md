@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-25
+
 ### Fixed
 
 - A write to a control file no longer passes as the text of a heredoc the shell ends earlier or never starts (issue #374) (new). `cat <<'E'` with a carriage return, a form feed or a no-break space stuck to the delimiter, an opener inside `${...}`, an array, a string, a sum or a comment, a here-string, an empty note, and an opener whose `$( )` or backquotes end before the note does all hid the commands after them from every check of the gate. A command that a check would misread this way is now read once more as bash and zsh read it, and refused when either reading is. Notes with Windows line ends pass as before. **Upgrade:** nothing to set.
