@@ -2347,7 +2347,7 @@ def worker_stops(ws, items, since):
 LIMIT_GRACE_SECONDS = LIST_AGAIN_SECONDS = 60
 
 
-def limit_reader():
+def limit_reader(**how):
     """common.limit_stop, which reads a transcript again only once its size or time changed."""
     known = {}
 
@@ -2358,7 +2358,7 @@ def limit_reader():
         except OSError:
             now = None
         if now and known.get(session, (None,))[0] != now:
-            known[session] = now, common.limit_stop(session)
+            known[session] = now, common.limit_stop(session, **how)
         return known[session][1] if now else None
     return read
 
@@ -2384,9 +2384,11 @@ def wait(run, since, minutes):
     """Block until a worker of this run ends a turn or can go on after a usage limit, or the minutes pass. Run in the
     background, its exit wakes the controller, so it does not exit while a limit would keep the controller asleep."""
     look, read, me = time.monotonic(), limit_reader(), common.runtime_session_id()
+    # a background notice reaches a stopped controller as a user line, and its turn then fails on the limit again
+    own = limit_reader(reply_only=True)
     deadline = look + minutes * 60
     while True:
-        mine = limit_over(read(me)) if me else ''
+        mine = limit_over(own(me)) if me else ''
         if mine <= now_stamp():
             stops, resets, woken = worker_stops(run.ws, list(run.ledger()), since), [], mine > since
             over = time.monotonic() >= deadline

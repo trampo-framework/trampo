@@ -353,7 +353,7 @@ def lines_back(path):
 LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
 
 
-def limit_stop(session):
+def limit_stop(session, reply_only=False):
     """(stop, reset, stops in a row with no tool call between) when a usage limit is what the sitting ended on, or None."""
     f, stop, reset, stops = pinned_file(session), None, None, 0
     try:
@@ -361,7 +361,7 @@ def limit_stop(session):
             if not raw.strip():
                 continue
             e = json.loads(raw.decode('utf-8', 'replace'))
-            if e.get('isSidechain') or e.get('type') not in ('assistant', 'user') or stops and e['type'] == 'user':
+            if e.get('isSidechain') or e.get('type') not in ('assistant', 'user') or e['type'] == 'user' and (stops or reply_only):
                 continue
             if e.get('isApiErrorMessage') is True and e.get('error') == 'rate_limit':
                 if not stops:

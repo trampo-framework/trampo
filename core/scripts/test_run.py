@@ -3011,6 +3011,23 @@ class UsageLimit(WorkerWorld):
             self.assertNotIn('has reset', said)
             self.assertEqual(self.clock.slept, 0)
 
+    def test_a_notice_that_reaches_a_stopped_controller_does_not_end_its_wait_and_a_reply_does(self):
+        self.coding(1)
+        self.listed((1, 'done'))
+        since = run.now_stamp()
+        self.stop_mark()
+        halted = self.notice(self.t, self.t + 900), {'type': 'user'}
+        self.controller(*halted)
+        said = self.wait(since=since)
+        self.assertGreaterEqual(self.clock.now, self.t + 900 + self.GRACE)
+        self.assertIn("W-1: its worker's turn ended", said)
+        self.assertIn('has reset', said)
+        self.controller(*halted, self.line(self.t + 5, 'text'))
+        said = self.wait(since=since)
+        self.assertEqual(self.clock.slept, 0)
+        self.assertIn("W-1: its worker's turn ended", said)
+        self.assertNotIn('has reset', said)
+
     def test_a_controller_whose_limit_ends_early_is_woken_as_soon_as_it_replied(self):
         self.controller(self.notice(self.t, self.t + 7200))
         clock = Clock(self.t)
