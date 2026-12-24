@@ -186,6 +186,7 @@ class Sync:
         self.w, self.start, self.local, self.stranded = None, '', [], []
         self.set_aside, self.pushed, self.by_hand = [], '', False
         self.carry, self.keep, self.picking = None, None, False
+        self.covered, self.mine = {}, {}
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
@@ -610,10 +611,11 @@ class Sync:
 
     # a dirty path that origin also changed blocks `reset --keep`: it goes only when origin holds it or a copy is kept
     def clear_overlaps(self):
-        # self.keep and self.carry stay aside until the caller runs restore_carried, whether or not the branch moved
+        # the files stay aside until the caller runs restore_carried, once the branch moved, or put_back
         changed = set(fields(self.ws, 'diff', '--name-only', '-z', 'HEAD', self.origin))
         entries = fields(self.ws, 'status', '--porcelain', '-z', '--untracked-files=all')
         untracked, tracked, superseded, carried, kept, blockers = [], [], [], [], [], []
+        covered, mine = {}, {}
         skip = False
         for entry in entries:
             if skip or len(entry) < 4:
@@ -632,12 +634,15 @@ class Sync:
             if want == have or self.origin_held(path, have) or (theirs is not None and data and (
                     theirs.startswith(data) or (path.endswith(LINE_LOGS) and set(data.split(b'\n')) <= set(theirs.split(b'\n'))))):
                 bucket.append(path)
+                covered[path] = data
             elif fnmatch.fnmatchcase(path, EVENT_LOGS) and theirs is not None and data:
                 carried.append((path, [l for l in data.split(b'\n') if l and l not in set(theirs.split(b'\n'))]))
                 bucket.append(path)
+                mine[path] = data
             elif theirs is not None and data is not None and len(data) > len(theirs) and data.startswith(theirs):
                 kept.append(path)
                 bucket.append(path)
+                mine[path] = data
             elif self.landed_after_written(path):
                 superseded.append(path)
                 if status != '??':
@@ -648,6 +653,7 @@ class Sync:
         if blockers:
             raise Stop(1, ''.join(f'  {shown(p)}\n' for p in blockers) + 'uncommitted edits above differ from '
                        f"{self.origin}'s change to the same path; commit or resolve them first. The branch is untouched.")
+        self.covered, self.mine = covered, mine
         if carried:
             self.carry = self.aside('carry')
             for path, lines in carried:
@@ -694,6 +700,40 @@ class Sync:
                         fh.write(f.read_bytes())
             say(f'{verb}: {top}')
         self.keep = self.carry = None
+        self.covered, self.mine = {}, {}
+
+    def put_back(self):
+        # by what each file holds now: a file still whole is left alone, and a line another session added stays
+        for path in (p for p, data in self.covered.items() if data is not None and not os.path.lexists(self.ws / p)):
+            # origin holds it, so the next sync brings what this cannot write
+            with contextlib.suppress(OSError):
+                self.append(path, self.covered[path])
+        lost = []
+        for path, data in self.mine.items():
+            try:
+                f = self.ws / path
+                now = f.read_bytes() if os.path.lexists(f) else b''
+                if now.startswith(data):
+                    continue
+                if data.startswith(now):
+                    self.append(path, data[len(now):])
+                elif fnmatch.fnmatchcase(path, EVENT_LOGS):
+                    there = set(now.split(b'\n'))
+                    missing = b''.join(l + b'\n' for l in data.split(b'\n') if l not in there)
+                    self.append(path, b'\n' * (missing != b'' and not now.endswith(b'\n')) + missing)
+                else:
+                    lost.append(f'{shown(path)}: could not be put back, as it changed meanwhile')
+            except OSError as e:
+                lost.append(f'{shown(path)}: could not be put back ({e.strerror})')
+        if lost:
+            raise Stop(1, '\n'.join([*lost, *(f'the copy is in {top}' for top in (self.keep, self.carry) if top)]))
+        self.keep = self.carry = None
+        self.covered, self.mine = {}, {}
+
+    def append(self, path, data):
+        (self.ws / path).parent.mkdir(parents=True, exist_ok=True)
+        with (self.ws / path).open('ab') as f:
+            f.write(data)
 
     # another session can commit here at any point of a sync, and the reset would drop a commit that is not on origin
     def align(self, expected):
@@ -703,19 +743,28 @@ class Sync:
             return True
         if self.head() != expected:
             return False
-        self.clear_overlaps()
-        if self.head() != expected:
+        try:
+            self.clear_overlaps()
+            if self.head() != expected:
+                self.put_back()
+                return False
+            out(self.ws, 'reset', '-q', '--keep', self.origin)
+            # a commit that landed inside the reset itself is put back
+            before = out(self.ws, 'rev-parse', 'ORIG_HEAD')
+            if before != expected:
+                if self.head() != out(self.ws, 'rev-parse', self.origin) or not ok(self.ws, 'reset', '-q', '--keep', before):
+                    raise Stop(1, f'a commit landed during the reset; the branch is at {self.head()[:10]}, the commit is {before}')
+                self.put_back()
+                return False
+            # origin's own files are in place now, so none it deleted may come back
+            self.covered = {}
             self.restore_carried()
-            return False
-        out(self.ws, 'reset', '-q', '--keep', self.origin)
-        # a commit that landed inside the reset itself is put back
-        before = out(self.ws, 'rev-parse', 'ORIG_HEAD')
-        if before != expected:
-            if self.head() != out(self.ws, 'rev-parse', self.origin) or not ok(self.ws, 'reset', '-q', '--keep', before):
-                raise Stop(1, f'a commit landed during the reset; the branch is at {self.head()[:10]}, the commit is {before}')
-            self.restore_carried()
-            return False
-        self.restore_carried()
+        except (Stop, OSError) as e:
+            try:
+                self.put_back()
+            except Stop as lost:
+                raise Stop(1, f'{e}\n{lost}' if str(lost) != str(e) else str(e)) from e
+            raise e if isinstance(e, Stop) else Stop(1, str(e)) from e
         return True
 
     def abandoned(self, folder):

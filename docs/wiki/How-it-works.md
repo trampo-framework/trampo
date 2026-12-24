@@ -146,7 +146,10 @@ of the way in three cases. Origin's copy already holds it, or did at some time; 
 that origin's copy holds every line. Or it only adds to origin's copy, or is an event ledger with lines origin lacks: what
 was added is copied under the git folder and put back once the branch has moved. Or origin's newest version of the file
 came after the file was last written: the file is then moved to a folder under the git folder, which the sync names, and
-is not put back. Any other such edit stops the sync before the branch moves, with the files named; commits it
+is not put back. When the sync stops before the branch has moved, or finds that a commit landed meanwhile, it puts back
+at once what was added, each line once, and an untracked file that origin's copy holds. A file that another session
+changed in between keeps that change. What the sync can't put back it names, with the folder of the copy. An edit to a
+tracked file that origin's copy or its history already holds is not put back then. Any other such edit stops the sync before the branch moves, with the files named; commits it
 sent before that stay shared.
 
 A sync that was killed while it set up its replay leaves a worktree with a setup lock. A later sync removes it once that

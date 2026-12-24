@@ -863,6 +863,84 @@ class Asked(Case):
                 self.assertEqual(there, data, (did, path, text))
 
 
+class PutBack(Case):
+    LEDGER, FRESH, HELD, NOTES = 'telemetry/events/s1.jsonl', 'telemetry/events/s2.jsonl', 'telemetry/events/s3.jsonl', 'notes.md'
+    MINE = {LEDGER: '{"n": 1}\n{"mine": 1}\n', FRESH: '{"n": 5}\n{"mine": 2}\n', HELD: '{"n": 7}\n', NOTES: 'one\ntwo\nmine\n'}
+    BOTH = {LEDGER: '{"n": 1}\n{"theirs": 1}\n{"mine": 1}\n', FRESH: '{"n": 5}\n{"n": 6}\n{"mine": 2}\n',
+            HELD: '{"n": 7}\n{"n": 8}\n', NOTES: 'one\ntwo\nmine\n'}
+
+    def setUp(self):
+        super().setUp()
+        self.theirs('theirs', **{self.LEDGER: '{"n": 1}\n{"theirs": 1}\n', self.FRESH: '{"n": 5}\n{"n": 6}\n',
+                                 self.HELD: self.BOTH[self.HELD], self.NOTES: 'one\ntwo\n'})
+        for rel, text in self.MINE.items():
+            (self.ws / rel).write_text(text)
+        self.before = self.rev('HEAD')
+
+    def held(self):
+        return {rel: (self.ws / rel).read_text() if (self.ws / rel).is_file() else None for rel in self.MINE}
+
+    def sync_with(self, word, at=1, first=lambda: None):
+        """A sync in which another git process holds the index at the call number `at` that has this word."""
+        real, calls, lock = sync.git, [], self.ws / '.git' / 'index.lock'
+
+        def git(cwd, *args):
+            if word not in args or Path(cwd).resolve() != self.ws.resolve():
+                return real(cwd, *args)
+            calls.append(args)
+            if len(calls) == 1:
+                first()
+            if len(calls) == at:
+                lock.write_text('')
+            try:
+                return real(cwd, *args)
+            finally:
+                lock.unlink(missing_ok=True)
+        with unittest.mock.patch.object(sync, 'git', git):
+            code, text = self.sync()
+        self.assertEqual((code, len(calls)), (1, at), text)
+        return text
+
+    def next_one_works(self):
+        code, text = self.sync()
+        self.assertEqual((code, self.held()), (0, self.BOTH), text)
+        self.assertTrue(self.level())
+
+    def test_a_reset_or_a_restore_that_fails_leaves_every_file_as_it_was(self):
+        for word in ('--keep', 'restore'):
+            with self.subTest(word):
+                self.tearDown()
+                self.setUp()
+                text = self.sync_with(word)
+                self.assertEqual((self.held(), self.rev('HEAD')), (self.MINE, self.before), text)
+                self.next_one_works()
+
+    def test_a_line_another_session_adds_before_the_reset_fails_stays(self):
+        def add():
+            with (self.ws / self.LEDGER).open('a') as f:
+                f.write('{"late": 1}\n')
+        self.sync_with('--keep', first=add)
+        self.assertEqual(sorted((self.ws / self.LEDGER).read_text().splitlines()), ['{"late": 1}', '{"mine": 1}', '{"n": 1}'])
+
+    def test_a_commit_that_lands_in_the_reset_and_cannot_be_put_back_loses_no_line(self):
+        text = self.sync_with('--keep', at=2, first=lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'}))
+        self.assertIn('a commit landed during the reset', text)
+        self.assertEqual(self.held(), self.BOTH, text)
+        self.next_one_works()
+
+    def test_what_cannot_be_put_back_is_named_with_the_folder_of_its_copy_and_the_rest_is_put_back(self):
+        text = self.sync_with('--keep', first=lambda: (self.ws / self.FRESH).mkdir())
+        folder = next((self.ws / '.git' / 'trampo-sync-carry').resolve().iterdir())
+        self.assertIn(f'{self.FRESH}: could not be put back', text)
+        self.assertIn(str(folder), text)
+        self.assertIn('{"mine": 2}', (folder / self.FRESH).read_text())
+        self.assertEqual(self.held(), {**self.MINE, self.FRESH: None})
+
+    def test_what_was_not_set_aside_yet_names_no_copy(self):
+        text = self.sync_with('restore')
+        self.assertNotIn('put back', text)
+
+
 class Push(Case):
     """A push that fails, and commits that land while the sync runs."""
     mine, replay_folder = Accounted.mine, Accounted.replay_folder
