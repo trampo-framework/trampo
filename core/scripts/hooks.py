@@ -1806,7 +1806,7 @@ def leak_after_a_move(cmd, folders, judged):
                     folders += [f for f in dict.fromkeys(to) if f not in folders]
                 bare = OPENING.sub('', stage)
                 bare = bare.rstrip(') ') if bare.count(')') > bare.count('(') else bare
-                for folder in folders if len(folders) > 1 else ():
+                for folder in folders if len(folders) > 1 or bare != stage else ():
                     if (bare, folder, stages[-1]) in judged:
                         continue
                     judged.add((bare, folder, stages[-1]))

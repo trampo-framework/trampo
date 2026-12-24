@@ -579,6 +579,31 @@ APART_REACHES = (
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.odd .)'),
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.ts .\ngrep -rn x .)'),
 )
+# a bracket behind the last word, after a cd that leads nowhere: (folder the shell starts in, command)
+BRACKET_REACHES = (
+    ('dirty', '(cd gone; grep -r x .)'),
+    ('dirty', '(cd gone\ngrep -r x .)'),
+    ('dirty', '(cd gone || true; grep -r x .)'),
+    ('dirty', '(cd a.ts; grep -r x .)'),
+    ('dirty', '(cd shut; grep -r x .)'),
+    ('dirty', '(cd -Q gone; grep -r x .)'),
+    ('dirty', '(cd gone; (ls; grep -r x .))'),
+    ('dirty', '(cd gone; grep -r x sub .)'),
+    ('dirty', '(cd gone; rg --hidden x .)'),
+    ('dirty', '(cd gone; grep x note)'),
+    ('dirty', "bash -c '(cd gone; grep -r x .)'"),
+    ('dirty', "cat > n.md <<'E'\na\nE\n(cd gone; grep -r x .)"),
+)
+BRACKET_CLEAR = (
+    ('dirty', '(cd ../clean && grep -r x .)'),
+    ('dirty', '(cd sub && grep -r x .)'),
+    ('dirty', '(cd gone; grep -r x sub)'),
+    ('dirty', '(cd gone; grep -rl x .)'),
+    ('dirty', '(cd gone && ls)'),
+    ('dirty', "echo '(cd gone; grep -r x .)'"),
+    ('dirty', "git commit -m 'run (cd gone; grep -r x .)'"),
+    ('clean', '(cd gone; grep -r x .)'),
+)
 MASK_CLEAR = (f'cat .env | {MASKED}', f"jq '.a' w1.settings.json 2>&1 | {MASKED}", f'cat .env | sort | {MASKED}')
 MASK_REACHES = (
     f'{{ cat .env; }} | {MASKED}', f'cat .env | {MASKED} | head', f'xargs ls < .env | {MASKED} | head', f"perl -pe 'warn $_' .env | {MASKED} | cat",
@@ -664,6 +689,15 @@ class FolderOfTheRead(unittest.TestCase):
         for start, cmd in APART_REACHES:
             with self.subTest(start=start, cmd=cmd):
                 self.assertTrue(self.judged(start, cmd))
+
+    def test_a_search_in_brackets_after_a_cd_that_leads_nowhere_is_judged_where_the_line_starts(self):
+        (self.top / 'dirty/shut').mkdir(mode=0o600)
+        for start, cmd in BRACKET_REACHES:
+            with self.subTest(start=start, cmd=cmd):
+                self.assertTrue(self.judged(start, cmd))
+        for start, cmd in BRACKET_CLEAR:
+            with self.subTest(start=start, cmd=cmd):
+                self.assertIsNone(self.judged(start, cmd))
 
     def test_what_all_goes_through_the_mask_runs_and_what_prints_past_it_does_not(self):
         for cmd in MASK_CLEAR:
