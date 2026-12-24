@@ -517,18 +517,22 @@ def in_scope(ws, item, cwd, args):
     return any(has_path(t, item) for t in args)
 
 
+def standing(ws, cfg=None):
+    """The grants that stand today."""
+    today = date.today().isoformat()
+    return [g for g in grants(ws, cfg) if not g['problems'] and not (g['expires'] and g['expires'] < today)]
+
+
 def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
     """For each command, the standing grant that covers it, or None. A command is its words as the gate matched them, comments
     dropped: a target or a scope named in a comment, or inside another word, is not what the command runs on."""
-    today, me = date.today().isoformat(), common.identity(ws).casefold()
-    holders = ('any', str(kind).casefold(), str(sid).casefold(), me)
-    standing = [g for g in grants(ws, cfg) if not g['problems'] and same(g['gate'], gate) and not (g['expires'] and g['expires'] < today)
-                and any(h in holders for h in g['holder'])]
+    holders = ('any', str(kind).casefold(), str(sid).casefold(), common.identity(ws).casefold())
+    held = [g for g in standing(ws, cfg) if same(g['gate'], gate) and any(h in holders for h in g['holder'])]
 
     def covers(g, args):
         return any(in_scope(ws, s, cwd, args) for s in g['scope']) and (
             not g['target'] or any(t.rstrip('/') == g['target'].rstrip('/') for t in args))
-    return [next((g for g in standing if covers(g, args)), None) for args in commands]
+    return [next((g for g in held if covers(g, args)), None) for args in commands]
 
 
 def grant_findings(ws, cfg):

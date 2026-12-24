@@ -50,6 +50,13 @@ class Probes(DispatchWorld):
         self.assertIn('no probes declared for W-1', said)
         self.assertFalse(self.seen.exists())
 
+    def test_nothing_runs_from_a_heading_that_is_not_exactly_probes(self):
+        self.declare('W-1: true')
+        f = self.ws / 'sessions/export/readiness.md'
+        f.write_text(f.read_text().replace('## Probes', '## Probes (results)'))
+        self.assertIn('no probes declared for W-1', self.probe())
+        self.assertFalse(self.seen.exists())
+
     def test_a_passing_probe_passes_and_a_failing_one_comes_back_as_one_numbered_ask_with_its_fix(self):
         self.declare('W-1: true', 'W-1: echo "Could not resolve host: registry.example.com" >&2; exit 6',
                      "W-1: echo 'touch: /opt/cache/x: Operation not permitted' >&2; exit 1")

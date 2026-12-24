@@ -36,7 +36,8 @@ Setting it up:
    A worker cannot start without that verdict, nor without its item's line under `## Hosts`: the hosts its work
    dials, each taken from `run: allowed_domains`, and the only ones its sandbox allows. Nor does it start
    without the item's line under `## Domain values`: each value its acceptance criteria leave open with its answer or
-   accepted default (`- <item>: <value>: <answer>`), or `- <item>: none`. Readiness is a core skill: it also runs on one card at its intake
+   accepted default (`- <item>: <value>: <answer>`), or `- <item>: none`. The same goes for `## Gates`, the gated actions the item will
+   reach and how each is settled, and for a question that holds the item and has no answer. Readiness is a core skill: it also runs on one card at its intake
    and on each card triage draft, where a short Readiness block in the card's record or the draft replaces the full
    file unless the item has a production data step, a new repository, role or secret, or an outside approval.
 4. `python3 core/scripts/run.py --ws . --run <run> plan <items>` prints the steps. Show them to the owner and wait

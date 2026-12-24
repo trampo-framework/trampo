@@ -410,7 +410,6 @@ core/scripts/run.py git_folders docstring 3 dbojpkfoadej
 core/scripts/run.py heeded docstring 2 lobdfpadgmik
 core/scripts/run.py held docstring 2 mhhohhahjllb
 core/scripts/run.py host_problems docstring 2 jlemnfdmodgm
-core/scripts/run.py item_entries docstring 2 aojphgmmdmcc
 core/scripts/run.py item_text docstring 3 kjppkacdkfdi
 core/scripts/run.py keep_item docstring 3 gfmfmlbaljjm
 core/scripts/run.py last_word docstring 2 bjlihgbkefdn

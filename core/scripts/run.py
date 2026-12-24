@@ -23,9 +23,12 @@
 R names the run, never one of its items: a worker may write sessions/<item>/, so plan, write and dispatch refuse a
 run named after an item, and an item whose folder holds a run. The files are sessions/<R>/run-ledger.md, phase-log.md
 and blockers.md. Dispatch needs `Verdict: READY` (or READY FOR the item) on the first line of sessions/<R>/readiness.md,
-a line under its `## Hosts` naming the hosts the item dials (the worker gets those and no others), and a line
-under its `## Domain values` settling each value the item's criteria leave open, or saying none. Every credential
-probe under `run:` in workspace.yaml must hold first (credentials_unproven).
+a line under its `## Hosts` naming the hosts the item dials (the worker gets those and no others), a line
+under its `## Domain values` settling each value the item's criteria leave open, or saying none, a line under its
+`## Gates` settling each gated action the item reaches (`yes <approver>, <where>`, `grant <heading>` or `after done`),
+or saying none, and an answer or an accepted default for each question that holds the item. The gates
+line opens nothing: each gate still checks for itself. Every credential probe under `run:` in workspace.yaml must hold
+first (credentials_unproven).
 
 A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record one of:
   {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": ..}   a new blocker row; a
@@ -1239,11 +1242,27 @@ def old_python(env, *folders):
 HOSTS = '## Hosts'
 
 
+def record_text(run):
+    f = run.dir / 'readiness.md'
+    return f.read_text(encoding='utf-8') if f.is_file() else ''
+
+
+def under(run, heading):
+    """The lines under every section of this heading in the run's readiness record."""
+    return ''.join(re.findall(rf'(?ms)^{heading}[ \t]*$(.*?)(?=^## |\Z)', record_text(run))).splitlines()
+
+
+def odd_headings(run):
+    """Each heading that holds the name of one dispatch reads and is not exactly it."""
+    read = (HOSTS, DOMAIN, PROBES, GATES, QUESTIONS, *SETTLED)
+    names = '|'.join(h[3:].replace(' ', r'\s+') for h in read)
+    return [line for line in record_text(run).splitlines()
+            if re.match(rf'(?i) {{0,3}}##(?!#).*\b(?:{names})\b', line) and line.rstrip() not in read]
+
+
 def item_hosts(run, item):
     """The hosts the run's readiness record lists for the item under its Hosts heading, or None when no line names it."""
-    f = run.dir / 'readiness.md'
-    part = re.search(rf'(?ms)^{HOSTS}\s*$(.*?)(?=^## |\Z)', f.read_text(encoding='utf-8') if f.is_file() else '')
-    for line in (part.group(1) if part else '').splitlines():
+    for line in under(run, HOSTS):
         m = re.fullmatch(r'\s*[-*]?\s*(\S+?):(?:\s+(.*))?', line.rstrip())
         if m and m.group(1) == item:
             said = [h.lower() for h in re.split(r'[\s,]+', m.group(2) or '') if h]
@@ -1259,13 +1278,10 @@ OPEN_RULE = ('that is empty, `?` or unknown, or that starts with TBC, TBD, to co
 OPEN_START = re.compile(r'[\W_]*(?:TBC|TBD|to\s+confirm|to\s+be\s+confirmed|assumed)(?![-/_]?[^\W_])', re.I)
 
 
-def item_entries(run, item):
-    """The `<value>: <answer>` entries under the Domain values heading for the item, from every line that names it and the
-    lines indented under each."""
-    f = run.dir / 'readiness.md'
-    part = re.search(rf'(?ms)^{DOMAIN}\s*$(.*?)(?=^## |\Z)', f.read_text(encoding='utf-8') if f.is_file() else '')
+def item_entries(run, heading, item):
+    """The `<name>: <answer>` entries for the item under the heading: its lines and those indented under each."""
     said, depth = [], None
-    for line in (part.group(1) if part else '').splitlines():
+    for line in under(run, heading):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
@@ -1293,13 +1309,116 @@ def left_open(entry):
 def domain_problem(run, item):
     """Why the item's domain values are not settled in the run's readiness record, or None: a worker cannot ask what
     its criteria leave open, so each value is answered or defaulted there, or the item's line says none."""
-    entries = item_entries(run, item)
+    entries = item_entries(run, DOMAIN, item)
     if not entries:
         return (f'sessions/{run.name}/readiness.md lists no domain values for {item} under {DOMAIN}: one line "- {item}: '
                 f'<value>: <answer>; <value>: <answer>" for each value its criteria leave open, or "- {item}: none"')
     loose = next((e for e in entries if left_open(e)), None)
     return loose and (f'the domain values of {item} under {DOMAIN} leave "{shown(loose, 80)}" open: answer it in the readiness '
                       f'ask or state its default. Open is an answer {OPEN_RULE}')
+
+
+GATES, QUESTIONS, SETTLED = '## Gates', '## Questions', ('## Answers', '## Accepted defaults')
+GATE_RULE = ('A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in '
+             'memory/shared/grants.md, or `after done` for a step that comes after the item is done')
+QUESTION_RULE = ('A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line '
+                 '`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Indent the lines that carry one on')
+MARKS = re.compile(r'[`*]|__')
+GATE_ANSWER = re.compile(r'(?is).+?:\s*(yes|grant|after done)\b(.*)')
+NUMBERED = re.compile(r' {0,2}(\d+)\.\s+(\S.*)')
+
+
+def says_none(text):
+    return bool(re.fullmatch(r'[-+*_`\s\d.)]*none[*_`\s.]*', text, re.I))
+
+
+def gate_settled(entry, approvers, standing):
+    """Whether the entry names a recorded yes, a standing grant or a step after the item, or says none."""
+    m = GATE_ANSWER.fullmatch(MARKS.sub('', entry))
+    if not m:
+        return says_none(entry)
+    word, rest = m.group(1).lower(), m.group(2).strip(' ,.')
+    if word == 'grant':
+        return any(common.same(rest, MARKS.sub('', title)) for title in standing)
+    if word == 'after done':
+        return not rest or not left_open(rest)
+    return any(re.match(rf'{re.escape(a)}(?!\w)', rest, re.I) and not left_open(rest[len(a):]) for a in approvers)
+
+
+def numbered(run, heading):
+    """Each numbered line under the heading as [number, text], its indented lines included, and the lines that are neither."""
+    said, unread = [], []
+    for line in filter(str.strip, under(run, heading)):
+        m = NUMBERED.fullmatch(line)
+        if m:
+            said.append([int(m.group(1)), m.group(2)])
+        elif said and line[0].isspace():
+            said[-1][1] += ' ' + line.strip()
+        else:
+            unread.append(line.strip())
+    return said, unread
+
+
+def open_questions(run):
+    """(point, the items of the run it holds) for each question or heading not settled or not readable."""
+    settled = {n for heading in SETTLED for n, text in numbered(run, heading)[0] if not (left_open(text) or left_open(f': {text}'))}
+    items, (asked, unread) = list(run.ledger()), numbered(run, QUESTIONS)
+    asked = [(n, text) for n, text in asked if not says_none(text)]
+    for line in odd_headings(run):
+        yield f'heading "{shown(line, 80)}", which is not read: write the exact heading or rename it', items
+    for line in unread:
+        if not says_none(line):
+            yield f'question line "{shown(line, 200)}"', items
+    for n, times in collections.Counter(n for n, _ in asked).items():
+        if times > 1:
+            yield f'question number {n} stands on more than one question', items
+    for n, text in asked:
+        if n not in settled:
+            named = [i.strip() for i in text.partition(':')[0].split(',')]
+            yield f'question {n} "{shown(text, 200)}"', named if set(named) <= set(items) else items
+
+
+def asked_points(run, item, approvers, standing):
+    """The questions and gates the run's readiness record leaves open for the item."""
+    gates = item_entries(run, GATES, item)
+    who = ' or '.join(approvers) or 'an approver, once workspace.yaml lists one,'
+    return [*(q for q, held in open_questions(run) if item in held),
+            *([] if gates else [f'no line under {GATES}']),
+            *(f'the gate "{shown(e, 120)}" ({who} can approve it)' for e in gates if not gate_settled(e, approvers, standing))]
+
+
+def line_points(run, item):
+    """What the item's hosts and domain values leave open, in short."""
+    hosts, values = item_hosts(run, item), item_entries(run, DOMAIN, item)
+    return [*([f'no line under {HOSTS}'] if hosts is None else []),
+            *(f'the host {shown(h, 80)} is not under run: allowed_domains' for h in closed_hosts(run, hosts)),
+            *([] if values else [f'no line under {DOMAIN}']),
+            *(f'the value "{shown(e, 80)}"' for e in values if left_open(e))]
+
+
+def unsettled(run, item):
+    """Why the run's readiness record holds the item, with what is open for the items that have not started, or None."""
+    cfg = approval.approved_config(run.ws)
+    try:
+        standing = [g['title'] for g in approval.standing(run.ws, cfg)]
+    except UnicodeDecodeError:
+        standing = []
+    known = common.listed(cfg, 'approvers'), standing
+    mine, phases, others = asked_points(run, item, *known), run.phases(), {}
+    why = [w for w in (hosts_problem(run, item), domain_problem(run, item)) if w]
+    if mine:
+        why.append(f'{item} cannot start: sessions/{run.name}/readiness.md leaves open {"; ".join(mine)}. '
+                   f'{QUESTION_RULE}. The line under {GATES} is "- {item}: <action>: <how it is '
+                   f'settled>; <action>: ...", or "- {item}: none". {GATE_RULE}')
+    if not why:
+        return None
+    for other in run.ledger():
+        if other != item and phases.get(other, 'Open') == 'Open':
+            for point in [*asked_points(run, other, *known), *line_points(run, other)]:
+                if point not in mine or not point.startswith(('question ', 'heading ')):
+                    others.setdefault(point, []).append(other)
+    also = '; '.join(f"{', '.join(items)}: {point}" for point, items in others.items())
+    return '. '.join([*why, *([f'Also open for items that have not started, for the same ask: {also}'] if also else [])])
 
 
 PROBES = '## Probes'
@@ -1317,9 +1436,7 @@ PROBE_BASE_ENV = ('PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 
 
 def item_probes(run, item):
     """The commands the run's readiness record lists for the item under its Probes heading."""
-    f = run.dir / 'readiness.md'
-    part = re.search(rf'(?ms)^{PROBES}\s*$(.*?)(?=^## |\Z)', f.read_text(encoding='utf-8') if f.is_file() else '')
-    found = (re.fullmatch(r'\s*[-*]\s*(\S+?):\s+(.+)', line.rstrip()) for line in (part.group(1) if part else '').splitlines())
+    found = (re.fullmatch(r'\s*[-*]\s*(\S+?):\s+(.+)', line.rstrip()) for line in under(run, PROBES))
     return [m.group(2) for m in found if m and m.group(1) == item]
 
 
@@ -1338,18 +1455,29 @@ def fix_for(err):
     return next((hint.format(next(g for g in m.groups() if g)) for rx, hint in FIXES for m in [rx.search(err)] if m), None)
 
 
-def worker_hosts(run, item):
-    """The hosts an item's worker may dial, as dispatch and its probes give them, or Refused."""
+def closed_hosts(run, hosts):
+    """The hosts of an item's line that the team has not allowed."""
+    team = hosts_of(worker_config(run.ws), 'allowed_domains')
+    return [h for h in hosts or () if h not in team]
+
+
+def hosts_problem(run, item):
+    """Why the item's hosts are not settled, or None."""
     hosts = item_hosts(run, item)
     if hosts is None:
-        raise Refused(f'sessions/{run.name}/readiness.md lists no hosts for {item} under {HOSTS}: one line "- {item}: <host>, '
+        return (f'sessions/{run.name}/readiness.md lists no hosts for {item} under {HOSTS}: one line "- {item}: <host>, '
                       f'<host>" naming the hosts its work dials and no more, or "- {item}: none"')
-    team = hosts_of(worker_config(run.ws), 'allowed_domains')
     bad = [f'{h} is not under run: allowed_domains: an approver lists it there first, or the readiness line drops it'
-           for h in hosts if h not in team]
-    if bad:
-        raise Refused('; '.join(bad))
-    return hosts
+           for h in closed_hosts(run, hosts)]
+    return f"the hosts of {item} under {HOSTS}: {'; '.join(bad)}" if bad else None
+
+
+def worker_hosts(run, item):
+    """The hosts an item's worker may dial, as dispatch and its probes give them, or Refused."""
+    why = hosts_problem(run, item)
+    if why:
+        raise Refused(why)
+    return item_hosts(run, item)
 
 
 def probe(run, item, worktree):
@@ -1708,7 +1836,7 @@ def dispatch(run, item, brief, worktree):
     ledger = run.ledger()
     if item not in ledger:
         raise Refused(f'{item} is not in the run ledger: plan it first')
-    why = unready(run, item) or domain_problem(run, item)
+    why = unready(run, item) or unsettled(run, item)
     if why:
         raise Refused(why)
     sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
