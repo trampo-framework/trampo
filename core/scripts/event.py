@@ -59,8 +59,7 @@ OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", '
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
-# what an ask to the owner is about, beside what it asks the person for: a concept ask is one the specification should
-# have settled, so its count per run is the measure readiness is judged by
+# a concept ask is one the specification should have settled, so its count per run is what readiness is judged by
 ASK_KINDS = ('concept', 'access', 'merge', 'framework', 'process')
 BYS = ('agent', 'review')
 # A class of work is channel plus fp, so a free-text channel would split one class in two
@@ -71,9 +70,7 @@ OUTCOMES = ('done', 'parked', 'abandoned', 'no-action', 'card-raised', 'handed-o
 EFFORTS = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'unknown')
 WHATS = ('direction', 'action')
 SEVERITIES = ('safety', 'quality', 'velocity')
-# what became of one review finding: posted by the agent, then decided by a person or left undecided when the change
-# closed, or a change the agent could not review. fixed: a later head changed the lines it cites. missed: first posted on
-# lines unchanged since a head the review had already been reported at
+# fixed: a later head changed the lines it cites; missed: first posted on lines unchanged since a head reported on
 FINDING_VERDICTS = ('posted', 'accepted', 'accepted-risk', 'fixed', 'rejected', 'ignored', 'missed', 'not-reviewed')
 LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
 # who missed a finding that proved real: the card's criteria did not cover it, or they did and the build missed it
@@ -103,7 +100,6 @@ def stamp():
 
 
 def modes_sha(ws):
-    """A short hash of the team's working instructions, so a review can compare sessions before and after an edit."""
     h = hashlib.sha256()
     for f in sorted((Path(ws) / 'modes').glob('*.md')):
         if not path_problem(ws, f'modes/{f.name}'):
@@ -138,7 +134,6 @@ def day_type(s):
 
 
 def emit_problem(ws, a):
-    """Why this event may not be written, or None."""
     if a.ev in OWN_WRITER:
         return f'{a.ev} is never written by hand: only {OWN_WRITER[a.ev]} writes it'
     if a.note is not None and len(a.note) > NOTE_CAP:
@@ -192,7 +187,7 @@ def emit_problem(ws, a):
 
 
 def bound_item():
-    """The item whose worker, or a helper of it, is writing, '' when none is, None when it cannot be told."""
+    # '' when no worker writes, None when that cannot be told
     import run
     if os.environ.get(run.WORKER_ENV):
         return os.environ[run.WORKER_ENV]
@@ -206,7 +201,6 @@ def bound_item():
 
 
 def replies(session):
-    """(model, effort) of each reply in the session's own transcript, in order; 'unknown' where it does not say."""
     seen = {}
     for raw in (common.pinned_transcript(session) or '').split('\n'):
         try:
@@ -240,14 +234,12 @@ def emit(ws, a):
 
 
 def category_of(value):
-    """A finding's category as a class name, or None when it is not a plain word: it is a worker's text."""
+    # a worker's text, so only a plain word passes
     word = str(value or '').strip().lower()
     return word if CATEGORY.fullmatch(word) else None
 
 
 def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None, review=None, head=None, gap=None):
-    """The one place a finding line is written, as OWN_WRITER says. A verdict, rank or note the scales do not hold is refused
-    with ValueError, the way the command line would have refused it."""
     if verdict not in FINDING_VERDICTS:
         raise ValueError(f'a finding verdict is one of {", ".join(FINDING_VERDICTS)}, got {verdict!r}')
     if rank is not None and rank not in severity.RANKS:
@@ -263,9 +255,7 @@ def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=Non
 
 
 def write_escape(ws, sid, kind, item, why, stages=ESCAPE_STAGES):
-    """The one place an escape line is written: a change that shipped and failed its watch or was fixed soon after, against the
-    stages that let it through. A scan state (not-scanned, scanned) names no stage: it says whether the change's history could
-    be read."""
+    # a scan state names no stage: it says whether the change's history could be read
     if why not in (*ESCAPE_WHYS, *SCAN_STATES):
         raise ValueError(f'an escape is one of {", ".join(ESCAPE_WHYS)}, got {why!r}')
     if why in SCAN_STATES:
@@ -276,13 +266,11 @@ def write_escape(ws, sid, kind, item, why, stages=ESCAPE_STAGES):
 
 
 def write_label_check(ws, sid, subject, ref, shown_verdict, matched):
-    """The one place a label-check line is written: one inferred label a person saw, and whether they agreed."""
     return append(ws, sid, {'kind': 'review', 'ev': 'labelcheck', 'subject': subject, 'refs': [ref], 'verdict': shown_verdict,
                             'outcome': 'matched' if matched else 'corrected', 'who': identity(ws) or None})
 
 
 def write_promoted(ws, sid, category, form):
-    """The one place a promoted line is written: the day a person's acceptance of a class's candidate was first read."""
     if form not in FORMS or category_of(category) != category:
         raise ValueError(f'a promotion is a class name and one of {", ".join(FORMS)}, got {category!r} and {form!r}')
     return append(ws, sid, {'kind': 'review', 'ev': 'promoted', 'subject': category, 'note': form, 'who': identity(ws) or None})
@@ -292,32 +280,25 @@ COUNTS = ('added', 'comments', 'flags', 'confirmed', 'std01')
 
 
 def write_comments(ws, sid, subject, review, head, counts):
-    """The one place a comments line is written: the Python lines a reviewed change adds at one head, the comment and
-    docstring lines among them, its std-01 flags, the flags a posted std-01 finding confirmed, and its posted std-01 findings."""
     return append(ws, sid, {'kind': 'review', 'ev': 'comments', 'subject': subject, 'review': review, 'head': head,
                             'usage': {k: counts[k] for k in COUNTS}, 'who': identity(ws) or None})
 
 
 def write_replay(ws, sid, run, role, fp, refs, usage, outcome, note):
-    """The one place a replay line is written: which changes a replay of the held-out set covered, at which fingerprint of the
-    reviewer, what it spent and why it stopped."""
     return append(ws, sid, {'kind': 'review', 'ev': 'replay', 'subject': run, 'subtag': role, 'fp': fp, 'refs': refs, 'usage': usage,
                             'outcome': outcome, 'note': note[:NOTE_CAP], 'who': identity(ws) or None})
 
 
 def write_judged(ws, sid, run, verdict, refs, usage, note):
-    """The one place a judged line is written: the verdict on a reviewer change, the runs it was set against and every score."""
     return append(ws, sid, {'kind': 'review', 'ev': 'judged', 'subject': run, 'verdict': verdict, 'refs': refs, 'usage': usage,
                             'note': note[:NOTE_CAP], 'who': identity(ws) or None})
 
 
 def emit_args(**given):
-    """An emit as the other commands write one: every field the parser would set, None unless given."""
     return argparse.Namespace(**{**dict.fromkeys((*FIELDS, 'goal_met')), **given})
 
 
 def waiting(ws):
-    """Every block nobody has cleared, oldest first. An end, or a clear with no note, settles the blocks of its session; a clear with a note settles the blocks with that note."""
     open_now, subject = {}, {}
     for e in load_events(ws)[0]:
         if e.get('ev') == 'start':
@@ -378,8 +359,7 @@ def open_session(ws, a):
 
 
 def untagged(events):
-    """A person's prompts the hook counted that the close has not given a cause yet: each tagged touch stands for one of
-    them. A loop wake, another agent's message and a notification are counted and never wait for a cause."""
+    # the hook counts a prompt as untagged and the close adds a tagged touch for it, so each tagged one stands for one
     c = Counter(e.get('cause') or 'untagged' for e in events if e.get('ev') == 'touch' and e.get('prompt_origin') not in NOT_A_PERSON)
     return max(0, c['untagged'] - (sum(c.values()) - c['untagged']))
 
@@ -394,7 +374,6 @@ MERGE_GATE = 'merge a review request'
 
 
 def qa_verdict(ws, subject):
-    """(path, last verdict word or None, whether the report exists). A skip with its reason reads as SKIPPED."""
     rel = f'sessions/{subject}/qa-report.md'
     report = Path(ws) / rel
     if not report.is_file():
@@ -409,9 +388,7 @@ PASS_HEAD = re.compile(r'(?m)^## Pass\b.*?\bhead +`?([0-9a-fA-F]{7,64})\b')
 
 
 def qa_last_pass(text):
-    """(the text of the pass the last Verdict line closes, from its `## Pass` heading through that line, or None; the head
-    that heading names, or None; the Verdict line's text, or None). Only that pass counts and its own heading must carry the
-    head, so an earlier pass for another commit proves nothing about a later one."""
+    # an earlier pass for another commit proves nothing about a later one, so only the last pass counts, by its own heading
     last = list(VERDICT_LINE.finditer(text))
     if not last:
         return None, None, None
@@ -423,12 +400,10 @@ def qa_last_pass(text):
 
 
 def qa_head_of(text):
-    """(the head the pass the last Verdict line closes names, or None; that line's text), from qa_last_pass."""
     return qa_last_pass(text)[1:]
 
 
 def qa_head(ws, subject):
-    """qa_head_of the subject's QA report, or (None, None) when it has none."""
     report = Path(ws) / f'sessions/{subject}/qa-report.md'
     return qa_head_of(report.read_text(encoding='utf-8', errors='replace')) if report.is_file() else (None, None)
 
@@ -454,8 +429,7 @@ INLINE_CODE = re.compile(r'(`+)(?:(?!\1).)+\1')
 
 
 def visible(text):
-    """The text with fenced code blocks and HTML comments left out, as a record shows it. An unclosed fence or comment hides
-    the rest. What a record only quotes or hides proves nothing."""
+    # what a record only quotes or hides proves nothing
     out, fence, comment = [], None, False
     for line in text.split('\n'):
         if comment:
@@ -481,7 +455,6 @@ def visible(text):
 
 
 def read_files(section):
-    """The files a self review section names after `Read:`, on that line or as the bullets under it."""
     found = READ_LINE.search(section)
     if not found:
         return []
@@ -496,10 +469,7 @@ def read_files(section):
 
 
 def findings_of(section):
-    """(unanswered, fixed commits) of a self review section's `Findings:` block. The block runs from the `Findings:` line to
-    the `Read:` or `Self review:` line or the section's end; each bullet, numbered or plain line is one item and an indented
-    line joins the item above. An item is answered when it ends in `: <verdict>`. With no `Findings:` line, or an empty
-    block, nothing says what was found, so it counts as one item with no verdict."""
+    # with no `Findings:` line, or an empty block, nothing says what was found: that counts as one with no verdict
     found = FINDINGS_LINE.search(section)
     if not found:
         return 1, ()
@@ -525,9 +495,7 @@ def findings_of(section):
 
 
 def self_review_of(text):
-    """SelfReview(head, unanswered, fixed) of the last section of a self review record that ran: its last `Self review:`
-    line says `ran` and its `Read:` names at least one file. A section that read no file is not run whatever it says. Only
-    line starts count, and fenced or commented text is left out. None when no section ran."""
+    # a section that read no file is not run, whatever it says
     text = visible(text)
     heads = list(SELF_HEADING.finditer(text))
     out = None
@@ -540,20 +508,16 @@ def self_review_of(text):
 
 
 def self_review_head_of(text):
-    """The head of the last section of a self review record that ran, as self_review_of reads it."""
     record = self_review_of(text)
     return record.head if record else None
 
 
 def self_review(ws, subject):
-    """self_review_of the subject's self review record, or None when it has none or it cannot be read: a link, not a
-    regular file, over SELF_REVIEW_CAP bytes or not text."""
     text = common.read_record(Path(ws) / f'sessions/{subject}/self-review.md', SELF_REVIEW_CAP)
     return self_review_of(text) if text is not None else None
 
 
 def self_review_head(ws, subject):
-    """The head self_review gives, or None."""
     record = self_review(ws, subject)
     return record.head if record else None
 
@@ -563,7 +527,6 @@ def qa_writes(ws, card):
 
 
 def report_hash(ws, card):
-    """The sha256 of the card's QA report, 'none' when it has none, 'unreadable' when it is not a regular file we may read."""
     f = Path(ws) / f'sessions/{card}/qa-report.md'
     if not os.path.lexists(f):
         return 'none'
@@ -576,13 +539,12 @@ def note_path(ws, call):
 
 
 def qa_note(ws, call, card):
-    """Before a tool call: note the hash of the card's QA report under the call's id."""
+    # before a tool call; qa_after, once it ended, compares and takes the note away
     common.write_record(note_path(ws, call), json.dumps({'card': str(card), 'sha256': report_hash(ws, card)}))
 
 
 def qa_after(ws, call, agent, session):
-    """After the tool call: when the QA report's hash differs from the noted one, record the change as the helper's when the
-    call ran inside a helper (`agent_id` in the runtime's hook input), else as the session's own. The note is dropped."""
+    # `agent` is the runtime's agent_id, which only a call inside a helper has
     f = note_path(ws, call)
     try:
         note = json.loads(common.read_record(f) or '')
@@ -604,9 +566,7 @@ def qa_after(ws, call, agent, session):
 
 
 def qa_independence(ws, card):
-    """Who wrote the QA report now on disk: the `by` of the latest recorded change when the report still has the hash that
-    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since,
-    or the report has no hash to compare: a link or an oversized file can change without its hash changing."""
+    # a link or an oversized file can change without its hash changing, so neither is matched to a write
     rows = []
     for line in (common.read_record(qa_writes(ws, card)) or '').splitlines():
         try:
@@ -620,7 +580,6 @@ def qa_independence(ws, card):
 
 
 def qa_flag(ws, card):
-    """The line for the push log and the close when the QA report's independence is not shown, or None."""
     if not (Path(ws) / f'sessions/{card}/qa-report.md').is_file():
         return None
     how = qa_independence(ws, card)
@@ -633,8 +592,6 @@ def qa_flag(ws, card):
 
 
 def mutation_gap(ws, card):
-    """The reason (`Touches: money`, `bug item`, `Kind is not set`) when the card needs a mutation proof and the last QA pass has none, else None.
-    A proof is one `Mutation:` line of that pass with `applied: yes` and a result of `failed`."""
     reason = card_check.mutation_reason(ws, card)
     if not reason:
         return None
@@ -646,8 +603,7 @@ def mutation_gap(ws, card):
 
 
 def approvals_of(ws, gate, key):
-    """Every approver's yes to `gate` naming `key` on record, oldest first. Only the gate hook writes approve lines, so
-    this is the same trust as any other approval."""
+    # only the gate hook writes approve lines, so this is the same trust as any other approval
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
     return [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
@@ -655,14 +611,12 @@ def approvals_of(ws, gate, key):
 
 
 def approver_of(ws, gate, key):
-    """The approver who gave the latest yes to `gate` naming `key`, or None."""
     given = approvals_of(ws, gate, key)
     return given[-1].get('by') if given else None
 
 
 def merge_yes(ws, review):
-    """The newest approver's yes to merging this review request that no merge has used, or None. It carries the head commit
-    the approver saw."""
+    # it holds the head its approver saw: the caller compares that with the head now, and slot.py records the use
     import approval
     events, bad = load_events(ws)
     if common.skipped_files(bad):
@@ -677,8 +631,7 @@ def merge_yes(ws, review):
 
 
 def spent_merge_approver(ws, review, head):
-    """The approver whose yes a merge of this review request used, or None: the spend must be at the head the yes was given
-    at and at the head the code host reports now."""
+    # `head` is the one the code host reports now, so a yes for an older head is not named
     spent = [e for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
     by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
           if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
@@ -686,19 +639,17 @@ def spent_merge_approver(ws, review, head):
 
 
 def spend_merge_yes(ws, given, head):
-    """A merge used this yes: it never opens another one. Only the slot runner writes it."""
+    # for slot.py alone, once a merge ran: this yes never opens another one
     return common.append(ws, given['sid'], {'ev': 'spend', 'kind': 'run', 'gate': MERGE_GATE, 'key': given['key'],
                                             'approval': given['event_id'], 'head': head})
 
 
 def skip_approved(ws, subject):
-    """Whether an approver's yes to closing this card with QA skipped is on record."""
     return approver_of(ws, SKIP_GATE, subject) is not None
 
 
 def qa_problem(ws, subject):
-    """Why a card may not close as done: the last "Verdict:" line of its QA report is not PASS. This reads one line of a
-    file the session itself can write. It cannot tell whether QA ran or who ran it."""
+    # this reads one line of a file the session itself can write: it cannot tell whether QA ran, or who ran it
     rel, last, there = qa_verdict(ws, subject)
     park = 'If QA cannot be run now, park the card and say what it waits on (close --park): do not close it as done'
     if not there:
@@ -737,9 +688,7 @@ LIST_BULLET = re.compile(r'(?:[-*+]|\d+[.)])\s')
 
 
 def runbook_line(ws, sid):
-    """(refusal, warning) for a card closing as done, from the "runbook:" line of its record. A line that names a runbook
-    that is not a file is a false statement and refuses; a forgotten line only warns (owner's decision). Whether the
-    facts are in the files is the mode's rule, not read here."""
+    # a runbook named that is not a file is a false statement and refuses; a forgotten line only warns (owner's decision)
     subject = next((e['subject'] for e in session_events(ws, sid) if e.get('subject')), '')
     record = Path(ws) / 'sessions' / subject / 'session.md'
     if not subject or not record.is_file():
@@ -760,7 +709,6 @@ def runbook_line(ws, sid):
 
 
 def waiting_paths(ws, item):
-    """The paths a record may name for each staged text that waits for its promotion or whose runbook is there."""
     folder, done, out = f'sessions/{item}/runbooks/', {e.get('note') for e in load_events(ws)[0]}, set()
     for name, text, _ in staged(ws, item):
         dest, base = runbook_path(staged_home(name, text)), Path(name).name
@@ -770,7 +718,7 @@ def waiting_paths(ws, item):
 
 
 def named_runbooks(ws, item):
-    """The file names listed in the "runbook:" entries of the item's record; a remark ends its own bullet, other words the list."""
+    # a remark ends its own bullet, and any other words end the list
     record = Path(ws) / 'sessions' / item / 'session.md'
     try:
         text = record.read_text(encoding='utf-8', errors='replace') if record.is_file() else ''
@@ -816,7 +764,6 @@ def card_sid(ws, item, events=None):
 
 
 def staged_file(dfd, name):
-    """(text, why) for one entry of a staged folder, opened without following a link and checked on the descriptor."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
     except OSError as e:
@@ -839,7 +786,7 @@ def staged_file(dfd, name):
 
 
 def staged(ws, item):
-    """(name, text, why) of each staged entry, read on its open descriptor: a worker still running may swap in a link."""
+    # read on its open descriptor: a worker still running may swap in a link
     if not item or '/' in item or item in ('.', '..'):
         return []
     folder = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -892,7 +839,6 @@ def front_matter(text):
 
 
 def staged_home(name, text):
-    """The staged name this file belongs under: a flow lies in flows/, or has a flow's status and numbered steps."""
     folder, base = os.path.split(name)
     front = front_matter(text)
     flow = FLOW_STATUS.search(front) and not SYSTEM_BASIS.search(front) and re.search(r'(?m)^### +\d+\.', text)
@@ -900,7 +846,7 @@ def staged_home(name, text):
 
 
 def placing_step(item, name, home, named, taken, settled):
-    """(what to do before this staged file is promoted, the same with no path for a notice), or None."""
+    # the second text goes into a notice, so it names no path
     folder = f'sessions/{item}/runbooks/'
     if home != name and home in taken - settled:
         return f'waits for {folder}{home}, staged for the same runbook: settle that one first', 'wait for the other file staged under this name'
@@ -932,7 +878,7 @@ STEERS = re.compile(r'(?mi)^[\s>*`-]*(?:#+\s*production\s+watch\b|(?:run|timeout
 
 
 def flow_problems(name, text):
-    """What the runbooks health check fails in this flow; a missing part or a broken check holds nothing back."""
+    # a missing part or a broken check holds nothing back
     try:
         import doctor
         part = doctor.part_health('runbooks')
@@ -942,18 +888,15 @@ def flow_problems(name, text):
         return []
 
 
-# file names of 255 characters give an entry below MISSING_ENTRY; the entries, the words around them and the notice fit in one
-# line of `questions`, which is cut at 2,000 characters
+# the notice fits in one line of `questions`, cut at 2,000 characters; names of 255 characters stay below MISSING_ENTRY
 MISSING_NAMED, MISSING_ENTRY, MISSING_ROOM = 5, 900, 1500
 
 
 def tell_missing(ws):
-    """Tell a person of each promotion that what follows for its runbook, the next line or the disk, started without: one
-    notice a day at most, since a worker can write false lines, and what it does not name waits for a later day. Refusals held
-    outside people hours go out here too."""
+    # a worker can write false lines, so one notice a day at most: what it does not name waits for a later day
     from agent import Damaged, release_held
     try:
-        # no agent ticks under this name, and a refusal of a closed card never comes again
+        # no agent ticks under this name, so refusals held outside people hours go out here: a closed card's never comes again
         release_held(ws, 'runbooks', time.time())
     except (Exception, Damaged):  # a damaged record must not stop a promotion with nothing to tell
         pass
@@ -991,7 +934,6 @@ def tell_missing(ws):
 
 
 def promote_runbooks(ws, item):
-    """(promoted paths, {path: note}, refusals) once the card's session ended; docs/agents.md says what is taken and refused."""
     ws, promoted, notes, refused = Path(ws), [], {}, tell_missing(ws)
     events = load_events(ws)[0]
     sid = card_sid(ws, item, events)
@@ -1011,8 +953,7 @@ def promote_runbooks(ws, item):
         if text is not None and f'{PROMOTION}{rel} {sha(text)}' in done:
             settled.add(name)
             continue
-        # a worker may have read untrusted item text: what it stages may add facts, never steer how a runbook is trusted,
-        # so its own front matter is dropped and the promoter writes the one a new file gets
+        # a worker may have read untrusted item text: what it stages may add facts, never steer how a runbook is trusted
         body = FRONT_MATTER.sub('', text, count=1) if text is not None else None
         dropped = body is not None and body != text
         why = why or (None if text is None or not STEERS.search(text) else
@@ -1079,7 +1020,6 @@ def newlines(text):
 
 
 def unshared_promotions(ws):
-    """({path: ledger files} for runbooks only promotions changed since HEAD, {path: (why, text id)} for the rest)."""
     ws, writes, ours, held = Path(ws), {}, {}, {}
     if storage_of(ws) != 'git':
         return ours, held
@@ -1107,7 +1047,6 @@ def unshared_promotions(ws):
 
 
 def promoted_whole(ws, rel, made, in_head):
-    """(why disk is not HEAD plus promotions alone, their ledgers); (None, empty) when there is nothing to commit."""
     import subprocess
     import prepush
     try:
@@ -1132,7 +1071,6 @@ def promoted_whole(ws, rel, made, in_head):
 
 
 def told_before(ws):
-    """(the file that keeps what a person was told, what it holds: a table of keys, unless it is damaged)."""
     from agent import kept
     f = kept(ws) / 'runbook-refusals.json'
     try:
@@ -1143,10 +1081,7 @@ def told_before(ws):
 
 
 def told_once(ws, key, text, research='', also=()):
-    """Tell a person through the ask slot, once per key, from where agents keep their state so no worker can silence it. A
-    store that cannot be read tells again rather than stay silent; a worker's own close cannot write there, and leaves the
-    telling to the tick or the controller. `also` are the keys of what the text names: a slot that fails leaves them untold, and
-    counts the key alone, so a day's notice is not tried again that day."""
+    # kept where no worker can silence it; a store that is no JSON tells again rather than stay silent
     from agent import notify
     f, told = told_before(ws)
     if not isinstance(told, dict) or key in told:
@@ -1154,8 +1089,10 @@ def told_once(ws, key, text, research='', also=()):
     try:
         sent = notify(ws, 'runbooks', text, research)
     except OSError:
+        # a worker's own close cannot write there, and leaves the telling to the tick or the controller
         return
     sent = sent or not (Path(ws) / 'slots' / 'ask').is_file()
+    # a slot that fails leaves `also` untold and counts the key alone, so a day's notice is not tried again that day
     if sent or also:
         f.write_text(json.dumps({**told, **dict.fromkeys([key, *(also if sent else ())], stamp())}), encoding='utf-8')
     return True
@@ -1201,7 +1138,6 @@ def in_window(e, since, until):
 
 
 def failure_classes(events):
-    """{failure class: the sessions it was seen in}."""
     seen = {}
     for e in events:
         if e.get('fp'):
@@ -1225,10 +1161,6 @@ def epoch(text):
 
 
 def measures(ws, events, since='', asof=''):
-    """The line the weekly review quotes after the totals line: of the critical and high findings the findings agent's daily
-    snapshots first saw in the window, the share that got a verdict within 1 day and within 7 days, counting only those old
-    enough to have had that long; and the fixes in the wrong place the review agent's ledgers count, a finding met again in a
-    later run after the change was updated. A medium or low finding is in neither share."""
     end = epoch(asof) if asof else time.time()
     first = {}
     for f in sorted((Path(ws) / SNAPSHOTS).glob('*.json')):
@@ -1259,17 +1191,14 @@ def measures(ws, events, since='', asof=''):
 
 
 def green_step(ws, sid, kind, step, item, **fields):
-    """One step of a Green item, as a usage line the report reads back: measure green, the step, the item in refs."""
     return emit(ws, emit_args(sid=sid, kind=kind, ev='usage', refs=[item], usage={'measure': 'green', 'step': step, **fields}))
 
 
 def green_line(events, since=None, until=None):
-    """The delivery line for the Green items in the window, read against GREEN_BAR."""
     def usage(e):
         return e['usage'] if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict) else {}
     steps = [(e, usage(e)) for e in events if usage(e).get('measure') == 'green' and in_window(e, since, until)]
     def last(name):
-        """{item: (event, usage)} of the item's last step of this name in the window."""
         got = {}
         for e, u in sorted(((e, u) for e, u in steps if u.get('step') == name), key=lambda eu: eu[0].get('ts', '')):
             got[e['refs'][0]] = (e, u)
@@ -1310,15 +1239,11 @@ LABELS_SHOWN, LABEL_CHARS = 12, 60
 
 
 def measured(e):
-    """A finding event that counts for or against the reviewer. The tick's own proof gap is its check, not the reviewer's
-    work, so it counts for neither."""
+    # the tick's own proof gap is its check, not the reviewer's work, so it counts neither for nor against
     return e.get('ev') == 'finding' and e.get('category') != TICK_CATEGORY
 
 
 def item_moves(ws):
-    """({item: [(at, to)]} from every run's phase log in time order, the folders left out, the records that could not be
-    read). A worker may write sessions/<item>/, so run.trusted_runs decides which folders are runs and which are in
-    conflict; a folder in conflict is left out and counted."""
     import run
     got = {}
     trusted, conflicts, unread = run.trusted_runs(ws)
@@ -1331,8 +1256,7 @@ def item_moves(ws):
 
 
 def pushes(moves):
-    """How many times the item entered the stretch from Review request on, out of a phase before it, Open or Abandoned. A
-    parked item comes back where it was, so parking is not a push."""
+    # a parked item comes back where it was, so parking is not a push
     import run
     count, before = 0, True
     for _, to in moves:
@@ -1346,9 +1270,6 @@ def pushes(moves):
 
 
 def escapes(ws, items):
-    """([(label, family, item)], how many had no known severity, the columns its table lacks) of the rows of
-    memory/review/findings.md on these items that the self review did not catch and whose severity ranks critical or high. A
-    severity the scale does not know ranks critical."""
     import review_check
     f = Path(ws) / FINDINGS
     lines = f.read_text(encoding='utf-8', errors='replace').splitlines() if f.is_file() else []
@@ -1383,13 +1304,11 @@ def escapes(ws, items):
 
 
 def labels_text(labels):
-    """The labels behind a family's number, the most common first."""
     more = f' and {len(labels) - LABELS_SHOWN} more' if len(labels) > LABELS_SHOWN else ''
     return ', '.join(f'{c} {k}' for c, k in sorted(labels.items(), key=lambda l: (-l[1], l[0]))[:LABELS_SHOWN]) + more
 
 
 def by_family(got):
-    """The findings of escapes, each counted once: under its family when that is on two or more items, else by its label."""
     count = Counter(family for _, family, _ in got)
     items = {f: len({i for _, family, i in got if family == f}) for f in count if f not in (None, 'other')}
     back = sorted((f for f in items if items[f] > 1), key=lambda f: (-count[f], f))
@@ -1398,8 +1317,6 @@ def by_family(got):
 
 
 def review_rounds(ws, since=None, until=None):
-    """({item: rounds after its first push up to its last move to Ready for release in the window}, phase logs left out,
-    records that could not be read)."""
     rounds, (all_moves, out, unread) = {}, item_moves(ws)
     for item, moves in all_moves.items():
         reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
@@ -1409,8 +1326,6 @@ def review_rounds(ws, since=None, until=None):
 
 
 def review_line(ws, since=None, until=None):
-    """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
-    the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
     rounds, out, unread = review_rounds(ws, since, until)
     left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
             'written it') if out else ''
@@ -1435,8 +1350,7 @@ def label_key(e):
 
 
 def settled(events):
-    """The events with each finding's labels folded into one: the latest label's verdict, at the time of the first, and the
-    gap tag any of the finding's lines carries on a finding that proved real. A correction replaces the label before it."""
+    # a correction replaces the label before it and keeps the time of the first
     first, last, tags = {}, {}, {}
     for e in events:
         k = label_key(e)
@@ -1462,22 +1376,18 @@ def labelled_counts(events, since, until):
 
 
 def precision(events, since, until):
-    """(findings fixed or accepted, findings with a known outcome) in the window; an ignored finding is in neither."""
     got = labelled_counts(events, since, until)
     good = sum(got[v] for v in PRECISE)
     return good, good + got['rejected']
 
 
 def ignored_text(events, since, until):
-    """The share of the window's labelled findings that were ignored, beside precision, which leaves them out."""
     got = labelled_counts(events, since, until)
     total = sum(got.values())
     return f"ignored {round(100 * got['ignored'] / total)}% ({got['ignored']} of {total} labelled)" if total else 'ignored: none labelled'
 
 
 def precision_text(events, since, until):
-    """Precision of the window, and the lowest and highest of the BAND_WINDOWS windows of its length before it that hold
-    enough findings of known outcome to read."""
     good, known = precision(events, since, until)
     if known < KNOWN_MIN:
         return f'precision: too few to read ({known})'
@@ -1495,7 +1405,6 @@ def precision_text(events, since, until):
 
 
 def label_check_line(everything, since, until):
-    """How many inferred labels a person checked in the window, and how many they confirmed; None when none were."""
     checked = [e for e in everything if e.get('ev') == 'labelcheck' and in_window(e, since, until)]
     if not checked:
         return None
@@ -1503,7 +1412,7 @@ def label_check_line(everything, since, until):
 
 
 def release_times(everything):
-    """{item: when its release watch first wrote a verdict}: the change was live from then."""
+    # the change was live from the first verdict of its release watch
     got = {}
     for e in everything:
         u = e.get('usage')
@@ -1513,7 +1422,6 @@ def release_times(everything):
 
 
 def not_scanned(everything, released):
-    """The released changes whose last scan state says their history could not be read and that no stage escape covers."""
     state, escaped = {}, set()
     for e in everything:
         if e.get('ev') != 'escape' or e.get('subject') not in released:
@@ -1526,7 +1434,6 @@ def not_scanned(everything, released):
 
 
 def escape_line(everything, since, until):
-    """Per stage, the released changes of the window that escaped it, out of those released; None when none were released."""
     released = {i for i, ts in release_times(everything).items() if in_window({'ts': ts}, since, until)}
     if not released:
         return None
@@ -1541,7 +1448,6 @@ def escape_line(everything, since, until):
 
 
 def gap_line(everything, since, until):
-    """Of the window's findings that proved real, how many the card's criteria did not cover and how many the build missed."""
     got = Counter(e.get('gap') for e in settled(everything) if measured(e) and e.get('verdict') in LABELLED and in_window(e, since, until) and e.get('gap') in GAPS)
     return ('review findings missed by: ' + ', '.join(f'{g} {got[g]}' for g in GAPS)) if got else None
 
@@ -1550,8 +1456,6 @@ COMMENT_ROWS = 20
 
 
 def comment_lines(everything, since, until):
-    """The comment measure of the window, each change counted at the last head measured in it: the total, then one line
-    per change, newest first, past COMMENT_ROWS counted and not listed. No line when no change was measured."""
     last = {}
     for e in everything:
         if e.get('ev') == 'comments' and in_window(e, since, until):
@@ -1572,7 +1476,6 @@ def comment_lines(everything, since, until):
 
 
 def asks_by_kind(sids, by_sid):
-    """One line per run that asked its owner anything: the asks by kind, an ask written before kinds as unkinded."""
     out = []
     for sid in sids:
         asks = Counter(e.get('ask_kind') or 'unkinded' for e in by_sid[sid] if e.get('ev') == 'block')
@@ -1639,8 +1542,7 @@ def report(ws, since=None, until=None):
 
 
 def replay(events):
-    """Fold the journal's write and remove lines into {path: text}. A prev_sha that does not match the replayed
-    state means two sessions edited from the same base: a sync client's conflict."""
+    # a prev_sha that does not match means two sessions edited from the same base: a sync client's conflict
     state, conflicts = {}, []
     for e in events:
         if e.get('ev') not in ('write', 'remove') or not e.get('path'):
@@ -1685,7 +1587,7 @@ def control_approval(ws, sid, rel, approval):
 
 
 def approvals(ws):
-    """The approve lines the gate hook wrote, newest last: the reference a commit's Approved-by line carries is the id."""
+    # the id is what a commit's Approved-by line carries
     rows = [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('via') in ('typed', 'bridge')][-20:]
     return '\n'.join(f"{e.get('event_id')}  {e.get('ts')}  {shown(e.get('by'), 40)}  {shown(e.get('gate'), 40)}  {shown(e.get('key'), 60)}"
                      for e in rows) or 'no approvals recorded in this workspace: a yes usually comes here at the first try of its action, not before'

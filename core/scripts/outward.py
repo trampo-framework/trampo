@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""A worker writes no outward state. It leaves its commit, its proof and its question as files in its own record, and
-this is the one place that acts on them, for the controller (`run.py publish`) and for an agent's tick alike.
-
-  sessions/<item>/report.md   a line `Commit: <id>`: the commit, or the version a team's publish program takes
-  sessions/<item>/proof.md    the proof for the item, from the card mode's proof template, posted only once its last line
-                              is `Status: final`, which is left out of the post
-  sessions/<item>/ask.md      one question for a person, in the shape agent.unfit checks, its letters in either case
-  sessions/<item>/area.md     the work area the item changes, claimed before the worker edits it: its first line names
-                              the repository or folder, each later line a path in it (none: all of it)
-  sessions/<item>/outward.md  written here, never by the worker: each act done for the item, and how to undo a deploy
-
-Under run: in workspace.yaml:
-  outward_tools   the team's own tools that write to the tracker or the chat; every worker's start denies them
-  publish         a program under a control path, given `-- ITEM COMMIT`, and REPOSITORY after them when the team
-                  declares more than one: shares the commit (a push and a review request, or a published document) and
-                  prints the review reference or the link as its last line, as <repository>#<number> when given one
-  deploy          a program under a control path, given `-- ITEM COMMIT ENV`: starts the commit on the test environment
-                  and prints how to undo that as its last line
-  test_env        that environment's name, and the name of its one lock
-  ports           FIRST-LAST: each worker starts holding a block of ports from this range, in TRAMPO_PORTS
-
-The work area and the port block are claims in the workspace's shared state (claims.py). The test environment's lock is
-two: a file per environment on this machine, which keeps out every other workspace here, and a claim in the shared
-state, which keeps out every other machine.
-"""
 import hashlib
 import json
 import os
@@ -52,18 +27,17 @@ NAME = re.compile(r'[\w#][\w.#:+-]{0,79}')
 ACT_SECONDS = 300
 NAME_MAX = 200
 LOCK_MAX = 4096
-# a take writes its lock on this machine before its shared claim, and levelling the copy between the two can run for
-# minutes, so the monitor leaves a younger lock alone
+# a take writes its lock before its shared claim, and a sync between can run for minutes: a younger lock is left alone
 TAKING_SECONDS = 900
 
 
 class Unread(ValueError):
-    """A worker's file that is not read, said without quoting the worker."""
+    # says why a worker's file is not read, and never quotes the worker
+    pass
 
 
 def denied(ws):
-    """What a worker's start denies: every slot verb that writes outward, a push, the team's publish and deploy programs
-    and the team's own outward tools. A rail the runtime keeps; the backstop is the credential the worker never holds."""
+    # a rail the runtime keeps; the backstop is the credential the worker never holds
     import run
     cfg = run.worker_config(ws)
     rails = [r for slot, verbs in WRITES.items() for verb in verbs
@@ -78,7 +52,6 @@ def stamp():
 
 
 def locks(ws):
-    """Every test environment's lock in the workspace's shared claims, as {'env', 'item', ...}, the first shared first."""
     return [{**rec, 'env': rec.get('key')} for _, rec in claims.shared(ws) if rec.get('kind') == 'env']
 
 
@@ -91,16 +64,13 @@ def locks_dir():
 
 
 def folder():
-    """This machine's lock folder, made when missing, as a descriptor never opened through a link: every workspace's
-    workers on the machine may reach it."""
+    # an open descriptor, which the caller closes; never through a link, as every workspace's workers here may reach it
     locks_dir().mkdir(parents=True, exist_ok=True)
     return walked(locks_dir(), ())
 
 
 def on_machine(fd):
-    """Every test environment's lock on this machine, one file per environment whichever workspace took it, as {'env',
-    'item', 'workspace', 'since', ...}. One that is a link, not a small regular file or not a lock record is held by no
-    one known: it carries 'unread', why, and nothing here frees it."""
+    # one that is no lock record is held by no one known: it carries `unread`, and nothing here frees it
     out = []
     for name in sorted(os.listdir(fd)):
         env = name.removesuffix('.json')
@@ -122,7 +92,7 @@ def on_machine(fd):
 
 
 def mine(ws, rec, item):
-    """A lock on this machine is a workspace's and an item's: another team here may use the same item keys."""
+    # another team on this machine may use the same item keys
     return 'unread' not in rec and rec.get('workspace') == here(ws) and rec.get('item') == str(item)
 
 
@@ -135,7 +105,7 @@ def machine_lock(env):
 
 
 def unlock(ws, picks):
-    """Free this workspace's locks on this machine that `picks(lock)` chooses: the environments freed."""
+    # frees this machine's half alone: the shared claim stays
     fd, freed = folder(), []
     try:
         for rec in on_machine(fd):
@@ -152,7 +122,6 @@ def unlock(ws, picks):
 
 
 def who(ws, rec):
-    """What holds the lock a take waits on, for a person."""
     if not rec.get('machine'):
         return claims.who(rec)
     if 'unread' in rec:
@@ -163,18 +132,13 @@ def who(ws, rec):
 
 
 def holding(ws, env, item):
-    """The environment's lock record while this copy's item holds both its halves, else None: the lock on this machine and
-    the claim in the workspace's shared claims, which another team using the same item keys neither sees nor frees."""
+    # both halves: the lock on this machine and the claim in the workspace's shared claims
     rec = claims.holding(ws, 'env', env, item)
     return {**rec, 'env': env} if rec and mine(ws, machine_lock(env) or {}, item) else None
 
 
 def take(ws, env, item, holder):
-    """None when the item holds the environment's lock now, taken here or before; else the lock record of what holds it:
-    another item, of this workspace or of another on this machine, or the claim whose `item` is None while this copy's
-    claim is not shared yet. The lock on this machine is taken first, by one exclusive create, so two workspaces here never
-    both hold it; then the shared claim, so two machines never do. The first is given up when the claim does not hold, so
-    a waiting item never holds one half."""
+    # this machine's lock first, so two workspaces here never both hold it; then the claim, so two machines never do
     if not NAME.fullmatch(str(env)):
         raise ValueError(f'{shown(env, 80)} is not a plain environment name')
     fd = folder()
@@ -198,6 +162,7 @@ def take(ws, env, item, holder):
             os.unlink(draft, dir_fd=fd)
     finally:
         os.close(fd)
+    # with no `item` in it, `other` is this copy's own claim, not shared yet
     other = claims.take(ws, 'env', env, item, holder)
     # a claim still the item's under its last holder keeps this half: only the new holder's name did not go out
     if other and not claims.holding(ws, 'env', env, item):
@@ -206,13 +171,12 @@ def take(ws, env, item, holder):
 
 
 def deployed(ws, env, item, commit):
-    """Write the commit into the lock the item holds: the item counts as deployed only while that lock says so."""
+    # the item counts as deployed only while the lock it holds says so
     claims.update(ws, 'env', env, item, commit=commit)
 
 
 def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS, hold=None):
-    """Free this copy's claims the item holds, or every one the holder holds for an item not in `keep`, its locks among
-    them, both halves; the environments freed. A claim whose release git refused keeps its machine half too."""
+    # a claim whose release git refused keeps its machine half too
     freed = [key for kind, key in claims.release(ws, item, holder, keep, kinds, hold) if kind == 'env']
     if 'env' in kinds:
         free = unlock(ws, lambda r: ((item and r.get('item') == item) or (holder and r.get('holder') == holder and r.get('item') not in keep))
@@ -223,9 +187,7 @@ def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS, hold=None):
 
 
 def swept(ws, closed, hours, now, dry=False):
-    """The monitor's sweep of this machine's locks: (lines, stale). This workspace's lock is freed, and a line says
-    so, when no claim of this copy backs it and `closed(item)` says its item is closed or it is past taking. Another workspace's lock on this workspace's test environment, held over `hours`, is
-    (subject, line) in stale, for a person and never freed."""
+    # another workspace's lock is told to a person, and never freed here
     import run
     env_here, lines, stale, gone = str(run.worker_config(ws).get('test_env') or '').strip(), [], [], set()
     fd = folder()
@@ -252,13 +214,11 @@ def swept(ws, closed, hours, now, dry=False):
 
 
 def final_proof(text):
-    """The proof to post, without its last line, or None when that line does not mark it final or nothing is above it."""
     body = unmarked(text)
     return body + '\n' if body.strip() and body != (text or '').rstrip() else None
 
 
 def unmarked(text):
-    """The proof without the marks and the blank lines at its end."""
     body = (text or '').rstrip()
     while body.rpartition('\n')[2].strip() == FINAL:
         body = body.rpartition('\n')[0].rstrip()
@@ -266,18 +226,16 @@ def unmarked(text):
 
 
 def proof_digest(text):
-    """The digest of what the proof says: a mark, a blank line around it or other line ends do not make an old proof a new one."""
+    # a mark, a blank line around it or other line ends do not make an old proof a new one
     return digest(unmarked(text).strip().replace('\r\n', '\n'))
 
 
 def is_posted(mine, text):
-    """Whether this proof text is the one on the item. An earlier version kept the digest of the whole posted file."""
+    # an earlier version kept the digest of the whole posted file
     return mine.get('proof') in (proof_digest(text), digest(text), digest(unmarked(text) + '\n'))
 
 
 def undelivered(ws, item):
-    """Whether the item has something handed over that the tick has not delivered: a question, a final proof or a commit
-    whose digest or name is not yet in the tick's record. Unread when the files or the record cannot be read."""
     files, (_, done) = handed(ws, item), progress(ws)
     mine = done.get(item) or {}
     final = final_proof(files['proof']) is not None and proof_digest(files['proof'])
@@ -287,15 +245,12 @@ def undelivered(ws, item):
 
 
 def free_gone(ws, rows, dry=False):
-    """The sweep of claims by their holders' liveness, `rows` being the runtime's session list: (lines, unclear). A claim
-    whose holder's session is gone or ended is released, a test environment's lock in both halves, said in one line each. A
-    holder in an unclear state is (subject, line) in unclear, for a person: its claim is never broken. A list that could not
-    be read changes nothing. A worker's own place in the pool is the agents' recovery's, not this sweep's."""
     if rows is None:
         return [], []
     order, unclear, gone = claims.shared(ws), [], []
     for name, rec in order:
         if rec.get('kind') == 'worker':
+            # a worker's own place in the pool is the agents' recovery's
             continue
         what, item = f"{rec.get('kind')} {shown(rec.get('key'), 80)}", shown(rec.get('item'), 60)
         state = claims.holder_state(ws, rec, rows, order)
@@ -323,10 +278,6 @@ def free_gone(ws, rows, dry=False):
 
 
 def park_check(ws, text, item, rows):
-    """(why, notes) for a park reason: why is non-empty when it cites a test-environment lock that is not a reason to wait,
-    because no one holds it, the item holds it itself, or every holder's session is gone or ended. A reason that cites no
-    lock is not checked. A lock cited without an environment's name is the team's `test_env`. A holder in an unclear state
-    is a note, and the park goes ahead: the lock is neither confirmed nor broken here."""
     import run
     text = str(text or '')
     if not re.search(r'(?i)\block', text):
@@ -359,10 +310,7 @@ def park_check(ws, text, item, rows):
 
 
 def handed(ws, item, only=None):
-    """{'commit', 'proof', 'ask', 'area'}: what the worker on the item left in its record, None for each it did not, and for
-    each but `only` when it is given, so a fault in another file does not count. The
-    worker can write that folder, so each file is opened without following a link, and one that is not plainly a file is
-    Unread."""
+    # the worker can write that folder, so no file is opened through a link
     out = dict.fromkeys(('commit', 'proof', 'ask', 'area'))
     try:
         fd = walked(Path(ws) / 'sessions', (item,))
@@ -373,6 +321,7 @@ def handed(ws, item, only=None):
     try:
         for key, name in (('commit', REPORT), ('proof', PROOF), ('ask', ASK), ('area', AREA)):
             if only not in (None, key):
+                # a fault in a file the caller did not ask for does not count
                 continue
             try:
                 os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -394,8 +343,7 @@ def handed(ws, item, only=None):
 
 
 def noted(ws, item, line, record=RECORD):
-    """One line in sessions/<item>/outward.md (or `record`), which the worker reads when it starts again. It can write that
-    folder, so the file is opened without following a link and written only when it is a regular file with one name."""
+    # the worker can write that folder: a link or a second name there is never written through
     try:
         fd = walked(Path(ws) / 'sessions', (item,))
     except OSError:
@@ -413,8 +361,7 @@ def noted(ws, item, line, record=RECORD):
 
 
 def act(ws, key, item, *args):
-    """(True, the last line it printed) when the team's program under run: KEY ran, (None, None) when the team names
-    none, else (False, why). It runs with this process's own environment, which no worker holds."""
+    # it runs with this process's own environment, which no worker holds
     import run
     rel = str(run.worker_config(ws).get(key) or '').strip()
     if not rel:
@@ -436,7 +383,6 @@ def digest(text):
 
 
 def whole(held):
-    """Whether the hand-over record has the shape `deliver` writes: for each item a table of texts, and `proofs` one of its own."""
     def texts(table):
         return isinstance(table, dict) and all(v is None or isinstance(v, str) for v in table.values())
     return isinstance(held, dict) and all(
@@ -444,7 +390,7 @@ def whole(held):
 
 
 def progress(ws):
-    """(the hand-over record's file, what it holds). Unread when any of it is damaged, so no reader takes it for an empty one."""
+    # any damage is Unread, so no reader takes it for an empty record
     import agent
     f = agent.kept(ws) / 'outward.json'
     try:
@@ -459,7 +405,6 @@ def progress(ws):
 
 
 def proof_gap(mine, proof):
-    """Why the proof with this digest does not cover the item's newest shared commit in this round, or None when it does."""
     proofs, commit, posted = mine.get('proofs') or {}, mine.get('commit'), proof == mine.get('proof')
     if commit and posted and proof not in proofs:
         return 'no record says which commit it was posted for'
@@ -469,7 +414,7 @@ def proof_gap(mine, proof):
 
 
 def area_named(text):
-    """(root, paths) of the work area a worker wrote down; ValueError says why it is none, by line and never in its words."""
+    # a worker wrote it: the reasons name a line and never its words
     lines = [(n, l.strip().removeprefix('- ').strip()) for n, l in enumerate(text.splitlines(), 1) if l.strip()]
     if not lines:
         raise ValueError('it names no repository or folder')
@@ -484,14 +429,14 @@ def area_named(text):
 
 
 def needs_no_area(ws, item, mine, commit, text, stages):
-    """Whether the round's proof, by its digest, is posted and, by run.stages, still stands; an agent's tick has no stages."""
+    # an agent's tick has no stages
     if text is None or text != mine.get('proof') or commit not in (None, mine.get('commit')) or proof_gap(mine, text):
         return False
     return not mine.get('round') if stages is None else mine.get('stage') in [f'{text} {s}' for s in stages] and not rewritten(ws, item)
 
 
 def rewritten(ws, item):
-    """Whether the area is newer than the proof: only then does an item whose proof is posted ask for a new round."""
+    # an item whose proof is posted asks for a new round only by an area newer than that proof
     try:
         area, proof = (os.lstat(Path(ws) / 'sessions' / item / name).st_mtime_ns for name in (AREA, PROOF))
     except FileNotFoundError:
@@ -502,7 +447,7 @@ def rewritten(ws, item):
 
 
 def area_waits(ws, item, publish, seen, stages=()):
-    """What the command `publish` would do for a work area its worker waits on, or None, without writing a thing."""
+    # for callers that only look: nothing is claimed or written here
     try:
         if handed(ws, item, only='area')['area'] is None:
             return None
@@ -544,21 +489,20 @@ def area_waits(ws, item, publish, seen, stages=()):
 
 
 def round_over(ws, item):
-    """The item went on to ready, so a work area it claims from here on opens a new round, which needs its own proof."""
+    # a work area claimed from here on opens a new round, which needs its own proof
     store, done = progress(ws)
     done.setdefault(item, {})['round'] = 'over'
     store.write_text(json.dumps(done, indent=1, sort_keys=True), encoding='utf-8')
 
 
 def old_proof(ws, item, then='', publish=''):
-    """Why the item may not count as ready on the proof posted on it, or None. A claim alone changes nothing it proved.
-    `then` is what a caller adds on a new proof, which mends nothing when the record cannot be read. `publish` is the
-    command that posts a proof: a caller that has none, as for a proof a person posts by hand, asks nothing of the file."""
+    # a caller with no `publish`, as for a proof a person posts by hand, asks nothing of the file
     try:
         mine = progress(ws)[1].get(item) or {}
         text = handed(ws, item, only='proof')['proof'] if publish else None
     except Unread as e:
         return str(e)
+    # a claim alone changes nothing the proof showed, so the round is left out
     gap = mine.get('proof') and proof_gap({**mine, 'round': None}, mine['proof'])
     why = [f'the proof on the item does not cover its newest shared commit: {gap}; its worker writes it anew{then}'] if gap else []
     if text is not None and not is_posted(mine, text):
@@ -568,7 +512,7 @@ def old_proof(ws, item, then='', publish=''):
 
 
 def kept_copy(ws, item, kind, text):
-    """The text a slot is given, copied out of the worker's reach first, so it cannot be swapped once checked."""
+    # out of the worker's reach first, so it cannot be swapped once checked
     import agent
     f = agent.kept(ws) / f'outward-{kind}-{item}.md'
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -577,27 +521,14 @@ def kept_copy(ws, item, kind, text):
 
 
 def not_shared(item, what, other, sent, left='nothing it left went out'):
-    """deliver's answer when the item's own claim did not go out: no other item holds it, so nothing here waits."""
+    # `failed`, not `waiting`: no other item holds it
     if sent is not None:
         sent['unshared'] = left
     return 'failed', None, [f"{item}: the claim on {what} could not be shared, so {left}. The last lines of what stopped it:\n{other['refused']}"]
 
 
 def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: None, stages=None):
-    """(word, value, notes): the worker's files for the item, applied in order. `tracker(verb, *args)` is the caller's
-    own gateway for one write to the item and gives (rows, why). The words:
-      asked     its question went to a person (value: the ask key); the item waits and holds no claim
-      waiting   its work area, or its commit's test environment, is held by another item (value: that item), or its claim
-                waits for another sync (value: None); try again later
-      ready     its final proof is on the item and covers its newest shared commit (proof_gap), posted while the item held
-                the lock with that commit deployed; its claims are released
-      settled   for a run only: its proof was posted already and nothing it left is new; nothing is claimed or deployed
-      continue  its work area is claimed, or its commit shared and deployed under the lock (value: the review); it goes on
-      nothing   it handed nothing new
-      failed    an act failed, and the notes say which; nothing after it was done
-    `sent`, when given, is filled for the caller's own steps: the commit this call validated, `held`, one value for each
-    proof and reason it was not posted for, and `unshared` when its claim did not. `say(line)` hears what goes out and
-    where, before each act that leaves the workspace."""
+    # `tracker` is the caller's own gateway for a write to the item; the first act that fails ends the call
     import agent
     import run
     try:
@@ -622,7 +553,7 @@ def deliver(ws, item, holder, tracker, now=None, sent=None, say=lambda line: Non
         save()
 
     def hold(why):
-        """The output says each time why the proof waits. The worker's record says it once for each text and reason."""
+        # the output says it each time, the worker's record once for each text and reason
         nonlocal fresh
         held.append(f'{item}: {why}')
         notes.append(held[-1])
