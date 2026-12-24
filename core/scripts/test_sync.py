@@ -1057,6 +1057,30 @@ class PutBack(Case):
         self.next_one_works()
         self.assertEqual([(self.ws / rel).stat().st_mode & 0o077 != 0 for rel in (self.FRESH, self.NOTES)], [True, False])
 
+    def leftovers(self, word):
+        for rel in (self.HELD, self.NOTES):
+            path = self.ws / rel
+            yield path.with_name(f'.{path.name}.{word}.tmp')
+
+    def test_a_leftover_temporary_file_never_ends_up_in_a_file(self):
+        for f in self.leftovers(os.getpid()):
+            f.write_text('leftover\n')
+        self.next_one_works()
+        self.assertEqual([f.read_text() for f in self.leftovers(os.getpid())], ['leftover\n'] * 2)
+
+    def test_a_file_or_link_that_has_the_temporary_name_is_not_written_and_stays(self):
+        for make in (lambda f: f.write_text('one\n'), lambda f: f.symlink_to(Path(self.tmp.name) / 'outside.md')):
+            self.tearDown()
+            self.setUp()
+            outside = Path(self.tmp.name) / 'outside.md'
+            outside.write_text('one\n')
+            for f in self.leftovers('taken'):
+                make(f)
+            with unittest.mock.patch.object(sync.secrets, 'token_hex', lambda n: 'taken'):
+                code, text = self.sync()
+            self.assertEqual((code, [f.read_text() for f in self.leftovers('taken')], outside.read_text(), self.held()),
+                             (1, ['one\n'] * 2, 'one\n', self.BOTH), text)
+
     def test_a_mode_another_session_set_meanwhile_stays(self):
         self.sync_with('--keep', first=lambda: (self.ws / self.LEDGER).chmod(0o600))
         self.assertEqual(((self.ws / self.LEDGER).stat().st_mode & 0o777, self.held()), (0o600, self.MINE))

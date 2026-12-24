@@ -29,6 +29,7 @@ import fcntl
 import fnmatch
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -738,18 +739,21 @@ class Sync:
 
     def replace(self, path, data, mode):
         path = Path(path)
-        tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+        tmp = path.with_name(f'.{path.name}.{secrets.token_hex(8)}.tmp')
+        top = walked(self.ws, path.parts[:-1], make=True)
         try:
-            self.append(tmp, data, mode)
-            top = walked(self.ws, path.parts[:-1])
-            try:
-                os.replace(tmp.name, path.name, src_dir_fd=top, dst_dir_fd=top)
-            finally:
-                os.close(top)
+            self.append(tmp, data, mode, new=True)
+            os.replace(tmp.name, path.name, src_dir_fd=top, dst_dir_fd=top)
+        except FileExistsError:
+            raise
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp.name, dir_fd=top)
+            raise
         finally:
-            (self.ws / tmp).unlink(missing_ok=True)
+            os.close(top)
 
-    def append(self, path, data, mode=None):
+    def append(self, path, data, mode=None, new=False):
         # another session may have put a link there, and what it points at is not this workspace's
         *folders, name = Path(path).parts
         top = walked(self.ws, folders, make=True)
@@ -758,6 +762,8 @@ class Sync:
             try:
                 fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=top)
             except FileExistsError:
+                if new:
+                    raise
                 fd, made = os.open(name, flags, dir_fd=top), False
         finally:
             os.close(top)
