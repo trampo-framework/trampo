@@ -42,15 +42,15 @@ After typing a printed start command, run `run.py state`: an item reads "start c
 | a session of the item is open at a terminal | close it there |
 | a session of the item has a word that is not known | `claude stop` it |
 
-**When a usage limit stops a worker.** The runtime writes the limit as the last reply in the worker's transcript, with the time it resets, runs no Stop hook, and lists the session as `blocked` or `done` with no process. For an item in a phase from Intake up to Ready, `run.py state` reads that from the transcript the hooks pinned for the session, and only the times and the fixed words of it:
+**When a usage limit stops a worker.** The runtime writes the limit as the last reply in the worker's transcript, with the time it resets, runs no Stop hook, and lists the session as `blocked` or `done`, for up to an hour with its process still there. For an item in a phase from Intake up to Ready, `run.py state` reads that from the transcript the hooks pinned for the session, and only the times and the fixed words of it:
 
 | What it finds | What it says |
 | --- | --- |
-| the reset is still to come | when it is, and that nothing is to be done until then |
+| the reset is still to come | when it is, and that nothing is to be done until then, unless a person lifted the limit: then the worker is sent on now |
 | the reset has passed | the controller sends that session a message to go on from its record; it keeps its conversation and its worktree |
 | three such stops in a row with no tool call between them | the command that parks the item, and that the owner is told |
 
-A limit with no usable reset time (none, before the stop, or more than eight days after it) counts as reset 30 minutes after the stop. A later real reply always wins, since a person can lift a limit early. A worker that was stopped with `claude stop`, or that parked or closed its record, and an item that is parked or at Ready or later, are left as they are. `dispatch` refuses the item with the same text, so it never has two workers. The notice that a worker doesn't hear this session still shows beside it.
+A limit with no usable reset time (none, before the stop, or more than eight days after it) counts as reset 30 minutes after the stop. Any later line of the main conversation, a message to it or a reply, means that the session went on, since a person can lift a limit early. The transcript is read from its end and only as far back as needed. A worker that was stopped with `claude stop`, or that parked or closed its record, and an item that is parked or at Ready or later, are left as they are. `dispatch` refuses the item with the same text, so it never has two workers. The notice that a worker doesn't hear this session still shows beside it.
 
 `run.py wait` also ends one minute after such a reset, names the item and says the same. The end of a limit counts as an event at that minute, so the `--since` it prints, or a wait started later, doesn't end for it again. While a limit stops the session that runs it, `wait` ends for nothing, its minutes included, until one minute after that session's own reset. Its end then wakes the session. This is the only thing here that does: **a controller stopped by a limit with no `wait` running goes on by itself only where the runtime does that, so keep a `wait` running in the background.** A `wait` that the machine or the runtime ended wakes nobody, and nothing here covers the workers of the unattended agents (sections 4 on).
 

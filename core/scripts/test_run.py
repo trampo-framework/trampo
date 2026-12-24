@@ -2757,13 +2757,14 @@ class UsageLimit(WorkerWorld):
     def test_the_last_reply_being_a_limit_gives_its_stop_and_reset(self):
         t, real = self.t, self.line(self.t - 9, 'tool_use')
         self.assertEqual(self.read(real, self.notice(t, t + 900)), (t, t + 900, 1))
-        self.assertEqual(self.read(real, self.notice(t, t + 900), {'type': 'system'}, {'type': 'user'}, ''), (t, t + 900, 1))
+        self.assertEqual(self.read(real, self.notice(t, t + 900), {'type': 'system'}, {'type': 'user', 'isSidechain': True}, ''), (t, t + 900, 1))
         self.assertEqual(self.read(self.notice(t, t + 900), self.line(t + 5, 'text', isSidechain=True)), (t, t + 900, 1))
 
     def test_anything_else_at_the_end_is_no_limit_stop(self):
         t = self.t
         words = {'role': 'assistant', 'content': [{'type': 'text', 'text': 'rate_limit isApiErrorMessage resetsAt'}]}
-        for lines in ((), (self.notice(t, t + 900), self.line(t + 5, 'text')), (self.notice(t, t + 900, isSidechain=True),),
+        for lines in ((), (self.notice(t, t + 900), {'type': 'user'}), (self.notice(t, t + 900), {'type': 'user'}, {'type': 'system'}),
+                      (self.notice(t, t + 900), self.line(t + 5, 'text')), (self.notice(t, t + 900, isSidechain=True),),
                       (self.line(t, 'text'), self.notice(t, t + 900, isSidechain=True)),
                       ({**self.line(t), 'message': words},),
                       (self.line(t, 'tool_use'), {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': json.dumps(self.notice(t, t + 900))}]}}),
@@ -2791,18 +2792,45 @@ class UsageLimit(WorkerWorld):
         self.assertEqual(self.read(n[0], self.line(t, 'tool_use', isSidechain=True), n[2])[2], 2)
         self.assertEqual(self.read('{', n[1], n[2])[2], 2)
 
+    def test_a_worker_sent_on_that_stops_again_is_a_stop_of_its_own(self):
+        t = self.t
+        self.assertEqual(self.read(self.notice(t, t + 900), {'type': 'user'}, self.notice(t + 1000, t + 2000)), (t + 1000, t + 2000, 2))
+
+    def test_a_large_transcript_is_read_only_as_far_back_as_the_answer(self):
+        t, read = self.t, []
+
+        def counted(*args, **more):
+            real = open(*args, **more)
+            f = mock.MagicMock(wraps=real, read=lambda *n: read.append(real.read(*n)) or read[-1])
+            f.__enter__.return_value = f
+            f.__exit__.side_effect = lambda *_: real.close()
+            return f
+        old = [{'type': 'user', 'message': 'x' * 100_000}] * 100
+        for last, found in ((self.line(t, 'text'), None), (self.notice(t, t + 900), (t, t + 900, 1))):
+            self.talk(5, *old, self.line(t, 'tool_use'), last)
+            read.clear()
+            with mock.patch.object(common, 'open', counted, create=True):
+                self.assertEqual(common.limit_stop(sid(5)), found)
+            self.assertTrue(read)
+            self.assertLess(sum(map(len, read)), 1_000_000)
+
+    def test_a_line_longer_than_a_block_and_letters_across_blocks_are_read_whole(self):
+        t, long = self.t, json.dumps({'type': 'system', 'text': '\u00e9' * 700_001}, ensure_ascii=False)
+        self.assertEqual(self.read(self.line(t, 'tool_use'), self.notice(t, t + 900), long, self.notice(t + 1, t + 900), long), (t + 1, t + 900, 2))
+
     def test_before_the_reset_state_says_when_it_is_and_that_nothing_is_to_be_done(self):
-        for n, word in ((1, 'blocked'), (2, 'done')):
-            self.stopped_at(self.t + 900, word, n)
+        for n, word, more in ((1, 'blocked', {}), (2, 'done', {}), (3, 'done', {'pid': 9}), (4, 'done', {'pid': 9, 'status': 'idle'})):
+            self.stopped_at(self.t + 900, word, n, **more)
             said = self.said()
             self.assertIn(self.WAITS, said)
+            self.assertIn('unless a person lifted the limit: then send it on now', said)
             self.assertIn(datetime.fromtimestamp(self.t + 900, timezone.utc).strftime(common.TS), said)
             for advice in ('claude stop', '"parked"', 'dispatch it', self.GOES, 'still runs'):
                 self.assertNotIn(advice, said)
 
     def test_after_the_reset_state_says_to_send_the_worker_on_and_prints_no_dispatch(self):
-        for n, word in ((1, 'blocked'), (2, 'done')):
-            self.stopped_at(self.t - 900, word, n)
+        for n, word, more in ((1, 'blocked', {}), (2, 'done', {}), (3, 'done', {'pid': 9})):
+            self.stopped_at(self.t - 900, word, n, **more)
             said = self.said()
             for words in (self.GOES, sid(n), f'claude attach {sid(n)[:8]}`', 'sessions/W-1/'):
                 self.assertIn(words, said)
@@ -2811,8 +2839,8 @@ class UsageLimit(WorkerWorld):
             self.refused('W-1 is at Coding', self.GOES, without=['"parked"'])
 
     def test_three_stops_with_no_tool_call_between_them_park_the_item_and_tell_the_owner(self):
-        for n, word in ((1, 'done'), (2, 'blocked')):
-            self.stopped_at(self.t - 900, word, n)
+        for n, word, more in ((1, 'done', {}), (2, 'blocked', {}), (3, 'done', {'pid': 9})):
+            self.stopped_at(self.t - 900, word, n, **more)
             stops = [self.notice(self.t - 3600 + i, self.t - 900) for i in range(3)]
             self.talk(n, *stops[:2])
             self.assertIn(self.GOES, self.said())
@@ -2820,10 +2848,10 @@ class UsageLimit(WorkerWorld):
             said = self.cmd('state')
             self.assertNotIn(self.GOES, said)
             self.assertIn('Tell the owner', said)
-            self.assertEqual(f'claude stop {sid(n)[:8]}`' in said, word == 'blocked')
+            self.assertEqual(f'claude stop {sid(n)[:8]}`' in said, n > 1)
             self.park(self.cmd('state', 'W-1'))
             self.assertIn('W-1: parked: a usage limit stopped it 3 times', self.cmd('state'))
-            if word == 'blocked':
+            if n > 1:
                 DeadWorker.stop(self, said)
             self.go()
             self.to('Coding', 'dispatched')
@@ -2839,9 +2867,11 @@ class UsageLimit(WorkerWorld):
             self.talk(1, *lines)
             self.assertEqual((self.cmd('state'), self.cmd('state', 'W-1')), plain)
         same('stopped')
-        same('done', pid=9)
         same('working', status='busy')
+        same('working', pid=9)
+        same('idle', pid=9)
         same('done', lines=(notice, real))
+        same('done', pid=9, lines=(notice, {'type': 'user'}))
         same('blocked', lines=(notice, real))
         self.to('parked')
         same('done')
@@ -2886,13 +2916,14 @@ class UsageLimit(WorkerWorld):
         self.assertNotIn(Ungated.LINE, self.said())
 
     def test_a_wait_ends_a_minute_after_the_reset_of_a_workers_limit_and_names_the_item(self):
-        self.stopped_at(self.t + 900)
-        said = self.wait()
-        self.assertIn('W-1: ', said)
-        self.assertIn(self.GOES, said)
-        self.assertNotIn('no worker turn ended', said)
-        self.assertGreaterEqual(self.clock.now, self.t + 900 + self.GRACE)
-        self.assertLess(self.clock.now, self.t + 900 + self.GRACE + 2 * run.WAIT_POLL_SECONDS)
+        for n, more in ((1, {}), (2, {'pid': 9})):
+            self.stopped_at(self.t + 900, 'done', n, **more)
+            said = self.wait()
+            self.assertIn('W-1: ', said)
+            self.assertIn(self.GOES, said)
+            self.assertNotIn('no worker turn ended', said)
+            self.assertGreaterEqual(self.clock.now, self.t + 900 + self.GRACE)
+            self.assertLess(self.clock.now, self.t + 900 + self.GRACE + 2 * run.WAIT_POLL_SECONDS)
 
     def test_a_wait_does_not_end_again_for_the_same_stop_but_does_for_the_next_one(self):
         self.stopped_at(self.t + 900)
@@ -3003,7 +3034,7 @@ class UsageLimit(WorkerWorld):
         self.controller(self.line(self.t, 'tool_use'))
         clock = Clock(self.t)
         clock.events.append((self.t + 100, lambda: self.talk(1, self.line(self.t, 'tool_use'), self.line(self.t + 100, 'text'))))
-        with mock.patch.object(common, 'pinned_transcript', wraps=common.pinned_transcript) as reads:
+        with mock.patch.object(common, 'limit_stop', wraps=common.limit_stop) as reads:
             self.wait(clock=clock)
         self.assertGreater(clock.slept, 100)
         self.assertEqual(sorted(c.args[0] for c in reads.call_args_list), [sid(1), sid(1), sid(50)])

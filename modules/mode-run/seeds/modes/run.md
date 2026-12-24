@@ -71,7 +71,7 @@ A worker's sandbox can't stop a process that an earlier command started, so its 
 
 ## After a usage limit
 
-A usage limit stops a worker in the middle of its work, and the runtime then lists it as `blocked` or `done`. `run.py state` says so and when the limit resets. Until then do nothing with it: don't stop it, park its item or dispatch the item again. After the reset send that session a message to go on from its record: it keeps its conversation and its worktree, and an item never has two workers. `wait` ends a minute after the reset and names the item. When a limit stopped a worker three times in a row with no tool call between, `state` prints the park command instead: run it and tell the owner.
+A usage limit stops a worker in the middle of its work, and the runtime then lists it as `blocked` or `done`. `run.py state` says so and when the limit resets. Nothing is to be done until then, unless a person lifted the limit: then send it on now. Don't stop it, park its item or dispatch the item again. After the reset send that session a message to go on from its record: it keeps its conversation and its worktree, and an item never has two workers. `wait` ends a minute after the reset and names the item. When a limit stopped a worker three times in a row with no tool call between, `state` prints the park command instead: run it and tell the owner.
 
 A limit that stops you too is covered only by a running `wait`: it doesn't end before your own limit has reset, and its end then wakes you. Keep a `wait` running in the background at all times while a worker runs. With none running, you go on by yourself only where the runtime does that.
 

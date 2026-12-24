@@ -880,9 +880,13 @@ def open_question(ws, item):
 LIMIT_STOPS = 3
 
 
+# a session a limit stopped is listed as blocked, or as done and then for up to an hour with its process
+NOT_HALTED = {*runtime.RUNNING, 'stopped'} - {'blocked'}
+
+
 def limited(run, item, fate, row, read=common.limit_stop):
     """What limit_stop gives of the item's worker while it may be sent on, or None."""
-    if (not row or row['process'] or row['state'] == 'stopped' or row['kind'] != 'background' or run.phases().get(item) not in WORKED
+    if (not row or row['state'] in NOT_HALTED or row['kind'] != 'background' or run.phases().get(item) not in WORKED
             or fate == 'unsure' and others(run, item, row['session'])[1] or record_left(run, item)):
         return None
     return read(row['session'])
@@ -895,7 +899,8 @@ def worker_next(run, item, fate, why, row):
     if halted and halted[2] < LIMIT_STOPS:
         stop, reset = (datetime.fromtimestamp(at, timezone.utc).strftime(common.TS) for at in halted[:2])
         if time.time() < halted[1]:
-            said = f'a usage limit stopped its worker at {stop}. It resets at {reset}, and nothing is to be done until then.'
+            said = (f'a usage limit stopped its worker, session {row["session"]}, at {stop}. It resets at {reset}, and nothing is to be done '
+                    'until then, unless a person lifted the limit: then send it on now.')
         else:
             said = (f'a usage limit stopped its worker at {stop} and reset at {reset}. Send session {row["session"]} a message to go on from '
                     f'its record in sessions/{item}/ (`claude attach {ident}` opens it). It keeps its conversation and its worktree.')
@@ -928,7 +933,7 @@ def worker_next(run, item, fate, why, row):
                  + (f' `claude attach {ident}` can still send it on.' if ' as done' in why else ''))
     if fate == 'limited':
         known = (f'{why}, so it is not sent on again. Tell the owner.'
-                 + ('' if row['state'] in runtime.ENDED else f' End it with `claude stop {ident}` before another worker starts.'))
+                 + ('' if row['state'] in runtime.ENDED and not row['process'] else f' End it with `claude stop {ident}` before another worker starts.'))
     return (known + (f' First send out what it handed over: `{me} publish {item}`.' if waiting else '')
             + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
             + f': `printf %s {shlex.quote(batch)} | {me} write -`.'

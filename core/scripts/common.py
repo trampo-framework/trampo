@@ -330,18 +330,38 @@ def pinned_transcript(session):
         return None
 
 
+BLOCK = 256 * 1024
+
+
+def lines_back(path):
+    """The lines of a file as bytes, the last one first, read in blocks from its end."""
+    with open(path, 'rb') as f:
+        at, parts = f.seek(0, os.SEEK_END), []
+        while at:
+            size = min(BLOCK, at)
+            at -= size
+            f.seek(at)
+            head, *lines = f.read(size).split(b'\n')
+            if lines:
+                yield b''.join([lines.pop(), *reversed(parts)])
+                yield from reversed(lines)
+                parts = []
+            parts.append(head)
+        yield b''.join(reversed(parts))
+
+
 LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
 
 
 def limit_stop(session):
-    """(stop, reset, stops in a row with no tool call between) when a usage limit is the sitting's last reply, or None."""
-    stop, reset, stops = None, None, 0
-    for raw in reversed((pinned_transcript(session) or '').split('\n')):
-        if not raw.strip():
-            continue
-        try:
-            e = json.loads(raw)
-            if e.get('type') != 'assistant' or e.get('isSidechain'):
+    """(stop, reset, stops in a row with no tool call between) when a usage limit is what the sitting ended on, or None."""
+    f, stop, reset, stops = pinned_file(session), None, None, 0
+    try:
+        for raw in lines_back(f) if f else ():
+            if not raw.strip():
+                continue
+            e = json.loads(raw.decode('utf-8', 'replace'))
+            if e.get('isSidechain') or e.get('type') not in ('assistant', 'user') or stops and e['type'] == 'user':
                 continue
             if e.get('isApiErrorMessage') is True and e.get('error') == 'rate_limit':
                 if not stops:
@@ -352,8 +372,8 @@ def limit_stop(session):
                 stops += 1
             elif not stops or any(b.get('type') == 'tool_use' for b in e['message']['content'] if isinstance(b, dict)):
                 break
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
-            break
+    except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
+        pass
     return (stop, reset, stops) if stops else None
 
 
