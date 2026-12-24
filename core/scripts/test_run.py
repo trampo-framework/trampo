@@ -2997,7 +2997,7 @@ class Confirm(Case):
         self.write({'op': 'item', 'item': 'W-1', 'set': {'review': ref}})
         (self.ws / 'sessions/W-1').mkdir(parents=True)
         (self.ws / 'sessions/W-1/report.md').write_text('Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n')
-        (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1\n\nVerdict: PASS\n')
+        (self.ws / 'sessions/W-1/qa-report.md').write_text(f"## Pass 1, head {self.slot('code-host', 'status', ref)[0]['head']}\n\nVerdict: PASS\n")
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 'w1'])
             event.main(['close', '--ws', str(self.ws), '--session', 'w1', '--outcome', 'done', '--goal-met', 'the CSV downloads on the test site'])
@@ -3184,7 +3184,7 @@ class Confirm(Case):
         self.write({'op': 'item', 'item': 'W-1', 'set': {'review': ref}})
         (self.ws / 'sessions/W-1').mkdir(parents=True)
         (self.ws / 'sessions/W-1/report.md').write_text(report)
-        (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1\n\nVerdict: PASS\n')
+        (self.ws / 'sessions/W-1/qa-report.md').write_text(f"## Pass 1, head {self.slot('code-host', 'status', ref)[0]['head']}\n\nVerdict: PASS\n")
         common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'start', 'subject': 'W-1', **more})
         common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'end', 'outcome': 'done', 'goal_met': 'the CSV downloads', **more})
         return ref

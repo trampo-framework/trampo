@@ -15,7 +15,8 @@
                                                 deploy it to the test environment under its lock, post its proof once it is
                                                 marked `Status: final` and ask its question, each said before it is done; a
                                                 call that claims its work area sends nothing out (outward.py)
-  run.py --ws W --run R confirm ITEM            the close-out checklist, read from the item's own records
+  run.py --ws W --run R confirm ITEM            the close-out checklist, read from the item's own records, and whether
+                                                the item's own change is still the one the last QA pass saw
   run.py --ws W --run R follow                  move each tracker item to the state its last phase earns,
                                                 and say each one that is ready on a proof older than its commit
   run.py --ws W --run R rails                   the rules a controller keeps, as the start hook says them
@@ -2168,6 +2169,24 @@ SEEN_POINT = re.compile(r'(?m)^\W*(Acceptance \d+): *PROVEN\b(.*)$')
 SEEN_EVIDENCE = re.compile(r'Evidence:[^.]*\b(?:screenshot|visible text)\b', re.I)
 
 
+def qa_outdated(run, item, review, seen, head):
+    """(why the QA pass at `seen` does not count for the change at `head`, or None; why that could not be told, or None)."""
+    import own_change
+    if head and head.startswith(seen):
+        return None, None
+    try:
+        if not head:
+            raise own_change.Unread('the code-host slot gives no head')
+        differ, main = own_change.since(run.ws, item, seen, head)
+    except own_change.Unread as why:
+        return None, f'{review}: could not compare what QA saw at {seen[:12]} with {head[:12] or "its head"}: {shown(why)}'
+    if not differ:
+        return None, None
+    names = ', '.join(shown(n, 120) for n in differ[:10]) + (f' and {len(differ) - 10} more' if differ[10:] else '')
+    return (f"QA passed at {seen[:12]} and {review} is at {head[:12]}, where the item's own change differs in {names}: a QA helper looks at "
+            f'what is new and appends its pass at the new head to sessions/{item}/qa-report.md (read against {main} as last fetched here)'), None
+
+
 def confirm(run, item):
     """What the close-out checklist still lacks for this item, read from its own records and never re-run."""
     lacks, row = [], run.ledger().get(item, {})
@@ -2193,6 +2212,10 @@ def confirm(run, item):
     else:
         for refusal in event.promote_runbooks(run.ws, item)[2]:
             print(f'not promoted: {refusal}')
+    qa_saw, verdict = event.qa_head(run.ws, item)
+    if verdict == 'PASS' and not qa_saw:
+        lacks.append(f'the last QA pass in sessions/{item}/qa-report.md names no commit: the QA helper gives its heading the commit it '
+                     'checked, "## Pass <n>, <time UTC>, base <commit> head <full commit hash>"')
     report = run.ws / 'sessions' / item / 'report.md'
     said = report.read_text(encoding='utf-8') if report.is_file() else ''
     if not said.strip():
@@ -2237,6 +2260,11 @@ def confirm(run, item):
             keeps, odd = release_gate.review_agents(run.ws)
             lacks += [f"{', '.join(odd)} cannot be read or names no kind, so whether a review agent must review the head is unknown"] if odd else []
             lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, row['review'], head) else []
+        if rows is not None and verdict == 'PASS' and qa_saw:
+            unseen, untold = qa_outdated(run, item, row['review'], qa_saw, str(rows and rows[0].get('head') or '').lower())
+            lacks += [unseen] if unseen else []
+            if untold:
+                print(untold)
         if rows is not None and not release_gate.review_agents(run.ws)[0]:
             head = rows[0].get('head') if rows else None
             shown_to, why = release_gate.other_review(run.ws, item, row['review'], head)

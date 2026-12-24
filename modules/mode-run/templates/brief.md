@@ -74,7 +74,7 @@ The files to read before anything else: the item's session record, `modes/card.m
   a verdict, names a fixed commit outside that history or more than 20 fixed commits, or when the record is a link, over
   4 MiB or not text; under `push-proof: log` the card's push log says so.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
-- Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
+- Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` under `## Pass <n>, <time UTC>, base <commit> head <full commit hash>`, the commit it checked, and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 
 ## Park
 Park only for something irreversible or something only a person can give. To park, state what is missing, who owns it, and the observable condition that resumes the work.

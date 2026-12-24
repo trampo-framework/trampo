@@ -165,7 +165,7 @@ def clones(ws):
     cloned from that address)."""
     found = []
     areas = [Path(os.path.realpath(a)) for a in common.areas()]
-    for entry in (r.rstrip('/') for r in common.listed(common.config(ws), 'repositories')):
+    for entry in (os.path.expanduser(r.rstrip('/')) for r in common.listed(common.config(ws), 'repositories')):
         if os.path.isabs(entry):
             found += [entry] if os.path.isdir(entry) else []
             continue

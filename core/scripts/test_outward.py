@@ -731,7 +731,7 @@ class Rounds(test_run.Case):
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 'w1'])
             (self.ws / 'sessions/W-1').mkdir(parents=True, exist_ok=True)
-            (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1\n\nVerdict: PASS\n')
+            (self.ws / 'sessions/W-1/qa-report.md').write_text(f"## Pass 1, head {self.slot('code-host', 'status', ref)[0]['head']}\n\nVerdict: PASS\n")
             event.main(['close', '--ws', str(self.ws), '--session', 'w1', '--outcome', 'done', '--goal-met', 'the CSV downloads'])
         self.review_finished(ref)
         state = lambda: self.slot('tracker', 'read', 'W-1')[0]['state']
