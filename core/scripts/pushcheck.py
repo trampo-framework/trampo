@@ -171,7 +171,6 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
 
 
 def proof(ws, subject, sha):
-    # beside the state: the reason of the skip, why a mutation line is needed, or the head the last pass checked
     head, line = event.qa_head(ws, subject)
     if line == 'PASS' and head and sha.lower().startswith(head):
         gap = event.mutation_gap(ws, subject)

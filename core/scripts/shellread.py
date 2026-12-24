@@ -418,6 +418,8 @@ def joined_outputs_split(cmd):
 class Split(str):
     # already spelled out by write_texts, whose copies of the words no longer show where one ends
     pass
+
+
 # stands between the parts of a line put together: no word or name crosses it, and each one before it has ended
 APART = ';\n;'
 LONG_RUN = re.compile(r"""[^\s;&|<>"']{256,}+""")
@@ -717,7 +719,6 @@ def unquoted_word(raw):
     return QUOTED_PIECE.sub(plain, raw)
 
 
-# what each adds to the number of groups open after it
 GROUPING = {'{': 1, 'if': 1, 'while': 1, 'until': 1, '}': -1, 'fi': -1, 'done': -1, 'esac': -1, '!': 0, 'then': 0, 'elif': 0, 'else': 0,
             'do': 0, 'time': 0, 'coproc': 0, 'function': 0}
 HEADERS = ('for', 'select', 'case')
@@ -740,7 +741,6 @@ class Closed:
 
 
 class Level:
-    # here is the folder now; line, pipe and base are where the line, the pipeline and the branch began
     def __init__(self, here, function=False, body=False, case=False):
         self.function, self.body, self.case, self.start, self.ends = function, body, case, here, []
         self.moved = False
@@ -779,6 +779,8 @@ class Level:
 class Expanded(str):
     # a heredoc body the shell expands: its quotes are plain text and only its substitutions run
     pass
+
+
 class Opener:
     def __init__(self, text, start, end, delimiter):
         self.text, self.start, self.end, self.delimiter = text, start, end, delimiter
@@ -1153,7 +1155,6 @@ def split_heredocs(cmd, data=None):
 DOWNLOAD_PROGRAM = re.compile(r'(?:\S*/)?(curl|wget)')
 BEFORE_PROGRAM = re.compile(r'(?s)\w+=.*|-.*|\d+[smhd]?|\{\}|[{!]|if|then|elif|else|while|until|do|(?:\S*/)?(?:sudo|doas|xargs|builtin|coproc|stdbuf|'
                             r'ionice|' + '|'.join(WRAPPERS) + ')')
-# short options that take the rest of their word, or the next word, as their value
 VALUED = {'curl': 'AbCdeEFHKmPQrtTuUwxXyYz', 'wget': 'ABDeiIlPQRtTUwX'}
 OUTPUT_LETTERS = {'curl': 'oDc', 'wget': 'oOa'}
 OUTPUT = {p: re.compile(rf'(?s)-[^-{VALUED[p]}{o}]*[{o}](.*)') for p, o in OUTPUT_LETTERS.items()}
@@ -1217,7 +1218,6 @@ PARENS = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
 BACKQUOTE = re.compile(r'(?<!\\)`')
 NO_QUOTES = str.maketrans('\'"', '  ')
 MAY_MISLEAD = re.compile(r"""['"#]|<<""")
-# how the stages of a pipeline are split: a backslash counts outside quotes only
 STAGE_QUOTES = re.compile(r"""(\\(?:.|\Z))|'[^']*+(')?|"[^"]*+(")?""", re.S)
 
 

@@ -254,7 +254,6 @@ def read_yes(ws, text, key, also=(), action=()):
 
 
 def said_by_person(transcript):
-    # `turn` counts the messages sent between turns before this one
     out, seen, turn = [], set(), 0
     for line in transcript.split('\n'):
         if '"user"' not in line and '"queued_command"' not in line:
@@ -379,7 +378,7 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
 
 
 def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None):
-    # `also` counts from message number `since` on: words typed before the ask approve nothing
+    # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
     approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
     me = common.identity(ws)
     mine = any(same(me, a) for a in approvers)
@@ -590,6 +589,7 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         texts = sitting_transcripts(ws, sitting, transcripts)
     except OSError:
         texts = []
+    # without `strict` a missing transcript passes: never turn it off to open a gate on a line new to the team's copy
     if not texts:
         return (f'the approve line cannot be tied to a typed message: the transcript of its sitting {ELSEWHERE} (looked in '
                 f'{project_dirs(ws, transcripts)[0]})') if strict else None

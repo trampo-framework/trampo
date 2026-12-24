@@ -243,7 +243,6 @@ class Versions:
         self.commits, self.files, self.steps, self.empty, self.pushed = {}, {}, {}, '', []
 
     def load(self):
-        # parents come first, and the team's own history before the rest
         self.empty = empty_tree(self.ws)
         for span in ([self.team], [self.tip, f'^{self.team}']) if self.team else ([self.tip],):
             for line in git(self.ws, 'rev-list', '--topo-order', '--reverse', '--encoding=UTF-8', '--format=%H %T %P', *span, '--').splitlines():
@@ -307,7 +306,6 @@ class Versions:
 
 
 class FileHistory:
-    # wrote: the commits that wrote the text a commit holds; asks: the merges that need a yes for the file
     def __init__(self, history, path, steps, named=()):
         self.history, self.path, self.steps, self.named, self.asks, self.overtaken = history, path, steps, named, set(), set()
         self.text, self.wrote, self.held, self.bits = {}, {}, {}, {}
@@ -337,7 +335,6 @@ class FileHistory:
         return any(self.holds(one, older) for one in by)
 
     def ruling(self, commit, by, kept, left):
-        # whether a merge that keeps a parent's text is a decision of its own, and whether it needs a yes
         if all(self.after(by, self.wrote[p]) for p in left):
             return False, False
         if self.history.landed:
