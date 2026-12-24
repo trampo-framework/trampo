@@ -2217,6 +2217,10 @@ SEEN_POINT = re.compile(r'(?m)^\W*(Acceptance \d+): *PROVEN\b(.*)$')
 SEEN_EVIDENCE = re.compile(r'Evidence:[^.]*\b(?:screenshot|visible text)\b', re.I)
 
 
+QA_HEADING = ('The QA helper gives its heading the commit it checked: '
+              '"## Pass <n>, <time UTC>, base <commit> head <full commit hash>"')
+
+
 def qa_outdated(run, item, review, seen, head):
     """(why the QA pass at `seen` does not count for the change at `head`, or None; why that could not be told, or None)."""
     import own_change
@@ -2225,13 +2229,18 @@ def qa_outdated(run, item, review, seen, head):
     try:
         if not head:
             raise own_change.Unread('the code-host slot gives no head')
-        differ, main = own_change.since(run.ws, item, seen, head)
+        differ, main, commits = own_change.since(run.ws, item, seen, head)
+    except own_change.NoCommit as why:
+        return f'the last QA pass in sessions/{item}/qa-report.md names no commit: {why}. {QA_HEADING}', None
     except own_change.Unread as why:
         return None, f'{review}: could not compare what QA saw at {seen[:12]} with {head[:12] or "its head"}: {shown(why)}'
     if not differ:
         return None, None
-    names = ', '.join(shown(n, 120) for n in differ[:10]) + (f' and {len(differ) - 10} more' if differ[10:] else '')
-    return (f"QA passed at {seen[:12]} and {review} is at {head[:12]}, where the item's own change differs in {names}: a QA helper looks at "
+    names, ids = (', '.join(shown(n, 120) for n in given[:10]) + (f' and {len(given) - 10} more' if given[10:] else '')
+                  for given in (differ, [c[:12] for c in commits]))
+    how = (f'the item has more than one merge base with the main branch, and only one of the two holds {ids}, in {names}' if commits else
+           f"where the item's own change differs in {names}")
+    return (f'QA passed at {seen[:12]} and {review} is at {head[:12]}, {how}: a QA helper looks at '
             f'what is new and appends its pass at the new head to sessions/{item}/qa-report.md (read against {main} as last fetched here)'), None
 
 
@@ -2262,8 +2271,7 @@ def confirm(run, item):
             print(f'not promoted: {refusal}')
     qa_saw, verdict = event.qa_head(run.ws, item)
     if verdict == 'PASS' and not qa_saw:
-        lacks.append(f'the last QA pass in sessions/{item}/qa-report.md names no commit: the QA helper gives its heading the commit it '
-                     'checked, "## Pass <n>, <time UTC>, base <commit> head <full commit hash>"')
+        lacks.append(f'the last QA pass in sessions/{item}/qa-report.md names no commit. {QA_HEADING}')
     report = run.ws / 'sessions' / item / 'report.md'
     said = report.read_text(encoding='utf-8') if report.is_file() else ''
     if not said.strip():

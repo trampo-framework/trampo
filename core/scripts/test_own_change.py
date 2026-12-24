@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A QA pass counts at the close-out only while the item's own change is still the one QA saw."""
+import hashlib
 import os
 import subprocess
 import sys
@@ -172,6 +173,99 @@ class SameChange(Repository):
         self.passes()
 
 
+    def test_two_renamed_files_main_changed_ask_for_nothing(self):
+        for name in ('app.py', 'other.py'):
+            self.git('mv', name, f'new_{name}')
+            self.put(self.tree, f'new_{name}', text(l20=f'the item in {name}'))
+        self.qa(self.commit(self.tree))
+        self.put(self.code, 'app.py', text(l3='main was here'))
+        self.main_moves()
+        self.passes()
+
+    def test_a_clone_left_behind_does_not_hold_what_a_fetched_one_passes(self):
+        stale = Path(self.tmp.name) / 'stale'
+        self.git('clone', '-q', str(self.code), str(stale), on=self.code)
+        self.main_moves()
+        self.git('fetch', '-q', 'origin', self.tree.name, on=stale)
+        with mock.patch('learning.clones', return_value=[str(stale)]):
+            self.held('other.py')
+        for order in ([stale, self.code], [self.code, stale]):
+            with mock.patch('learning.clones', return_value=[str(r) for r in order]):
+                self.passes()
+
+    def test_the_repository_dispatch_recorded_is_enough(self):
+        run.bind(self.tree, self.ws, 'export', 'W-1')
+        self.main_moves()
+        head = self.git('rev-parse', 'HEAD')
+        self.git('worktree', 'remove', str(self.tree), on=self.code)
+        with mock.patch('learning.clones', return_value=[]):
+            self.passes(head)
+
+    def test_the_main_branch_is_the_one_origin_names(self):
+        origin = Path(self.tmp.name) / 'origin.git'
+        self.git('branch', 'trunk', on=self.code)
+        self.git('clone', '-q', '--bare', str(self.code), str(origin), on=self.code)
+        self.git('symbolic-ref', 'HEAD', 'refs/heads/trunk', on=origin)
+        self.git('switch', '-q', 'trunk', on=self.code)
+        self.change('other.py', text(l3='trunk was here'), on=self.code)
+        self.git('remote', 'add', 'origin', str(origin), on=self.code)
+        self.git('push', '-q', 'origin', 'trunk', on=self.code)
+        self.git('remote', 'set-head', 'origin', '--auto', on=self.code)
+        self.git('merge', '-q', '--no-edit', 'trunk')
+        self.passes()
+
+    def test_the_same_commit_needs_no_repository(self):
+        head = self.git('rev-parse', 'HEAD')
+        self.code.rename(self.code.with_name('away'))
+        self.passes(head)
+
+
+class Stacked(Repository):
+    """The item's branch starts from another item's, takes main in, and then main takes the other item."""
+
+    def setUp(self):
+        super().setUp()
+        self.git('branch', 'parent')
+        self.change('item.py', 'the item\n')
+        self.main_moves()
+        self.seen = self.git('rev-parse', 'HEAD')
+        self.qa(self.seen)
+        self.git('merge', '-q', '--no-ff', '--no-edit', 'parent', on=self.code)
+        self.assertEqual(len(self.git('merge-base', '--all', 'main', 'HEAD').split()), 2)
+
+    def unseen(self, commit, *files):
+        said = self.confirm(1)
+        for word in (self.seen[:12], commit[:12], f"in {', '.join(files)}:", 'more than one merge base', 'appends its pass at the new head'):
+            self.assertIn(word, said)
+
+    def test_the_commit_qa_saw_passes(self):
+        self.passes()
+
+    def test_a_commit_after_qa_holds_and_is_named_with_its_files(self):
+        self.unseen(self.change('item.py', 'the item, changed\n'), 'item.py')
+
+    def test_a_commit_after_qa_holds_once_main_is_taken_in_again(self):
+        late = self.change('item.py', 'the item, changed\n')
+        self.git('merge', '-q', '--no-edit', 'main')
+        self.unseen(late, 'item.py')
+
+    def test_a_commit_dropped_after_qa_holds(self):
+        late = self.change('item.py', 'the item, changed\n')
+        self.seen = late
+        self.qa(late)
+        self.git('reset', '-q', '--hard', 'HEAD^')
+        self.unseen(late, 'item.py')
+
+    def test_main_alone_taken_in_again_says_that_a_person_compares(self):
+        self.main_moves('new.py', 'main\n')
+        self.not_compared('more than one merge base')
+        self.assertIn('a person compares the two', self.confirm(0))
+
+    def test_a_commit_that_changes_no_file_holds_nothing(self):
+        self.commit(self.tree)
+        self.not_compared('more than one merge base')
+
+
 class OtherChange(Repository):
     def test_product_code_changed_after_qa(self):
         self.change('app.py', text(l20='the export', l30='more'))
@@ -209,6 +303,25 @@ class OtherChange(Repository):
         self.change('other.py', text(l3='main was here'), on=self.code)
         self.git('merge', '-q', '--no-commit', '--no-ff', 'main')
         self.change('app.py', text(l20='the export', l30='more'))
+        self.held('app.py')
+
+    def test_a_line_settled_by_hand_inside_lines_main_replaced(self):
+        self.git('reset', '-q', '--hard', 'main')
+        seen = self.change('app.py', text(l20='line 20\nthe export'))
+        self.qa(seen)
+        self.main_moves('app.py', text(l20='a\nb', l21='c'), merge=False)
+        r = subprocess.run(['git', 'merge', '-q', 'main'], cwd=self.tree, capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.change('app.py', text(l20='a\nb\nthe export', l21='c'))
+        self.held('app.py', seen=seen)
+
+    def test_a_change_after_qa_is_seen_after_later_merges_too(self):
+        self.change('app.py', text(l20='the export', l30='more'))
+        self.git('merge', '-q', '--no-ff', '--no-edit', self.tree.name, on=self.code)
+        self.git('switch', '-q', '-c', 'next', on=self.code)
+        self.change('next.py', 'next\n', on=self.code)
+        self.git('switch', '-q', 'main', on=self.code)
+        self.git('merge', '-q', '--no-ff', '--no-edit', 'next', on=self.code)
         self.held('app.py')
 
     def test_a_revert_of_the_items_change(self):
@@ -273,6 +386,16 @@ class Records(Repository):
         self.assertIn('the last QA pass in sessions/W-1/qa-report.md names no commit', said)
         self.assertIn('head <full commit hash>', said)
 
+    def test_an_id_that_is_here_and_is_no_commit_holds_like_none(self):
+        self.git('tag', '-a', '-m', 'a tag', 'v1')
+        for said in ('HEAD^{tree}', 'v1', 'HEAD:app.py'):
+            with self.subTest(said=said):
+                named = self.git('rev-parse', said)
+                self.qa(named)
+                out = self.confirm(1)
+                self.assertIn(f'{named[:12]} is no commit', out)
+                self.assertIn('head <full commit hash>', out)
+
     def test_a_newer_fail_holds_as_a_fail_only(self):
         self.change('app.py', text(l20='the export', l30='more'))
         self.qa(self.git('rev-parse', 'HEAD'), 'FAIL')
@@ -305,6 +428,20 @@ class NotCompared(Repository):
         self.git('branch', 'abcdef1')
         self.qa('abcdef1')
         self.not_compared('abcdef1 is in no repository')
+
+    def test_a_short_id_of_two_commits(self):
+        self.main_moves()
+        tree, parent, known = self.git('rev-parse', 'HEAD^{tree}'), self.git('rev-parse', 'main'), {}
+        for n in range(200000):
+            body = f'tree {tree}\nparent {parent}\nauthor A <a@example.invalid> 0 +0000\ncommitter A <a@example.invalid> 0 +0000\n\n{n}\n'
+            short = hashlib.sha1(f'commit {len(body)}\0{body}'.encode()).hexdigest()[:7]
+            if short in known:
+                break
+            known[short] = body
+        for each in (body, known[short]):
+            subprocess.run(['git', 'hash-object', '-w', '-t', 'commit', '--stdin'], cwd=self.tree, input=each.encode(), check=True, capture_output=True)
+        self.qa(short)
+        self.not_compared(f'{short} is short for more than one commit')
 
     def test_no_repository_to_look_in(self):
         self.main_moves()

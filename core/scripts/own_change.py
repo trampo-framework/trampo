@@ -17,9 +17,18 @@ PLAIN = ('--text', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--int
 
 File = collections.namedtuple('File', 'old_mode mode old blob status source')
 Hunk = collections.namedtuple('Hunk', 'at removed added text')
+Found = collections.namedtuple('Found', 'files main commits')
 
 
 class Unread(Exception):
+    pass
+
+
+class SeveralBases(Unread):
+    pass
+
+
+class NoCommit(Exception):
     pass
 
 
@@ -46,9 +55,9 @@ def repositories(ws, item):
     return [r for r in dict.fromkeys([*bound, *learning.clones(ws)]) if os.path.isdir(r)]
 
 
-def commits(repo, said):
-    """The commits whose id starts so: a branch of that name is never read for one."""
-    return [i for i in words(repo, 'rev-parse', f'--disambiguate={said}') if words(repo, 'cat-file', '-t', i) == ['commit']]
+def objects(repo, said):
+    """{id: type} of what has an id that starts so: a branch of that name is never read for one."""
+    return {i: words(repo, 'cat-file', '-t', i)[0] for i in words(repo, 'rev-parse', f'--disambiguate={said}')}
 
 
 def main_of(repo):
@@ -65,14 +74,16 @@ def left_main(repo, main, commit):
         found = words(repo, 'merge-base', '--all', main, commit)
     except Unread:
         found = []
-    if len(found) != 1:
-        raise Unread(f'{commit[:12]} has {"more than one" if found else "no"} merge base with the main branch')
+    if len(found) > 1:
+        raise SeveralBases(f'{commit[:12]} has more than one merge base with the main branch')
+    if not found:
+        raise Unread(f'{commit[:12]} has no merge base with the main branch')
     return found[0]
 
 
 def main_before(repo, main, head):
     """The main branch, or once it holds the head, the main branch as it was before the merge that brought the head in."""
-    if left_main(repo, main, head) != head:
+    if words(repo, 'merge-base', '--all', main, head) != [head]:
         return main
     holds = set(words(repo, 'rev-list', '--ancestry-path', f'{head}..{main}'))
     brought = [c for c in words(repo, 'rev-list', '--first-parent', f'{head}..{main}') if c in holds]
@@ -120,15 +131,32 @@ def same_file(repo, seen, now):
     return expected == [(h.at, h.text) for h in hunks(repo, now.old, now.blob)]
 
 
+def unshared(repo, main, seen, head):
+    """The files and ids of the commits, merges left out, that only one of the two holds and main doesn't."""
+    paths, found = set(), []
+    for commit in words(repo, 'rev-list', '--no-merges', f'{seen}...{head}', f'^{main}'):
+        out = git(repo, 'diff-tree', '-r', '-z', '--root', '--no-commit-id', '--name-only', '--no-renames', '--ignore-submodules=none', commit)
+        touched = [p for p in os.fsdecode(out).split('\0') if p]
+        paths.update(touched)
+        found += [commit] if touched else []
+    return paths, found
+
+
 def differing(repo, seen, head):
-    """([path, ...] whose own change is not the same at the two commits, the main branch it was read against)."""
+    """What of the item's own change is not the same at the two commits, by its commits where it has no one merge base."""
     ref = main_of(repo)
     main = main_before(repo, words(repo, 'rev-parse', '--verify', f'{ref}^{{commit}}')[0], head)
-    bases = [left_main(repo, main, c) for c in (seen, head)]
+    try:
+        bases = [left_main(repo, main, c) for c in (seen, head)]
+    except SeveralBases as why:
+        paths, found = unshared(repo, main, seen, head)
+        if not found:
+            raise Unread(f'{why}, and no commit but merges lies between the two: a person compares the two')
+        return Found(sorted(paths), ref, found)
     renamed = {f.source: path for path, f in files(repo, *bases).items() if f.status == 'R'}
     before = {renamed.get(p, p): f._replace(source=renamed.get(f.source, f.source)) for p, f in files(repo, bases[0], seen).items()}
     after = files(repo, bases[1], head)
-    return sorted(p for p in {*before, *after} if p not in before or p not in after or not same_file(repo, before[p], after[p])), ref
+    return Found(sorted(p for p in {*before, *after} if p not in before or p not in after or not same_file(repo, before[p], after[p])), ref, [])
 
 
 def since(ws, item, seen, head):
@@ -136,10 +164,12 @@ def since(ws, item, seen, head):
     here = repositories(ws, item)
     if not here:
         raise Unread('no repository of the team is on this machine')
-    missing, results, why = {seen, head}, [], None
+    missing, results, why, other = {seen, head}, [], None, None
     for repo in here:
         try:
-            ids = {c: commits(repo, c) for c in (seen, head)}
+            here_too = {c: objects(repo, c) for c in (seen, head)}
+            ids = {c: [i for i, kind in found.items() if kind == 'commit'] for c, found in here_too.items()}
+            other = other or next(iter(here_too[seen].values()), None)
             missing -= {c for c, found in ids.items() if found}
             for c, found in ids.items():
                 if len(found) > 1:
@@ -149,7 +179,9 @@ def since(ws, item, seen, head):
         except Unread as e:
             why = why or e
     if results:
-        return min(results, key=lambda r: bool(r[0]))
+        return min(results, key=lambda r: bool(r.files))
+    if other and seen in missing:
+        raise NoCommit(f'{seen[:12]} is no commit but a {other}')
     if why:
         raise why
     raise Unread(' and '.join(f'{c[:12]} is in no repository of the team on this machine' for c in (seen, head) if c in missing)
