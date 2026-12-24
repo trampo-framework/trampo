@@ -163,7 +163,7 @@ a conflict settled there is not in the new replay. It also says when the last sy
 The stop hook holds a turn that leaves its own files, its session ledger or a file one of its shell commands wrote
 uncommitted or unshared, and names each. A session start syncs in the background and installs git's hooks in the workspace
 repository's own `.git/hooks` folder: `pre-push` and `prepare-commit-msg`. A hook already there is renamed to
-`<name>.next` and still runs. Nothing outside the repository is written. When it replaces the push check of another install, it
+`<name>.next` and still runs. A pipe, a device or a folder there is renamed to `<name>.aside`, and the person is told. Nothing outside the repository is written. When it replaces the push check of another install, it
 says which version and folder were there and which are now. The `pre-push` hook is the one check that
 refuses when it cannot tell: a control-file change needs an `Approved-by:` line tied to a recorded yes.
 
