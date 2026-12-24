@@ -533,6 +533,17 @@ class OpenPoints(DispatchWorld):
                     self.assertIn(run.QUESTION_RULE, said)
                     self.assertNotIn('Also open', said)
 
+    def test_a_marked_line_directly_below_a_question_is_never_its_continuation(self):
+        for line in ('2) Which regions?', '(2) Which regions?', '- Which regions?', '* Which regions?', '| 2 | Which regions? |',
+                     '### Which regions?', 'Q2. Which regions?', '**2.** Which regions?', '2.Which regions?'):
+            with self.subTest(line):
+                self.ready(questions=f'1. Which title?\n{line}\n', answers='1. plain\n')
+                self.assertIn(f'question line "{line}"', self.go(status=1))
+        for line in ('12 months or 24?', '1.5 months or 2?', 'or the short one?', '(the short one?)', '   2) the short one', '  - the short one', '\t- the short one'):
+            with self.subTest(line):
+                self.ready(questions=f'1. Which title?\n{line}\n', answers='1. plain\n')
+                self.assertIn('--bg', self.go())
+
     def test_two_questions_with_one_number_hold_every_item_even_with_an_answer(self):
         for questions in ('1. W-3: Which title?\n1. W-2: Which regions?\n', '1. Which title?\n\n## Questions\n1. Which regions?\n'):
             with self.subTest(questions):

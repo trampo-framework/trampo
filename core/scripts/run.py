@@ -1314,6 +1314,7 @@ QUESTION_RULE = ('A question is `<number>. <item>, <item>: <question>`, or `<num
                  '`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it')
 MARKS = re.compile(r'[`*]|__')
 GATE_ANSWER = re.compile(r'(?is).+?:\s*(yes|grant|after done)\b(.*)')
+MARKED = re.compile(r'[-*+]\s|\||#{1,6}\s|[*_]*\(?Q?\d+[.):](?!\d)', re.I)
 NUMBERED = re.compile(r' {0,2}(\d+)\.\s+(\S.*)')
 
 
@@ -1342,7 +1343,7 @@ def numbered(run, heading):
         if m:
             said.append([int(m.group(1)), m.group(2)])
         elif line.strip():
-            if said and (line[0].isspace() or not after_blank):
+            if said and (line[0].isspace() or not after_blank and not (heading == QUESTIONS and MARKED.match(line))):
                 said[-1][1] += ' ' + line.strip()
             else:
                 unread.append(line.strip())

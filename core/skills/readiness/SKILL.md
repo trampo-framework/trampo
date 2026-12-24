@@ -93,7 +93,7 @@ still waits for it.
 A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line
 `<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it, unless that answer is itself open as above.
 Only ids of the run before the first colon, with commas between, count as items: a range holds every item. A question may
-run on over indented lines, or lines directly below it. Any other text under `## Questions` but `1. none`, and a number
+run on over indented lines, or lines directly below it that don't start with a list, table, heading or number mark. Any other text under `## Questions` but `1. none`, and a number
 on two questions, holds every item too.
 `run.py dispatch` refuses an item with an open gate, no gates line, an open question or a host that is not under
 `run: allowed_domains`, and lists with it what is open for the items that have not started, their hosts, domain values and
