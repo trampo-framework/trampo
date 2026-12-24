@@ -258,6 +258,7 @@ def launched_file(ws, name):
 
 
 def holds(ws, name):
+    # launched too: a worker out of the pool and not yet stopped can still write in its folder
     return {u for suffix in ('pool', 'waits', 'launched') for u in load(ws, name, suffix)}
 
 
