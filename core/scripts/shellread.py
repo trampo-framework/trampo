@@ -888,7 +888,8 @@ class Endings:
         for line in self.text.split('\n'):
             if not continued:
                 out.setdefault(line.lstrip('\t') if tabs else line, []).append((at, at + len(line)))
-            continued = expanded and (len(line) - len(line.rstrip('\\'))) % 2 == 1
+            # a line with only a backslash adds nothing to the next, which can still be the delimiter
+            continued = expanded and (continued or line != '\\') and (len(line) - len(line.rstrip('\\'))) % 2 == 1
             at += len(line) + 1
         return out
 

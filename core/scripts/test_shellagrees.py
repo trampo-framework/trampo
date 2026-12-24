@@ -48,6 +48,7 @@ HIDDEN = {
     'a comment in a script on standard input': "bash <<'E'\necho hi # '\n{}\nE",
     'a comment in a substitution': "x=$(echo hi # '\n{} >&2\n)",
     'a note in a group in a group': "((cat <<'E'; ls) )\nit's\nE\n{}",
+    'a delimiter after a line with only a backslash': "cat > n.md <<E\nit's\n\\\nE\n{}\n'\nE",
     'a comment on a continued line': "echo \\\n# '\n{}",
     'a comment that backquotes end': "echo `echo # it's`; {}",
     'a double quote in a string in a quoted substitution': "echo \"$(echo 'a\"')\"\n{}",
