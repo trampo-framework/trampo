@@ -73,13 +73,12 @@ def say(text):
 
 
 def git(cwd, *args):
-    """One git call, finished. Large files are never fetched on the way: this only moves text."""
+    # a sync only moves text, so no large file is fetched on the way
     return subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
                           env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
 
 
 def run(cwd, *args, binary=False):
-    """(exit status, stdout) of one git call."""
     r = git(cwd, *args)
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
@@ -96,7 +95,7 @@ def out(cwd, *args):
 
 
 def fields(cwd, *args):
-    """What a git call made with -z prints, split at each NUL: git quotes and escapes names without it."""
+    # for a call made with -z: without it git quotes and escapes names
     return os.fsdecode(raw(cwd, *args)).split('\0')[:-1]
 
 
@@ -109,14 +108,12 @@ def shown(text):
 
 
 def said(r, folder):
-    """The last lines of git's own reason, masked, ready to follow a sentence."""
     import mask
     text = '\n'.join(mask.mask(r.stderr.decode('utf-8', 'replace'), folder).strip().splitlines()[-5:])
     return f': {text[-1500:]}' if text else ''
 
 
 def has_change(base, ours, mine):
-    """Whether ours has every line that mine adds to base, and no more than mine of each line it removes."""
     b, o, m = Counter(base), Counter(ours), Counter(mine)
     order = iter(base)
     return all(l in order for l in mine if l in b) and all(o[l] >= m[l] for l in m - b) and all(o[l] <= m[l] for l in b - m)
@@ -136,7 +133,7 @@ def blob(cwd, name):
 
 
 def workers_item(folder):
-    """The dispatched worker's item, or None: the variable or the binding alone may be a person's session."""
+    # the variable or the binding alone may be a person's session
     import run as runs
     item = os.environ.get(runs.WORKER_ENV)
     if not item:
@@ -165,7 +162,7 @@ def lock_reason(entry):
 
 
 def held(entry):
-    """Whether a person locked this worktree (git worktree lock)."""
+    # any other lock is a person's (git worktree lock)
     return lock_reason(entry) not in (None, ADDING, SETTING_UP)
 
 
@@ -216,7 +213,7 @@ class Sync:
             yield
 
     def running(self):
-        """The process that holds the lock, or None when this one has it now."""
+        # the pid that holds the lock; None means that this process has taken it
         with self.one_at_a_time():
             with contextlib.suppress(OSError, ValueError):
                 owner = int((self.lock / 'pid').read_text().strip())
@@ -278,7 +275,6 @@ class Sync:
         self.w = None
 
     def entry_of(self, folder):
-        """This repository's worktree entry for the folder, or None."""
         want = os.path.realpath(Path(folder) / '.git')
         for entry in (self.common_dir / 'worktrees').glob('*'):
             try:
@@ -289,7 +285,7 @@ class Sync:
         return None
 
     def own(self, folder):
-        """Whether the folder is provably a sync's replay: it has the name, and it and its worktree entry point at each other."""
+        # the name alone proves nothing: the folder and its worktree entry point at each other
         entry = self.entry_of(folder)
         try:
             link = os.fsdecode((folder / '.git').read_bytes()).rstrip('\n')
@@ -324,12 +320,11 @@ class Sync:
         raise Stop(2, '\nsync: '.join(lines))
 
     def patch(self, c):
-        """The commit's change without its line numbers: git's own patch id also ignores spaces."""
+        # git's own patch id also ignores spaces
         text = raw(self.ws, 'diff-tree', '-p', '--root', '--binary', '--no-color', '--no-commit-id', '--no-ext-diff', '--no-textconv', c)
         return re.sub(rb'(?m)^(index|@@) .*', b'', text)
 
     def to_send(self, tip):
-        """The commits of tip to replay, oldest first; each other one is named."""
         theirs, mine = ([l.split() for l in out(self.ws, 'rev-list', '--reverse', '--topo-order', '--parents', '--cherry-mark', side,
                                                 f'{self.origin}...{tip}').splitlines()] for side in ('--left-only', '--right-only'))
         shared, send = [self.patch(c[1:]) for c, *_ in theirs if c[0] == '='], []
@@ -349,7 +344,6 @@ class Sync:
         return ok(self.ws, 'merge-base', '--is-ancestor', commit, tip)
 
     def moved_since(self, starts):
-        """The paths origin changed since the oldest commit the local ones start from, or None when there is no such commit."""
         code, base = run(self.ws, 'merge-base', '--octopus', self.origin, *starts)
         return None if code else set(fields(self.ws, 'diff', '--name-only', '-z', '--no-renames', base.strip(), self.origin))
 
@@ -365,7 +359,6 @@ class Sync:
 
     # two logs that hold the same lines in another order can merge clean, with a second copy of a line
     def merge_ledgers(self, c, clean):
-        """Whether it changed the index after the pick of c."""
         changed = False
         for path in self.paths_of(c):
             if not self.is_append_only(path) or clean and self.moved is not None and path not in self.moved:
@@ -416,7 +409,7 @@ class Sync:
             self.take(path, ours if merged == ours + b'\n' else merged)
 
     def replay(self):
-        """Each commit in todo ends as replayed, named as skipped, or stranded; anything else stops the sync before the push."""
+        # each commit in todo ends replayed, named as skipped or stranded; anything else stops the sync before the push
         if not self.at:
             self.check_own()
             out(self.w, 'reset', '-q', '--hard', self.origin)
@@ -469,7 +462,7 @@ class Sync:
         call(self.w, 'clean', '-ffdxq')
 
     def found(self):
-        """What the replay folder holds at --continue; only 'half done' may be thrown away."""
+        # only 'half done' may be thrown away
         c = self.todo[0] if self.todo else None
         if c and self.asked != c:
             return 'half done'
@@ -508,7 +501,6 @@ class Sync:
             self.save()
 
     def pick(self, c, merge):
-        """Replay c, or skip and name it; raises when a person or git has to settle something first."""
         r = git(self.w, *AS_IS, 'cherry-pick', '--allow-empty-message', *(['-m', '1'] if merge else []), c)
         clean = r.returncode == 0
         if not clean and not self.picking_now():
@@ -582,7 +574,6 @@ class Sync:
         raise Stop(1, f'{text}They are still on the branch. Settle what is named above, commit, then run sync.py {self.ws} again')
 
     def send(self):
-        """Push the replay, see it on origin, and remove it."""
         self.push_worktree()
         head = self.head(self.w)
         # git moved its copy of origin's branch with the push, so a fetch that fails now leaves nothing unknown
@@ -617,10 +608,9 @@ class Sync:
         # two rounds of one sync can fall in one second
         return next(p for p in (top, *(top.with_name(f'{top.name}-{n}') for n in range(2, 100))) if not p.exists())
 
-    # A dirty path that origin also changed blocks `reset --keep`. It is set aside only when nothing in it can be
-    # lost: origin holds every byte or every line of it, or what origin lacks is copied under the git folder and put
-    # back after the branch moves.
+    # a dirty path that origin also changed blocks `reset --keep`: it goes only when origin holds it or a copy is kept
     def clear_overlaps(self):
+        # self.keep and self.carry stay aside until the caller runs restore_carried, whether or not the branch moved
         changed = set(fields(self.ws, 'diff', '--name-only', '-z', 'HEAD', self.origin))
         entries = fields(self.ws, 'status', '--porcelain', '-z', '--untracked-files=all')
         untracked, tracked, superseded, carried, kept, blockers = [], [], [], [], [], []
@@ -680,7 +670,6 @@ class Sync:
             out(self.ws, LITERAL, 'restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked)
 
     def origin_held(self, path, have):
-        """Whether origin's history ever held exactly this copy of the file."""
         if not have:
             return False
         log = run(self.ws, LITERAL, 'log', '--raw', '--no-abbrev', '--no-renames', '--format=', self.origin, '--', path)[1]
@@ -706,11 +695,9 @@ class Sync:
             say(f'{verb}: {top}')
         self.keep = self.carry = None
 
-    # Another session can commit to this checkout at any point of a sync, and the reset would drop that commit. The
-    # branch moves only while HEAD is still the one whose commits origin was checked to hold, and a commit that lands
-    # inside the reset itself is put back.
+    # another session can commit here at any point of a sync, and the reset would drop a commit that is not on origin
     def align(self, expected):
-        """Whether the branch is level now; False when it gained commits that are still to be sent."""
+        # False: the branch gained commits that are still to be sent, so the caller goes another round
         self.fetch()
         if self.head() == out(self.ws, 'rev-parse', self.origin):
             return True
@@ -721,6 +708,7 @@ class Sync:
             self.restore_carried()
             return False
         out(self.ws, 'reset', '-q', '--keep', self.origin)
+        # a commit that landed inside the reset itself is put back
         before = out(self.ws, 'rev-parse', 'ORIG_HEAD')
         if before != expected:
             if self.head() != out(self.ws, 'rev-parse', self.origin) or not ok(self.ws, 'reset', '-q', '--keep', before):
@@ -731,8 +719,7 @@ class Sync:
         return True
 
     def abandoned(self, folder):
-        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree that
-        never reached its first pick, holding no work of a person's, whose head is already on the team's copy."""
+        # the caller removes the folder on a yes, so any sign of a person's work in it is a no
         if vacant(folder):
             return True
         if self.picking:
@@ -751,9 +738,7 @@ class Sync:
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record, and its worktree still carries git's or the sync's own
-    # setup lock. It is cleared once that lock is an hour old: a leftover blocks nothing, and by then no git of the
-    # killed sync is still writing in it, whichever lock or file system the workspace has.
+    # a sync killed at setup left no record, only its setup lock; an hour later no git of it is still writing there
     def clear_leftovers(self):
         waiting = os.path.realpath(self.w) if self.w else None
         cleared = False
@@ -776,8 +761,7 @@ class Sync:
     def set_up_worktree(self):
         add = ('worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock')
         made = git(self.ws, *add, '--reason', SETTING_UP, str(self.w), self.origin)
-        # git before 2.33 refuses --reason on add as a usage error, and its plain --lock writes "added with --lock", which
-        # reads as a person's lock
+        # git before 2.33 refuses --reason on add as a usage error, and its plain --lock reads as a person's
         older = made.returncode == 129
         if older:
             made = git(self.ws, *add, str(self.w), self.origin)
@@ -838,7 +822,6 @@ class Sync:
         self.begin(self.local)
 
     def holds_settled(self):
-        """Whether the waiting replay holds what a person settled, taken over by a --continue or not yet."""
         if self.todo is None or vacant(self.w) or not self.own(self.w):
             return False
         return self.by_hand or self.found() in ('added', 'committed', 'uncommitted')
@@ -910,7 +893,7 @@ class Sync:
                 with contextlib.suppress(OSError):
                     self.failed.write_text(f'Trampo sync: the last unattended sync did not finish, so local commits may not be '
                                            f'shared; tell the person. It said: {e}\n', encoding='utf-8', errors='replace')
-            # a --strand run is never continued, so a replay it leaves behind would only make the next run report a conflict
+            # nobody is there to continue a --strand run, and a replay left behind would make the next run report a conflict
             if self.strand and e.code != 2 and self.w:
                 self.remove_worktree()
             elif self.w and self.todo and self.asked != self.todo[0]:
