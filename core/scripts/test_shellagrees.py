@@ -101,6 +101,19 @@ SAYING = {
     'a search': lambda s: "grep -n '" + s.replace("'", '.') + "' notes.md | head",
 }
 
+HANDED = {
+    'a group': "{{\nbash\n}} <<'E'\n{}\nE",
+    'round brackets': "(\nbash\n) <<'E'\n{}\nE",
+    'an if': "if true; then\nbash\nfi <<'E'\n{}\nE",
+    'a loop': "while read -r l; do\neval \"$l\"\ndone <<'E'\n{}\nE",
+    'a function': "k() {{\nbash\n}}\nk <<'E'\n{}\nE",
+    'a variable': "S=/bin/bash\n$S <<'E'\n{}\nE",
+    'the name of the shell itself': "\"$BASH\" <<'E'\n{}\nE",
+    'another shell': "tcsh <<'E'\n{}\nE",
+    'a pipe that goes on after the note': "cat <<'E' |\n{}\nE\nbash",
+    'a line before the opener': "bash \\\n<<'E'\n{}\nE",
+}
+
 
 class Gate(unittest.TestCase):
     @classmethod
@@ -163,11 +176,29 @@ class Gate(unittest.TestCase):
                 with self.subTest('the body of a pull request', said=said, name=name):
                     self.assertIsNone(self.why(f"gh pr create --title x --body-file - <<'EOF'\n{said.format(name)}\nEOF"))
 
-    def test_a_group_that_hands_its_heredoc_to_a_shell_is_read(self):
-        for group in ('{\nbash\n}', '(\nbash\n)', 'if true; then\nbash\nfi', 'while read -r l; do\neval "$l"\ndone'):
-            for body in ("# it's\necho x > constitution.md", "echo a # it's\necho x > constitution.md # it's"):
-                with self.subTest(group, body=body):
-                    self.assertIsNotNone(self.why(f"{group} <<'E'\n{body}\nE"))
+    def test_a_heredoc_is_read_wherever_the_shell_that_gets_it_stands(self):
+        for name, form in HANDED.items():
+            for body in ("echo a # '\n{}", "echo a # it's\n{} # it's", "cat <<'F'\r-\nhi\nF\r-\n{}\nF"):
+                for run in (READ, WRITE):
+                    with self.subTest(name, body=body, run=run):
+                        self.assertIsNotNone(self.why(form.format(body.format(run))))
+
+    def test_a_line_that_goes_on_after_the_opener_may_hand_the_heredoc_to_a_shell(self):
+        self.assertIsNotNone(self.why(f"cat <<'E' \\\n| bash\nx=`{WRITE}`\nE"))
+
+    def test_nested_backquotes_run(self):
+        for form in ('echo `echo \\`{}\\``', 'echo "`echo \\`{}\\``"', 'echo `echo \\`echo \\\\\\`{}\\\\\\`\\``'):
+            for run in (READ, WRITE, 'cp f constitution.md'):
+                with self.subTest(form, run=run):
+                    self.assertIsNotNone(self.why(form.format(run)))
+            with self.subTest(form, run='ls'):
+                self.assertIsNone(self.why(form.format('ls')))
+
+    def test_only_an_option_that_takes_a_text_keeps_a_heredoc_from_a_shell(self):
+        body = f"echo a # '\n{READ}"
+        for line in ("bash --rcfile - <<'E'", "bash --init-file - <<'E'", "x --file - <<'E'", "x --body-file - <<'E' | cat", "bash -c bash --body-file - <<'E'"):
+            with self.subTest(line):
+                self.assertIsNotNone(self.why(f'{line}\n{body}\nE'))
 
     def test_backquotes_in_a_heredoc_the_shell_expands_run(self):
         for said in ('Run `cp a.md {}` first', 'Run `echo x > {}` first'):

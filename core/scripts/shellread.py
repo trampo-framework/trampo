@@ -1307,6 +1307,7 @@ CODE_RUN = re.compile(r"""[^\s;&|<>()'"`$\\#}\]]+""")
 STRING_RUN = re.compile(r"""[^'"`$\\}<]+""")
 PARENS = re.compile(r"""'[^']*+'?|"[^"]*+"?|[()]""")
 BACKQUOTE = re.compile(r'(?<!\\)`')
+NESTED_BACKQUOTE = re.compile(r'\\(?:\\\\)*`')
 LIVE_BACKQUOTES = re.compile(r'\\.|(`[^`\\]*+(?:\\.[^`\\]*+)*+`)', re.S)
 NO_QUOTES = str.maketrans('\'"', '  ')
 MAY_MISLEAD = re.compile(r"""['"#`]|<<""")
@@ -1382,6 +1383,9 @@ class ShellReading:
         if code and top.word is None and ch not in ' \t\n;&|<>()#':
             top.word = i
         if ch == '\\':
+            nested = NESTED_BACKQUOTE.match(text, i) if self.ticks else None
+            if nested:
+                return self.put('\n', len(nested[0]))
             if two[1:] == '"' or two[1:] == "'" and not in_string:
                 return self.character(two[1], 2)
             if two[1:] == "'":
@@ -1541,12 +1545,13 @@ class ShellReading:
         return False
 
 
-RUNS_ITS_INPUT = re.compile(r'(?<![\w.-])(?:(?:ba|z|da|k)?sh|eval|xargs|ssh|source|su|sudo|\$\{?SHELL\}?)(?![\w.-])|(?<!\S)\.\s')
+TAKES_A_TEXT = re.compile(r'\s--(?:body|notes)-file[ =]-\s*$')
 
 
-def run_by_a_shell(opener):
-    """Whether a shell is named before the body, which may then run it: any other body is no shell text."""
-    return bool(RUNS_ITS_INPUT.search(opener.before + opener.rest))
+def taken_as_a_file(opener):
+    """Whether the body is the text an option names as `-`, on a line that hands nothing on."""
+    line = opener.before + opener.rest
+    return bool(TAKES_A_TEXT.search(opener.before)) and '|' not in line and not HANDS_ON.search(line)
 
 
 def _old_heredocs(text):
@@ -1576,7 +1581,7 @@ def as_shells_read(cmd, stages=False, depth=0):
             if said != cmd and (reading.misled or older - heredocs or any(at not in old and to in now for at, to in marks)):
                 out.append(said)
             inner += [t for toks in commands(said) for t in texts_to_run(toks)]
-            inner += [cmd[start:end] for opener, start, end, _ in reading.heredocs if run_by_a_shell(opener)]
+            inner += [cmd[start:end] for opener, start, end, _ in reading.heredocs if opener.rest.endswith('\\') or not (carried(opener) or taken_as_a_file(opener))]
     if depth < RUN_TEXT_DEPTH:
         out += [said for t in dict.fromkeys(inner) if t != cmd for said in as_shells_read(t, stages, depth + 1)]
     return [*dict.fromkeys(out)]
