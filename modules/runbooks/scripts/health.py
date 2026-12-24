@@ -18,14 +18,12 @@ STATUSES = ('not-yet-replayed', 'verified')
 LABELS = ('(observed)', '(traced from code)')
 STAMP = re.compile(r'_Written \d{4}-\d{2}-\d{2} from (?:code|documents) at [\w.-]+@(?:[0-9a-f]{7,64}|\d{4}-\d{2}-\d{2}); '
                    r'not yet replayed\._')
-# ponytail: a guess from the shape of a home or temp folder. A path on a remote host that looks like one is caught
-# too, and `~/` is not. Upgrade path: a per-team allow list in the index file.
+# ponytail: a guess from a path's shape: it misses `~/` and flags a remote host's; upgrade path: a per-team list
 LOCAL_PATH = re.compile(r'(?:/Users/|/home/|[A-Za-z]:\\Users\\|/private/tmp/|/var/folders/)[\w.-]+')
 WORKSPACE_PATHS = re.compile(r'workspace\.yaml|slot\.py|\b(?:memory|sessions|runbooks|modes|incidents|slots|telemetry|people|proposals)/[\w<]')
 
 
 def front(text):
-    """(front matter as a dict, the rest). No front matter gives an empty dict."""
     m = re.match(r'---\n(.*?)\n---\n', text, re.S)
     if not m:
         return {}, text
@@ -39,19 +37,17 @@ def section(text, name):
 
 
 def steps(text):
-    """(heading, body) of each `### ` step under `## Steps`."""
     parts = re.split(r'(?m)^### +(.+)$', section(text, 'Steps'))
     return list(zip(parts[1::2], parts[2::2]))
 
 
 def steps_hash(text):
-    """What a passing replay ran. Prose outside `## Steps` is not in it, so correcting a note keeps the flow verified."""
+    # prose outside `## Steps` is not in it, so correcting a note keeps the flow verified
     plain = '\n'.join(line.rstrip() for line in section(text, 'Steps').strip().splitlines())
     return hashlib.sha256(plain.encode()).hexdigest()[:16]
 
 
 def file_problems(rel, text):
-    """[(level, message)] for one runbook, from its text alone."""
     out = [('FAIL', f'{rel}:{n} names a machine-local path ({m.group(0)}...). A runbook is read on every machine: cite code as '
                     '<source>@<commit>:<path>:<line> and a workspace file by its path from the workspace root')
            for n, line in enumerate(text.splitlines(), 1) for m in [LOCAL_PATH.search(line)] if m]
@@ -83,7 +79,7 @@ def file_problems(rel, text):
 
 
 def proposal_problems(text):
-    """A drafted skill loads on machines with no copy of the workspace, and is added only on a person's approval."""
+    # the drafted skill loads on machines with no copy of the workspace
     meta, body = front(text)
     out = []
     draft = section(body, 'Draft')
@@ -104,7 +100,6 @@ def runbook_files(ws):
 
 
 def flow_state(ws, f):
-    """(status, problem or '') of one flow against its replay record."""
     text = f.read_text(encoding='utf-8', errors='ignore')
     meta = front(text)[0]
     if meta.get('status') != 'verified':
@@ -122,7 +117,6 @@ def flow_state(ws, f):
 
 
 def check(ws):
-    """(fails, warns)."""
     ws = Path(ws)
     fails, warns = [], []
     index = ws / 'runbooks' / 'README.md'

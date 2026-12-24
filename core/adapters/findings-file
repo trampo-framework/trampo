@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""The findings slot filled from sheets the team keeps, for a team with no scanner or report feed.
-
-Copy this file to slots/findings, and write the folder that holds the sheets, relative to the workspace and inside it,
-in the first line of slots/findings-folder. Each CSV file, and the first table of each markdown file, in that folder is
-one source, named by its file name. Its first row names the columns: id, label, subject and status are needed, link
-is optional, and any other column (package, installed, fixed) is a plain field a rule may test. A status is open,
-settled or closed, and a blank one is open; `list` shows every finding not settled or closed, so a status the slot does
-not know refuses the answer instead of hiding the row. The time a sheet was last changed is when its source was last
-read.
-
-`settle <id> <rule> <approver> <expires>` writes the status settled, the rule, the approver and the expiry back into
-the finding's row, adding a column the sheet lacks. `recheck` is left out: a sheet is read as it stands.
-
-Exit: 0 done, 3 a verb this slot does not have, 1 refused (the reason on standard error).
-"""
 import csv
 import io
 import json
@@ -53,8 +38,6 @@ def cells(line):
 
 
 class Sheet:
-    """One CSV file, or the first table of one markdown file: its columns and rows, and how to write them back."""
-
     def __init__(self, path, base):
         if path.is_symlink():
             raise Refused(f'{path.name} is a link: a sheet is a file in the folder itself')
@@ -125,7 +108,6 @@ def one(key):
 
 
 def settling(args):
-    """The four parts of a settle, or Refused: each named, and the expiry a date after today and at most 90 days out."""
     named = [*args, '', '', '', ''][:4]
     missing = [what for what, a in zip(('the finding id', 'the rule id', 'the approver', 'the expiry date'), named) if not a.strip()]
     if missing:
