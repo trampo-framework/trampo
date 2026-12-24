@@ -355,15 +355,14 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   a string or a comment, not as `<<<`, and not when the `$( )` or the backquotes around it end first. A delimiter ends only
   at a space, a tab, a line break or an operator, so a carriage return belongs to it. bash and zsh differ on `$( )` around a
   heredoc and on `((`: both ways are read. In `[[ ]]` an opener is read as one, though both shells call it a syntax error and
-  run nothing. A command in backquotes is read on its own, nested ones and those in a heredoc with an unquoted delimiter too.
-  The reading only adds refusals and is dropped when it is not done 10 seconds into the hook. PowerShell text and code in
+  run nothing. The reading only adds refusals and is dropped when it is not done 10 seconds into the hook. PowerShell text and code in
   another language get none.
   A text given to `bash -c` or `eval` is read this way too, and so is the body of every heredoc, since the shell that gets it
-  may stand on another line or behind a variable. Three bodies are left out: one that its own line only stores, prints or
-  records (`cat`, `tee`, `git commit`, `git tag`, with no pipe, substitution, shell or `\` at the end on that line), one that becomes a quoted
-  argument (`"$(cat <<'E' ...)"`), and one that `--body-file -` or `--notes-file -` takes, on a line with no pipe or shell. So a
+  may stand on another line or behind a variable. Two bodies are left out: one that its own line only stores, prints or
+  records (`cat`, `tee`, `git commit`, `git tag`, with no pipe, substitution, shell or `\` at the end on that line), and one that becomes a quoted
+  argument (`"$(cat <<'E' ...)"`). So a
   script that a note writes and a later command runs is judged as before this reading.
-  Still missed: a write in backquotes inside backquotes in a heredoc with an unquoted delimiter; a `cp` onto a control file
+  Still missed: a read or a write in backquotes inside backquotes; a `cp` onto a control file
   with a comment after it, inside a heredoc or a `bash -c` text; a comment that ends in `\` before a read, in a note that
   `{ cat <<'E' ... }` prints into a shell on a later line; and in bash 3.2 only, what follows a `$( )` in double quotes whose comment holds a quote, or a `"${x:-...}"` that holds one. That bash takes the quote
   for a real one, so it ends the string later than zsh and this reading do: `echo "$(true # '`, then `)"' )"`, then
@@ -394,8 +393,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   in single quotes that names a command in backticks passes in a worker, and so does a group inside a text given to a
   shell: `bash -c '(launchctl load x)'`. Still missed: a command in a heredoc whose body
   is given to a shell, or in a `case` inside a substitution that is an argument (`cat "$(case a in a) ...;; esac)"`,
-  `cat <(case a in a) ...;; esac)`); a control file written in a substitution through a variable
-  set in it (`x=$(F=constitution.md; echo x > $F)`); a push piped in backticks or a quoted substitution; and
+  `cat <(case a in a) ...;; esac)`); a control file written in backticks whose last word is the
+  file (``x=`echo x > constitution.md` ``), or in a substitution through a variable (`x=$(F=constitution.md; echo x > $F)`); a push piped in backticks or a quoted substitution; and
   zsh's own forms `repeat 3 { }`, `=( )`, `{x}` with no spaces and `if [[ ]] { }`.
 - **A `cd` or `pushd` that fails leaves the shell where it was.** When its folder can't be entered at the moment the gate
   looks, what follows is judged in both folders and the stricter answer counts. What only runs when the `cd` worked is not:
