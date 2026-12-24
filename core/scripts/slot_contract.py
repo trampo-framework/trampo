@@ -44,12 +44,11 @@ ASK_RECORD = {'ask': ('key', 'subject', 'options', 'recommended', 'at'), 'answer
 CHECK_OPTIONS = [['a', 'yes: nothing happens.'], ['b', 'no: nothing happens.']]
 CHECK_QUESTION = ('Is the contract check reaching you?\nRisk: none, this is a test of the adapter.\nFlagged: the contract check.\n'
                   + ''.join(f'{letter}) {text}\n' for letter, text in CHECK_OPTIONS) + 'Recommended: a, it only checks the adapter.\n')
-# what a notice or a reply row never carries: the agents read these rows unattended, and a notice reaches more people than its item
+# agents read these rows unattended, and a notice reaches more people than its item
 BODY = ('body', 'comments', 'attachments', 'payload')
 
 
-# ponytail: ps samples the process table while a verb runs, one read every 70 ms or so, so a program that lives shorter
-# than that, or a credential in a shape these patterns miss, goes unseen. Upgrade path: run the adapter under an exec tracer.
+# ponytail: ps is read every 70 ms, so a shorter program goes unseen; upgrade path: run it under an exec tracer
 CREDENTIAL_ARGS = [*SECRET_PATTERNS,
                    ('an authorization header', re.compile(r'(?i)\bauthorization:|\bbearer\s+\S{8,}')),
                    ('a user and password', re.compile(r'(?:^|\s)(?:-u|--user)[=\s]*[^\s:]+:\S+')),
@@ -57,7 +56,6 @@ CREDENTIAL_ARGS = [*SECRET_PATTERNS,
 
 
 def credentials_in_arguments(root):
-    """The names of the credential shapes in the arguments of a running process and of every process under it."""
     r = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,args='], capture_output=True, text=True)
     rows = [(int(p[0]), int(p[1]), p[2] if len(p) > 2 else '') for p in (l.split(None, 2) for l in r.stdout.splitlines())
             if len(p) > 1 and p[0].isdigit() and p[1].isdigit()]
@@ -73,7 +71,6 @@ class Check:
         self.ws, self.slot, self.foreign, self.problems, self.notes, self.codes = Path(ws), slot, foreign, [], [], []
 
     def run(self, *args):
-        """Run one verb as the runner would, watching what it starts; None, with the problem said, when it could not be run."""
         said = f"{self.slot} {' '.join(args)}"
         with tempfile.TemporaryFile('w+') as out, tempfile.TemporaryFile('w+') as err:
             try:
@@ -102,9 +99,6 @@ class Check:
             return subprocess.CompletedProcess(p.args, p.returncode, out.read(), err.read())
 
     def call(self, *args, status=0, fields=None, one=False, bare=False, read=None):
-        """Run one verb; its rows as dicts. A wrong exit status, a line that is not a JSON object, a row without the
-        contract's fields, or a `bare` row that carries a body is a problem. `read` gives (rows, why) of the answer's
-        text where the slot's own reader checks it."""
         said = f"{self.slot} {' '.join(args)}"
         r = self.run(*args)
         if r is None:
@@ -150,7 +144,6 @@ class Check:
             self.problems.append(f'{self.slot}: {what}')
 
     def refuses(self, *args):
-        """A verb on an id outside the team's project: any answer but a refusal that prints nothing is a problem."""
         r = self.run(*args)
         if r is not None and (r.returncode == 0 or r.stdout.strip()):
             self.problems.append(f"{self.slot} {' '.join(args)}: answers for an item outside the team's project; the contract "
@@ -201,7 +194,6 @@ def tracker(c, write):
 
 
 def attachments(c, key):
-    """Attach a small file to the test item, list it, fetch it and check the checksum; a file named like a credential is refused."""
     tmp = Path(tempfile.mkdtemp())
     small, text = tmp / 'contract-check.txt', 'contract check, attached\n'
     small.write_text(text, encoding='utf-8')
@@ -251,7 +243,7 @@ def ask(c, write):
 
 
 def check_states(c, verb, rows):
-    """Every check's state in the contract's words: the close-out and the release gate count only `passed`."""
+    # the close-out and the release gate count only `passed`
     for row in rows:
         checks = row.get('checks') if isinstance(row.get('checks'), dict) else {}
         for name, state in checks.items():
@@ -358,7 +350,6 @@ OPTIONAL_FOR_AGENTS = ('tracker', 'code-host')
 
 
 def unused_by_agents(ws):
-    """The slots a team may run without that none of the workspace's agents calls; none when it has no agent yet."""
     kinds = [str(common.parse_yaml(f.read_text(encoding='utf-8', errors='replace')).get('kind')) for f in sorted((Path(ws) / 'agents').glob('*.yaml'))]
     if not kinds or any(k not in AGENT_CALLS for k in kinds):
         return set()
@@ -370,8 +361,6 @@ CHECKS = {slot: globals()[slot.replace('-', '_')] for slot in SLOTS}
 
 
 def check(ws, slots=None, write=False, foreign=None, notes=None):
-    """Every way the workspace's adapters fall short of their contracts, one line each, for the slots it uses or those
-    named. `notes` gets each optional verb left out, and each slot left unfilled that no part in use needs."""
     problems, use = [], used(ws)
     use.update(dict.fromkeys(unused_by_agents(ws) & use.keys(), False))
     for slot in use if slots is None else slots:

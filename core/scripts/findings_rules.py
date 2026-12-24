@@ -33,12 +33,10 @@ def value(v):
 
 
 def holds(tests, finding, unknown):
-    """Whether each field test holds on the finding; a field it lacks, or holds empty, counts as `unknown`."""
     return all(value(finding[f]) in values if finding.get(f) not in (None, '') else unknown for f, values in tests.items())
 
 
 def open_to(setup, finding):
-    """Whether any rule of this setup may settle the finding at all."""
     cls = findings_setup.source_class(setup, finding.get('source'))
     return (finding.get('status') == 'open' and finding.get('rank') in setup['ranks'] and cls in ACTED
             and (cls != 'narrow' or finding.get('rank') == 'critical')
@@ -46,9 +44,6 @@ def open_to(setup, finding):
 
 
 def decide(setup, approved, finding, today):
-    """{'outcome': 'settle', 'rule', 'approver', 'expires'} under a rule the team agreed, {'outcome': 'dry', 'rule'} under
-    a rule only in this copy, or None for a person. `setup` is this copy, `approved` the agreed one with its `approver`;
-    with no agreed setup, or none naming an approver, every rule runs dry."""
     approved = approved if approved and approved.get('approver') else None
     if approved and open_to(approved, finding) and open_to(setup, finding):
         for rule in approved['rules']:
@@ -64,14 +59,11 @@ def decide(setup, approved, finding, today):
 
 
 def line(ws, sid, kind, **fields):
-    """One settle line on the ledger `sid`: the one place this event is written, as event.OWN_WRITER says. The path, so
-    the tick shares it."""
     common.append(ws, sid, {'kind': kind, 'ev': 'settle', **fields})
     return Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
 
 
 def settled(ws, args, today):
-    """Why the findings slot did not settle a finding as `settle <id> <rule> <approver> <expires>` asks, or ''."""
     why = slot.settle_refusal(args, today) or common.path_problem(ws, 'slots/findings')
     if why:
         return why
@@ -89,15 +81,13 @@ def settled(ws, args, today):
 
 
 def apply(ws, log, setup, approved, rows, today):
-    """Settle what the agreed rules settle and count what the rules only in this copy would, each as `log(**fields)`: (the
-    rows left for a person, {finding id: why its rule did not settle it} for each settle the slot refused). A settle's
-    line is logged as soon as the slot reads it back, so a tick stopped partway leaves no settle unrecorded."""
     dry, left, refused = Counter(), [], {}
     for row in rows:
         d = decide(setup, approved, row, today)
         if d and d['outcome'] == 'settle':
             why = settled(ws, [row['id'], d['rule'], d['approver'], d['expires']], today)
             if not why:
+                # logged at once, so a tick stopped partway leaves no settle unrecorded
                 log(rule=d['rule'], approver=d['approver'], refs=[row['id']], expires=d['expires'])
                 continue
             refused[row['id']] = f"its rule {d['rule']} did not settle it: {why}"

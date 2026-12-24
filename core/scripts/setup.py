@@ -53,9 +53,7 @@ CORE = Path(__file__).resolve().parent.parent
 READY = CORE / 'findings'
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
-# Lite: one person, the card mode and the runbooks part. Each default keeps every gate the full interview's recommended
-# answers keep for a person with no second reviewer: a change outside the workspace asks first, and the folders of the
-# named repositories go into this person's areas so their own code edits do not.
+# each lite default keeps every gate the full interview keeps for a person with no second reviewer
 LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry')
 LITE_PARTS = ('mode-card', 'runbooks')
 # Seeded in lite when installed, not required: the session skill routes any work that is not a card to modes/adhoc.md
@@ -76,7 +74,6 @@ def git(ws, *args, timeout=60):
 
 
 def module_head(top):
-    """The frontmatter of a part's module.md, or {} when it cannot be read."""
     try:
         return common.parse_yaml((Path(top) / 'module.md').read_text(encoding='utf-8').split('---')[1])
     except (OSError, IndexError, ValueError):
@@ -84,8 +81,6 @@ def module_head(top):
 
 
 def installed_parts():
-    """{part name: folder} of the parts under modules/ beside the core whose module.md carries the core's version. The
-    plugin ships them together, so a part is missing only from a broken install or a hand-edited folder."""
     parts = {}
     for f in sorted(CORE.parent.glob('modules/*/module.md')):
         head = module_head(f.parent)
@@ -95,8 +90,6 @@ def installed_parts():
 
 
 def needs(names):
-    """Each of these parts, then every part an installed part's module.md lists under depends:, and theirs. The core
-    is the one running."""
     parts, seen, todo = installed_parts(), [], list(names)
     while todo:
         name = todo.pop(0)
@@ -109,7 +102,6 @@ def needs(names):
 
 
 def lacking(names):
-    """The parts these need that this install lacks."""
     parts = installed_parts()
     return [n for n in needs(names) if n not in parts]
 
@@ -224,8 +216,6 @@ def git_name(ws):
 
 
 def who(ws, a):
-    """Who is running setup. On git it is the machine's git user name; a machine with none takes the name the person
-    gave in the interview, for this first setup only. The summary they agree to shows it."""
     if a['storage'] == 'git':
         return git_name(ws) or str(a.get('your_name') or '').strip()
     name = os.environ.get('TRAMPO_USER', '').strip()
@@ -236,8 +226,7 @@ def who(ws, a):
 
 
 def not_new(ws, a):
-    """Why this is no longer a workspace being set up, or None. Read from the team's copy and from what git remembers,
-    never only from a file in the folder that a session could empty."""
+    # never told only from a file in the folder, which a session could empty
     ws = Path(ws)
     local = ws / 'workspace.yaml'
     if local.is_file() and common.listed(common.config(ws), 'approvers'):
@@ -262,7 +251,6 @@ def not_new(ws, a):
 
 
 def remote_state(ws, a):
-    """'workspace', 'branch', 'empty' or 'unreachable' for the team's copy at the answers' address."""
     probe = ws if Path(ws).is_dir() else Path.cwd()
     ok, refs = git(probe, 'ls-remote', str(a['remote']), f"refs/heads/{a['branch']}")
     if not ok:
@@ -335,7 +323,6 @@ def show(ws, a, now=None):
 
 
 def agreed(ws, a, sitting):
-    """(name, typed message) of the founding approval, or Refused with what the person still has to do."""
     text, me = summary(ws, a), who(ws, a)
     try:
         seen = json.loads(shown_file(ws).read_text(encoding='utf-8'))
@@ -440,8 +427,6 @@ def write_control_files(ws, a):
 
 
 def add_areas(folders):
-    """Lite only, after the person agreed to a summary that names these folders: they work alone, and their own code
-    repositories are where they edit every day."""
     f = common.config_dir() / 'areas'
     have = f.read_text(encoding='utf-8').splitlines() if f.is_file() else []
     new = [str(x) for x in folders if str(x) not in (h.strip() for h in have)]
@@ -451,7 +436,6 @@ def add_areas(folders):
 
 
 def share(ws, a):
-    """The first share of a workspace on git. Returns what to tell the person."""
     branch = a['branch']
     ok, origin = git(ws, 'remote', 'get-url', 'origin')
     if not ok and a.get('remote'):

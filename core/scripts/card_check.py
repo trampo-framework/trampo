@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""The card check: reads a card's record, `sessions/<card>/session.md`, and returns PASS or at most three gaps, ranked by
-how surely each would stop the build. It reads the first table under three headings and the `Touches` rows of the header
-table, never the prose, and text in a cell is shown as data. Fenced code and HTML comments are not read. Exit 0 on PASS,
-1 on gaps, 2 on a record it cannot read, which includes two headings of a table it reads."""
 import argparse
 import json
 import os
@@ -56,14 +52,11 @@ class Result:
 
 
 def cell(text):
-    """A table cell's text, or '' when it is empty, one <placeholder> or a word that stands for nothing, after width variants
-    are folded and invisible format characters (zero width, soft hyphen) are removed."""
     text = ''.join(c for c in unicodedata.normalize('NFKC', text) if unicodedata.category(c) != 'Cf').strip()
     return '' if PLACEHOLDER.fullmatch(text) or text.lower() in EMPTY_WORDS else text
 
 
 def q(text, limit=80):
-    """Record text as one short line that cannot close the quotes it is placed in."""
     return shown(text, limit).replace('"', "'")
 
 
@@ -73,9 +66,6 @@ def row_cells(line):
 
 
 def sections(text):
-    """({heading in lower case: rows of the first table under it, header first, separator dropped}, headings seen twice).
-    The key '' holds the table before the first heading. A table ends at the first line that is not a table row; fenced
-    code and HTML comments are skipped; a comment is one that closes, or that opens at the start of a line."""
     out, twice, name, fence, state, comment = {'': []}, set(), '', None, 'before', False
     for line in text.splitlines():
         fenced = FENCE.match(line)
@@ -112,7 +102,6 @@ def sections(text):
 
 
 def table(rows, heading, columns):
-    """[{column: cell}] of a table, or raises Unreadable when it lacks a heading, a table or a column."""
     if rows is None:
         raise Unreadable(f'no "## {heading}" heading')
     if not rows:
@@ -131,19 +120,15 @@ FIRM = re.compile(r'Touches: [\w-]+|bug item')
 
 
 def words_of(text):
-    """The words of a cell, lower case, with backticks, asterisks, quotes and trailing punctuation taken off each, and
-    `personal data` and `personal_data` read as personal-data."""
     text = re.sub(r'personal[\s_]+data', 'personal-data', text.lower())
     return [w for w in (w.strip(EDGE) for w in re.split(r'[\s,;]+', text)) if w]
 
 
 def label_of(row):
-    """The label of a table row, read the way its value is: decoration, invisible characters and a trailing colon do not matter."""
     return ' '.join(words_of(cell(row[0]))) if row else ''
 
 
 def touch_words(secs):
-    """Every word of the Touches rows, normalised by words_of, or None when there is no Touches row."""
     words, seen = [], False
     for row in secs[''][1:]:
         if label_of(row) == 'touches':
@@ -153,8 +138,7 @@ def touch_words(secs):
 
 
 def touches(secs):
-    """True when any Touches row names a surface, False when they all say none, money or personal-data, None when there is none
-    or a word is unknown. Money and personal data need no misuse table."""
+    # money and personal data need no misuse table, so they are no surface here
     words = touch_words(secs)
     if words is None or any(w not in KNOWN for w in words):
         return None
@@ -162,8 +146,6 @@ def touches(secs):
 
 
 def facts(ws, card):
-    """(Touches words or None, Kind words or None) of the record, each None when the record has no such row, or None when the
-    record cannot be read. A Kind row that is empty or unedited gives an empty list."""
     try:
         rel = f'sessions/{card}/session.md'
         if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
@@ -179,16 +161,12 @@ def facts(ws, card):
 
 
 def unknown(words):
-    """The first unknown word of the Touches field, named unless the mask takes something out of the field."""
     import mask
     word, text = next(w for w in words if w not in KNOWN), ' '.join(words)
     return f'{q(word, 40) if mask.mask(text) == text else "a word in the field"} is not a known word'
 
 
 def reason_of(touches, kind):
-    """The reason Touches and Kind give: `Touches: <word>` for a word that is money, personal-data or a security surface,
-    `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect), `Kind is not set`
-    for a Kind row that is empty or unedited, else None."""
     for word in touches or []:
         if word in SURFACES + PROVED:
             return f'Touches: {word}'
@@ -205,7 +183,6 @@ def snapshot_path(ws, item):
 
 
 def shaped(got):
-    """Whether a state file has the fields of one this module wrote: anything else is no record."""
     def words(v):
         return v is None or isinstance(v, list) and all(isinstance(w, str) for w in v)
     return (('code' not in got or type(got['code']) is int and got['code'] in (0, 1, 2))
@@ -214,7 +191,6 @@ def shaped(got):
 
 
 def state_of(ws, item):
-    """The raw state file of an item's card check: the snapshot fields, once taken, and `firm`, the reason that only rises."""
     try:
         got = json.loads(common.read_record(snapshot_path(ws, item)) or '')
     except ValueError:
@@ -223,14 +199,12 @@ def state_of(ws, item):
 
 
 def snapshot_of(ws, item):
-    """The snapshot of the item's card check, {code, reasons, touches, kind, at, ...}, or None when none was taken."""
     got = state_of(ws, item)
     return got if 'code' in got else None
 
 
 def put_state(ws, item, state):
-    """The only writer of an item's state. Whatever it writes, `firm` is raised from the Touches and Kind it holds when it
-    holds none, so a state written with a snapshot cannot lack the reason the snapshot shows."""
+    # a state written with a snapshot must not lack the reason the snapshot shows
     firm = reason_of(state.get('touches'), state.get('kind'))
     if not FIRM.fullmatch(str(state.get('firm') or '')) and firm and FIRM.fullmatch(firm):
         state = {**state, 'firm': firm}
@@ -238,11 +212,7 @@ def put_state(ws, item, state):
 
 
 def ratchet(ws, item):
-    """The firm mutation reason of the item, which only rises. Every read of the card check, in any context, records the
-    firm reason it sees in the item's state when none is kept, and nothing lowers it: the record is a file the worker
-    writes, and lowering Touches or Kind later must not lift a proof. The reason comes from the kept `firm`, else from the
-    Touches and Kind of a kept snapshot, else from the record. What protects the file is the gate, which refuses the
-    session's own writes to that folder."""
+    # only rises: the worker writes the record, and lowering Touches or Kind later must not lift a proof
     state = state_of(ws, item)
     if FIRM.fullmatch(str(state.get('firm') or '')):
         return state['firm']
@@ -257,16 +227,12 @@ def ratchet(ws, item):
 
 
 def trusted():
-    """Whether this process is neither a worker nor an agent. Only a trusted path sets the card-check result of an item,
-    since a worker could set one for an item it does not work on, from a record it has written."""
+    # a worker could set a result for an item it does not work on, from a record it has written
     import telemetry
     return not telemetry.in_worker()
 
 
 def snapshot(ws, item):
-    """Take the snapshot of the item's card check where work on it starts (a dispatch, a person's card session start), and
-    keep the first one. The mutation reason is recorded here too, as in every read. A record that cannot be read, or a call
-    made inside a worker or an agent, returns the snapshot and keeps no result. Never raises."""
     kept = snapshot_of(ws, item)
     if kept:
         ratchet(ws, item)
@@ -283,9 +249,6 @@ def snapshot(ws, item):
 
 
 def mutation_reason(ws, card):
-    """Why a PASS on this card needs a mutation proof, or None: the firm reason the item has had (a Touches word of money,
-    personal-data or a security surface, or a bug Kind), else the record as it is now, where an unknown word or an unset
-    Kind lifts when the record is fixed."""
     firm = ratchet(ws, card)
     if firm:
         return firm
@@ -354,7 +317,6 @@ def gaps_of(text):
 
 
 def check(ws, card):
-    """The card check of `sessions/<card>/session.md`, which also records the item's firm mutation reason. Never raises."""
     r = _check(ws, card)
     ratchet(ws, card)
     return r
@@ -385,8 +347,6 @@ def _check(ws, card):
 
 
 def refusal(ws, card):
-    """Why the card check is not PASS, in one line naming each gap, or None when it passes. The record's own words in it are
-    marked as data."""
     r = check(ws, card)
     if r.code == 0:
         return None

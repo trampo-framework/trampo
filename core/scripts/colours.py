@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Approval colours: the two grades an item carries, one before work starts (in) and one before release (out).
-
-Green, Amber or Red. Amber means a person signs at a named step: a spec sign-off before work, a release sign-off before
-release. Red means out of bounds for an agent. The record of an item is sessions/agents/colours/<item>.json, where no
-worker's sandbox may write. An agent writes only into an empty colour, only a person changes a filled one, and a colour
-only ever goes up.
-"""
 import hashlib
 import json
 import os
@@ -61,8 +54,6 @@ def save(ws, item, rec):
 
 
 def write(ws, item, side, colour, by, rules):
-    """Record a colour on one side of an item, refusing what the rules forbid, and copy it to the tracker field. True when the
-    tracker took the copy: an adapter with no such field leaves the record the only one."""
     if side not in SIDES or colour not in COLOURS or by not in WRITERS:
         raise Refused(f'a colour is one of {", ".join(COLOURS)} on the side in or out, written by an agent or a person')
     rec = load(ws, item)
@@ -78,7 +69,6 @@ def write(ws, item, side, colour, by, rules):
 
 
 def effective(rec):
-    """(in, out) as the gates read them: an item with no grade going out is read as it was going in when that was Amber."""
     went_in, out = (rec[s]['colour'] if rec[s] else None for s in SIDES)
     return went_in, out or (went_in if went_in in ('amber', 'red') else None)
 
@@ -93,8 +83,6 @@ def cell(text, line):
 
 
 def questions(ws):
-    """The team's ordered questions, read as the team last agreed workspace.yaml. A line is `id | colours on yes | colours on no |
-    text`, the colours one of green, amber, red for both sides or IN:OUT."""
     block = approval.approved_config(ws).get('colours')
     lines = block.get('questions') if isinstance(block, dict) else None
     out = []
@@ -109,7 +97,6 @@ def questions(ws):
 
 
 def rules_version(ws):
-    """A version that changes when the questions or the facts do, so a colour says which rules produced it."""
     body = json.dumps([[list(q) for q in questions(ws)], sorted(FACTS.items())], sort_keys=True)
     return 'r' + hashlib.sha256(body.encode()).hexdigest()[:8]
 
@@ -128,7 +115,6 @@ def facts_for_paths(paths):
 
 
 def grade(qs, answers, facts=()):
-    """({'in': colour, 'out': colour}, None) from the answers, or (None, the first question the answers leave open)."""
     known = {q.id for q in qs}
     stray = sorted(set(answers) - known)
     if stray:
@@ -152,7 +138,6 @@ def grade(qs, answers, facts=()):
 
 
 def red_side(ws, item):
-    """The side on which an item is Red as the gates read it, or None: an unattended agent never takes it."""
     try:
         went_in, out = effective(load(ws, item))
     except (Refused, ValueError, OSError, KeyError, TypeError):
@@ -161,7 +146,6 @@ def red_side(ws, item):
 
 
 def in_colour(ws, item):
-    """The colour an item went in with as the gates read it: green, amber, red, None for no grade yet, or 'unreadable'."""
     try:
         return effective(load(ws, item))[0]
     except (Refused, ValueError, OSError, KeyError, TypeError):
@@ -199,8 +183,6 @@ def answers_of(answers_dir, item):
 
 
 def sweep(ws, answers_dir):
-    """Grade every item of the tracker that is not done, from the answers a reader of each item left in `answers_dir`, and
-    return a line for each thing done. Until the team sets `colours: live: on` it writes and posts nothing."""
     import run
     go, qs, rules = live(ws), questions(ws), rules_version(ws)
     rows = run.slot_rows(ws, 'tracker', 'list')

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""What a worker is handed because it starts in its record folder, not in the workspace.
-
-The runtime reads a project's settings, and follows an import, only for the folder a session starts in. So the text the
-workspace's instructions import goes to the worker in one file, and the team's settings go into the worker's own: whole,
-except what would open its sandbox or allow it more.
-"""
+# the runtime reads project settings and follows imports only for the folder a session starts in
 import json
 import os
 import re
@@ -29,7 +24,6 @@ full path.
 
 
 def value(settings, key):
-    """The setting under a dotted key, or an empty one of its kind."""
     for part in key.split('.'):
         settings = settings.get(part) if isinstance(settings, dict) else None
     return SHAPE[key]() if settings is None else settings
@@ -42,7 +36,7 @@ def is_group(group):
 
 
 def team_settings(ws):
-    """The settings the team shares in the workspace; ValueError when they cannot be read, so no hook is lost unseen."""
+    # raises when they cannot be read, so no hook of the team is lost unseen
     f = Path(ws) / SETTINGS
     # a link to nothing goes on to the read, which says so
     if not f.exists() and not f.is_symlink() and (f.parent.exists() or not f.parent.is_symlink()):
@@ -59,7 +53,6 @@ def team_settings(ws):
 
 
 def rules(ws):
-    """The text of every file the workspace's instructions import, with where its paths start."""
     ws = Path(ws).resolve()
     files = [f for f in (ws / 'CLAUDE.md', ws / '.claude' / 'CLAUDE.md', ws / 'AGENTS.md', *(ws / '.claude' / 'rules').rglob('*.md')) if f.is_file()]
     starts = instructions.loaded_by_itself(ws, files)
@@ -69,7 +62,6 @@ def rules(ws):
 
 
 def rule_from(ws, rule):
-    """A permission rule with its path written in full: the runtime reads one from the folder a session starts in."""
     m = PATH_RULE.fullmatch(rule) if isinstance(rule, str) else None
     if not m or m[2].startswith(('//', '~')):
         return rule
@@ -82,7 +74,7 @@ def path_from(ws, path):
 
 
 def covers(denial, path):
-    """Whether a denial takes a path or a folder above it, with every wildcard read as any text, so a doubt stays denied."""
+    # a wildcard is read as any text, so a doubt stays denied
     wide = re.compile('.*'.join(map(re.escape, re.split(r'\*+|\?|\[[^]]*\]', denial))), re.I)
     return any(wide.fullmatch(str(p)) for p in (Path(path), *Path(path).parents))
 
@@ -93,7 +85,6 @@ def spellings(path):
 
 
 def reopened(ws, box, paths):
-    """The team's allowRead paths, less a pattern and any that would open what the worker's own sandbox denies."""
     denied, out = [s for d in box['denyRead'] for s in spellings(d)], []
     # in a folder the worker writes, it could put a link to a denied file at the path
     writable = [Path(s) for d in box['allowWrite'] for s in spellings(d)]
@@ -105,7 +96,6 @@ def reopened(ws, box, paths):
 
 
 def close(ws, box, team):
-    """The worker's sandbox with what the team's own denies denied too, less what the team reads inside its own denials."""
     # the runtime takes the narrower of a denial and an allowance to read, so a folder may be opened again around a denial
     box['filesystem']['allowRead'] += reopened(ws, box['filesystem'], value(team, 'sandbox.filesystem.allowRead'))
     for key in ('denyWrite', 'denyRead'):
@@ -124,7 +114,6 @@ def close(ws, box, team):
 
 
 def hook_from(ws, hook):
-    """A team's command hook as it ran from the workspace: that folder, and the variable that names it."""
     if hook.get('type') != 'command':
         return hook
 
@@ -138,7 +127,6 @@ def hook_from(ws, hook):
 
 
 def settings(ws, own, team):
-    """The team's settings under the worker's own, which win; the sandbox is the worker's, closed further by `close`."""
     ws = Path(ws).resolve()
     out = {k: v for k, v in team.items() if k not in ('sandbox', 'permissions', 'hooks')} | own
     out['env'] = {**value(team, 'env'), **own['env']}

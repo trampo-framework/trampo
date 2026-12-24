@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""When a person is asked and when unattended agents pick up work, from `people_hours:` and `agent_hours:` in workspace.yaml.
-
-A block holds `days` (a range such as mon-fri, or a list such as mon,wed), `start` and `end` (HH:MM, 24 hours) and an optional
-`timezone` (an IANA zone; the team's own when left out). An `end` before the `start` runs past midnight into the next day.
-`always` in place of a block is every hour. `agent_hours: same` (and no `agent_hours:`) follows people hours. A workspace
-with no `people_hours:` is always open: setup writes the working week into every new one. `release_days:` is a block in the
-same form for when a release may go out, every hour when left out or `always`."""
 import re
 import sys
 from datetime import datetime
@@ -40,11 +33,11 @@ def days_of(text):
 
 
 class UnsetZone(ValueError):
-    """The team's own zone is not set yet: the health check already warns about the timezone line itself."""
+    # the health check already warns about the timezone line itself
+    pass
 
 
 def read(cfg, key):
-    """(days, start, end, zone) of a block, or None for always open. ValueError says what is wrong."""
     value = cfg.get(key)
     if key == 'agent_hours' and value in (None, 'same'):
         return read(cfg, 'people_hours')

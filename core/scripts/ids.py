@@ -56,7 +56,6 @@ ID_DIGITS = 6
 
 
 def found(title):
-    """What the mask takes out of the title, by kind. Only a short item id is named, and only when no other rule took one out."""
     masked = mask.mask(title)
     kinds = [said for mark, said in KINDS.items() if masked.count(mark) > title.count(mark)]
     named = [m.group(0) for m in mask.KEY.finditer(title) if m.group(1) not in mask.NOT_KEYS]
@@ -77,7 +76,6 @@ def check(prefix, title, who):
 
 
 def taken_numbers(ws, prefix):
-    """The numbers of this prefix taken in this copy of the workspace."""
     ws = Path(ws)
     out = set()
     f = ws / records_check.RESERVATIONS
@@ -100,7 +98,6 @@ def has_remote(ws):
 
 
 def fetch(ws, branch):
-    """The tip of the team branch as the remote holds it now, or None when the remote has no such branch yet."""
     r = subprocess.run([*common.GIT, '-C', str(ws), 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}'],
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
@@ -129,7 +126,6 @@ def show(ws, commit, rel):
 
 
 def commit_on(ws, base, text, message, who):
-    """A commit on the team branch's tip that adds the reservation, made without touching the checkout, its index or its branch."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {'GIT_INDEX_FILE': str(Path(tmp) / 'index')}
         git(ws, 'read-tree', base, env=env)
@@ -176,7 +172,6 @@ def in_folder(ws, prefix, title, who, now):
 
 
 def reserve(ws, prefix, title, who=None, now=None):
-    """The id, reserved: on the team branch when the workspace has one, else in the shared folder."""
     ws, now = Path(ws), now or datetime.now(timezone.utc)
     who = (who or common.identity(ws) or 'unknown').strip()
     check(prefix, title, who)

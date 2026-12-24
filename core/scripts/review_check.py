@@ -1,27 +1,4 @@
 #!/usr/bin/env python3
-"""The evidence rules of a review, applied in code to a findings file before anything is posted.
-
-  review_check.py FINDINGS.json --worktree DIR --diff DIFF [--comments COMMENTS.json] [--post-cap N] [--suppressions FILE]
-
-Prints one line per finding, KEEP or DROP with the rule that dropped it, and exits 1 when any finding was dropped.
-A finding is kept only when its path is a file inside the worktree at the head commit, reached without a link and
-at most 8 MB, its line quotes the file exactly, it sits within 10 lines of a changed hunk (or names the other end of a
-cross-file defect, held to the same reach) and a claim of absence carries the search that proved it. Unless it is a security finding, it must also not have been refuted earlier on code that has not
-changed since, and not repeat an open finding (same path and category, within 3 lines). The team's suppressions table
-then drops or downgrades a class of finding people rejected before; a security finding is never suppressed or
-downgraded. A nit is never posted and at
-most N findings are (default 12), worst rank first and security first at equal rank; a security finding is posted over the
-cap, never traded for time. BLOCKER, MAJOR, MINOR and NIT rank critical, high, medium and low on the core's scale; a team's
-own label ranks as its workspace.yaml maps it, and a label mapped to no rank ranks critical and is named once.
-A finding's `family` is one of FAMILIES: any other word reads as `other` and is named with the list, and drops nothing.
-
-  review_check.py --security DIFF
-
-Prints the security section a review worker's brief gets for a change with this diff, or nothing for a change that
-touches no marked area: sign-in and sessions, access checks, money, personal data, input handling, or a dependency
-manifest or lock file. A word marks a change where a changed path or a changed line holds it at a word's start; a
-manifest is marked by its file name. The team adds its own under `security_marks:` in workspace.yaml, one list per area.
-"""
 import argparse
 import fnmatch
 import json
@@ -66,16 +43,12 @@ MANIFESTS = ('package.json', '*lock.json', '*-lock.yaml', '*.lock', 'go.mod', 'g
              'build.gradle', 'build.gradle.kts', 'gradle.lockfile', 'composer.json', '*.csproj', 'packages.config', 'mix.exs',
              'package.swift', 'package.resolved', 'pubspec.yaml')
 SECRET_NAME = re.compile(r'(?i)secret|passw(?:or)?d|passphrase|token|api_?key|access_?key|private_?key|credential|signing_?key')
-# ponytail: a literal with letters and digits assigned to a name that says secret; a secret in another shape is missed.
-# Upgrade path: the team's own secret scanner as a findings source.
+# ponytail: misses a secret in any other shape; upgrade path: the team's own secret scanner as a findings source
 ASSIGNED = re.compile(r'''([A-Za-z_][\w.-]*)["']?\s*(?::=|=>|=|:)\s*(?:["']([^"'\s]{8,})["']|([^\s"'(){}\[\],;]{12,}))''')
 LEFT_OUT = '[secret left out]'
 
 
 def suppressions(text):
-    """The rows of the team's suppressions table: | id | action | category | path | title | reason |, where action is
-    suppress or downgrade:<SEVERITY>, category and path take *, path is a glob and title a regular expression in which a
-    literal bar is written \\|."""
     rules = []
     for line in str(text).splitlines():
         cells = [c.strip().replace('\\|', '|') for c in re.split(r'(?<!\\)\|', line.strip())[1:-1]]
@@ -88,7 +61,6 @@ def suppressions(text):
 
 
 def family_of(value):
-    """The family a finding's word names: `other` for a word not in FAMILIES, None when it names none."""
     word = re.sub(r'[\s_]+', '-', str(value or '').strip(' `').lower())
     return None if word in ('', '-') else word if word in FAMILIES else FAMILIES[-1]
 
@@ -102,7 +74,6 @@ def goal(f):
 
 
 def ruled(f, rules, rank):
-    """(the rule that suppresses f, f as the first matching downgrade leaves it). Security is outside every rule."""
     if f.get('category') == 'security':
         return None, f
     def fits(r):
@@ -124,8 +95,7 @@ def ruled(f, rules, rank):
 
 
 def text_lines(text):
-    """The lines of a diff or a file: split on a newline only, one trailing carriage return of each removed. Any other character
-    that str.splitlines splits on can sit inside a line, and a reader that splits there loses the line numbers git counts."""
+    # not splitlines: it also splits inside a line, and the line numbers git counts are lost
     lines = str(text).split('\n')
     if lines and lines[-1] == '':
         lines.pop()
@@ -136,7 +106,6 @@ C_ESCAPES = {'a': 7, 'b': 8, 't': 9, 'n': 10, 'v': 11, 'f': 12, 'r': 13, '"': 34
 
 
 def unquoted(name):
-    """A name as git writes it: one in double quotes has its C-style escapes (\\303\\251, \\t, \\", \\\\) read."""
     if not (len(name) >= 2 and name[0] == name[-1] == '"'):
         return name
     raw, body, i = bytearray(), name[1:-1], 0
@@ -157,13 +126,11 @@ def unquoted(name):
 
 
 def header_path(text):
-    """The path a `--- ` or `+++ ` header names, its a/ or b/ prefix removed, or None for /dev/null."""
     name = unquoted(text[4:].split('\t')[0])
     return None if name == '/dev/null' else (name[2:] if name[:2] in ('a/', 'b/') else name)
 
 
 def changed(diff):
-    """{path: [(first, last)]} of the new-side line ranges each file's hunks cover."""
     out, path = {}, None
     for line in text_lines(diff):
         if line.startswith('+++ '):
@@ -178,10 +145,7 @@ FULL_HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 
 
 def walk(diff):
-    """Every event of a unified diff, read once, by the counts each hunk header gives, so that a line inside a hunk is never
-    taken for a file header whatever its text: ('file', path, 0, '', hunk) at each file's header, a deleted file under its old
-    path; ('hunk', path, first new line, new line count, hunk number); then, per line, ('add' | 'del' | 'ctx', path, the new
-    side's line number (for a deletion, the line that follows it), the text, hunk number)."""
+    # read by each hunk header's counts, so a line inside a hunk is never taken for a file header
     lines, out, path, hunk, i = text_lines(diff), [], None, 0, 0
     while i < len(lines):
         line = lines[i]
@@ -216,7 +180,6 @@ def walk(diff):
 
 
 def walked_diff(diff):
-    """({path: [changed line]}, [(path, line at head, text, hunk number) of the added lines]): a deleted file keeps its old path."""
     files, added = {}, []
     for kind, path, at, text, hunk in walk(diff):
         if kind == 'file':
@@ -229,7 +192,6 @@ def walked_diff(diff):
 
 
 def marks(ws):
-    """{area: [word, or for the dependency manifests a file name glob]}: the shipped marks with the team's own added."""
     out = {area: list(words) for area, words in (*MARKS.items(), (DEPENDENCIES, MANIFESTS))}
     team = config(ws).get('security_marks') if ws else None
     for area, words in team.items() if isinstance(team, dict) else ():
@@ -242,7 +204,6 @@ def at_word_start(word):
 
 
 def marked(diff, marks):
-    """{area: [path]} of each marked area the diff touches and the changed files that touch it."""
     files, out = walked_diff(diff)[0], {}
     for area, words in marks.items():
         if area == DEPENDENCIES:
@@ -256,7 +217,6 @@ def marked(diff, marks):
 
 
 def marked_path(path, marks):
-    """Whether the path alone is in a marked area: a mark word in it, or a dependency manifest's name."""
     path = str(path)
     return any(fnmatch.fnmatchcase(PurePosixPath(path).name.lower(), w.lower()) if area == DEPENDENCIES else bool(at_word_start(w).search(path))
                for area, words in marks.items() for w in words)
@@ -267,7 +227,6 @@ def traced_files(areas):
 
 
 def security_section(diff, marks):
-    """The section a review worker's brief gets for a change that touches a marked area, or ''."""
     areas = marked(diff, marks)
     if not areas:
         return ''
@@ -288,7 +247,6 @@ def security_section(diff, marks):
 
 
 def untraced(record, areas):
-    """Why the worker's security pass over the files it was given is not a pass, one reason per file, or []."""
     given = traced_files(areas)
     if not given:
         return []
@@ -301,7 +259,6 @@ def untraced(record, areas):
 
 
 def secrets(diff):
-    """(path, line at head, variable, value) of each secret an added line writes."""
     found = []
     for path, line, text, _ in walked_diff(diff)[1]:
         for m in ASSIGNED.finditer(text):
@@ -323,9 +280,7 @@ def norm(text):
 
 
 def held_lines(tree, path):
-    """The lines of a file inside the worktree, or None for a path that is absolute, climbs out, passes through a link,
-    is not a regular file or is over FILE_MAX. A worker wrote the path, so every one of these reads alike and none
-    tells it what exists outside the worktree."""
+    # a worker wrote the path, so no answer may tell it what exists outside the worktree
     parts = PurePosixPath(str(path or '')).parts
     if not parts or parts[0] == '/' or '..' in parts:
         return None
@@ -373,7 +328,6 @@ def judge(f, tree, hunks, refuted, opened=()):
 
 
 def refuted_spots(comments, tree):
-    """(path, line) of earlier findings a reply refuted, kept only while the line still reads as it did."""
     spots = set()
     for c in comments:
         if c.get('refuted') and c.get('path') and isinstance(c.get('line'), int):
@@ -385,9 +339,7 @@ def refuted_spots(comments, tree):
 
 
 def check(findings, tree, diff, comments=(), cap=12, rules=(), table=TABLE, unranked=None, trusted=()):
-    """Each label a finding carries that maps to no rank goes into unranked, for the caller to tell a person once. A finding
-    that is one of `trusted` (the caller's own objects, built in code, never read from a worker's file) is not a worker's
-    opinion: it skips the anchoring rules, the suppressions and the cap, and takes no place in the ranking."""
+    # `trusted` holds the caller's own objects, built in code, never read from a worker's file
     tree, hunks = os.path.realpath(tree), changed(diff)
     refuted = refuted_spots(comments, tree)
     unranked = set() if unranked is None else unranked

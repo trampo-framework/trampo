@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Whether a workspace turned a part on: the first step of each part's skills.
-
-  parts.py --ws WORKSPACE check PART
-
-Exit 0 when PART is on, and whenever this cannot tell: no workspace.yaml there, one it cannot read (a link, over CAP,
-not text), a name that is not a part's, a part this install does not ship, or no `parts:` list with a name in it.
-Exit 1, printing what to tell the person, when `parts:` leaves PART out and no listed part depends on it. Only
-`parts:` turns a part off: the older `modes:` never listed runbooks, planning or practices, so it cannot say one is off.
-"""
 import argparse
 import re
 import sys
@@ -21,7 +12,7 @@ NAME = re.compile(r'[a-z][a-z0-9-]{0,39}')
 
 
 def listed(ws):
-    """The workspace's `parts:` names, or None when it cannot tell."""
+    # only `parts:` turns a part off: the older `modes:` never listed every part
     text = common.read_record(Path(ws) / 'workspace.yaml', cap=CAP)
     if text is None:
         return None
@@ -34,7 +25,6 @@ def listed(ws):
 
 
 def off(ws, part):
-    """What to tell the person when the workspace turned this part off, or None."""
     if not NAME.fullmatch(part):
         return None
     names = listed(ws)

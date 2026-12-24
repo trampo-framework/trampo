@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Whether an item's own change, less what came from the main branch, is the same at two commits."""
 import collections
 import os
 import re
@@ -49,14 +48,14 @@ def words(repo, *args):
 
 
 def repositories(ws, item):
-    """The git folder dispatch recorded for the item, which outlives its worktree, and the repositories the team lists."""
+    # the git folder dispatch recorded outlives the item's worktree
     bound = [b['git'][1] for b in common.bindings() if b.get('item') == item and isinstance(b.get('git'), list) and len(b['git']) == 2
              and os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws)]
     return [r for r in dict.fromkeys([*bound, *learning.clones(ws)]) if os.path.isdir(r)]
 
 
 def objects(repo, said):
-    """{id: type} of what has an id that starts so: a branch of that name is never read for one."""
+    # a branch can have a name that reads as an id, and must not be taken for one
     return {i: words(repo, 'cat-file', '-t', i)[0] for i in words(repo, 'rev-parse', f'--disambiguate={said}')}
 
 
@@ -82,7 +81,6 @@ def left_main(repo, main, commit):
 
 
 def main_before(repo, main, head):
-    """The main branch, or once it holds the head, the main branch as it was before the merge that brought the head in."""
     if words(repo, 'merge-base', '--all', main, head) != [head]:
         return main
     holds = set(words(repo, 'rev-list', '--ancestry-path', f'{head}..{main}'))
@@ -94,7 +92,6 @@ def main_before(repo, main, head):
 
 
 def files(repo, a, b):
-    """{path: File} of what differs between two commits."""
     out = os.fsdecode(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M50%', '-l1000', '--ignore-submodules=none', a, b))
     parts, found = iter(out.split('\0')), {}
     for row in parts:
@@ -132,7 +129,6 @@ def same_file(repo, seen, now):
 
 
 def unshared(repo, main, seen, head):
-    """The files and ids of the commits, merges left out, that only one of the two holds and main doesn't."""
     paths, found = set(), []
     for commit in words(repo, 'rev-list', '--no-merges', f'{seen}...{head}', f'^{main}'):
         out = git(repo, 'diff-tree', '-r', '-z', '--root', '--no-commit-id', '--name-only', '--no-renames', '--ignore-submodules=none', commit)
@@ -143,7 +139,6 @@ def unshared(repo, main, seen, head):
 
 
 def differing(repo, seen, head):
-    """What of the item's own change is not the same at the two commits, by its commits where it has no one merge base."""
     ref = main_of(repo)
     main = main_before(repo, words(repo, 'rev-parse', '--verify', f'{ref}^{{commit}}')[0], head)
     try:
@@ -160,7 +155,7 @@ def differing(repo, seen, head):
 
 
 def since(ws, item, seen, head):
-    """differing() in a repository that holds both commits, one that shows no difference first: a stale clone shows too much."""
+    # a stale clone shows too much, so one that shows no difference settles it
     here = repositories(ws, item)
     if not here:
         raise Unread('no repository of the team is on this machine')

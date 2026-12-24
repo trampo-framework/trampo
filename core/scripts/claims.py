@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""Agent claims: what an item's worker holds while it works, kept in the workspace's shared state so every copy of the
-workspace, on every machine, sees them.
-
-  area   the work area an item changes: a repository or a folder (a document folder, a data project), and the paths in
-         it the item touches; no paths is all of it
-  ports  a block of ports for the worker's local services, from the range under run: ports
-  env    a test environment's one exclusive lock, with the commit deployed under it: its shared half, beside the file on
-         the machine that outward.py takes first
-  worker a place in the one worker pool the agents share (run: pool), held while the unit's worker works: an item's
-         place is its own, a finding's is one of the pool's numbered places
-  browser a replay's one named browser session: the key is the session's name, so two replays never share one
-
-Each claim is one file under sessions/agents/claims/, naming its workspace, its item, its holder, the copy that took it
-and when. Two claims clash when they are of one kind and one key and, for an area, their paths overlap; and when they
-name one item from two copies, so two machines never work one item. Of two that clash, the one shared first holds, by
-the store's own order: on storage: git, the order the files landed on the team's branch (origin's, or the branch itself
-in a workspace with no origin); on storage: files, the order of an exclusive create in the shared folder. A claim
-written only in this copy holds nothing: the copy that lost removes its own and waits.
-"""
 import contextlib
 import hashlib
 import json
@@ -49,8 +30,7 @@ def stamp():
 
 
 def copy_of(ws):
-    """This copy of the workspace: one machine's folder of it. Two clones, or one shared folder opened on two machines,
-    are two copies."""
+    # one shared folder opened on two machines is two copies
     f = common.config_dir() / 'machine'
     f.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -63,7 +43,6 @@ def copy_of(ws):
 
 
 def paths_of(paths):
-    """The paths of an area, normalised, or ValueError for one that is not a plain path inside it."""
     out = set()
     for p in paths:
         p = posixpath.normpath(str(p).strip())
@@ -110,13 +89,11 @@ def level(ws):
 
 
 def store(ws):
-    """The ref whose history orders the claims: origin's branch when the workspace has an origin, else its own branch."""
     return common.team_ref(ws) if common.git(ws, 'remote', 'get-url', 'origin')[0] else 'HEAD'
 
 
 def local(ws):
-    """[(name, claim)] in this copy's folder, shared or not. A shared folder can hold a link to anywhere on the machine that
-    opens it, so a link or anything but a small regular file is never read."""
+    # a shared folder can hold a link to anywhere on the machine that opens it
     try:
         fd = walked(Path(ws) / 'sessions', ('agents', 'claims'))
     except OSError:
@@ -129,7 +106,6 @@ def local(ws):
 
 
 def shared(ws):
-    """[(name, claim)] of every claim in the store, the first shared first."""
     if not on_git(ws):
         return sorted(((n, r) for n, r in local(ws) if n[:-5].isdigit()), key=lambda c: int(c[0][:-5]))
     at = store(ws)
@@ -141,7 +117,6 @@ def shared(ws):
 
 
 def blobs(ws, names):
-    """The text of each object git names so, in order, from one git call; '' for one it cannot give."""
     try:
         left = subprocess.run([*common.GIT, '-C', str(ws), 'cat-file', '--batch'], input='\n'.join(names).encode(), capture_output=True,
                               timeout=30).stdout if names else b''
@@ -158,8 +133,6 @@ def blobs(ws, names):
 
 
 def standing(ws, name, order=None):
-    """UNSHARED while the claim is not in the store; else the first shared claim that clashes with it, or None when it
-    holds."""
     order = shared(ws) if order is None else order
     names = [n for n, _ in order]
     if name not in names:
@@ -169,11 +142,7 @@ def standing(ws, name, order=None):
 
 
 def holder_state(ws, rec, rows, order=None):
-    """Whether the session that holds a claim is `live`, `gone` or `unclear`, from the runtime's session list `rows`. The
-    session is the claim's own, else its holder's worker claim's for the item. A session the list does not name is gone only
-    for a claim of this copy: the list is this machine's, so another copy's holder may run elsewhere. A list that could not
-    be read, no session recorded, a session a person has open and any other an agent may not act on (`runtime.may_act`) are
-    all unclear."""
+    # the session list is this machine's: another copy's holder may run elsewhere, so it is never called gone
     import runtime
     order = shared(ws) if order is None else order
     ident = rec.get('session') or next((r.get('session') for _, r in order if r.get('kind') == 'worker' and r.get('session')
@@ -187,7 +156,6 @@ def holder_state(ws, rec, rows, order=None):
 
 
 def own(ws, kind, item, key=None, paths=None, held=None):
-    """This copy's claim files of the item, of the kind, and of the key and paths when given."""
     me = copy_of(ws)
     return [n for n, r in (local(ws) if held is None else held) if r.get('copy') == me and r.get('item') == item and r.get('kind') == kind
             and (key is None or r.get('key') == key) and (paths is None or (r.get('paths') or []) == paths)]
@@ -198,7 +166,6 @@ def last_lines(text):
 
 
 def ran(ws, what, *args):
-    """'' when the git call went through; else what stopped it, and any lock file that git found or left."""
     import agent
     import sync
     try:
@@ -213,27 +180,23 @@ def ran(ws, what, *args):
 
 
 def committed(ws, what, rels, message):
-    """'' once the files, or their removal, are committed and nothing else is; else what stopped it."""
     there = [r for r in rels if (Path(ws) / r).exists()]
     why = (ran(ws, what, 'add', '--', *there) if there else '') or ran(ws, what, 'commit', '-q', '-m', message, '--', *rels)
     return '' if why and landed(ws, rels) else why
 
 
 def landed(ws, rels):
-    """Whether this copy's last commit has each file as it is here, and none that is gone."""
     there = [r for r in rels if (Path(ws) / r).exists()]
     return sorted(in_head(ws, rels)) == sorted(there) and (not there or common.git(ws, 'diff', '--quiet', 'HEAD', '--', *there)[0])
 
 
 def in_head(ws, rels):
-    """Those of the files this copy's last commit holds; all of them when git cannot say."""
     ok, out = common.git(ws, 'ls-tree', '-z', '--name-only', 'HEAD', '--', *rels) if on_git(ws) and rels else (True, '')
     unborn = not ok and common.git(ws, 'symbolic-ref', '-q', 'HEAD')[0] and not common.git(ws, 'rev-parse', '-q', '--verify', 'HEAD')[0]
     return [r for r in rels if not (ok or unborn) or r in out.split('\0')]
 
 
 def sent(ws, name, rec):
-    """(exit code, last lines) of committing this copy's claim, unless it is committed, and one sync."""
     import agent
     rel = f'{DIR}/{name}'
     if on_git(ws) and not landed(ws, [rel]):
@@ -246,7 +209,6 @@ def sent(ws, name, rec):
 
 
 def put(ws, rec):
-    """Write the claim into this copy: a file `sent` commits on git, an exclusive create in the shared folder. The name."""
     d = Path(ws) / DIR
     d.mkdir(parents=True, exist_ok=True)
     text = json.dumps(rec, indent=1, sort_keys=True) + '\n'
@@ -254,8 +216,7 @@ def put(ws, rec):
         name = f'{secrets.token_hex(8)}.json'
         (d / name).write_text(text, encoding='utf-8')
         return name
-    # ponytail: the create is ordered by the folder that takes it, which a mounted share does for every machine; a sync
-    # client that copies files later cannot order two creates, so two machines there can both hold until it settles
+    # ponytail: a sync client cannot order two creates, so two machines there can both hold until it settles
     draft = d / f'.{os.getpid()}.{secrets.token_hex(4)}.draft'
     draft.write_text(text, encoding='utf-8')
     try:
@@ -271,8 +232,6 @@ def put(ws, rec):
 
 
 def take(ws, kind, key, item, holder, paths=()):
-    """None when this copy's item holds the claim now, taken here or before. Else the claim that holds over it, which the
-    caller waits on, or UNSHARED while this copy's claim is not in the store, plus `refused`, what stopped it said last."""
     import agent
     code, said, old = 0, '', None
     want = {'kind': kind, 'key': str(key), 'paths': paths_of(paths) if kind == 'area' else [], 'item': str(item),
@@ -323,15 +282,13 @@ def take(ws, kind, key, item, holder, paths=()):
 
 
 def browser(ws, name, item, holder):
-    """None when the item holds the browser session `name` now; else the claim that holds it. ValueError for a name that
-    is not a plain name, since it reaches the browser's command line."""
+    # the name reaches the browser's command line
     if not PLAIN.fullmatch(str(name)):
         raise ValueError(f'{shown(name, 80)} is not a plain browser session name')
     return take(ws, 'browser', name, item, holder)
 
 
 def holding(ws, kind, key, item, paths=None, order=None, held=None):
-    """This copy's claim of the item while it holds, as the store last read says; else None."""
     order = shared(ws) if order is None else order
     for name in own(ws, kind, str(item), str(key), None if paths is None else paths_of(paths), held):
         if standing(ws, name, order) is None:
@@ -340,7 +297,6 @@ def holding(ws, kind, key, item, paths=None, order=None, held=None):
 
 
 def update(ws, kind, key, item, **fields):
-    """Write fields into the claim this copy's item holds, such as the commit deployed under a lock."""
     for name in own(ws, kind, str(item), str(key)):
         f = Path(ws) / DIR / name
         rec = parsed(f.read_text(encoding='utf-8')) or {}
@@ -353,8 +309,6 @@ def update(ws, kind, key, item, **fields):
 
 
 def drop(ws, names, message, hold=None):
-    """Remove the claims: '', or why they still stand. The commit that says so is made here or, with a dict as `hold`, left to
-    the caller, who commits the paths added to it with the result that released them, or gives it to `put_back`."""
     rels, kept = [f'{DIR}/{n}' for n in names], {} if hold is None else hold
     # git refuses a whole commit that names a file it never had, so a claim that was only staged leaves the index first
     why = ran(ws, 'release the claims', 'reset', '-q', '--', *rels) if on_git(ws) and rels else ''
@@ -378,7 +332,6 @@ def drop(ws, names, message, hold=None):
 
 
 def put_back(ws, kept):
-    """Write back each claim of `kept`, {path: (text, the last commit's)}, that is still committed and that no one wrote since."""
     back = [r for r in in_head(ws, list(kept)) if kept[r]]
     for rel, now in zip(back, blobs(ws, [f'HEAD:{r}' for r in back])):
         text, was = kept[rel]
@@ -390,7 +343,6 @@ def put_back(ws, kept):
 
 
 def let_go(ws, names, message, dry):
-    """Drop the claims, unless `dry`: {name: what became of it}, by what the store says afterwards."""
     done = bool(names) and not dry
     if done:
         drop(ws, names, message)
@@ -400,8 +352,6 @@ def let_go(ws, names, message, dry):
 
 
 def release(ws, item=None, holder=None, keep=(), kinds=KINDS, hold=None):
-    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] of
-    those gone from the store and this copy. With a dict as `hold` the claims go into it, not into a commit (see `drop`)."""
     me, gone = copy_of(ws), []
     for name, rec in local(ws):
         if rec.get('copy') != me or rec.get('kind') not in kinds:
@@ -414,15 +364,12 @@ def release(ws, item=None, holder=None, keep=(), kinds=KINDS, hold=None):
 
 
 def port_range(cfg):
-    """(first, last) of `ports` in the team's run: settings, or None when it gives none or one that is not a range."""
     m = RANGE.fullmatch(str(cfg.get('ports') or '').strip())
     first, last = (int(m[1]), int(m[2])) if m else (0, 0)
     return (first, last) if 1024 <= first and first + BLOCK - 1 <= last <= 65535 else None
 
 
 def ports(ws, item, holder):
-    """(first, last) of the block of ports this copy's item holds, claimed now when it holds none; None while no block is
-    free or its claim is not shared."""
     import run
     first, last = port_range(run.worker_config(ws))
     mine = own(ws, 'ports', str(item))
@@ -437,9 +384,6 @@ def ports(ws, item, holder):
 
 
 def swept(ws, closed, last_tick, hours, now, dry=False):
-    """The monitor's sweep: (lines, stale). Each claim whose item `closed(item)` says is closed is released, or said
-    not to be, in one line; each claim taken more than `hours` before its holder's last tick, `last_tick(holder)` (now when
-    it cannot be read), is (subject, line) in stale, for a person and never released."""
     lines, stale, order = [], [], shared(ws)
     became = let_go(ws, [n for n, r in order if closed(str(r.get('item') or ''))], 'claims released: their items are done', dry)
     for name, rec in order:

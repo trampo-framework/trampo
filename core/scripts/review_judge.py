@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Judge a change to the reviewer before it lands: the held-out set frozen once from the reviewer's own labelled findings."""
 import hashlib
 import json
 import math
@@ -25,7 +24,6 @@ ROW = re.compile(r'^\| ([^|\s]+) \| ([0-9a-fA-F]{7,64}) \| ([^|\s]+) \| ([^|\s]+
 
 
 def heldout(ws):
-    """{review: [heads]} of the frozen set, in the order it was frozen; empty before the freeze."""
     f = Path(ws) / HELDOUT
     held = {}
     for review, head, *_ in ROW.findall(f.read_text(encoding='utf-8') if f.is_file() else ''):
@@ -40,8 +38,7 @@ def subjects(ws):
 
 
 def labelled_changes(ws):
-    """[(review, {finding id: (head, category, label)})] of the changes whose every finding has a head and a known outcome, in
-    the order they were first reviewed. A finding written before its event carried the head has none, and its change is not counted."""
+    # a finding written before its event carried the head has none, so its change is not counted
     from review_agent import LABELLED
     seen = {}
     for e in sorted((e for e in common.whole_ledger(ws) if event.measured(e) and e.get('subject') and e.get('refs')),
@@ -58,7 +55,6 @@ def labelled_changes(ws):
 
 
 def freeze(ws, name, now):
-    """memory/review/heldout.md: the first SET_SIZE changes whose findings all have a known outcome, once. The file's path."""
     if (Path(ws) / HELDOUT).is_file():
         raise SystemExit(f'agent.py: the held-out set is already frozen in {HELDOUT}: it is frozen once, and nothing was changed')
     found = labelled_changes(ws)
@@ -82,7 +78,6 @@ ROLES = ('current', 'changed')
 
 
 def capped(ws):
-    """The replay cost cap in dollars; SystemExit when none is set or no prices are, since a replay never runs uncapped."""
     conf = approval.approved_config(ws)
     try:
         cap = float(str(conf.get(CAP_KEY)))
@@ -96,8 +91,6 @@ def capped(ws):
 
 
 def fingerprint(ws):
-    """A hash of what the reviewer reads: the review mode's instructions, the accepted standards, the team's suppressions and the
-    review skill the installed core carries. A file that is not there counts as empty."""
     import setup
     skill = setup.installed_parts().get('mode-review')
     files = [(rel, Path(ws) / rel) for rel in READ] + ([('skills/review', skill / 'skills' / 'review' / 'SKILL.md')] if skill else [])
@@ -109,7 +102,6 @@ def fingerprint(ws):
 
 
 def session_cost(ws, session):
-    """What the worker session cost at the team's prices, or None: not found, or a model it used is not priced."""
     text = common.pinned_transcript(session) if session else None
     got = common.transcript_numbers(text) if text else None
     return agent.cost_of(ws, got['models']) if got else None
@@ -127,8 +119,7 @@ def sha_of(path):
 
 
 def call(ws, cfg, prog, arg, minutes, **env):
-    """(the program's output lines, None) of a team program run with the agent's mark, so what it starts cannot start, replay or
-    judge anything, or (None, why)."""
+    # run with the agent's mark, so what it starts cannot start, replay or judge anything
     try:
         r = subprocess.run([str(Path(ws) / prog), '--', arg], cwd=ws, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env={**os.environ, **credential_env(worker_config(ws))[0], agent.AGENT_ENV: cfg['name'], **env},
@@ -142,9 +133,6 @@ def call(ws, cfg, prog, arg, minutes, **env):
 
 
 def run_one(ws, cfg, run, review, head, reviewer=None):
-    """(findings file, worker session, None) of the replay program run for one change at its recorded head, or (None, None, why).
-    It prints the findings file's path, then the worker session's id, as its last two lines. A benchmark names the reviewer
-    type to run in TRAMPO_REPLAY_REVIEWER."""
     why = collides(ws, review, agent=cfg['name'])
     lines, why = (None, why) if why else call(ws, cfg, cfg['replay'], review, cfg.get('replay_minutes', 30),
                                                TRAMPO_REPLAY_HEAD=head, TRAMPO_REPLAY_RUN=run,
@@ -155,9 +143,6 @@ def run_one(ws, cfg, run, review, head, reviewer=None):
 
 
 def replay(ws, name, now, current=False):
-    """One replay of the held-out set by the reviewer as it stands. A changed-reviewer replay is refused while the reviewer
-    is what the last finished replay ran; with `current`, a run of the reviewer as it stands, kept as one of the two the change
-    is judged against, at most two for one reviewer. It stops once its spend reaches the cap, or at a change it cannot price."""
     cfg = agent.spec(ws, name)
     if cfg.get('kind') != 'review':
         raise SystemExit(f'agent.py: {name} is not a review agent')
@@ -197,7 +182,6 @@ def replay(ws, name, now, current=False):
 
 
 def judges_of(ws, cfg):
-    """[(program, model family)] from the definition's `judges:`, each line a program and the family of the model behind it."""
     out = []
     for line in common.listed(cfg, 'judges'):
         prog, _, family = str(line).partition(' ')
@@ -210,7 +194,6 @@ def judges_of(ws, cfg):
 
 
 def decide(scores):
-    """True when the changed reviewer scores above both current runs on every judge: [(current, current, changed)] per judge."""
     return all(changed > max(a, b) for a, b, changed in scores)
 
 
@@ -226,9 +209,6 @@ def score(ws, cfg, prog, manifest):
 
 
 def judge(ws, name, now):
-    """The verdict on the changed reviewer's replay against the two runs of the current one, graded by each judge: "keep" only
-    when it scores above both current runs on every judge, else "do not keep", with every score and a line for what the judges
-    could not cover. Recorded as a judged line."""
     cfg = agent.spec(ws, name)
     judges = judges_of(ws, cfg)
     done = [e for e in records(ws, 'replay') if e.get('outcome') == 'done']
@@ -260,9 +240,7 @@ def judge(ws, name, now):
     return '\n'.join(lines)
 
 
-# The tokens one review pass reads per changed line, and what it writes as a share of that, are this framework's own
-# assumption, not a measurement: the diff line itself is about 12 tokens, and a pass also reads each changed file and the callers
-# around it, taken as ten times the line. The estimate is an upper bound because it applies no cache discount.
+# assumptions, not measurements: about 12 tokens a line, ten times over for the files and callers around it
 TOKENS_PER_LINE = 120
 OUTPUT_SHARE = 0.05
 SINGLE_PASSES = 1
@@ -271,27 +249,22 @@ SIZED = 20
 
 
 def host_diff(ws, ref):
-    """The code host's diff of a change as text, or None when it gives none."""
     import review_agent
     return review_agent.host_diff(ws, ref)
 
 
 def listed_changes(ws):
-    """The rows of the changes the code host lists."""
     import review_agent
     return review_agent.listed_changes(ws)
 
 
 def changed_lines(ws, ref):
-    """The lines a change adds and removes, from the code host's diff, or None when it gives none."""
     import review_check
     text = host_diff(ws, ref)
     return sum(map(len, review_check.walked_diff(text)[0].values())) if text else None
 
 
 def estimate(ws, name, lines=None):
-    """The cost per review of each reviewer type: the median changed lines of the last changes the code host lists (merged ones
-    when it lists any, else the open ones) or the number the person gives, at the dearest priced model's prices."""
     cfg = agent.spec(ws, name)
     if cfg.get('kind') != 'review':
         raise SystemExit(f'agent.py: {name} is not a review agent')
@@ -329,11 +302,6 @@ TYPES = ('single', 'lens')
 
 
 def benchmark(ws, name, now):
-    """Both reviewer types on the last BENCH_CHANGES reviewed changes whose findings all have a known outcome, one replay each,
-    under the replay cost cap shared by both. Confirmed is a finding of a category that people fixed or accepted on that change
-    (each such finding matched once); noise is every other finding raised, lens copies of one finding counted once
-    (they merge as they do before posting), and one the verifier marked dropped is not raised only when the code host's diff of
-    that change confirms the drop (`verified`). Only changes both types replayed are counted."""
     cfg = agent.spec(ws, name)
     if cfg.get('kind') != 'review':
         raise SystemExit(f'agent.py: {name} is not a review agent')

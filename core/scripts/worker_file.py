@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Whether a search may print a worker's settings file; what this does not know counts as secret."""
 import functools
 import json
 import os
@@ -30,7 +29,7 @@ SECRETS = (*(rx for _, rx in mask.SECRET_PATTERNS), mask.LABELLED, mask.AUTHORIZ
 
 
 def plain(path, top):
-    """Whether the file a walk from `top` met at `path` is one; anything that cannot be told is not."""
+    # what cannot be told is not one, so it counts as secret
     if not PLACE.fullmatch(path):
         return False
     try:

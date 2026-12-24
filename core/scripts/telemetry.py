@@ -113,7 +113,6 @@ def configured(ws):
 
 
 def endpoint(ws):
-    """The collector this machine sends to now, or None."""
     url = configured(ws)
     if not re.match(r'https?://[^\s/]', url) or marker(ws).exists():
         return None
@@ -131,7 +130,6 @@ def in_worker():
 
 
 def week(now):
-    """(label, start, end) of the last whole week, Monday to Monday in UTC."""
     day = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     end = day - timedelta(days=day.weekday())
     start = end - timedelta(days=7)
@@ -218,7 +216,7 @@ def waiting(ws):
 
 
 def queue(ws, now):
-    """The next export, built once and kept until it is sent, so the preview and the send are the same bytes."""
+    # built once and kept until it is sent, so the preview and the send are the same bytes
     label = week(now)[0]
     q = waiting(ws)
     if not q or q.get('week') != label:
@@ -234,8 +232,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def send(ws):
-    """Send what waits, to the configured collector only. Telemetry is read again here, so a switch made after an export
-    was queued still stops it."""
+    # the switch is read again here, so one made after an export was queued still stops it
     url, q = endpoint(ws), waiting(ws)
     if not url:
         purge(ws)
@@ -266,7 +263,6 @@ def send(ws):
 
 
 def after(ws, now=None):
-    """Called when a person's session closes and on each timer tick. Never raises: local work never waits on it."""
     try:
         if in_worker():
             return None
@@ -313,7 +309,6 @@ def preview(ws, now=None):
 
 
 def band(good, total, least):
-    """A share as a band of 10 points, never the count behind it, or `too-few` below `least` findings."""
     if total < least:
         return 'too-few'
     low = min(100 * good // total // 10 * 10, 90)
@@ -355,7 +350,6 @@ def median_of(values, step):
 
 
 def share_doc(ws, now):
-    """The anonymous export: bands and counts keyed by fixed lists, never a subject, name, path or word of a person's."""
     since, until = learning.day(now, SHARE_DAYS), learning.day(now, -1)
     events = common.load_events(ws)[0]
     good, known = event.precision(events, since, until)
@@ -381,8 +375,6 @@ def share_doc(ws, now):
 
 
 def share(ws, now=None):
-    """(text, exit code). Writes the export under reports/telemetry-sent/ and says how to submit it; makes no network call.
-    With telemetry off that file is all it writes, and a worker never runs it."""
     now = now or time.time()
     if in_worker():
         return 'The share command is a person\'s: it is not run from a worker or an agent.', 1

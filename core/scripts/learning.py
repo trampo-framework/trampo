@@ -33,7 +33,6 @@ def named(cfg):
 
 
 def problem(cfg):
-    """Why workspace.yaml's label_check cannot be read, or None."""
     if named(cfg) not in CADENCES:
         return 'label_check: in workspace.yaml is daily, weekly, monthly or ad hoc: a person sets it'
 
@@ -50,7 +49,6 @@ def check_sids(events):
 
 
 def last_checked(events):
-    """When the last check ended in which every drawn label was answered. One cut short by the end of input does not count."""
     sids = check_sids(events)
     times = [epoch(e.get('ts')) for e in events if e.get('ev') == 'end' and e.get('sid') in sids and e.get('outcome') == 'done']
     return max(times) if times else None
@@ -69,8 +67,6 @@ def day(now, back=0):
 
 
 def draw(ws, since, until, rng, count=DRAW):
-    """Up to `count` inferred labels of the window, drawn at random, that no person has checked yet. Each is the finding's
-    settled label, with `where`: what the finding said and the line it cites, as the review agent kept it."""
     events = common.load_events(ws)[0]
     checked = {tuple(e['refs']) for e in events if e.get('ev') == 'labelcheck' and e.get('refs')}
     where = {tuple(e['refs']): e['note'] for e in events if event.measured(e) and e.get('verdict') == 'posted' and e.get('refs')
@@ -82,7 +78,6 @@ def draw(ws, since, until, rng, count=DRAW):
 
 
 def due_notice(ws, now):
-    """The sentence a session start or a tick says when the check is due and there is a label to check, else None."""
     if not due(ws, now) or not draw(ws, day(now, WINDOW_DAYS), None, random.Random(0), 1):
         return None
     return (f"the label check is due ({named(common.config(ws))}): a person runs `python3 -B core/scripts/learning.py . labels` "
@@ -97,8 +92,6 @@ def shown_label(e):
 
 
 def run_check(ws, now, ask, rng=None, since=None, until=None, count=DRAW):
-    """Show each drawn label to `ask`, write a correction as the finding's new outcome and every answer as a check line.
-    Refused to a worker: only a person's answer is a check."""
     import telemetry
     if telemetry.in_worker():
         sys.exit('the label check is a person\'s: an agent or a worker never answers it')
@@ -132,8 +125,6 @@ def run_check(ws, now, ask, rng=None, since=None, until=None, count=DRAW):
 
 
 def lines_of(diff):
-    """({(path, line key)} of the lines a diff adds, {(path, line key)} of the lines it removes). A line too short to mean
-    anything, a brace or a blank, is left out."""
     import review_agent
     added, removed, old, new, hunk = set(), set(), None, None, False
     for line in diff.splitlines():
@@ -153,16 +144,11 @@ def lines_of(diff):
 
 
 def touched(release_diff, fix_diff):
-    """Whether the fix removes or rewrites a line the release added. A line the same fix adds back in the same file, reindented or
-    moved, is not removed. An identical line elsewhere in the file still matches, and a rename between release and fix is missed."""
     added, removed = lines_of(fix_diff)
     return bool(lines_of(release_diff)[0] & (removed - added))
 
 
 def clones(ws):
-    """The folders that hold the repositories the team lists: a listed folder as it is, a listed address in the clone a working
-    area of this machine holds, found the way dispatch finds it (the area, or a folder in it, named for the repository or
-    cloned from that address)."""
     found = []
     areas = [Path(os.path.realpath(a)) for a in common.areas()]
     for entry in (os.path.expanduser(r.rstrip('/')) for r in common.listed(common.config(ws), 'repositories')):
@@ -187,8 +173,6 @@ def default_branch(repo):
 
 
 def whole_change(repo, commit):
-    """The diff from where the change left the repository's default branch to the commit, or None when git cannot say. A commit
-    the default branch already holds is read against its first parent."""
     main = default_branch(repo)
     full = common.git(repo, 'rev-parse', commit)
     base = common.git(repo, 'merge-base', main, commit) if main and full[0] else (False, '')
@@ -200,9 +184,6 @@ def whole_change(repo, commit):
 
 
 def fix_within(ws, commit, first_watch):
-    """True when a commit made after the release commit and within FIX_DAYS of the first watch line removes or rewrites a line
-    the change added, False when none does, None when the history could not be read: no listed repository holds the commit, or
-    git failed. The repository is the one the team lists that holds the commit."""
     for repo in clones(ws):
         if not common.git(repo, 'cat-file', '-e', f'{commit}^{{commit}}')[0]:
             continue
@@ -223,7 +204,6 @@ def fix_within(ws, commit, first_watch):
 
 
 def passed_stages(ws, item, held, events):
-    """The stages that passed the change: the review when a review record of it exists, the QA when a QA PASS is on record."""
     ref = held.get('review') if isinstance(held, dict) else None
     out = []
     if isinstance(ref, str) and any(e.get('kind') == 'review' and e.get('subject') == ref and e.get('verdict') != 'not-reviewed'
@@ -240,9 +220,7 @@ def passed_stages(ws, item, held, events):
 
 
 def record_escapes(ws, name, kind, now):
-    """Write an escape against the review and the QA of each released change whose watch failed, or that a commit made within
-    14 days of the first watch line fixed on lines it changed. Once per change. A change whose history could not be scanned is
-    marked not-scanned until a later tick reads it. Never raises: the release tick does not wait on it."""
+    # never raises: the release tick must not wait on it
     try:
         import agent
         import outward
@@ -287,8 +265,7 @@ def record_escapes(ws, name, kind, now):
 
 
 def card_gap(ws, items):
-    """criterion-gap when an item's card check, taken where work on it started, had gaps; build-miss when every item has one
-    and all passed; None otherwise. Only the snapshot is read: the record is one a worker writes."""
+    # only the snapshot: the record is one a worker writes
     import card_check
     codes = [(card_check.snapshot_of(ws, i) or {}).get('code') for i in items or ()]
     return 'criterion-gap' if 1 in codes else 'build-miss' if codes and set(codes) == {0} else None

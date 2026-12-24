@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""The std-01 flags on the comments a diff adds, for a reviewer to confirm or dismiss.
-
-  comment_flags.py DIFF --worktree DIR
-
-Prints one line per flag, each a MINOR finding of class std-01, and always exits 0: a flag never blocks. A comment the
-diff adds to is flagged when its added lines run over 2 (`long`; a docstring is never `long`), hold a number with a
-unit, s, ms, MiB, GiB or % (`unit`), or are a docstring that names 3 or more of its module's constants (`constants`). A
-hunk can start inside a string, so the diff alone cannot tell a comment from a string's body: each file is read whole at
-the head, from the worktree, and Python's own tokenizer and parser say which lines are comments and docstrings. Only
-Python is read. A comment after code on its line, another language, a file the worktree does not hold as a plain file, a
-file Python cannot parse or that holds a carriage return alone (Python and git count its lines apart), and a diff it
-cannot read give no flag. Lines are counted by newline alone, as git counts them. The diff and the files are someone
-else's text: they are read, never run, and a path with any character beyond letters, digits and `./@+-_` is printed in
-quotes, as the comment always is.
-"""
 import argparse
 import ast
 import io
@@ -43,8 +28,7 @@ SAYS = {'long': 'an added comment of {n} lines', 'unit': 'an added comment holds
 
 
 def added_lines(diff):
-    """{path: {line at head}} of the lines the diff adds. A header is read only where a file's headers stand, so an
-    added line that starts with `++ ` stays an added line."""
+    # an added line that starts with `++ ` must not be read as a file header
     out, path, at, left, before = {}, None, 0, 0, ''
     for line in diff.split('\n'):
         line = line.removesuffix('\r')
@@ -64,8 +48,7 @@ def added_lines(diff):
 
 
 def head_text(tree, path):
-    """The file's text at the head, or None for a path that climbs out, passes through a link, is not a plain file, is
-    over FILE_MAX or is not UTF-8."""
+    # the whole file is read: a hunk can start inside a string, so a diff cannot tell a comment from its body
     parts = PurePosixPath(path).parts
     if not parts or parts[0] == '/' or '..' in parts:
         return None
@@ -87,8 +70,7 @@ def head_text(tree, path):
 
 
 def python_comments(text):
-    """([([line], is a docstring)] of each run of whole-line comments and each docstring, {module constant}), or None when
-    Python cannot read the text."""
+    # Python and git count the lines of such a file apart
     if LONE_CR.search(text):
         return None
     try:
@@ -119,8 +101,7 @@ def python_comments(text):
 
 
 def own_text(line, n, span):
-    """The part of line `n` that a docstring spanning `span` covers: code beside it on the line is not its text. The
-    parser's columns count UTF-8 bytes."""
+    # the parser's columns count UTF-8 bytes
     if span is None:
         return line
     raw = line.encode('utf-8')
@@ -129,9 +110,6 @@ def own_text(line, n, span):
 
 
 def measure(diff, tree, budget=None):
-    """Measure(added lines, comment and docstring lines among them, [Flag]) over the Python files the diff adds to that
-    can be read: a file that gives no flag because it cannot be read is left out of the counts too. None once the files
-    read hold more than `budget` characters."""
     added_total, comment_total, out, spent = 0, 0, [], 0
     for path, added in sorted(added_lines(diff).items()):
         if Path(path).suffix.lower() != '.py':
@@ -167,7 +145,6 @@ def measure(diff, tree, budget=None):
 
 
 def flags(diff, tree):
-    """[Flag] of every comment the diff adds to that breaks one of the std-01 signals, by path and line."""
     return measure(diff, tree).flags
 
 
