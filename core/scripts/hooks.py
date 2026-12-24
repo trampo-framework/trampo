@@ -1824,24 +1824,40 @@ def data_bodies_muted(cmd):
     return shellread.HEREDOC.sub(mute, cmd)
 
 
+# what a call that writes a note may hold outside it: a form that is not listed leaves every name in the note counted
+NOTE_OPENER = re.compile(r"""<<-? *(['"])[A-Za-z0-9_]+\1""")
+NOTE_CHAR = r'[\w./@%+,:=-]'
+# a note written over one of these programs would be run by the next part
+NOT_A_PROGRAM = ''.join(rf"""(?<![\s/>'"](?i:{name}))""" for name in ('cat', 'tee', 'mkdir', 'ls', 'git'))
+NOTE_WORD = rf"""(?:(?!=){NOTE_CHAR}++{NOT_A_PROGRAM}|'(?:{NOTE_CHAR}| )*+{NOT_A_PROGRAM}'|"(?:{NOTE_CHAR}| )*+{NOT_A_PROGRAM}")"""
+NOTE_PART = re.compile(rf'(?:cd|cat|tee|mkdir|echo|ls|true)(?:[ \t]++(?:>>?[ \t]*+)?{NOTE_WORD})*+', re.A)
+COMMIT_FLAGS = r'(?:[ \t]++(?:-q|--quiet|-a|-s|--allow-empty))*'
+NOTE_COMMIT = re.compile(rf'git[ \t]++(?:commit{COMMIT_FLAGS}[ \t]++(?:-F[ \t]++-|--file=-){COMMIT_FLAGS}(?:[ \t]++--(?:[ \t]++{NOTE_WORD})++)?'
+                         rf'|tag[ \t]++-a[ \t]++(?!-){NOTE_CHAR}++[ \t]++-F[ \t]++-)', re.A)
+
+
 def notes_apart(cmd):
-    """(cmd with no secret file named in its notes, cmd without the notes), or None unless every heredoc is surely a note."""
+    """(cmd with no secret file named in its notes, cmd without the notes), or None unless the whole call is a listed form."""
     found = shellread.HEREDOC.found(cmd)
+    if not found or '\0' in cmd:
+        return None
+    for m in found:
+        head = m.group(0).split('\n', 1)[0]
+        opener = head[len(m.group(1)):len(head) - len(m.group(4))]
+        if not NOTE_OPENER.fullmatch(opener) or m.group(1)[-1:] not in (' ', '\t'):
+            return None
     rest = shellread.HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)
-    # an opener nothing closes takes in what follows it, and a quote in a comment hides what follows from the pipe split
-    if not found or '<<' in rest or shellread.comment_or_open_quote(rest):
+    parts = [part.strip(' \t') for part in re.split(r'&&|[;\n]', rest)]
+    commits = [part for part in parts if part and not NOTE_PART.fullmatch(part)]
+    if commits and (len(commits) > 1 or len(found) > 1 or not NOTE_COMMIT.fullmatch(commits[0]) or NAMED_IN_A_NOTE.search(commits[0])
+                    or any('>' in part or part.startswith('tee') for part in parts)):
         return None
-    _, read, steps = shellread.read_shell(cmd)
-    spans = [(m.start() + m.group(0).index('\n') + 1, m.end()) for m in found]
-    # a bracket can define a function named cat, and a substitution can run the file a note went to
-    if spans != [(start, closed) for _, start, _, closed in read] or any(isinstance(step, shellread.Opened) for step in steps):
+    starts = [m.start() + m.group(0).index('\n') + 1 for m in found]
+    if [(at, m.end()) for at, m in zip(starts, found)] != [(start, closed) for _, start, _, closed in shellread.read_shell(cmd)[1]]:
         return None
-    data = shellread.heredoc_data(cmd)
-    if not all(data(m) for m in found):
-        return None
-    parts = lambda m: m.group(0).split('\n', 1)
-    return (shellread.HEREDOC.sub(lambda m: parts(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', parts(m)[1]), cmd),
-            shellread.HEREDOC.sub(lambda m: parts(m)[0], cmd))
+    halves = lambda m: m.group(0).split('\n', 1)
+    return (shellread.HEREDOC.sub(lambda m: halves(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', halves(m)[1]), cmd),
+            shellread.HEREDOC.sub(lambda m: halves(m)[0], cmd))
 
 
 def secret_what(tool, given, cwd):

@@ -1986,6 +1986,44 @@ class OddFilesAtTheHooksPath(MachineWideHooksWorld):
                     self.assertNotIn('aside', self.limited(self.INSTALL))
         self.assertEqual((self.own / 'pre-push.next').read_text(), '#!/bin/sh\nexit 0\n')
 
+    def test_what_was_put_aside_before_is_never_replaced(self):
+        self.hook('pre-push.aside', 'mine', self.own)
+        (self.own / 'pre-push.aside.2').mkdir()
+        (self.own / 'pre-push.aside.2' / 'keep').write_text('mine too')
+        (self.own / 'pre-push.aside.3').symlink_to('gone')
+        self.put('folder', 'pre-push')
+        said = self.limited(self.INSTALL)
+        self.assertIn('pre-push.aside.4', said)
+        self.assertIn(prepush.MARK, (self.own / 'pre-push').read_text())
+        self.assertEqual((self.own / 'pre-push.aside').read_text(), 'mine')
+        self.assertEqual((self.own / 'pre-push.aside.2' / 'keep').read_text(), 'mine too')
+        self.assertTrue((self.own / 'pre-push.aside.3').is_symlink() and (self.own / 'pre-push.aside.4').is_dir())
+
+    def test_a_move_that_fails_stops_no_other_hook_and_is_said(self):
+        for stuck, other in (('pre-push', 'prepare-commit-msg'), ('prepare-commit-msg', 'pre-push'), (prepush.OUTSIDE, 'pre-push')):
+            with self.subTest(stuck):
+                for name in (stuck, other):
+                    (self.own / name).unlink(missing_ok=True)
+                self.put('pipe', stuck)
+                said = self.limited('move = Path.rename\ndef rename(self, to):\n    if self.name == sys.argv[2]:\n        raise PermissionError("no")\n'
+                                    '    return move(self, to)\nPath.rename = rename\n' + self.INSTALL, stuck)
+                self.assertRegex(said, rf'(?m)^Trampo: {stuck} in .* could not be moved .* Tell the person\.$')
+                self.assertIn(prepush.MARK, (self.own / other).read_text())
+                self.assertTrue((self.own / stuck).is_fifo())
+                (self.own / stuck).unlink()
+
+    def test_the_note_of_the_machines_folder_is_never_opened_when_it_is_no_file(self):
+        for kind in self.PLACE:
+            for machine in (self.shared, None):
+                with self.subTest(f'{kind} {machine}'):
+                    self.point_at(machine)
+                    (self.own / prepush.OUTSIDE).unlink(missing_ok=True)
+                    self.put(kind, prepush.OUTSIDE)
+                    self.assertEqual(self.limited('print(prepush.recorded(ws))').strip(), 'None')
+                    self.assertIn(f'{prepush.OUTSIDE}.aside', self.limited(self.INSTALL))
+                    self.assertEqual(prepush.recorded(self.ws), machine)
+                    self.assertIn(prepush.MARK, (self.own / 'pre-push').read_text())
+
     def test_a_hook_that_is_a_file_is_moved_to_next_as_before(self):
         self.hook('pre-push', '#!/bin/sh\nexit 0\n', self.own)
         self.assertNotIn('aside', self.limited(self.INSTALL))

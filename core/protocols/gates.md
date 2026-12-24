@@ -349,13 +349,17 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   What the one-line form of a command gets past a check, its split form may too. A command after a comment that ends in
   a backslash is missed by the `secret-read` check. A second reading that is not done 10 seconds into the hook is
   dropped, so a very long command that only this reading would refuse goes through.
-- The `secret-read` check does not count a secret file's name in a note: the body of a closed heredoc with a quoted
-  delimiter, given through the Bash tool. It is fed to `cat` or `tee` on a line whose other parts are only `cd`, `cat`,
-  `tee`, `mkdir`, `echo`, `printf`, `ls` or `true`, or, as the line's one heredoc, to `git commit` or `git tag` as the
-  message on a line that writes no file. Every heredoc of the call must be such a note, with no substitution, bracket,
-  comment or, with `cat` and `tee`, backslash outside them. A read beside the note is refused as before. Any other text
-  given to a program that may print is refused when it names such a file, also one written through `python3 - <<'E'` or
-  given as `-m "$(cat <<'E' ...)"`: write it with the runtime's file tool.
+- The `secret-read` check does not count a secret file's name in a note: the body of a
+  closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
+  - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
+    `&&` or a new line;
+  - the same without `tee` or a `>`, with one `git commit -F -` (or `--file=-`), which may carry `-q`, `--quiet`, `-a`, `-s`,
+    `--allow-empty` and `-- <paths>`, or one `git tag -a <name> -F -`, and one note.
+
+  Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
+  `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
+  A read beside the note is refused as before, and so is any other form that names such a file, also a text written
+  through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"`: write it with the runtime's file tool.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the

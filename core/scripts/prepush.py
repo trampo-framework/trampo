@@ -629,7 +629,7 @@ def same_folder(a, b):
 def recorded(ws):
     """The outside hooks folder the last install wrote down, or None."""
     try:
-        text = (hooks_dir(ws) / OUTSIDE).read_text(encoding='utf-8').strip()
+        text = head_of(hooks_dir(ws) / OUTSIDE).strip()
     except OSError:
         return None
     return Path(text) if text else None
@@ -662,6 +662,23 @@ def passes(hook):
 
 def chain_mark(name):
     return 'TRAMPO_PASS_' + name.upper().replace('-', '_')
+
+
+def in_the_way(path, said):
+    """Whether what stands at the path is no file and could not be moved to a free name beside it; `said` gets the words."""
+    if path.is_file() or not os.path.lexists(path):
+        return False
+    names = itertools.chain([f'{path.name}.aside'], (f'{path.name}.aside.{n}' for n in itertools.count(2)))
+    free = next(n for n in names if not os.path.lexists(path.with_name(n)))
+    what = f'{path.name} in {path.parent}'
+    try:
+        path.rename(path.with_name(free))
+    except OSError as e:
+        said.append(f"{what} is no file and could not be moved ({e}), so Trampo's own is not in place: a person removes it and starts a new session")
+        return True
+    said.append(f"{what} was no file (a pipe, a socket, a device, a folder or a dead link). It is now {free} there and never runs, and Trampo's "
+                'own is put in its place')
+    return False
 
 
 def put_stub(hook, body):
@@ -758,24 +775,23 @@ def install(ws, transcripts=None, kept=None, beside=(), aside=None):
     if outside and same_folder(outside, home):
         outside = None
     home.mkdir(parents=True, exist_ok=True)
+    aside = aside if aside is not None else []
+    blocked = in_the_way(home / OUTSIDE, aside)
     if outside:
-        (home / OUTSIDE).write_text(f'{outside}\n', encoding='utf-8')
+        if not blocked:
+            (home / OUTSIDE).write_text(f'{outside}\n', encoding='utf-8')
         if not own:
             # git then runs the stubs for this repository alone; the folder outside stays as it is and is run from here
             git(ws, 'config', '--local', 'core.hooksPath', str(home))
-    else:
+    elif not blocked:
         (home / OUTSIDE).unlink(missing_ok=True)
     pass_through(home, outside, kept if kept is not None else [])
     others = standing(ws, beside)
     for name, (command, on_error) in STUBS.items():
         hook = home / name
-        if os.path.lexists(hook) and not hook.is_file():
-            # never `.next`, where a hook that still runs may stand
-            hook.rename(hook.with_name(f'{name}.aside'))
-            if aside is not None:
-                aside.append(f'{name} in {home} was no file git could run (a pipe, a device, a folder or a dead link). It is now {name}.aside '
-                             'there and never runs, and the check stands in its place')
-        elif hook.exists() and MARK not in head_of(hook):
+        if in_the_way(hook, aside):
+            continue
+        if hook.exists() and MARK not in head_of(hook):
             hook.rename(hook.with_name(f'{name}.next'))
         body = (f'{SHEBANG}\n# {MARK}: installed by prepush.py install; edit nothing here\n'
                 'import sys\n'
