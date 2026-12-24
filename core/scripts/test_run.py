@@ -96,7 +96,7 @@ class Case(unittest.TestCase):
         return self.cmd('write', '-', stdin=json.dumps({'message': 'run export: tick', 'records': list(records)}), status=status)
 
     def ready(self, verdict='READY', hosts='- W-1: none\n- W-2: none\n- W-3: none\n', domain='- W-1: none\n- W-2: none\n- W-3: none\n',
-              gates='- W-1: none\n- W-2: none\n- W-3: none\n', questions='None.\n', answers='', defaults=''):
+              gates='- W-1: none\n- W-2: none\n- W-3: none\n', questions='1. none\n', answers='', defaults=''):
         parts = {'Hosts': hosts, 'Domain values': domain, 'Questions': questions, 'Answers': answers, 'Accepted defaults': defaults,
                  'Gates': gates}
         (self.ws / 'sessions/export').mkdir(parents=True, exist_ok=True)
@@ -480,6 +480,7 @@ class OpenPoints(DispatchWorld):
         held = (('names the item', dict(questions=ask)),
                 ('names several', dict(questions='1. Do W-3 and W-1 share a file?\n')),
                 ('names none', dict(questions='1. Which regions?\n')),
+                ('starts with none', dict(questions='1. None of the regions? Which regions then?\n')),
                 ('names a longer id only', dict(questions='1. Which regions for W-10 and W-1.2?\n')),
                 ('marks around the number', dict(questions='**1.** Which regions?\n')),
                 ('named on a wrapped line', dict(questions='1. Which regions, for\n   W-1 and W-3?\n')),
@@ -495,6 +496,7 @@ class OpenPoints(DispatchWorld):
                 ('prose after it names another item', dict(questions='1. Which regions?\n\nW-3 has none.\n')))
         free = (('heading missing', dict(questions=None)),
                 ('none', dict(questions='None.\n')),
+                *((f'numbered {said}', dict(questions=f'1. {said}\n')) for said in ('none', 'None', 'NONE.', 'none.')),
                 ('names another item', dict(questions='1. Which regions for W-3?\n')),
                 ('names another on a wrapped line', dict(questions='1. Which regions, for\n   W-3?\n')),
                 ('answered', dict(questions=ask, answers='1. Robin Vale, run session: all\n')),
@@ -511,7 +513,7 @@ class OpenPoints(DispatchWorld):
                     said = self.go(status=want)
                     if want:
                         self.assertIn('W-1 cannot start', said)
-                        self.assertRegex(said, r'question [12] "(Which regions|Do W-3)')
+                        self.assertRegex(said, r'question [12] "(Which regions|None of the regions|Do W-3)')
 
     def test_the_refusal_lists_once_what_is_open_for_the_items_that_have_not_started_and_the_settled_one_starts(self):
         self.write({'op': 'move', 'item': 'W-3', 'to': 'Intake', 'why': 'dispatched'})
@@ -534,6 +536,40 @@ class OpenPoints(DispatchWorld):
     def test_a_gate_two_items_share_is_listed_for_both(self):
         self.ready(gates='- W-1: post the notice: Robin Vale\n- W-2: post the notice: Robin Vale\n- W-3: none\n')
         self.assertIn('W-2: the gate "post the notice', self.go(status=1).split('Also open')[1])
+
+    def test_a_host_that_is_not_allowed_yet_is_open_for_its_item_and_listed_once_for_the_others(self):
+        self.team('run:\n  allowed_domains:\n    - api.example.test\n')
+        closed, line = 'files.example.test is not under run: allowed_domains', '- {}: {}\n'.format
+        self.ready(hosts=line('W-1', 'api.example.test, files.example.test') + line('W-2', 'none') + line('W-3', 'none'))
+        said = self.go(status=1)
+        self.assertIn(f'the hosts of W-1 under ## Hosts: {closed}', said)
+        self.assertNotIn('Also open', said)
+        others = line('W-2', 'files.example.test') + line('W-3', 'files.example.test, api.example.test')
+        for own, why in ((line('W-1', 'files.example.test'), closed), ('', 'lists no hosts for W-1 under ## Hosts: one line "- W-1: ')):
+            with self.subTest(own):
+                self.ready(hosts=own + others)
+                mine, also = self.go(status=1).split('Also open')
+                self.assertIn(why, mine)
+                self.assertIn(f'W-2, W-3: the host {closed}', also)
+                self.assertNotIn('api.example.test', also)
+        self.ready(hosts=line('W-1', 'none') + others)
+        self.assertIn('--bg', self.go())
+
+    def test_an_open_host_of_an_item_that_has_started_is_not_listed(self):
+        self.write({'op': 'move', 'item': 'W-2', 'to': 'parked', 'why': 'the login is missing'},
+                   {'op': 'move', 'item': 'W-3', 'to': 'Abandoned', 'why': 'not needed'})
+        self.ready(hosts='- W-1: a.example.test\n- W-2: b.example.test\n- W-3: c.example.test\n')
+        self.assertNotIn('Also open', self.go(status=1))
+        self.write({'op': 'move', 'item': 'W-2', 'to': 'Intake', 'why': 'dispatched'})
+        self.assertNotIn('Also open', self.go(status=1))
+
+    def test_a_missing_line_of_another_item_is_named_by_its_heading_whatever_holds_the_item_itself(self):
+        for own in (dict(domain='- W-1: format: TBC\n'), dict(domain='- W-3: none\n'), dict(domain='- W-1: none\n', questions='1. Which title for W-1?\n')):
+            with self.subTest(own):
+                self.ready(hosts='- W-1: none\n- W-3: none\n', **own)
+                also = self.go(status=1).split('Also open')[1]
+                self.assertIn('W-2: no line under ## Hosts', also)
+                self.assertIn('W-2' if 'W-3' in own['domain'] else 'W-2, W-3', also.split(': no line under ## Domain values')[0])
 
     def test_with_nothing_else_open_the_refusal_names_no_other_item(self):
         self.ready(gates='- W-1: post the notice: Robin Vale\n- W-2: none\n- W-3: none\n')
@@ -618,9 +654,9 @@ class Dispatch2(DispatchWorld):
     def test_dispatch_needs_a_domain_values_line_for_the_item_and_says_how_to_write_one(self):
         for domain in ('- W-2: none\n', '- W-10: none\n', '- W-1:\n'):
             self.ready(domain=domain)
-            self.assertEqual(self.go(status=1), 'run: sessions/export/readiness.md lists no domain values for W-1 under ## Domain '
+            self.assertIn('run: sessions/export/readiness.md lists no domain values for W-1 under ## Domain '
                              'values: one line "- W-1: <value>: <answer>; <value>: <answer>" for each value its criteria leave '
-                             'open, or "- W-1: none"\n', domain)
+                             'open, or "- W-1: none"', self.go(status=1), domain)
 
     def test_an_open_domain_value_is_refused_on_any_line_of_the_item(self):
         for domain, open_one in (('- W-1: source: TBC\n', 'source: TBC'),
@@ -639,8 +675,8 @@ class Dispatch2(DispatchWorld):
                                  ('- W-1: source: nightly\n  coverage: TBD\n', 'coverage: TBD'),
                                  ('- W-1:\n  - source: nightly\n  - coverage: TBD\n', 'coverage: TBD')):
             self.ready(domain=domain)
-            self.assertEqual(self.go(status=1), f'run: the domain values of W-1 under ## Domain values leave "{open_one}" open: '
-                             f'answer it in the readiness ask or state its default. Open is an answer {run.OPEN_RULE}\n', domain)
+            self.assertIn(f'run: the domain values of W-1 under ## Domain values leave "{open_one}" open: '
+                             f'answer it in the readiness ask or state its default. Open is an answer {run.OPEN_RULE}', self.go(status=1), domain)
 
     def test_an_answer_that_starts_with_a_marker_is_open_and_one_that_only_holds_it_is_settled(self):
         markers = ('TBC', 'tbd', 'To Confirm', 'to  be confirmed', 'ASSUMED')

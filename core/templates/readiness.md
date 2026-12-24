@@ -19,6 +19,7 @@ sandbox before any dispatch: `- <item>: <command>`. Every failure goes in the on
 
 ## Questions
 Numbered, each with a default. Name the items a question holds: one that names none holds every item.
+`1. none` when there is no question.
 
 ## Answers
 `<number>. <answer>`, with who answered and where (a typed message, or an ask-slot reply by an approver). Dispatch refuses an

@@ -90,10 +90,11 @@ memory/shared/grants.md, or `after done` for a step that comes after the item is
 merge, whose yes names a change request that does not exist yet. Anything else is open: a bare name says who can say yes,
 not that they did. The line opens nothing: every gate still checks for itself, and an action that needs its typed yes
 still waits for it.
-Number each line under `## Questions` and name the items it holds: one that names none holds every item. It is settled by
-a line of the same number under `## Answers` or `## Accepted defaults` whose text is not itself open as above.
-`run.py dispatch` refuses an item with an open gate, no gates line or an open question, and lists with it what is open for
-the items that have not started: put all of it in one ask. Settled items start meanwhile.
+Number each line under `## Questions` and name the items it holds: one that names none holds every item, and
+`1. none` is no question. It is settled by a line of the same number under `## Answers` or `## Accepted defaults` whose text is not itself open as above.
+`run.py dispatch` refuses an item with an open gate, no gates line, an open question or a host that is not under
+`run: allowed_domains`, and lists with it what is open for the items that have not started, their hosts, domain values and
+missing lines included: put all of it in one ask. Settled items start meanwhile.
 `run.py dispatch` refuses a worker without READY for its item. A run is named for its epic, never for one of its
 items: each worker may write its own item's folder, so `run.py` refuses that name.
 
