@@ -712,12 +712,15 @@ def shortest_yes(key):
     return f'Approved {key}'
 
 
+TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'
+
+
 def check(key, text):
     """(exit status, what to print) for `approval.py check`: 0 yes, 1 no or none."""
     said = read_yes(os.getcwd(), text, key)
     tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
     if said == 'yes':
-        return 0, f'yes: the gate reads this as agreeing to {key}'
+        return 0, f'yes: the gate reads this as agreeing to {key}. {TRY_IT}'
     if said == 'no':
         return 1, (f'no: the gate reads this as a refusal or a condition on {key}, because a sentence naming it, or the one '
                    f'after it on its line, holds a refusal or condition word{tail}')

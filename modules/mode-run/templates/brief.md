@@ -30,7 +30,8 @@ The files to read before anything else: the item's session record, `modes/card.m
   forbid. Never reach its effect another way: not another tool, a script, a peer or a plugin or MCP tool, which run
   outside the sandbox.
 - When your goal lets you wait for your controller, do so only with no work left that you can do, and end the turn by
-  saying what you wait for, such as the claim on your work area. A missing answer or access is a park, never a wait.
+  saying what you wait for, such as the claim on your work area. Your record stays open for it. A missing answer
+  or access is a park, never a wait.
 - When `git commit` exits 0 and prints `Unable to create ... packed-refs.lock: Operation not permitted`, that line is
   harmless and no refusal: go on, and never filter it out by its name. `git rebase` and `git pull --rebase` are safe.
   Never use `git rebase -i`, `--autosquash`, `--rebase-merges` or `git cherry-pick`: they leave a cherry-pick open,

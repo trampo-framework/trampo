@@ -43,8 +43,8 @@ The same steps in words:
 5. **Gate.** A command the team listed as gated, or a change to a control file, waits for a person. The rule is:
    draft, show, wait.
 6. **Approval.** The gate opens on an approver's own typed yes naming the subject, on their bare yes through the
-   ask slot, or on a standing grant. The hook writes the yes to the ledger. A yes with a condition is a new
-   question. An unanswered ask is a no.
+   ask slot, or on a standing grant. The hook writes the yes to the ledger when the action is tried. A yes
+   with a condition is a new question. An unanswered ask is a no.
 7. **Close.** A session ends `done` only with how the goal was checked. A card session also needs a QA verdict:
    the close reads the last `Verdict:` line of `sessions/<card>/qa-report.md` and refuses a done close unless it
    is `Verdict: PASS`, or a recorded skip (`Verdict: SKIPPED: <reason>`, no way to check it now) that an approver
@@ -140,6 +140,17 @@ asked, `--continue` keeps what a person did in the folder it named: it takes ove
 and names the files when something there is in no commit. What a killed sync left half done, it does again. It resets or
 removes a folder only when that is provably its own replay; otherwise it touches nothing and says what to type.
 `--abort` drops the replay and every conflict settled in it.
+
+An uncommitted edit to a file that origin also changed would stop the branch from moving. The sync takes such a file out
+of the way in three cases. Origin's copy already holds it, or did at some time; for a `.jsonl` or `.tsv` file it is enough
+that origin's copy holds every line. Or it only adds to origin's copy, or is an event ledger with lines origin lacks: what
+was added is copied under the git folder and put back once the branch has moved. Or origin's newest version of the file
+came after the file was last written: the file is then moved to a folder under the git folder, which the sync names, and
+is not put back. Any other such edit stops the sync before the branch moves, with the files named; commits it
+sent before that stay shared.
+
+A sync that was killed while it set up its replay leaves a worktree with a setup lock. A later sync removes it once that
+lock is an hour old, since by then no git of the killed sync still writes there.
 
 Only one sync runs at a time in a checkout. A sync run by hand, `--continue` and `--abort` included, waits up to 60
 seconds for the other one, says so once, and compares with origin only after that; then it stops with exit 3. The sync of
