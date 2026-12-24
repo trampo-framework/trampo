@@ -1280,6 +1280,52 @@ class ControlFiles(Case):
         self.assertIn('journal --approval', self.gate('Edit', {'file_path': str(self.ws / 'CLAUDE.md')}))
 
 
+class ACopyOutOfSlots(Case):
+    HINT = 'copy it in a call of its own, then edit the copy'
+    EDIT = "python3 - <<'E'\np = '/tmp/t'\nopen(p, 'w').write('x')\nE"
+
+    def setUp(self):
+        super().setUp()
+        self.put('slots/tracker', 'x\n')
+
+    def test_the_refusal_of_a_command_that_copies_a_program_out_and_edits_the_copy_names_the_form_that_passes(self):
+        for copy in ('cp slots/tracker /tmp/t', 'cp -p ./slots/tracker /tmp/t', f'cp {self.ws}/slots/tracker /tmp/t', 'cp slots/tracker /tmp/t; ls'):
+            why = self.bash(f'{copy} && {self.EDIT}') or 'opened'
+            self.assertIn('slots/ is a control file', why, copy)
+            self.assertIn(self.HINT, why, copy)
+            self.assertIsNone(self.bash(copy), copy)
+        self.assertIsNone(self.bash(self.EDIT))
+
+    def test_a_refusal_the_form_does_not_help_says_nothing_of_it(self):
+        for cmd in ('echo x > slots/tracker', 'cp /tmp/t slots/tracker', 'cp slots/tracker slots/other', 'cp /tmp/a /tmp/b && echo x > slots/tracker',
+                    'cp slots/tracker /tmp/t && cp /tmp/t slots/tracker', 'cp slots/tracker /tmp/t && echo x > constitution.md', 'cp -t /tmp slots/tracker'):
+            why = self.bash(cmd) or 'opened'
+            self.assertIn('control file', why, cmd)
+            self.assertNotIn(self.HINT, why, cmd)
+
+    def test_the_sentence_costs_little_however_long_the_command_and_however_many_worktrees(self):
+        trees = [str(self.ws), *(f'/tmp/w{n}' for n in range(200))]
+        for sources in (4000, 50000):
+            cmd, calls = 'echo x > slots/tracker; cp ' + 'a ' * sources + '/tmp/t', [0]
+
+            def count(frame, event, arg):
+                calls[0] += event == 'call'
+            with mock.patch.object(approval, 'checkouts', lambda ws: trees):
+                shellread.placed_within(cmd, str(self.ws))
+                sys.setprofile(count)
+                try:
+                    said = hooks.copies_out_of_slots(self.ws, cmd, str(self.ws))
+                finally:
+                    sys.setprofile(None)
+            self.assertFalse(said)
+            self.assertLess(calls[0], 60000, sources)
+
+    def test_a_long_command_keeps_its_refusal_without_the_sentence(self):
+        why = self.bash('cp slots/tracker /tmp/t; echo x > slots/tracker; cp ' + 'a ' * 50000 + '/tmp/t') or 'opened'
+        self.assertIn('slots/ is a control file', why)
+        self.assertNotIn(self.HINT, why)
+
+
 class InstructionFiles(Case):
     """AGENTS.md and CLAUDE.md are control files at the top of the workspace, and ordinary files everywhere else."""
     # {f}: the file as the command names it, seen from the workspace's top

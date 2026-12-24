@@ -708,6 +708,35 @@ def written_controls(ws, cmd, cwd=None):
 FOLDER_HINT = ' (with its slash, or the path of the file: the folder\'s word alone does not count)'
 
 
+COPY_APART = '\nIf you only change a copy of a program from slots/, no yes is needed: copy it in a call of its own, then edit the copy.'
+# the sentence must never cost the refusal its time: a longer command goes without it
+COPY_APART_LIMIT = 10000
+
+
+def copies_out_of_slots(ws, cmd, cwd):
+    """Whether a `cp` in the command takes a file out of slots/ and none puts one in or names its target first."""
+    if len(cmd) > COPY_APART_LIMIT or 'cp' not in cmd:
+        return False
+    slots = tuple(os.path.join(top, 'slots', '').casefold() for top in {os.path.abspath(ws), os.path.realpath(ws)})
+
+    def in_slots(folder, path):
+        path = os.path.expanduser(path) if path.startswith('~/') else path
+        return (os.path.normpath(os.path.join(folder, path)) + '/').casefold().startswith(slots)
+    out = False
+    for folder, toks in shellread.placed_within(cmd, cwd):
+        words = toks[shellread.program_at(toks):]
+        if not folder or not words or os.path.basename(words[0]) != 'cp':
+            continue
+        opts, paths = shellread.options(words[1:], INTO)
+        if not paths or INTO & set(opts):
+            return False
+        *sources, to = paths
+        if in_slots(folder, to):
+            return False
+        out = out or any(in_slots(folder, source) for source in sources)
+    return out
+
+
 def control_why(ws, data, cmd, path):
     labels, rel = set(), None
     if path and inside(path, ws):
@@ -717,7 +746,10 @@ def control_why(ws, data, cmd, path):
         labels, why = written_controls(ws, cmd, data.get('cwd'))
         if why:
             return why
-    return '\n'.join(filter(None, [label_why(ws, data, cmd, rel, label) for label in sorted(labels)])) or None
+    why = '\n'.join(filter(None, [label_why(ws, data, cmd, rel, label) for label in sorted(labels)])) or None
+    if why and cmd and 'slots/' in labels and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
+        why += COPY_APART
+    return why
 
 
 def label_why(ws, data, cmd, rel, label):
@@ -1406,9 +1438,9 @@ QUIET_ERRORS = r'(?: +2>(?: ?/dev/null|&1))?'
 SEARCH = rf'[ef]?grep(?: +{OPTION})* +{PATTERN}(?: +(?:{OPTION}|{PLAIN}))*'
 SHORTENS = r'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[nrufbh]+)?|uniq(?: -[cdiu]+)?)'
 TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
-ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *&& *)?"""
+ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
                         rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
-IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)')
+IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)', re.S)
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
@@ -1813,16 +1845,20 @@ def top_folder(cwd):
     return os.fsdecode(said.stdout.rstrip(b'\n')) or None if said.returncode == 0 else None
 
 
-def unbracketed(cmd):
+def unbracketed(cmd, cwd):
     """cmd without the one pair of brackets around a whole line that is one plain cd and search; any other line as it is."""
     m = IN_BRACKETS.fullmatch(cmd.strip(' \n'))
-    return m[1] if m and ONE_SEARCH.fullmatch(m[1]) else cmd
+    one = m and ONE_SEARCH.fullmatch(m[1])
+    return m[1] if one and (not one['apart'] or one_clean_search(m[1], cwd)) else cmd
 
 
 def one_clean_search(cmd, cwd):
     """Whether the whole line is one plain search, after one plain cd or limited by --include, that reads no secret file."""
     m = ONE_SEARCH.fullmatch(cmd.strip(' \n'))
     if not m or not (m['top'] or m['folder'] or '--include=' in m['search']) or os.environ.get('CDPATH') or os.environ.get('GREP_OPTIONS'):
+        return False
+    # the cd may fail, and the search then runs where the line started
+    if m['apart'] and not one_clean_search(m['search'], cwd):
         return False
     here = os.path.realpath(cwd)
     if m['top'] or m['folder']:
@@ -1904,7 +1940,7 @@ def secret_what(tool, given, cwd):
             read.cache_clear()
         if one_check_of_a_yes(tool, given, cwd):
             return None
-        cmd = unbracketed(cmd)
+        cmd = unbracketed(cmd, cwd)
         if one_clean_search(cmd, cwd):
             return None
         # another tool may join several texts or hold another language, where these lines are no heredoc

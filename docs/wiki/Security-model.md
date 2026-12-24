@@ -77,6 +77,9 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   file is named as `.claude/settings.json`. A control folder is named by its path with the slash (`slots/`,
   `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file being changed. The folder's word alone
   does not count. A skill is named as `skills/<name>`.
+  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
+  the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
+  The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
 - **Removing a control file or moving it away** waits for the same yes as writing it: with `rm`, `rmdir`, `unlink`, `mv`,
   `git rm` or `git mv`, by its name, with the folder that holds it (also as `.` inside it) or by a pattern that matches
   it. Several need one command and one yes each. The same goes for `git clean -f`, `git reset --hard`,
@@ -256,7 +259,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   changes nothing: it is judged as the line inside. After the `cd`, it runs when no
   secret file is under what it reads, `node_modules` and `.git` included, whatever the start folder holds. With
   `--include=<pattern>` it runs beside secret files when no pattern takes the name of one: a pattern is a literal name, or
-  `*` and a literal ending. Only `-r` recurses there, since `-R` and the macOS `-S` follow links. A Grep glob is refused when it names a `.env` or settings file
+  `*` and a literal ending. With `;` or a new line in place of the `&&` the `cd` may fail, so such a search is let through
+  only with an `--include`, and only when it passes in the start folder too. Only `-r` recurses there, since `-R` and the macOS `-S` follow links. A Grep glob is refused when it names a `.env` or settings file
   (`settings.local.json`, `*.settings.json`), and is otherwise matched against `.env` files only, so a broad glob such
   as `*.json` can reach a settings file; a Read or shell command naming one is still refused. Trampo's own check of a yes may
   name one, since it prints nothing of any file: `python3 -B <core>/scripts/approval.py check <file> "<the person's words>"`,
@@ -338,8 +342,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
   The refusal of a read names the file tool as the way to write such a text. The way around: search with the
   Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
-- False refusals the check keeps around folders: a search in a clean folder after `cd <folder>;`, two `cd`s or a group
-  other than `(cd <folder> && <search>)`, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
+- False refusals the check keeps around folders: a search with no `--include` in a clean folder after `cd <folder>;`, one after two `cd`s or in a group
+  other than one pair of brackets around a line that passes without them, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
   does not tell, such as one held in a variable (`cd "$REPO"`, `for d in a b; do (cd $d && ...); done`). The way
   around: `cd <folder> && grep -rn x .` alone on the line with the folder written out, or the folder as grep's argument.
 - `mask.py` counts only as the last stage of the pipe that prints: a `{ }` group in front of it, or a stage after it, is
