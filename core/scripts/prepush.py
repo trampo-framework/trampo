@@ -674,7 +674,8 @@ def in_the_way(path, said):
     try:
         path.rename(path.with_name(free))
     except OSError as e:
-        said.append(f"{what} is no file and could not be moved ({e}), so Trampo's own is not in place: a person removes it and starts a new session")
+        unchecked = ' and pushes from here are not checked' if path.name == 'pre-push' else ''
+        said.append(f"{what} is no file and could not be moved ({e}), so Trampo's own is not in place{unchecked}: a person removes it and starts a new session")
         return True
     said.append(f"{what} was no file (a pipe, a socket, a device, a folder or a dead link). It is now {free} there and never runs, and Trampo's "
                 'own is put in its place')

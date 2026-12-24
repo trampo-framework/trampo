@@ -2008,6 +2008,7 @@ class OddFilesAtTheHooksPath(MachineWideHooksWorld):
                 said = self.limited('move = Path.rename\ndef rename(self, to):\n    if self.name == sys.argv[2]:\n        raise PermissionError("no")\n'
                                     '    return move(self, to)\nPath.rename = rename\n' + self.INSTALL, stuck)
                 self.assertRegex(said, rf'(?m)^Trampo: {stuck} in .* could not be moved .* Tell the person\.$')
+                self.assertEqual('pushes from here are not checked' in said, stuck == 'pre-push')
                 self.assertIn(prepush.MARK, (self.own / other).read_text())
                 self.assertTrue((self.own / stuck).is_fifo())
                 (self.own / stuck).unlink()

@@ -358,8 +358,10 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
 
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
-  A read beside the note is refused as before, and so is any other form that names such a file, also a text written
-  through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"`: write it with the runtime's file tool.
+  In a call of a listed form a read beside the note is refused. Any other call is judged as before, names in its notes
+  included, so a text written through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the
+  runtime's file tool. Still missed there: a read after a note with an odd quote, such as `head` of such a file after a
+  note that says `echo it isn't so`.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the

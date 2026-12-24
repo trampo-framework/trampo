@@ -331,9 +331,11 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
-  The line is judged once more as if the note were not there, so a read before, after or beside it is refused. Any other
-  form is refused when its text names such a file: a text written through `python3 - <<'E'`, a message inside
-  `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or `printf`.
+  A call of a listed form is judged once more as if the note were not there, so a read before, after or beside it is
+  refused. Any other call is judged as before, names in its notes included, so these are refused: a text written through
+  `python3 - <<'E'`, a message inside `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or
+  `printf`. Still missed there: a read after a note with an odd quote, such as `head` of such a file after a note that
+  says `echo it isn't so`.
 
   The refusal of a read names the file tool as the way to write such a text. The way around: search with the
   Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
