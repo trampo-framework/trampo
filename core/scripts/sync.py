@@ -689,11 +689,17 @@ class Sync:
         return bool(landed) and f.is_file() and f.stat().st_mtime < int(landed)
 
     def restore_carried(self):
-        tops = ((self.keep, "kept uncommitted appends to origin's copy"), (self.carry, 'kept uncommitted event lines origin lacks'))
-        self.put_back()
-        for top, verb in tops:
-            if top:
-                say(f'{verb}: {top}')
+        for top, verb in ((self.keep, "kept uncommitted appends to origin's copy"), (self.carry, 'kept uncommitted event lines origin lacks')):
+            if not top:
+                continue
+            for f in (p for p in top.rglob('*') if p.is_file()):
+                if top is self.keep:
+                    self.replace(f.relative_to(top), f.read_bytes(), f.stat().st_mode & 0o777)
+                else:
+                    self.add_lines(f.relative_to(top), f.read_bytes())
+            say(f'{verb}: {top}')
+        self.keep = self.carry = None
+        self.covered, self.mine = {}, {}
 
     def put_back(self):
         # by what each file holds now: a file still whole is left alone, and a line another session added stays
@@ -702,18 +708,21 @@ class Sync:
             with contextlib.suppress(OSError):
                 if data is not None and not os.path.lexists(self.ws / path):
                     self.append(path, data, mode)
-        lost = []
+        # git may have written the file with other line ends than the person's copy has
+        lost, plain = [], lambda b: b.replace(b'\r\n', b'\n')
         for path, (data, mode) in self.mine.items():
             try:
                 f = self.ws / path
                 now = f.read_bytes() if os.path.lexists(f) else b''
-                if now.startswith(data):
+                if plain(now).startswith(plain(data)):
                     continue
                 if data.startswith(now):
                     self.append(path, data[len(now):], mode)
+                elif plain(data).startswith(plain(now)):
+                    self.replace(path, data, mode)
                 elif fnmatch.fnmatchcase(path, EVENT_LOGS):
-                    there = set(now.split(b'\n'))
-                    self.add_lines(path, b''.join(l + b'\n' for l in data.split(b'\n') if l and l not in there))
+                    there = set(plain(now).split(b'\n'))
+                    self.add_lines(path, b''.join(l + b'\n' for l in data.split(b'\n') if l and l.removesuffix(b'\r') not in there))
                 else:
                     lost.append(f'{shown(path)}: could not be put back, as it changed meanwhile')
             except OSError as e:
@@ -726,6 +735,19 @@ class Sync:
     def add_lines(self, path, lines):
         now = (self.ws / path).read_bytes()
         self.append(path, b'\n' * (lines != b'' and now[-1:] not in (b'', b'\n')) + lines)
+
+    def replace(self, path, data, mode):
+        path = Path(path)
+        tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+        try:
+            self.append(tmp, data, mode)
+            top = walked(self.ws, path.parts[:-1])
+            try:
+                os.replace(tmp.name, path.name, src_dir_fd=top, dst_dir_fd=top)
+            finally:
+                os.close(top)
+        finally:
+            (self.ws / tmp).unlink(missing_ok=True)
 
     def append(self, path, data, mode=None):
         # another session may have put a link there, and what it points at is not this workspace's

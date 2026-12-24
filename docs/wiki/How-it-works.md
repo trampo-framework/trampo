@@ -144,7 +144,8 @@ removes a folder only when that is provably its own replay; otherwise it touches
 An uncommitted edit to a file that origin also changed would stop the branch from moving. The sync takes such a file out
 of the way in three cases. Origin's copy already holds it, or did at some time; for a `.jsonl` or `.tsv` file it is enough
 that origin's copy holds every line. Or it only adds to origin's copy, or is an event ledger with lines origin lacks: what
-was added is copied under the git folder and put back once the branch has moved. Or origin's newest version of the file
+was added is copied under the git folder and put back once the branch has moved. Where git converts line
+ends, a ledger that git wrote with converted ends can then get its earlier lines twice. Or origin's newest version of the file
 came after the file was last written: the file is then moved to a folder under the git folder, which the sync names, and
 is not put back. When the sync stops before the branch has moved, or finds that a commit landed meanwhile, it puts back
 at once what was added, each line once, and an untracked file that origin's copy holds. A file that another session

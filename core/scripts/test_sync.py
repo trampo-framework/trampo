@@ -1004,8 +1004,58 @@ class PutBack(Case):
             (self.ws / self.NOTES).symlink_to(outside)
         with self.after_the_reset(link):
             code, text = self.sync()
-        self.assertEqual((code, outside.read_text()), (1, 'one\n'), text)
-        self.assertIn(f'{self.NOTES}: could not be put back', text)
+        self.assertEqual((code, outside.read_text(), self.held()), (0, 'one\n', self.BOTH), text)
+        self.assertFalse((self.ws / self.NOTES).is_symlink())
+
+    def converted(self):
+        self.tearDown()
+        self.setUp()
+        testenv.sh(self.ws, 'git', 'config', 'core.autocrlf', 'true')
+
+    def test_converted_line_ends_lose_and_double_no_line_when_nothing_fails(self):
+        self.converted()
+        for _ in range(2):
+            self.next_one_works()
+
+    def test_converted_line_ends_lose_and_double_no_line_when_a_step_fails(self):
+        for word in ('--keep', 'restore'):
+            with self.subTest(word):
+                self.converted()
+                text = self.sync_with(word)
+                self.assertEqual({rel: (self.ws / rel).read_bytes().decode() for rel in self.MINE}, self.MINE, text)
+                self.next_one_works()
+
+    def test_converted_line_ends_lose_and_double_no_line_when_a_commit_lands(self):
+        land = lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'})
+        self.converted()
+        text = self.sync_with('--keep', at=2, first=land)
+        self.assertEqual(self.held(), self.BOTH, text)
+        self.converted()
+        real, seen = sync.git, []
+
+        def git(cwd, *args):
+            if '--keep' in args and not seen:
+                seen.append(land())
+            return real(cwd, *args)
+        with unittest.mock.patch.object(sync, 'git', git):
+            self.next_one_works()
+
+    def test_a_line_another_session_adds_to_a_converted_ledger_doubles_none(self):
+        self.converted()
+
+        def add():
+            with (self.ws / self.LEDGER).open('a') as f:
+                f.write('{"late": 1}\n')
+        self.sync_with('--keep', first=add)
+        self.assertEqual(sorted((self.ws / self.LEDGER).read_text().splitlines()), ['{"late": 1}', '{"mine": 1}', '{"n": 1}'])
+
+    def test_a_good_sync_adds_only_the_lines_origin_lacks_each_with_its_break_and_keeps_a_plain_files_mode(self):
+        (self.ws / self.LEDGER).write_text(self.MINE[self.LEDGER].rstrip('\n'))
+        (self.ws / self.FRESH).write_text('{"n": 5}\n{"n": 6}\n\n{"mine": 2}\n{"n": 5}\n')
+        for rel in (self.FRESH, self.NOTES):
+            (self.ws / rel).chmod(0o600)
+        self.next_one_works()
+        self.assertEqual([(self.ws / rel).stat().st_mode & 0o077 != 0 for rel in (self.FRESH, self.NOTES)], [True, False])
 
     def test_a_mode_another_session_set_meanwhile_stays(self):
         self.sync_with('--keep', first=lambda: (self.ws / self.LEDGER).chmod(0o600))
