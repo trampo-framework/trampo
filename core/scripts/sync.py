@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import common
+from untrusted import walked
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
@@ -627,6 +628,7 @@ class Sync:
                 continue
             f = self.ws / path
             data = f.read_bytes() if f.is_file() else None
+            whole = data, f.stat().st_mode & 0o777 if data is not None else 0
             theirs = blob(self.ws, f'{self.origin}:{path}')
             have = out(self.ws, 'hash-object', '--', path) if data is not None else ''
             want = run(self.ws, 'rev-parse', '-q', '--verify', f'{self.origin}:{path}')[1].strip()
@@ -634,15 +636,15 @@ class Sync:
             if want == have or self.origin_held(path, have) or (theirs is not None and data and (
                     theirs.startswith(data) or (path.endswith(LINE_LOGS) and set(data.split(b'\n')) <= set(theirs.split(b'\n'))))):
                 bucket.append(path)
-                covered[path] = data
+                covered[path] = whole
             elif fnmatch.fnmatchcase(path, EVENT_LOGS) and theirs is not None and data:
                 carried.append((path, [l for l in data.split(b'\n') if l and l not in set(theirs.split(b'\n'))]))
                 bucket.append(path)
-                mine[path] = data
+                mine[path] = whole
             elif theirs is not None and data is not None and len(data) > len(theirs) and data.startswith(theirs):
                 kept.append(path)
                 bucket.append(path)
-                mine[path] = data
+                mine[path] = whole
             elif self.landed_after_written(path):
                 superseded.append(path)
                 if status != '??':
@@ -668,10 +670,10 @@ class Sync:
             (self.ws / path).unlink(missing_ok=True)
         if superseded:
             aside = self.aside('aside')
+            say(f'sets aside {len(superseded)} draft(s) origin landed after they were written: {aside}')
             for path in superseded:
                 (aside / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(self.ws / path), str(aside / path))
-            say(f'set aside {len(superseded)} draft(s) origin landed after they were written: {aside}')
         if tracked:
             out(self.ws, LITERAL, 'restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked)
 
@@ -696,31 +698,30 @@ class Sync:
                 if top is self.keep:
                     shutil.copy2(f, dest)
                 else:
-                    with dest.open('ab') as fh:
-                        fh.write(f.read_bytes())
+                    self.add_lines(f.relative_to(top), f.read_bytes())
             say(f'{verb}: {top}')
         self.keep = self.carry = None
         self.covered, self.mine = {}, {}
 
     def put_back(self):
         # by what each file holds now: a file still whole is left alone, and a line another session added stays
-        for path in (p for p, data in self.covered.items() if data is not None and not os.path.lexists(self.ws / p)):
+        for path, (data, mode) in self.covered.items():
             # origin holds it, so the next sync brings what this cannot write
             with contextlib.suppress(OSError):
-                self.append(path, self.covered[path])
+                if data is not None and not os.path.lexists(self.ws / path):
+                    self.append(path, data, mode)
         lost = []
-        for path, data in self.mine.items():
+        for path, (data, mode) in self.mine.items():
             try:
                 f = self.ws / path
                 now = f.read_bytes() if os.path.lexists(f) else b''
                 if now.startswith(data):
                     continue
                 if data.startswith(now):
-                    self.append(path, data[len(now):])
+                    self.append(path, data[len(now):], mode)
                 elif fnmatch.fnmatchcase(path, EVENT_LOGS):
                     there = set(now.split(b'\n'))
-                    missing = b''.join(l + b'\n' for l in data.split(b'\n') if l not in there)
-                    self.append(path, b'\n' * (missing != b'' and not now.endswith(b'\n')) + missing)
+                    self.add_lines(path, b''.join(l + b'\n' for l in data.split(b'\n') if l and l not in there))
                 else:
                     lost.append(f'{shown(path)}: could not be put back, as it changed meanwhile')
             except OSError as e:
@@ -730,10 +731,22 @@ class Sync:
         self.keep = self.carry = None
         self.covered, self.mine = {}, {}
 
-    def append(self, path, data):
-        (self.ws / path).parent.mkdir(parents=True, exist_ok=True)
-        with (self.ws / path).open('ab') as f:
+    def add_lines(self, path, lines):
+        now = (self.ws / path).read_bytes()
+        self.append(path, b'\n' * (lines != b'' and now[-1:] not in (b'', b'\n')) + lines)
+
+    def append(self, path, data, mode=None):
+        # another session may have put a link there, and what it points at is not this workspace's
+        *folders, name = Path(path).parts
+        top = walked(self.ws, folders, make=True)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=top)
+        finally:
+            os.close(top)
+        with open(fd, 'ab') as f:
             f.write(data)
+            if mode is not None:
+                os.fchmod(fd, mode)
 
     # another session can commit here at any point of a sync, and the reset would drop a commit that is not on origin
     def align(self, expected):
@@ -749,22 +762,25 @@ class Sync:
                 self.put_back()
                 return False
             out(self.ws, 'reset', '-q', '--keep', self.origin)
+            # origin's own files are in place now, so none it deleted may come back
+            covered, self.covered = self.covered, {}
             # a commit that landed inside the reset itself is put back
             before = out(self.ws, 'rev-parse', 'ORIG_HEAD')
             if before != expected:
                 if self.head() != out(self.ws, 'rev-parse', self.origin) or not ok(self.ws, 'reset', '-q', '--keep', before):
                     raise Stop(1, f'a commit landed during the reset; the branch is at {self.head()[:10]}, the commit is {before}')
+                self.covered = covered
                 self.put_back()
                 return False
-            # origin's own files are in place now, so none it deleted may come back
-            self.covered = {}
             self.restore_carried()
-        except (Stop, OSError) as e:
+        except (Stop, OSError, KeyboardInterrupt) as e:
             try:
                 self.put_back()
             except Stop as lost:
-                raise Stop(1, f'{e}\n{lost}' if str(lost) != str(e) else str(e)) from e
-            raise e if isinstance(e, Stop) else Stop(1, str(e)) from e
+                raise Stop(1, f'{str(e) or "interrupted"}\n{lost}' if str(lost) != str(e) else str(e)) from e
+            if isinstance(e, OSError):
+                raise Stop(1, str(e)) from e
+            raise
         return True
 
     def abandoned(self, folder):
