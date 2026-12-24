@@ -149,7 +149,10 @@ came after the file was last written: the file is then moved to a folder under t
 is not put back. When the sync stops before the branch has moved, or finds that a commit landed meanwhile, it puts back
 at once what was added, each line once, and an untracked file that origin's copy holds. A file that another session
 changed in between keeps that change. What the sync can't put back it names, with the folder of the copy. An edit to a
-tracked file that origin's copy or its history already holds is not put back then. Any other such edit stops the sync before the branch moves, with the files named; commits it
+tracked file that origin's copy or its history already holds is not put back then. A line that another session writes
+between the read of a file and its removal can be lost, with no copy. A second Ctrl-C, or a kill once the lines are set
+aside, leaves them only in the folder of the copy, under `.git/trampo-sync-carry/` or `.git/trampo-sync-keep/`, without a
+message. Any other such edit stops the sync before the branch moves, with the files named; commits it
 sent before that stay shared.
 
 A sync that was killed while it set up its replay leaves a worktree with a setup lock. A later sync removes it once that

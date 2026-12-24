@@ -965,7 +965,7 @@ class PutBack(Case):
                     code, text = self.sync()
                 self.assertEqual((code, seen, self.held()), (0, [self.MINE] * 2, self.BOTH), text)
 
-    def test_a_file_origin_deleted_stays_deleted_when_a_landed_commit_cannot_be_put_back(self):
+    def origin_deleted_one(self):
         self.theirs('v1', **{'gone.md': 'v1\n'})
         self.assertEqual(self.sync()[0], 0)
         self.theirs('v2', **{'gone.md': 'v2\n'})
@@ -973,6 +973,65 @@ class PutBack(Case):
         testenv.sh(self.other, 'git', 'commit', '-q', '-m', 'gone')
         testenv.sh(self.other, 'git', 'push', '-q')
         (self.ws / 'gone.md').write_text('v2\n')
+
+    def after_the_reset(self, then):
+        real = sync.git
+
+        def git(cwd, *args):
+            r = real(cwd, *args)
+            if '--keep' in args:
+                then()
+            return r
+        return unittest.mock.patch.object(sync, 'git', git)
+
+    def interrupt(self):
+        raise KeyboardInterrupt
+
+    def test_a_file_origin_deleted_stays_deleted_after_an_interrupt_once_the_branch_moved(self):
+        self.origin_deleted_one()
+        with self.after_the_reset(self.interrupt), self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        self.assertFalse((self.ws / 'gone.md').exists())
+        self.assertEqual(self.held(), self.BOTH)
+        self.next_one_works()
+
+    def test_a_link_put_there_after_the_reset_is_not_written_through(self):
+        outside = Path(self.tmp.name) / 'outside.md'
+        outside.write_text('one\n')
+
+        def link():
+            (self.ws / self.NOTES).unlink()
+            (self.ws / self.NOTES).symlink_to(outside)
+        with self.after_the_reset(link):
+            code, text = self.sync()
+        self.assertEqual((code, outside.read_text()), (1, 'one\n'), text)
+        self.assertIn(f'{self.NOTES}: could not be put back', text)
+
+    def test_a_mode_another_session_set_meanwhile_stays(self):
+        self.sync_with('--keep', first=lambda: (self.ws / self.LEDGER).chmod(0o600))
+        self.assertEqual(((self.ws / self.LEDGER).stat().st_mode & 0o777, self.held()), (0o600, self.MINE))
+
+    def test_a_private_file_is_never_open_to_others_while_it_is_written(self):
+        (self.ws / self.FRESH).chmod(0o600)
+        real, seen = os.fdopen, []
+
+        def fdopen(fd, *a, **k):
+            seen.append((os.fstat(fd).st_mode & 0o077, os.fstat(fd).st_size))
+            return real(fd, *a, **k)
+        with unittest.mock.patch.object(sync.os, 'fdopen', fdopen):
+            self.sync_with('--keep')
+        self.assertIn((0, 0), seen)
+
+    def test_an_interrupt_says_so_when_a_file_cannot_be_put_back(self):
+        def first():
+            (self.ws / self.FRESH).mkdir()
+            self.interrupt()
+        text = self.sync_with('--keep', first=first)
+        self.assertIn('interrupted', text)
+        self.assertIn(f'{self.FRESH}: could not be put back', text)
+
+    def test_a_file_origin_deleted_stays_deleted_when_a_landed_commit_cannot_be_put_back(self):
+        self.origin_deleted_one()
         text = self.sync_with('--keep', at=2, first=lambda: self.commit(self.ws, 'landed', **{'landed.md': 'l\n'}))
         self.assertFalse((self.ws / 'gone.md').exists(), text)
         self.next_one_works()
@@ -1034,10 +1093,8 @@ class PutBack(Case):
         self.assertEqual((code, self.held()), (0, self.BOTH), text)
 
     def test_an_interrupt_before_the_branch_moved_leaves_every_file_as_it_was(self):
-        def interrupt():
-            raise KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
-            self.sync_with('--keep', first=interrupt)
+            self.sync_with('--keep', first=self.interrupt)
         self.assertEqual((self.held(), self.rev('HEAD')), (self.MINE, self.before))
 
     def test_what_was_not_set_aside_yet_names_no_copy(self):

@@ -689,19 +689,11 @@ class Sync:
         return bool(landed) and f.is_file() and f.stat().st_mtime < int(landed)
 
     def restore_carried(self):
-        for top, verb in ((self.keep, 'kept uncommitted appends to origin\'s copy'), (self.carry, 'kept uncommitted event lines origin lacks')):
-            if not top:
-                continue
-            for f in (p for p in top.rglob('*') if p.is_file()):
-                dest = self.ws / f.relative_to(top)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                if top is self.keep:
-                    shutil.copy2(f, dest)
-                else:
-                    self.add_lines(f.relative_to(top), f.read_bytes())
-            say(f'{verb}: {top}')
-        self.keep = self.carry = None
-        self.covered, self.mine = {}, {}
+        tops = ((self.keep, "kept uncommitted appends to origin's copy"), (self.carry, 'kept uncommitted event lines origin lacks'))
+        self.put_back()
+        for top, verb in tops:
+            if top:
+                say(f'{verb}: {top}')
 
     def put_back(self):
         # by what each file holds now: a file still whole is left alone, and a line another session added stays
@@ -740,13 +732,19 @@ class Sync:
         *folders, name = Path(path).parts
         top = walked(self.ws, folders, make=True)
         try:
-            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=top)
+            flags, made = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, True
+            try:
+                fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=top)
+            except FileExistsError:
+                fd, made = os.open(name, flags, dir_fd=top), False
         finally:
             os.close(top)
-        with open(fd, 'ab') as f:
-            f.write(data)
-            if mode is not None:
+        with os.fdopen(fd, 'ab') as f:
+            os.umask(mask := os.umask(0o077))
+            # any other mode than git's own is one that another session set
+            if mode is not None and (made or os.fstat(fd).st_mode & 0o777 in (0o666 & ~mask, 0o777 & ~mask)):
                 os.fchmod(fd, mode)
+            f.write(data)
 
     # another session can commit here at any point of a sync, and the reset would drop a commit that is not on origin
     def align(self, expected):
@@ -774,6 +772,9 @@ class Sync:
                 return False
             self.restore_carried()
         except (Stop, OSError, KeyboardInterrupt) as e:
+            ends = run(self.ws, 'rev-parse', 'HEAD', self.origin)[1].split()
+            if ends[:1] == ends[1:]:
+                self.covered = {}
             try:
                 self.put_back()
             except Stop as lost:
