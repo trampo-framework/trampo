@@ -872,6 +872,19 @@ class ContinuedLines(Case):
         self.assertIsNone(self.bash(f'{SEND} {self.J} "x"', self.YES))
         self.assertEqual(1, len(self.lines()))
 
+    def test_a_call_read_again_as_the_shell_reads_it_counts_a_yes_once_and_logs_once(self):
+        read_twice = f"{SEND} # it's\nls"
+        self.assertTrue(hooks.misread_calls({'tool_name': 'Bash', 'tool_input': {'command': read_twice}}))
+        self.assertIsNone(self.bash(read_twice, self.YES))
+        self.assertEqual(1, len(self.lines()))
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text().replace('secret-read: block', 'secret-read: log'))
+        self.bash("cat .env # it's\nls")
+        self.assertEqual(1, len([r for r in self.log() if r.get('hook') == 'secret-read']))
+
+    def test_a_call_only_the_shells_reading_refuses_uses_no_yes(self):
+        self.assertIsNotNone(self.bash(f"{SEND} # it's\ngit config user.name X", self.YES))
+        self.assertEqual([], self.lines())
+
     def test_a_call_the_second_reading_refuses_uses_no_yes(self):
         asked = ('human', 'please draft it')
         self.assertIsNotNone(self.bash(SEND, asked))

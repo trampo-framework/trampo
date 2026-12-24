@@ -8,6 +8,7 @@ tell lets the call through; the boundary that refuses when unsure is git's pre-p
 import fnmatch
 import functools
 import glob
+import itertools
 import json
 import os
 import re
@@ -103,6 +104,15 @@ def normal_path(raw, cwd):
     return os.path.abspath(os.path.join(cwd, path)) if path and '\0' not in path else None
 
 
+def shell_texts(tool, given):
+    """Each shell text of a call on its own, since no quote crosses from one to the next."""
+    if not SHELL_TOOL.match(tool) or tool.lower() == 'powershell':
+        return []
+    code = given.get('code') if str(given.get('language') or 'shell').lower() in JOINS_LINES else ''
+    batch = [c.get('command') if isinstance(c, dict) else c for c in given.get('commands') or []]
+    return [str(text) for text in (given.get('command'), code, *batch) if text]
+
+
 def shell_text(tool, given):
     """The text a shell-capable tool was handed, or None for any other tool."""
     if not SHELL_TOOL.match(tool):
@@ -127,6 +137,12 @@ def joined_call(data):
     shell = str(given.get('language') or 'shell').lower() in JOINS_LINES
     one = {k: v if k == 'code' and not shell else fix(v) for k, v in given.items()}
     return {**data, 'tool_input': one} if one != given else None
+
+
+def misread_calls(data):
+    """A call for each text the checks misread, as the shell reads it."""
+    said = (said for text in shell_texts(str(data.get('tool_name') or ''), data.get('tool_input') or {}) for said in shellread.as_shells_read(text))
+    return [{**data, 'tool_input': {'command': text}} for text in dict.fromkeys(said)]
 
 
 class Place:
@@ -1346,6 +1362,10 @@ VAR_USE = re.compile(r'\$(\{#?)?(\w+)(:?\+)?')
 NO_OUTPUT = {'cp', 'mv', 'rm', 'ls', 'touch', 'chmod', 'chown', 'stat', 'test', '[', 'ln', 'mkdir', 'source', '.', 'echo', 'printf',
              'wc', 'file', 'claude', 'tee'}
 GIT_QUIET = {'add', 'commit', 'rm', 'mv', 'status', 'restore', 'checkout', 'reset', 'update-index', 'ls-files', 'check-ignore'}
+COMMIT_READS = ('-F', '-t', '--file', '--template', '--pathspec-from-file')
+COMMIT_TAKES = (*COMMIT_READS, '-m', '-C', '-c', '--message', '--author', '--date', '--fixup', '--squash', '--reuse-message', '--reedit-message',
+                '--cleanup', '--trailer')
+COMMIT_SHOWS = ('--dry-run', '--short', '--porcelain', '--long', '--null', '--patch')
 KEY_PATH = re.compile(r'(?:\.[A-Za-z_]\w*(?:\[-?\d+\])*)+')
 GREPS = {'grep', 'egrep', 'fgrep', 'rg'}
 GREP_VALUED = set('efmABCdDgtTjM')
@@ -1556,6 +1576,20 @@ def names_secret_file(text, toks, cwd):
     return bool(SECRET_FILE.search(text)) or any(secret_path(normal_path(t, cwd) or '') for t in dict.fromkeys(toks) if not t.startswith('-'))
 
 
+def commit_leak(toks, cwd):
+    """Whether a `git commit` takes text from a secret file, or prints the diff of one."""
+    if 'commit' not in toks[1:3]:
+        return False
+    whole = lambda t: next((o + t[len(t.partition('=')[0]):] for o in (*COMMIT_READS, *COMMIT_SHOWS, '--verbose')
+                            if len(t.partition('=')[0]) > 3 and o.startswith(t.partition('=')[0])), t)
+    opts, named = shellread.options([whole(t) for t in toks[toks.index('commit') + 1:]], COMMIT_TAKES)
+    read = [opts[o] for o in COMMIT_READS if o in opts]
+    read += [t.partition('<')[2] or after for t, after in zip(named, [*named[1:], '']) if re.match(r'\d*<(?![<(&])', t)]
+    if {'-p', '--patch'} & set(opts) or {'-v', '--verbose'} & set(opts) and {*COMMIT_SHOWS, '-z'} & set(opts):
+        read += named
+    return any(names_secret_file(f, [f], cwd) for f in read)
+
+
 def substituted_leak(stage, cwd):
     """A command substitution or process substitution that reads a secret file. What it reads may reach the screen through
     the command around it, so no exemption of that command applies."""
@@ -1580,6 +1614,8 @@ def stage_leak(stage, cwd):
         return None
     prog = toks[0].rsplit('/', 1)[-1]
     in_place = prog == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', w) for w in toks[1:])
+    if prog == 'git' and commit_leak(toks, cwd):
+        return SECRET_READ
     if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
         return None
     if names_secret_file(stage, toks[1:], cwd):
@@ -1873,7 +1909,9 @@ def secret_what(tool, given, cwd):
             return None
         # another tool may join several texts or hold another language, where these lines are no heredoc
         one_text = tool.lower() == 'bash' and not given.get('code') and not given.get('commands')
-        readings = map(data_bodies_muted, one_text and notes_apart(cmd) or [cmd])
+        misread = (said for text in shell_texts(tool, given) for said in shellread.as_shells_read(text, stages=True))
+        # lazily, so that an error in a later reading never drops the answer of the first
+        readings = (data_bodies_muted(half) for text in itertools.chain([cmd], misread) for half in (one_text and notes_apart(text) or [text]))
         return next(filter(None, (shell_leak(c, cwd) or (leak_after_a_move(c, [cwd], set()) if MOVE.search(c) else None) for c in readings)), None)
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
@@ -1918,31 +1956,34 @@ def gate_why(data, last=lambda *call: None):
     a gated command whose subject stands on the next line is judged by its joined form."""
     PENDING.clear()
     began, one, held = time.monotonic(), joined_call(data), []
+    misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
 
     def read(call):
-        READING[:] = [Reading()] if one else []
+        READING[:] = [Reading()] if one or misread else []
         held.extend(READING)
         try:
             return read_call(call)
         finally:
             READING.clear()
 
-    def read_joined():
+    def read_again(call):
         """(whether it came to its end, its answer)"""
         try:
-            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: read(one))
+            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: read(call))
         except (Exception, OutOfTime):
             return False, None
 
-    common.LOGGED = set() if one else None
+    common.LOGGED = set() if one or misread else None
     why = read(data)
     # both forms, since joining can make a << and the end of a text is stripped
     exact = one and not shellread.CONFUSES.search('\n'.join(shell_text(call['tool_name'], call['tool_input']) for call in (data, one)))
     if exact and why and held[0].unnamed:
-        done, said = read_joined()
+        done, said = read_again(one)
         why = said or (None if done and held[0].unnamed in [(ws, line['gate']) for ws, _, line in held[1].yeses] else why)
     elif one and not why:
-        why = read_joined()[1]
+        why = read_again(one)[1]
+    for call in misread:
+        why = why or read_again(call)[1]
     common.LOGGED = None
     if not why and PENDING:
         ws, *others = dict.fromkeys(p[0] for p in PENDING)

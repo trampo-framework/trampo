@@ -136,6 +136,7 @@ class Writes(unittest.TestCase):
         self.assertEqual(sr.commands('cat <<E\n"it\'s" $(b "c d") \\$(no) `e`\nE'), [['cat'], ['b', 'c d'], ['e']])
         self.assertEqual(sr.commands("cat <<A <<'B'\nit's $(a)\nA\n$(no)\nB\nc"), [['cat'], ['a'], ['c']])
         self.assertEqual(sr.commands('cat <<E\na \\\nE\nb\nE\nc'), [['cat'], ['c']])
+        self.assertEqual(sr.commands('cat <<E\na \\\n\\\nE\nb\nE\nc'), [['cat'], ['c']])
         for text in ('echo $((1<<2))\nb\n2', 'echo ${x:1<<2}\nb\n2', 'a[1<<2]=3\nb\n2]=3', 'cat <<E\nb'):
             self.assertIn(['b'], sr.commands(text), text)
 

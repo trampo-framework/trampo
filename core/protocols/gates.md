@@ -347,9 +347,31 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   that the text as written refuses: a gated command with its item on the next line (`./send.sh \` and then the item), when
   the item has its yes and the command holds no quote, `#`, backtick, `$`, `<<` or unusual space. PowerShell text and
   code in another language are read only as written.
-  What the one-line form of a command gets past a check, its split form may too. A command after a comment that ends in
-  a backslash is missed by the `secret-read` check. A second reading that is not done 10 seconds into the hook is
+  What the one-line form of a command gets past a check, its split form may too. A second reading that is not done 10 seconds into the hook is
   dropped, so a very long command that only this reading would refuse goes through.
+- A shell command is read once more, as bash and zsh read it, where a check would otherwise take for text something they
+  run (new). In that reading a comment ends at its line whatever quotes it holds, a quote in a string, a comment or a heredoc
+  opens nothing outside it, and `<<` starts a heredoc only where a shell starts one: not in `${ }`, `$(( ))`, `$[ ]`, an array,
+  a string or a comment, not as `<<<`, and not when the `$( )` or the backquotes around it end first. A delimiter ends only
+  at a space, a tab, a line break or an operator, so a carriage return belongs to it. bash and zsh differ on `$( )` around a
+  heredoc and on `((`: both ways are read. In `[[ ]]` an opener is read as one, though both shells call it a syntax error and
+  run nothing. The reading only adds refusals and is dropped when it is not done 10 seconds into the hook. PowerShell text and code in
+  another language get none.
+  A text given to `bash -c` or `eval` is read this way too, and so is the body of every heredoc, since the shell that gets it
+  may stand on another line or behind a variable. Two bodies are left out: one that its own line only stores, prints or
+  records (`cat`, `tee`, `git commit`, `git tag`, with no pipe, substitution, shell or `\` at the end on that line), and one that becomes a quoted
+  argument (`"$(cat <<'E' ...)"`). So a
+  script that a note writes and a later command runs is judged as before this reading.
+  Still missed: a read or a write in backquotes inside backquotes; a `cp` onto a control file
+  with a comment after it, inside a heredoc or a `bash -c` text; a comment that ends in `\` before a read, in a note that
+  `{ cat <<'E' ... }` prints into a shell on a later line; and in bash 3.2 only, what follows a `$( )` in double quotes whose comment holds a quote, or a `"${x:-...}"` that holds one. That bash takes the quote
+  for a real one, so it ends the string later than zsh and this reading do: `echo "$(true # '`, then `)"' )"`, then
+  `cat .env # '`; and `echo "${x:-'"'}"; cat .env # "`.
+- The `secret-read` check refuses a `git commit` that takes text from a secret file (`-F`, `--file`, `-t`, `--template`,
+  `--pathspec-from-file`, or `-F - < .env`) or that prints the diff of one it names (`-p .env`, `--dry-run -v .env`) (new). Known ways
+  past: the other git commands that print a diff beside their work, such as `git status -v` and `git add -p .env`, since the check
+  takes `status`, `add`, `checkout`, `restore` and `reset` for commands that print no content; and a commit that names no such file
+  and prints or stores one through git's own configuration (`commit.template`, `commit.verbose`) or a variable.
 - The `secret-read` check does not count a secret file's name in a note: the body of a
   closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
   - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
@@ -361,8 +383,7 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
   In a call of a listed form a read beside the note is refused. Any other call is judged as before, names in its notes
   included, so a text written through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the
-  runtime's file tool. Still missed there: a read after a note with an odd quote, such as `head` of such a file after a
-  note that says `echo it isn't so`.
+  runtime's file tool.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the
@@ -372,7 +393,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   in single quotes that names a command in backticks passes in a worker, and so does a group inside a text given to a
   shell: `bash -c '(launchctl load x)'`. Still missed: a command in a heredoc whose body
   is given to a shell, or in a `case` inside a substitution that is an argument (`cat "$(case a in a) ...;; esac)"`,
-  `cat <(case a in a) ...;; esac)`); a control file written, or a push piped, in backticks or a quoted substitution; and
+  `cat <(case a in a) ...;; esac)`); a control file written in backticks whose last word is the
+  file (``x=`echo x > constitution.md` ``), or in a substitution through a variable (`x=$(F=constitution.md; echo x > $F)`); a push piped in backticks or a quoted substitution; and
   zsh's own forms `repeat 3 { }`, `=( )`, `{x}` with no spaces and `if [[ ]] { }`.
 - **A `cd` or `pushd` that fails leaves the shell where it was.** When its folder can't be entered at the moment the gate
   looks, what follows is judged in both folders and the stricter answer counts. What only runs when the `cd` worked is not:
