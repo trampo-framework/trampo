@@ -18,12 +18,12 @@ One line per tool command an item's worker needs, run by `run.py probe <item> --
 sandbox before any dispatch: `- <item>: <command>`. Every failure goes in the one ask below.
 
 ## Questions
-Numbered, each with a default. Name the items a question holds: one that names none holds every item.
-`1. none` when there is no question.
+Each with a default. A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item,
+and a line `<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Write `1. none` when there is none:
+any other line here, this text too, or a number used twice, stops every dispatch.
 
 ## Answers
-`<number>. <answer>`, with who answered and where (a typed message, or an ask-slot reply by an approver). Dispatch refuses an
-item while a question that holds it has no line of its number here or under Accepted defaults, or one that is still open.
+`<number>. <answer>`, with who answered and where (a typed message, or an ask-slot reply by an approver).
 
 ## Accepted defaults
 Questions the owner left to the default: `<number>. <default>`.

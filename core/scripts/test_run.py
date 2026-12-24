@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import date
 from unittest import mock
 from pathlib import Path
 
@@ -475,37 +476,42 @@ class OpenPoints(DispatchWorld):
                     self.assertIn(f'gate "{loose}', said)
                     self.assertNotIn('gate "deploy', said)
 
-    def test_a_question_holds_the_items_it_names_or_every_item_until_its_number_is_answered(self):
-        ask = '1. Which regions does the export of W-1 cover? Default: all.\n'
-        held = (('names the item', dict(questions=ask)),
-                ('names several', dict(questions='1. Do W-3 and W-1 share a file?\n')),
-                ('names none', dict(questions='1. Which regions?\n')),
+    def test_a_question_holds_the_items_before_its_colon_or_every_item_until_its_number_is_answered(self):
+        ask = '1. W-1: Which regions? Default: all.\n'
+        held = (('the item', dict(questions=ask)),
+                ('several items', dict(questions='1. W-3, W-1: Which regions?\n')),
+                ('no item', dict(questions='1. Which regions?\n')),
+                ('no item and a colon', dict(questions='1. Which regions: all?\n')),
+                ('another item in the text', dict(questions='1. Which regions? Default: as W-3 has them\n')),
+                ('a range', dict(questions='1. W-2 to W-3: Which regions?\n')),
+                ('an item outside the run', dict(questions='1. W-3, W-9: Which regions?\n')),
+                ('a word beside the item', dict(questions='1. for W-3: Which regions?\n')),
                 ('starts with none', dict(questions='1. None of the regions? Which regions then?\n')),
-                ('names a longer id only', dict(questions='1. Which regions for W-10 and W-1.2?\n')),
-                ('marks around the number', dict(questions='**1.** Which regions?\n')),
-                ('named on a wrapped line', dict(questions='1. Which regions, for\n   W-1 and W-3?\n')),
                 ('no answers heading', dict(questions=ask, answers=None, defaults=None)),
                 ('another number answered', dict(questions=ask, answers='2. all\n11. all\n')),
                 ('the number only in prose', dict(questions=ask, answers='Robin Vale settled 1. of these, and the 1 below\n')),
+                ('an answer in another form', dict(questions=ask, answers='- 1) all\n')),
                 ('the answer is empty', dict(questions=ask, answers='1.\n')),
                 ('the answer is open', dict(questions=ask, answers='1. TBC\n')),
                 ('the answer is open after who gives it', dict(questions=ask, answers='1. Robin Vale: to be confirmed\n')),
                 ('the answer is open with a reason', dict(questions=ask, answers='1. TBC: Robin Vale is away\n')),
                 ('the default is open', dict(questions=ask, defaults='1. ?\n')),
-                ('the second of two', dict(questions='1. Which format?\n' + ask.replace('1.', '2.', 1), answers='1. plain\n')),
-                ('prose after it names another item', dict(questions='1. Which regions?\n\nW-3 has none.\n')))
+                ('the second of two', dict(questions='1. Which format?\n 2. Which regions?\n', answers='1. plain\n')),
+                ('in a second section', dict(questions='1. none\n\n## Questions (open):\n2. Which regions?\n')),
+                ('a heading in other letters', dict(questions=None, defaults='\n## QUESTIONS:\n1. Which regions?\n')))
         free = (('heading missing', dict(questions=None)),
-                ('none', dict(questions='None.\n')),
-                *((f'numbered {said}', dict(questions=f'1. {said}\n')) for said in ('none', 'None', 'NONE.', 'none.')),
-                ('names another item', dict(questions='1. Which regions for W-3?\n')),
-                ('names another on a wrapped line', dict(questions='1. Which regions, for\n   W-3?\n')),
+                ('heading empty', dict(questions='')),
+                *((f'said {said}', dict(questions=f'{said}\n'))
+                  for said in ('None.', '- none', '**None**', '1. none', '1. None', '1. NONE.', '1) none')),
+                ('another item', dict(questions='1. W-3: Which regions?\n')),
+                ('other items and a wrapped line', dict(questions='1. W-2, W-3: Which regions,\nas W-1 has them\n\n   or all?\n')),
+                ('a smaller heading', dict(questions='1. none\n', defaults='\n### Questions\n1. Which regions?\n')),
                 ('answered', dict(questions=ask, answers='1. Robin Vale, run session: all\n')),
-                ('answered in a list', dict(questions=ask, answers='- 1) all\n')),
                 ('answered on a wrapped line', dict(questions=ask, answers='1. Robin Vale:\n   all\n')),
+                ('answered in a second section', dict(questions=ask, answers='2. all\n\n## answers\n1. all\n')),
                 ('defaulted', dict(questions=ask, defaults='1. all\n')),
                 ('open in one place and settled in the other', dict(questions=ask, answers='1. TBC\n', defaults='1. all\n')),
-                ('numbered choices under it', dict(questions=ask + '   1. all\n   2. the north\n', answers='1. all\n')),
-                ('prose with a number', dict(questions='The 3 items share 1 format.\n')))
+                ('numbered choices under it', dict(questions=ask + '   1. all\n   2. the north\n', answers='1. all\n')))
         for want, states in ((1, held), (0, free)):
             for state, record_of in states:
                 with self.subTest(state):
@@ -513,24 +519,86 @@ class OpenPoints(DispatchWorld):
                     said = self.go(status=want)
                     if want:
                         self.assertIn('W-1 cannot start', said)
-                        self.assertRegex(said, r'question [12] "(Which regions|None of the regions|Do W-3)')
+                        self.assertRegex(said, r'question [12] "[^"]*[Ww]hich regions')
+                        self.assertIn(run.QUESTION_RULE, said)
+
+    def test_a_line_under_questions_that_cannot_be_read_holds_every_item_and_is_quoted(self):
+        for line in ('- Which regions?', '| 1 | Which regions? |', 'Q1. Which regions?', '(1) Which regions?', '1) Which regions?',
+                     '1.Which regions?', '### 1. Which regions?', '**1.** Which regions?', '1.', 'Which regions?', 'none?'):
+            for before in ('', '1. W-3: Which title?\n\n'):
+                with self.subTest(line, before=before):
+                    self.ready(questions=f'{before}{line}\n', answers='1. all\n')
+                    said = self.go(status=1)
+                    self.assertIn(f'question line "{line}"', said)
+                    self.assertIn(run.QUESTION_RULE, said)
+                    self.assertNotIn('Also open', said)
+
+    def test_two_questions_with_one_number_hold_every_item_even_with_an_answer(self):
+        for questions in ('1. W-3: Which title?\n1. W-2: Which regions?\n', '1. Which title?\n\n## Questions\n1. Which regions?\n'):
+            with self.subTest(questions):
+                self.ready(questions=questions, answers='1. all\n')
+                self.assertIn('question number 1 stands on more than one question', self.go(status=1))
+
+    def test_every_section_of_a_heading_is_read(self):
+        self.team('run:\n  allowed_domains:\n    - api.example.test\n')
+        more = '- W-2: none\n\n## {} (second):\n- W-1: none\n'.format
+        self.ready(hosts=more('hosts'), domain=more('domain VALUES'), gates=more('Gates'))
+        self.assertIn('--bg', self.go())
+
+    def test_marks_around_a_gates_answer_or_its_opening_word_do_not_matter(self):
+        self.grant(('2026-01-05 test deploys', ''))
+        for answer in ('`yes Robin Vale, run session`', '**yes** Robin Vale, run session', '`yes` **Robin Vale**, run session', '`after done`',
+                       '**after done**.', '`grant 2026-01-05 test deploys`', '**grant** `2026-01-05 test deploys`'):
+            with self.subTest(answer):
+                self.ready(gates=f'- W-1: **deploy to test**: {answer}\n')
+                self.assertIn('--bg', self.go())
+        self.ready(gates='- W-1: deploy to test: `yes`\n')
+        self.assertIn('deploy to test', self.go(status=1))
+
+    def test_a_grant_stands_on_the_day_it_expires(self):
+        self.grant(('2026-01-05 test deploys', f'Expires: {date.today().isoformat()}'))
+        self.ready(gates='- W-1: deploy to test: grant 2026-01-05 test deploys\n')
+        self.assertIn('--bg', self.go())
+
+    def test_a_grants_file_that_cannot_be_decoded_lets_no_grant_stand_and_stops_nothing_else(self):
+        self.grant(('2026-01-05 test deploys', ''))
+        f = self.ws / 'memory/shared/grants.md'
+        f.write_bytes(f.read_bytes() + b'\xff\n')
+        self.ready(gates='- W-1: deploy to test: grant 2026-01-05 test deploys\n')
+        self.assertIn('the gate "deploy to test', self.go(status=1))
+        self.ready()
+        self.assertIn('--bg', self.go())
+
+    def test_the_approver_of_a_gate_is_read_from_the_teams_agreed_settings(self):
+        origin = Path(self.tmp.name) / 'origin'
+        testenv.sh(self.ws, 'git', 'init', '-q', '--bare', '-b', 'main', str(origin))
+        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'settings')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'origin', str(origin))
+        testenv.sh(self.ws, 'git', 'push', '-q', '-u', 'origin', 'main')
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('  - Robin Vale\n', '  - Tin Agent\n', 1))
+        self.ready(gates='- W-1: deploy to test: yes Tin Agent, run session\n')
+        self.assertIn('Robin Vale can approve it', self.go(status=1))
+        self.ready(gates='- W-1: deploy to test: yes Robin Vale, run session\n')
+        self.assertIn('--bg', self.go())
 
     def test_the_refusal_lists_once_what_is_open_for_the_items_that_have_not_started_and_the_settled_one_starts(self):
         self.write({'op': 'move', 'item': 'W-3', 'to': 'Intake', 'why': 'dispatched'})
-        self.ready(questions='1. Which regions?\n2. Which title for W-2?\n3. Which footer for W-3?\n', answers='1. all\n',
+        self.ready(questions='1. Which regions?\n2. W-2: Which title?\n3. W-3: Which footer?\n', answers='1. all\n',
                    gates='- W-1: post the notice: Robin Vale\n- W-3: change the footer: Robin Vale\n',
                    domain='- W-1: none\n- W-2: format: TBC\n')
         said = self.go(status=1)
         own, others = said.split('Also open')
         self.assertIn('post the notice', own)
         self.assertNotIn('W-2', own)
-        for point in ('W-2', 'question 2 "Which title for W-2?"', 'no line under ## Gates', 'the value "format: TBC"'):
+        for point in ('W-2', 'question 2 "W-2: Which title?"', 'no line under ## Gates', 'the value "format: TBC"'):
             self.assertIn(point, others)
         for settled in ('Which regions', 'footer', 'post the notice'):
             self.assertNotIn(settled, others)
         self.ready(questions='1. Which title?\n', gates='- W-1: none\n')
         self.assertEqual(self.go(status=1).count('Which title?'), 1)
-        self.ready(questions='1. Which title for W-2?\n', gates='- W-1: none\n')
+        self.ready(questions='1. W-2: Which title?\n', gates='- W-1: none\n')
         self.assertIn('--bg', self.go())
 
     def test_a_gate_two_items_share_is_listed_for_both(self):
@@ -564,7 +632,7 @@ class OpenPoints(DispatchWorld):
         self.assertNotIn('Also open', self.go(status=1))
 
     def test_a_missing_line_of_another_item_is_named_by_its_heading_whatever_holds_the_item_itself(self):
-        for own in (dict(domain='- W-1: format: TBC\n'), dict(domain='- W-3: none\n'), dict(domain='- W-1: none\n', questions='1. Which title for W-1?\n')):
+        for own in (dict(domain='- W-1: format: TBC\n'), dict(domain='- W-3: none\n'), dict(domain='- W-1: none\n', questions='1. W-1: Which title?\n')):
             with self.subTest(own):
                 self.ready(hosts='- W-1: none\n- W-3: none\n', **own)
                 also = self.go(status=1).split('Also open')[1]
@@ -579,6 +647,7 @@ class OpenPoints(DispatchWorld):
         for f in ('core/templates/readiness.md', 'core/skills/readiness/SKILL.md', 'docs/agents.md'):
             text = ' '.join((HERE.parent.parent / f).read_text().split())
             self.assertIn(run.GATE_RULE, text, f)
+            self.assertIn(run.QUESTION_RULE, text, f)
             for heading in (run.GATES, run.QUESTIONS, *run.SETTLED):
                 self.assertIn(heading, text, f)
 

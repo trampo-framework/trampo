@@ -26,7 +26,7 @@ and blockers.md. Dispatch needs `Verdict: READY` (or READY FOR the item) on the 
 a line under its `## Hosts` naming the hosts the item dials (the worker gets those and no others), a line
 under its `## Domain values` settling each value the item's criteria leave open, or saying none, a line under its
 `## Gates` settling each gated action the item reaches (`yes <approver>, <where>`, `grant <heading>` or `after done`),
-or saying none, and an answer or an accepted default for each question that names the item, or names none. The gates
+or saying none, and an answer or an accepted default for each question that holds the item. The gates
 line opens nothing: each gate still checks for itself. Every credential probe under `run:` in workspace.yaml must hold
 first (credentials_unproven).
 
@@ -1243,10 +1243,10 @@ HOSTS = '## Hosts'
 
 
 def under(run, heading):
-    """The lines under a heading of the run's readiness record."""
+    """The lines under every section of this heading in the run's readiness record."""
     f = run.dir / 'readiness.md'
-    part = re.search(rf'(?ms)^{heading}\s*$(.*?)(?=^## |\Z)', f.read_text(encoding='utf-8') if f.is_file() else '')
-    return part.group(1).splitlines() if part else []
+    return ''.join(re.findall(rf'(?ims)^{heading}[ \t:]*(?:\([^)\n]*\))?[ \t:]*$(.*?)(?=^## |\Z)',
+                              f.read_text(encoding='utf-8') if f.is_file() else '')).splitlines()
 
 
 def item_hosts(run, item):
@@ -1310,51 +1310,61 @@ def domain_problem(run, item):
 GATES, QUESTIONS, SETTLED = '## Gates', '## Questions', ('## Answers', '## Accepted defaults')
 GATE_RULE = ('A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in '
              'memory/shared/grants.md, or `after done` for a step that comes after the item is done')
+QUESTION_RULE = ('A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line '
+                 '`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it')
+MARKS = re.compile(r'[`*]|__')
 GATE_ANSWER = re.compile(r'(?is).+?:\s*(yes|grant|after done)\b(.*)')
-NUMBERED = re.compile(r'[-*_\s]*(\d+)[*_]*[.):][*_]*(?:\s+(.*))?')
+NUMBERED = re.compile(r' {0,2}(\d+)\.\s+(\S.*)')
 
 
 def says_none(text):
-    return text.strip(' .*_`').lower() == 'none'
+    return bool(re.fullmatch(r'[-+*_`\s\d.)]*none[*_`\s.]*', text, re.I))
 
 
 def gate_settled(entry, approvers, standing):
     """Whether the entry names a recorded yes, a standing grant or a step after the item, or says none."""
-    m = GATE_ANSWER.fullmatch(entry)
+    m = GATE_ANSWER.fullmatch(MARKS.sub('', entry))
     if not m:
         return says_none(entry)
-    word, rest = m.group(1).lower(), m.group(2).strip(' ,.`')
+    word, rest = m.group(1).lower(), m.group(2).strip(' ,.')
     if word == 'grant':
-        return any(common.same(rest, title) for title in standing)
+        return any(common.same(rest, MARKS.sub('', title)) for title in standing)
     if word == 'after done':
         return not rest or not left_open(rest)
     return any(re.match(rf'{re.escape(a)}(?!\w)', rest, re.I) and not left_open(rest[len(a):]) for a in approvers)
 
 
 def numbered(run, heading):
-    """Each numbered line under the heading as [number, text], with the lines that carry it on."""
-    said, depth, going, after_blank = [], None, False, False
+    """Each numbered line under the heading as [number, text], what carries it on included, and the lines that are neither."""
+    said, unread, after_blank = [], [], True
     for line in under(run, heading):
-        indent, m = len(line) - len(line.lstrip()), NUMBERED.fullmatch(line)
-        if m and (depth is None or indent <= depth):
-            depth, going = indent if depth is None else depth, True
-            said.append([int(m.group(1)), m.group(2) or ''])
+        m = NUMBERED.fullmatch(line)
+        if m:
+            said.append([int(m.group(1)), m.group(2)])
         elif line.strip():
-            going = going and (indent > depth or not after_blank)
-            if going:
+            if said and (line[0].isspace() or not after_blank):
                 said[-1][1] += ' ' + line.strip()
+            else:
+                unread.append(line.strip())
         after_blank = not line.strip()
-    return said
+    return said, unread
 
 
 def open_questions(run):
-    """(question, the items of the run it holds) for each one with no settled answer or default of its number."""
-    settled = {n for heading in SETTLED for n, text in numbered(run, heading) if not (left_open(text) or left_open(f': {text}'))}
-    items = list(run.ledger())
-    for n, text in numbered(run, QUESTIONS):
-        if text and not says_none(text) and n not in settled:
-            named = [i for i in items if re.search(rf'(?<![\w#-])(?<!\w[.:]){re.escape(i)}(?![\w-]|[.:#]\w)', text, re.I)]
-            yield f'question {n} "{shown(text, 200)}"', named or items
+    """(question, the items of the run it holds) for each one that is not settled or cannot be read."""
+    settled = {n for heading in SETTLED for n, text in numbered(run, heading)[0] if not (left_open(text) or left_open(f': {text}'))}
+    items, (asked, unread) = list(run.ledger()), numbered(run, QUESTIONS)
+    asked = [(n, text) for n, text in asked if not says_none(text)]
+    for line in unread:
+        if not says_none(line):
+            yield f'question line "{shown(line, 200)}"', items
+    for n, times in collections.Counter(n for n, _ in asked).items():
+        if times > 1:
+            yield f'question number {n} stands on more than one question', items
+    for n, text in asked:
+        if n not in settled:
+            named = [i.strip() for i in text.partition(':')[0].split(',')]
+            yield f'question {n} "{shown(text, 200)}"', named if set(named) <= set(items) else items
 
 
 def asked_points(run, item, approvers, standing):
@@ -1378,12 +1388,16 @@ def line_points(run, item):
 def unsettled(run, item):
     """Why the run's readiness record holds the item, with what is open for the items that have not started, or None."""
     cfg = approval.approved_config(run.ws)
-    known = common.listed(cfg, 'approvers'), [g['title'] for g in approval.standing(run.ws, cfg)]
+    try:
+        standing = [g['title'] for g in approval.standing(run.ws, cfg)]
+    except UnicodeDecodeError:
+        standing = []
+    known = common.listed(cfg, 'approvers'), standing
     mine, phases, others = asked_points(run, item, *known), run.phases(), {}
     why = [w for w in (hosts_problem(run, item), domain_problem(run, item)) if w]
     if mine:
-        why.append(f'{item} cannot start: sessions/{run.name}/readiness.md leaves open {"; ".join(mine)}. A question is settled by '
-                   f'a line of its number under {" or ".join(SETTLED)}. The line under {GATES} is "- {item}: <action>: <how it is '
+        why.append(f'{item} cannot start: sessions/{run.name}/readiness.md leaves open {"; ".join(mine)}. '
+                   f'{QUESTION_RULE}. The line under {GATES} is "- {item}: <action>: <how it is '
                    f'settled>; <action>: ...", or "- {item}: none". {GATE_RULE}')
     if not why:
         return None

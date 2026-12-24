@@ -90,8 +90,11 @@ memory/shared/grants.md, or `after done` for a step that comes after the item is
 merge, whose yes names a change request that does not exist yet. Anything else is open: a bare name says who can say yes,
 not that they did. The line opens nothing: every gate still checks for itself, and an action that needs its typed yes
 still waits for it.
-Number each line under `## Questions` and name the items it holds: one that names none holds every item, and
-`1. none` is no question. It is settled by a line of the same number under `## Answers` or `## Accepted defaults` whose text is not itself open as above.
+A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line
+`<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it, unless that answer is itself open as above.
+Only ids of the run before the first colon, with commas between, count as items: a range holds every item. A question may
+run on over indented lines, or lines directly below it. Any other text under `## Questions` but `1. none`, and a number
+on two questions, holds every item too.
 `run.py dispatch` refuses an item with an open gate, no gates line, an open question or a host that is not under
 `run: allowed_domains`, and lists with it what is open for the items that have not started, their hosts, domain values and
 missing lines included: put all of it in one ask. Settled items start meanwhile.
