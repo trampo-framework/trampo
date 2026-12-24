@@ -60,8 +60,8 @@ Known limits.
    not withdrawn, and a bare yes. A yes with a condition is a new question.
 3. **A standing grant.** See below.
 
-When the hook reads a yes it writes an `approve` line to the ledger with a hash of the message it read. An
-unanswered ask is a no.
+The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
+line to the ledger with a hash of the message it read. An unanswered ask is a no.
 
 ## What is gated
 

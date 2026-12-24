@@ -1688,7 +1688,7 @@ def approvals(ws):
     """The approve lines the gate hook wrote, newest last: the reference a commit's Approved-by line carries is the id."""
     rows = [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('via') in ('typed', 'bridge')][-20:]
     return '\n'.join(f"{e.get('event_id')}  {e.get('ts')}  {shown(e.get('by'), 40)}  {shown(e.get('gate'), 40)}  {shown(e.get('key'), 60)}"
-                     for e in rows) or 'no approvals recorded in this workspace'
+                     for e in rows) or 'no approvals recorded in this workspace: a yes usually comes here at the first try of its action, not before'
 
 
 def journal(ws, a):
