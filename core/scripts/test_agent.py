@@ -3063,6 +3063,34 @@ class Foundation(World):
         self.assertTrue(agent.program(self.bot, cfg, 'launch', 'W-1')[0])
         self.assertEqual(self.sent(), ['W-1'])
 
+    def test_a_worker_can_be_stopped_and_none_started_while_a_record_of_a_run_cannot_be_read(self):
+        stop = self.bot / 'agents/stop.sh'
+        stop.write_text('#!/bin/sh\necho stopped\n')
+        stop.chmod(0o755)
+        cfg = {**agent.spec(self.bot, 'card-agent'), 'stop': 'agents/stop.sh'}
+        for folder, name, text in (('W-1', 'run-ledger', None), ('old', 'run-ledger', None), ('old', 'phase-log', None), ('old', 'run-ledger', b'\xff\xfe')):
+            with self.subTest(folder=folder, name=name, text=text):
+                record = self.bot / 'sessions' / folder / f'{name}.md'
+                record.parent.mkdir(parents=True, exist_ok=True)
+                ledger = record.with_name('run-ledger.md')
+                if name == 'phase-log':
+                    ledger.write_text('| W-1 | a title | | | | | |\n')
+                record.write_bytes(text) if text else record.mkdir()
+                self.assertEqual(agent.program(self.bot, cfg, 'stop', 'W-1'), (True, 'stopped'))
+                self.assertFalse(agent.program(self.bot, cfg, 'launch', 'W-1')[0])
+                record.unlink() if text else record.rmdir()
+                ledger.unlink(missing_ok=True)
+        self.assertEqual(self.sent(), [])
+        self.assertTrue(agent.program(self.bot, cfg, 'launch', 'W-1')[0])
+
+    def test_a_stop_is_still_refused_for_an_item_a_run_works_on_or_a_folder_with_a_run_ledger(self):
+        cfg, folder = agent.spec(self.bot, 'card-agent'), self.bot / 'sessions/old'
+        folder.mkdir(parents=True)
+        (folder / 'run-ledger.md').write_text('| W-1 | a title | | | | | |\n')
+        (folder / 'phase-log.md').write_text('2026-01-05T10:00Z W-1 Open -> Coding  started\n')
+        self.assertIn('belongs to the run old', agent.program(self.bot, cfg, 'stop', 'W-1')[1])
+        self.assertIn('holds the records of a run', agent.program(self.bot, cfg, 'stop', 'old')[1])
+
     def test_a_paused_agent_of_every_kind_does_nothing_on_its_tick(self):
         world = Path(self.tmp.name) / 'world'
         seen = lambda: {p: p.read_bytes() for p in world.rglob('*') if p.is_file()}

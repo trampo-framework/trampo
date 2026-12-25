@@ -1651,8 +1651,16 @@ def needs_lines(ws, everything, bad, kinds, shown_sids, windowed):
     return out
 
 
-def report(ws, since=None, until=None):
+TEXTS = ('cause', 'prompt_origin', 'outcome', 'ask_kind', 'kind', 'subject')
+
+
+def report_events(ws):
     everything, bad = load_events(ws)
+    return [{k: v for k, v in e.items() if k not in TEXTS or isinstance(v, str)} for e in everything], bad
+
+
+def report(ws, since=None, until=None):
+    everything, bad = report_events(ws)
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
     label_checks = {e.get('sid') for e in everything if e.get('ev') == 'start' and e.get('subject') == 'label-check'}
     by_sid = {}

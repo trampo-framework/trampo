@@ -725,7 +725,114 @@ class Records(Case):
         self.assertEqual(self.slot('tracker', 'read', 'W-1')[0]['state'], 'in review')
 
 
+ODD = {'a folder': (lambda f: f.mkdir(), 'it is a folder'), 'a pipe': (os.mkfifo, 'it is not a regular file'),
+       'no right to read it': (lambda f: (f.write_text('x'), f.chmod(0)), 'Permission denied'),
+       'bytes that are no text': (lambda f: f.write_bytes(b'\xff\xfe\x00'), 'it holds bytes that are not text'),
+       'a link to nothing': (lambda f: f.symlink_to(f.with_name('gone.md')), 'it is a link to nothing')}
+
+
+class OddRecords(Case):
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1', 'W-2')
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'started'},
+                   {'op': 'block', 'missing': 'a key', 'items': 'W-2', 'owner': 'controller', 'resume': 'it is there'})
+        self.run = run.Run(self.ws, 'export')
+        self.kept = {f: f.read_text() for f in self.run.files.values()}
+
+    @contextlib.contextmanager
+    def spoiled(self, name, state, of=None):
+        if state == 'no right to read it' and os.geteuid() == 0:
+            self.skipTest('root reads every file')
+        f = (of or self.run).files[name]
+        was = f.read_text()
+        f.unlink()
+        ODD[state][0](f)
+        kind = f.lstat().st_mode, f.lstat().st_ino
+        try:
+            yield f'{f.parent.name}/{name}.md cannot be read ({ODD[state][1]})'
+            self.assertEqual((f.lstat().st_mode, f.lstat().st_ino), kind)
+        finally:
+            f.rmdir() if state == 'a folder' else f.unlink()
+            f.write_text(was)
+
+    def test_each_command_that_reads_an_odd_record_refuses_and_writes_nothing(self):
+        batch = json.dumps({'message': 'm', 'records': [{'op': 'move', 'item': 'W-2', 'to': 'Coding', 'why': 'started'}]})
+        for name in self.run.files:
+            for state in ODD:
+                for args in (('plan', 'W-3'), ('state',), ('write', '-'), ('publish', 'W-1'), ('merge', 'W-1')):
+                    with self.subTest(name=name, state=state, args=args), self.spoiled(name, state) as why:
+                        with mock.patch.object(outward, 'deliver', side_effect=AssertionError('sent')):
+                            self.assertIn(why, self.cmd(*args, stdin=batch, status=1))
+                        others = {f: text for f, text in self.kept.items() if f != self.run.files[name]}
+                        self.assertEqual({f: f.read_text() for f in others}, others)
+        self.assertNotIn('W-3', self.cmd('state'))
+
+    def test_a_save_over_an_odd_record_writes_none_of_the_three(self):
+        for name in self.run.files:
+            with self.subTest(name), self.spoiled(name, 'a folder') as why:
+                with self.assertRaisesRegex(run.Refused, re.escape(why)):
+                    self.run.save({}, [], [], 'm')
+                others = {f: text for f, text in self.kept.items() if f != self.run.files[name]}
+                self.assertEqual({f: f.read_text() for f in others}, others)
+
+    def test_a_record_that_is_not_there_is_empty_and_a_link_to_one_is_followed(self):
+        log = self.run.files['phase-log']
+        there = log.rename(log.with_name('kept.md'))
+        self.assertEqual(self.run.moves(), [])
+        self.assertIn('W-1: Open', self.cmd('state'))
+        log.symlink_to(there)
+        self.assertEqual(self.run.phases(), {'W-1': 'Coding'})
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Local checks', 'why': 'built'})
+        self.assertIn('Local checks', there.read_text())
+
+    def test_an_item_is_not_free_while_the_records_of_another_run_cannot_be_read(self):
+        self.assertIsNone(run.collides(self.ws, 'W-3', run='other'))
+        for name in ('run-ledger', 'phase-log'):
+            for state in ODD:
+                if (name, state) == ('run-ledger', 'a link to nothing'):
+                    continue
+                with self.subTest(name=name, state=state), self.spoiled(name, state) as why:
+                    said = run.collides(self.ws, 'W-3', run='other')
+                    self.assertIn('sessions/W-3/ may belong to the run export', said)
+                    self.assertIn(why, said)
+                    self.assertIsNone(run.collides(self.ws, 'W-3', run='export'))
+        with self.spoiled('blockers', 'a folder'):
+            self.assertIsNone(run.collides(self.ws, 'W-3', run='other'))
+
+    def test_a_folder_or_a_link_named_as_the_ledger_of_an_item_holds_the_records_of_a_run(self):
+        folder = self.ws / 'sessions/W-3'
+        folder.mkdir()
+        self.assertIsNone(run.collides(self.ws, 'W-3', run='export'))
+        for state in ('a folder', 'a link to nothing'):
+            with self.subTest(state):
+                ledger = folder / 'run-ledger.md'
+                ODD[state][0](ledger)
+                self.assertIn('sessions/W-3/ holds the records of a run', run.collides(self.ws, 'W-3', run='export'))
+                ledger.rmdir() if state == 'a folder' else ledger.unlink()
+
+    def test_a_run_with_a_folder_or_a_pipe_as_a_record_does_not_stop_the_list_of_runs(self):
+        for state in ('a folder', 'a pipe', 'no right to read it'):
+            with self.subTest(state), self.spoiled('run-ledger', state):
+                runs, conflicts, damaged = run.trusted_runs(self.ws)
+                self.assertEqual(([r.name for r in runs], conflicts, damaged), (['export'], [], []))
+        for state in ('a folder', 'a pipe'):
+            with self.subTest(state), self.spoiled('phase-log', state):
+                self.assertEqual(run.held_moves(self.ws, 'export'), [])
+
+
 class Texts(unittest.TestCase):
+    def test_a_move_is_split_at_its_first_arrow_and_the_first_two_spaces_after_it(self):
+        plain, rng = re.compile(r'^(\S+) (\S+) (.+?) -> (.+?)  (.*)$'), random.Random(397)
+        parts = ('a', 'Z', ' ', '->', '>', '-', '  ', '\t', '\x1f', '\n', ' -> ')
+        found = 0
+        for _ in range(20_000):
+            line = rng.choice(('', 'a Z ')) + ''.join(rng.choices(parts, k=rng.randint(1, 14)))
+            want, got = plain.match(line), run.MOVE.match(line)
+            self.assertEqual(got and got.groups(), want and want.groups(), repr(line))
+            found += bool(want)
+        self.assertGreater(found, 500)
+
     def test_the_skill_and_the_brief_name_the_default_dispatch_uses_for_every_helper(self):
         model, effort = run.worker_model({})
         for rel in ('skills/controller/SKILL.md', 'templates/brief.md'):
