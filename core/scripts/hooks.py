@@ -569,7 +569,6 @@ def controls_in(ws):
     return reached
 
 
-# each command's options that take a value
 TAKERS = {'clean': ('-e', '--exclude'), 'checkout': ('-b', '-B', '--orphan'), 'switch': ('-c', '-C', '--create', '--force-create', '--orphan'), 'restore': ('-s', '--source'), 'reset': (), 'stash': ('-m', '--message')}
 # for all the git commands of one line: the other checks share the hook's time
 TAKES_SECONDS = 2.0
@@ -955,7 +954,6 @@ def adopt_why(ws, data, cmd):
 
 
 def waiting_in(ws, data):
-    # the number beside each refused action is how many messages had been typed by then
     store = common.state_dir(ws) / ('waiting.' + re.sub(r'[^\w-]', '', str(data.get('session_id'))) + '.json')
     held = READING[0].waits if READING else {}
     return store, held[store] if store in held else waits_at(store)
@@ -983,7 +981,6 @@ RUNS_A_FILE = re.compile(r'(?:ba|da|z|k)?sh|python[\d.]*|perl|ruby|node|source|\
 
 def direct_slot_why(ws, data, cmd, places=None, slots=None):
     cwd, top = data.get('cwd') or ('' if places else str(ws)), str(Path(ws) / 'slots')
-    # as typed and as the disk has it
     places = places or (Place(os.path.abspath(cwd), links=False), Place(cwd))
     slots = slots or (Place(os.path.abspath(top), links=False), Place(top))
 
@@ -998,7 +995,6 @@ def direct_slot_why(ws, data, cmd, places=None, slots=None):
             return (f'{prog} is a slot program run directly. Call it through the slot runner, which checks the call as the '
                     f'shell expanded it: python3 -B {SLOT_RUNNER} . <slot> <verb> [arguments]')
         return None
-    # the second reading starts in the shell's own folder again
     for said in (shellread.typed_words(cmd), [toks for _, toks in shellread.calls(cmd)]):
         here, typed = [p.then() for p in places], cwd
         for toks in map(shellread.unwrapped, said):
@@ -1049,7 +1045,6 @@ def gated_why(ws, cfg, data, cmd):
                     f'command on the line must name it. Write {subject}, or a path that holds it, as a plain argument: a variable, '
                     "a substitution, a redirect's file or an option's value beside another argument does not count. The word after an "
                     f'option is read as its value: write {subject} before the options, or after a `--` where the program takes one')
-        # the one gated action a sitting waits on may be agreed to in the action's own words, typed after it was asked for
         store, waiting = waiting_in(ws, data)
         mine, words = f'{gate}: {subject}', approval.action_words(gate)
         alone = set(waiting) <= {mine}
@@ -1652,7 +1647,6 @@ def shell_leak(cmd, cwd):
 
 
 def moved_to(stage, folders, moved):
-    # None among the folders stands for one the text does not tell
     words = words_of(stage)[0]
     if {'eval', 'trap'} & set(words):
         words = ' '.join(words).split()
@@ -1961,7 +1955,6 @@ CONFIG_TAKES = ('-f', '--file', '--type', '--default', '--comment', '--value', '
 
 
 def moves_hooks(ws, args, folder):
-    # None when the caller has to ask which repository it is run in
     import prepush
     opts, words = shellread.options(args, CONFIG_TAKES)
     verb = words.pop(0) if words[:1] in (['set'], ['unset'], ['get'], ['list']) else ''
@@ -2061,7 +2054,6 @@ def read_call(data):
 
 
 def answer_of(ws, data, cmd, path, cwd, unreadable, away):
-    # `away`: neither the call's folder nor its file is in this workspace
     tool = str(data.get('tool_name') or '')
     runtime = ('transcripts_why', lambda: transcripts_why(cmd, path, cwd, data))
     guarded(ws, 'filed', lambda: filed(ws, data.get('session_id')))
