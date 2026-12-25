@@ -604,6 +604,26 @@ class PersonsSession(RecoveryWorld):
         self.recover(controller='new')
         self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'pool'))
 
+    def test_a_launch_that_hangs_is_told_once_and_no_worker_follows_it_beside_a_persons_session(self):
+        claims.release(self.bot, holder='agent card-agent')
+        first, second = self.items[:2]
+        with self.hanging('launch', first) as calls:
+            self.assertEqual(self.tick(), 'launched')
+            self.assertEqual([l.split()[0] for l in self.launched.read_text().splitlines()], [second])
+            self.assertEqual(agent.load(self.bot, 'card-agent', 'opened')[first], '')
+            run.slot_rows(self.lead, 'tracker', 'move', second, 'ready for release')
+            self.raw(person(9))
+            self.tick()
+            self.assertEqual(calls, [120])
+            self.raw(worker(9, 'working'))
+            run.slot_rows(self.lead, 'tracker', 'move', self.items[2], 'ready for release')
+            self.tick()
+            self.assertEqual(calls, [120, 120])
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'launch program' in n['text']]
+        self.assertEqual(len(told), 1)
+        self.assertIn(f'{first}: its launch program ran past its limit of 120 seconds', told[0])
+        self.assertIn('may have opened a session', told[0])
+
     def test_a_worker_held_back_from_recovery_is_tried_again_at_the_next_tick(self):
         self.opened(self.a)
         self.raw(worker(1, 'failed'), person(1))

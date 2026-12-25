@@ -372,17 +372,17 @@ class Stopped(Base):
         self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
         self.assertIsNone(run.collides(self.bot, first, run='r'))
 
-    def test_a_stop_that_hangs_leaves_the_item_free(self):
+    def test_a_stop_that_cannot_be_run_leaves_the_item_free(self):
         now = time.time()
         first, then = self.end(now)
         real = agent.program
 
-        def hang(ws, cfg, field, item, env=None):
+        def refused(ws, cfg, field, item, env=None):
             if field == 'stop':
                 self.assertIsNotNone(run.collides(self.bot, item, agent='other'))
-                raise subprocess.TimeoutExpired('stop', 120)
+                raise PermissionError('stop')
             return real(ws, cfg, field, item, env)
-        with unittest.mock.patch.object(agent, 'program', hang), self.assertRaises(subprocess.TimeoutExpired):
+        with unittest.mock.patch.object(agent, 'program', refused), self.assertRaises(PermissionError):
             self.tick(now + then)
         self.assertIsNone(run.collides(self.bot, first, agent='other'))
 

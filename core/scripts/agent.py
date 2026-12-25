@@ -263,6 +263,7 @@ def holds(ws, name):
 
 
 TAIL_LINES = 20
+PROGRAM_SECONDS = 120
 
 
 def program(ws, cfg, field, item, env=None):
@@ -275,8 +276,15 @@ def program(ws, cfg, field, item, env=None):
         return False, f'the agent definition names no {field} program in the workspace'
     if field == 'launch':
         record(ws, cfg['name'], item, None)  # a launch that fails or is cut off may still have opened a session
-    r = subprocess.run([str(prog), '--', item], cwd=ws, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
-                       env=env)
+    try:
+        r = subprocess.run([str(prog), '--', item], cwd=ws, capture_output=True, text=True, timeout=PROGRAM_SECONDS,
+                           stdin=subprocess.DEVNULL, env=env)
+    except subprocess.TimeoutExpired:
+        overran = f'{field} program ran past its limit of {PROGRAM_SECONDS} seconds'
+        if field == 'launch':
+            tell(ws, cfg['name'], [f'hung-launch:{item}'], f'{item}: its {overran}. It may have opened a session, and the agent '
+                 f'can start another worker on {item}: look for that session and end it.', time.time(), every=float('inf'))
+        return False, f'the {overran}'
     if r.returncode == 0:
         tail = [l[:4096] for l in r.stdout.strip().splitlines()[-TAIL_LINES:]] or ['']
         lines = tail[-2:]
