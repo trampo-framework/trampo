@@ -1,0 +1,19 @@
+name: leaks
+# main and tags are scanned by ci.yml
+on:
+  push: { branches-ignore: [main] }
+  workflow_call:
+    secrets:
+      DENY_TERMS: { required: false }
+permissions: { contents: read }
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0 }
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 detect --source /repo --redact --verbose
+      - name: deny-scan
+        env: { DENY_TERMS: '${{ secrets.DENY_TERMS }}' }
+        run: scripts/deny-scan.sh

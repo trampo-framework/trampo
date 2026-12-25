@@ -26,6 +26,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   It also says no where the gate refuses every typed yes: a skill with a name the gate rejects, and a control file on a
   shared folder.
   **Upgrade:** nothing to set.
+- A pull request's checks take under 2 minutes where they took 7 to 11 (issue #432). CI runs the suites in nine parts, once per
+  commit, and `scripts/test.py` compiles the modules once for a run. A push to a branch runs the leak scans; its tests run in its
+  pull request.
+  **Upgrade:** nothing to set.
 
 ## [0.18.0] - 2026-12-25
 

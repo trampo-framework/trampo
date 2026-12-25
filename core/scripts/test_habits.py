@@ -2,8 +2,10 @@
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -658,19 +660,64 @@ class Release(unittest.TestCase):
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())
 
-    def test_ci_runs_every_suite_through_the_parallel_runner_with_git_isolated(self):
+    def jobs(self):
         ci = (self.ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertRegex(ci, r'python3 -B scripts/test\.py\s*\n')
-        self.assertIn('GIT_CONFIG_GLOBAL=/dev/null', ci)
+        parts = re.split(r'(?m)^  ([\w-]+):\n', ci[ci.index('\njobs:\n') + 7:])
+        return dict(zip(parts[1::2], parts[2::2]))
 
-    def test_no_workflow_runs_outside_code_by_a_name_that_can_move(self):
+    def test_ci_runs_every_suite_through_the_parallel_runner_with_git_isolated(self):
+        tests = self.jobs()['tests']
+        runs = [line for line in tests.splitlines() if 'scripts/test.py' in line]
+        self.assertEqual(len(runs), 1)
+        n = int(re.search(r'run: GIT_CONFIG_GLOBAL=/dev/null python3 -B scripts/test\.py --part \$\{\{ matrix\.part \}\}/(\d+)$', runs[0])[1])
+        self.assertEqual(json.loads(re.search(r'matrix: \{ part: (\[.*\]) \}', tests)[1]), list(range(1, n + 1)))
+        self.assertIn('fail-fast: false', tests)
+        self.assertNotRegex(tests, r'\bif:|continue-on-error|exclude')
+
+    def test_the_result_of_ci_waits_for_every_job_and_always_runs(self):
+        jobs = self.jobs()
+        checks = jobs.pop('checks')
+        self.assertLessEqual({'tests', 'seeds', 'leaks'}, set(jobs))
+        self.assertEqual(sorted(re.search(r'needs: \[(.*)\]', checks)[1].split(', ')), sorted(jobs))
+        self.assertIn('    if: always()\n', checks)
+        self.assertIn('NEEDS: ${{ toJSON(needs) }}\n', checks)
+        for name, job in jobs.items():
+            self.assertNotRegex(job, r'\bif:|continue-on-error|needs:', name)
+
+    def test_the_result_of_ci_is_green_only_when_every_job_succeeded(self):
+        code = re.search(r"python3 -c '(.+)'\n", self.jobs()['checks'])[1]
+        passed = {'tests': {'result': 'success', 'outputs': {}}, 'leaks': {'result': 'success', 'outputs': {}}}
+        cases = [('', False), ('{}', False), ('null', False), ('[]', False), (json.dumps(passed), True),
+                 (json.dumps({**passed, 'seeds': {}}), False)]
+        cases += [(json.dumps({**passed, 'seeds': {'result': r}}), r == 'success')
+                  for r in ('success', 'skipped', 'cancelled', 'failure', '', None, 'Success')]
+        for needs, green in cases:
+            with self.subTest(needs):
+                r = subprocess.run([sys.executable, '-c', code], env={**os.environ, 'NEEDS': needs}, capture_output=True)
+                self.assertEqual(r.returncode == 0, green)
+
+    def test_a_push_to_any_branch_is_scanned_for_leaks_and_shows_no_check_named_checks(self):
+        flows = {f.name: f.read_text() for f in (self.ROOT / '.github/workflows').iterdir()}
+        self.assertIn("on:\n  push: { branches: [main], tags: ['**'] }\n  pull_request:\n", flows['ci.yml'])
+        self.assertIn('on:\n  push: { branches-ignore: [main] }\n  workflow_call:\n', flows['leaks.yml'])
+        self.assertIn('uses: ./.github/workflows/leaks.yml\n', self.jobs()['leaks'])
+        self.assertIn('gitleaks:v', flows['leaks.yml'])
+        self.assertIn('run: scripts/deny-scan.sh\n', flows['leaks.yml'])
+        for name, text in flows.items():
+            self.assertEqual(len(re.findall(r'(?m)^  checks:|name: *.?checks\b', text)), name == 'ci.yml', name)
+
+    def test_a_newer_commit_stops_the_run_of_a_pull_request_and_never_one_of_main(self):
+        ci = (self.ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertIn("concurrency: { group: 'ci-${{ github.event.pull_request.number || github.run_id }}', cancel-in-progress: true }\n", ci)
+
+    def test_no_workflow_names_an_action_or_an_image_that_can_move(self):
         flows = {p.name: p.read_text() for p in (self.ROOT / '.github/workflows').iterdir()}
         self.assertLessEqual({'ci.yml', 'site.yml'}, set(flows))
         for name, text in flows.items():
             self.assertRegex(text, r'(?m)^permissions:', name)
             for line in text.splitlines():
                 with self.subTest(f'{name}: {line.strip()}'):
-                    if re.search(r'\buses:', line):
+                    if re.search(r'\buses:', line) and line.strip() != 'uses: ./.github/workflows/leaks.yml':
                         self.assertRegex(line, r'uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
                     if re.search(r'\bdocker (run|pull)\b|\b(image|container):', line):
                         self.assertRegex(line, r'@sha256:[0-9a-f]{64}\b')
