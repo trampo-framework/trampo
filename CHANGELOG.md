@@ -36,6 +36,18 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   is offered as before. An item just dispatched is not offered again before its worker is seen or said to be gone. The
   line that names an item that could start leaves out one whose worker may still run. **Upgrade:** nothing to set.
 
+## [0.18.1] - 2026-12-26
+
+### Fixed
+
+- Some refusals, questions, exceptions and quoted texts could be read as a typed yes. A yes must now open its sentence, and
+  `core/protocols/gates.md` lists the forms that count and what can still be misread (new).
+  **Upgrade:** share the approved changes you have not shared yet before you upgrade. An approval on record no longer counts where its
+  message is read again and holds the yes in the middle of a sentence, or a word that is now read as an exception, a condition,
+  a refusal or a question. Such a change has to be approved again. On a shared folder this also holds for a change already in effect,
+  so sharing first does not help there: approve it again after the upgrade. "Approved X", "Yes, <action> X" and "X: go ahead"
+  work as before.
+
 ## [0.18.0] - 2026-12-25
 
 ### Added
