@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- The project has a home page, trampo.dev, and the intro video has the look of the brand. The page's source is `site/`, and a change there on `main` puts it online. The measured results name their first number "agent coverage": the share of the work whose systems had a runbook, not the share that agents did. **Upgrade:** nothing to set.
+
 ### Fixed
 
 - The `secret-read` check leaves a secret file's name in a note out only when the whole call is a note (issue #418) (new). A script handed to a shell could look like a note while the rest of the call ran what it wrote, so such a call passed and printed the file. It took a comment with a quote in it and a run of the written file in the same call. A plain note that names such a file passes as before, also with an open quote in its text (`it isn't`). **Upgrade:** nothing to set. A note that names such a file is now refused beside a comment that holds a quote (`echo hi # it's`), also inside a script handed to a shell: leave the comment out, or write the note with the runtime's file tool.

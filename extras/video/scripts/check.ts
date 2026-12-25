@@ -49,7 +49,7 @@ export function numbersMissing(results: unknown, section: string): string[] {
 
 const problems: string[] = [];
 const readme = readFileSync(resolve(process.argv[2] ?? resolve(__dirname, '../../../README.md')), 'utf8');
-const section = measuredSection(readme);
+const section = measuredSection(readme) + readFileSync(resolve(__dirname, '../../../docs/wiki/Measured-results.md'), 'utf8');
 
 const planted = JSON.parse(JSON.stringify(RESULTS));
 planted.caveat.push('7777');
@@ -59,8 +59,8 @@ if (!ALARM.test('a Critical fix')) problems.push('self-test: a planted alarm wor
 if (numbersMissing(['up 7777%'], section).length !== 1) problems.push('self-test: a planted spoken number was not caught, so this check is broken');
 if (numbersMissing(RESULTS, 'no numbers here').length === 0) problems.push('self-test: an empty section passed, so this check is broken');
 
-for (const n of numbersMissing(RESULTS, section)) problems.push(`the video shows ${n}, which README.md's measured section does not have`);
-for (const n of numbersMissing(NARRATION, section)) problems.push(`the voice says ${n}, which README.md's measured section does not have`);
+for (const n of numbersMissing(RESULTS, section)) problems.push(`the video shows ${n}, which neither README.md's measured section nor Measured-results.md has`);
+for (const n of numbersMissing(NARRATION, section)) problems.push(`the voice says ${n}, which neither README.md's measured section nor Measured-results.md has`);
 
 for (const s of strings(TEXT)) {
   if (/\d/.test(s) && !NOT_MEASUREMENTS.includes(s)) problems.push(`"${s}" carries a number outside RESULTS: move it there or list it in NOT_MEASUREMENTS`);
