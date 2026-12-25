@@ -13,7 +13,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 
-- A merge yes counts a commit only where the approver's own words tie it to that review (issue #325) (new). Before, the head commit could stand anywhere in the message, so "Yes, merge R1 at <old commit>. I have read nothing of <head>", a quoted line, a code block or the commit of another review opened the merge. Now it stands in the statement that opens with the yes, names the merge and the review, and gives the commit right after: "Yes, merge <review> at <head>". Several reviews in one message each take their own commit. Two different commits for one review count for neither. An owner's validation that names a commit follows the same rule, and without one it is recorded as before. **Upgrade:** nothing to set. Type merge yeses as the refusal spells them out: "Yes, R1 at <head>" with no word for the merge, or "Yes, approve R1 at <head>", no longer counts.
+- A merge yes names its commit only as "merge <review> at <commit>", in the sentence with the yes (issue #325) (new). Before, the head commit could stand anywhere in the message, so "Yes, merge R1 at <old commit>. I have read nothing of <head>", a quoted line or the commit of another review opened the merge. An owner's validation that names a commit follows the same rule. **Upgrade:** nothing to set. Type merge yeses as the refusal spells them out: "Yes, merge <review> at <head>", on one line.
 
 ### Fixed
 

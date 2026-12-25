@@ -888,8 +888,8 @@ def review_named(toks):
 
 
 def names_commit(said, key, gate, head):
-    named = approval.commit_named(said, key, gate) or ''
-    return len(named) >= HEAD_WORDS and head.lower().startswith(named)
+    named = approval.commit_named(said, key, gate)
+    return bool(named) and head.lower().startswith(named)
 
 
 def note_validation(ws, data, key, cmd):

@@ -331,11 +331,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
-  A yes that names a commit, to a merge or to an owner's validation, counts the commit only where the approver's own statement ties it to that
-  review and that action (new): "Yes, merge <review> at <head>", or "Yes, validate <review> at <head>". The statement opens with the yes. The commit is the full
-  id or at least 12 characters of it, in any letter case, and may stand on the next line. One message can name several reviews, each with its
-  own commit: "Yes, merge R1 at <head>, R2 at <head>", or a line for each that opens with its own yes. A commit elsewhere in the message, in a quoted line, a code
-  block or a question, or beside another review or another action, is not counted. Two different commits for one review count for neither.
+  A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1
+  at <head>". That stands on one line and in one sentence, with the yes: the word merge or validate, then the review's id, `at` and 12 to 64 characters of the commit, with only
+  spaces, backticks or a comma between those three. "Yes, merge R1 at <a>, R2 at <b>" names one for each. A question, a quoted line, words in quotation marks, a code block
+  and a comment name none, and two different commits for one review and action name neither. Not caught: a sentence that says yes to one thing and
+  retells such words about another, as in "Yes to R2, someone asked: merge R1 at <head>".
   A merge yes is used once for each review it names, by the message's hash or the reply's id, whatever time its record
   carries: a merge does not read the transcript, so the time proves nothing there. The same words typed again are no new
   yes for that review, whoever types them: the approver types it in other words, such as with the full head commit. A

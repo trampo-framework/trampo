@@ -233,96 +233,24 @@ def verdict(text, key, also=(), action=()):
     return None
 
 
-TOKEN = re.compile(r"[\w#](?:[\w.#:'/-]*\w)?|[^\w\s]|\n")
-HEX = re.compile(r'[0-9a-f]{7,64}')
-REVIEW_ACTS = {'merge': 'merge', 'merging': 'merge', 'validate': 'validate', 'validating': 'validate'}
-MARKS = {'`', '*', '"', "'", '\u201c', '\u201d', '(', ')', '<', '>', '_'}
-# the only words that may stand in each place: after any other word a commit is tied to nothing
-GREETS = {'ok', 'okay', 'sure', 'great', 'good', 'fine', 'thanks', ',', '-', '\u2022', '*', '_'}
-OPENS = {'yes', 'approve', 'approved', 'go', 'do', 'run'}
-LEADS = {'ahead', 'it', 'please', 'and', 'i', 'we', 'you', 'can', 'may', 'now', 'to', 'the', ',', ':', ';', '.', '!', '-', '\n'} | MARKS
-OBJECTS = {'the', 'of', 'review', 'request', 'change', 'both', 'and', '&', ',', ';', ':', '-', '\u2022', '\n'} | MARKS
-ASIDES = {'as', 'the', 'owner', 'please', 'now', ',', ':'} | MARKS
-COMMIT_WORDS = {'the', 'its', 'full', 'head', 'commit', 'newest', ':'} | MARKS
-
-
-def own_words(text):
-    # a quoted line, a code block and a hidden comment are not what the person says: the bar breaks a statement there
-    import checks
-    text = checks.FENCE.sub('\n|\n', checks.COMMENT.sub('|', str(text)))
-    # the words a refusal gives, typed with its quotation marks and nothing else, are the person's own
-    lines = re.sub(r'^\s*["\u201c]([^\n]*)["\u201d]\.?\s*$', r'\1', text).split('\n')
-    return '\n'.join('|' if re.match(r'\s*(?:[-*]\s*)?>|(?: {4}|\t)\s*\S', line) else line if line.strip() else '|' for line in lines)
+# what a message only shows: a line with a > in front, an indented line, words in quotation marks
+SHOWN = re.compile(r'(?m)^\s*(?:[-*]\s*)?>.*$|^(?: {4}|\t).*$|["\u201c][^"\u201c\u201d]*["\u201d]' r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)")
 
 
 def commit_named(text, key, gate):
-    """The one commit an approver's own statement ties to this review and this action, or None."""
-    act, said = REVIEW_ACTS[str(gate).split()[0]], [t.casefold() for t in TOKEN.findall(own_words(text))]
-    found = []
-
-    def skip(i, words, breaks=1):
-        while i < len(said) and said[i] in words | {'\n'} and (said[i] != '\n' or breaks):
-            breaks -= said[i] == '\n'
-            i += 1
-        return i
-
-    def commit(i):
-        at = skip(i, ASIDES)
-        if said[at:at + 1] not in (['at'], ['@']):
-            return i, None
-        at = skip(at + 1, COMMIT_WORDS)
-        return (skip(at + 1, MARKS, 0), said[at]) if at < len(said) and HEX.fullmatch(said[at]) else (i, None)
-
-    def statement(i):
-        acts, last = set(), None
-        while i < len(said):
-            start = i
-            i = skip(i, OBJECTS)
-            if i == len(said):
-                break
-            if said[i] in REVIEW_ACTS:
-                acts = acts if start and said[start - 1] in REVIEW_ACTS else set()
-                acts.add(REVIEW_ACTS[said[i]])
-                i += 1
-                continue
-            if last and (said[i] in ('at', '@') or HEX.fullmatch(said[i])):
-                last[2] = None
-                break
-            after, named = commit(i + 1)
-            if '\n' in said[start:i] and last and not named:
-                return start
-            if not re.match(r'[\w#]', said[i]):
-                break
-            if named:
-                last = [frozenset(acts), said[i].lstrip('#'), named]
-                found.append(last)
-            i = after
-            if said[i:i + 1] and said[i] not in OBJECTS and not named:
-                break
-            if named and said[i:i + 1] and said[i] not in (',', ';', 'and', '&', '\n'):
-                break
-        end = next((n for n in range(i, len(said)) if said[n] in '.!?\n|'), len(said))
-        rest = [t for t in said[i:end] if HEX.fullmatch(t)]
-        if last and (said[end:end + 1] == ['?'] or any(not one(t, last[2]) for t in rest)):
-            last[2] = None
-        elif last and rest:
-            last[2] = max([last[2], *rest], key=len)
-        return end
-
-    def one(a, b):
-        return bool(b) and (a.startswith(b) or b.startswith(a))
-
-    i = 0
-    while i < len(said):
-        at = skip(i, GREETS, 0)
-        if at < len(said) and said[at] in OPENS:
-            at = skip(at + 1, LEADS)
-            if at < len(said) and said[at] in REVIEW_ACTS:
-                i = max(statement(at), at)
-        i = next((n for n in range(i, len(said)) if said[n] in '.!?\n|'), len(said)) + 1
-    mine = [c for acts, review, c in found if act in acts and review == str(key).casefold()]
-    longest = max((c for c in mine if c), key=len, default=None)
-    return longest if longest and all(c and one(c, longest) for c in mine) else None
+    # `<action> ... <review> at <commit>` in the sentence that holds the yes, and nothing looser
+    import checks
+    act, found = str(gate).split()[0], set()
+    text = re.sub(r'^\s*["\u201c]([^"\u201c\u201d\n]*)["\u201d]\.?\s*$', r'\1', str(text))
+    text = SHOWN.sub('|', checks.FENCE.sub('|', checks.COMMENT.sub('|', text)))
+    text = re.sub(r'`[^`\n]*`', lambda m: '|' if ' ' in m[0] else m[0], text).lower()
+    for s in (s for line in text.split('\n') for s in SENTENCE.split(line) if YES.search(s) and '?' not in s):
+        words = re.split(r'(?<![\w#.:-])(merge|validate)(?![\w-])', s)
+        for said, rest in zip(words[1::2], words[2::2]):
+            if said == act:
+                found |= set(re.findall(rf'(?<![\w#.:/-]){re.escape(key.lower())}[ \t`,]+at[ \t`,]+([0-9a-f]{{12,64}})(?![\w-])', rest))
+    longest = max(found, key=len, default=None)
+    return longest if all(longest.startswith(c) for c in found) else None
 
 
 PATH_IN_TEXT = re.compile(r"""[^\s"'`()\[\]{}<>*,;:]*/[^\s"'`()\[\]{}<>*,;:]*""")

@@ -5326,10 +5326,15 @@ class OwnerValidation(Case):
     def test_a_merge_yes_counts_only_with_the_commit_its_words_tie_to_the_review(self):
         head = self.head()
         for words in (f'Yes, merge {self.ref} at {"a" * 12}. I have read nothing of {head[:12]}', f'Yes, merge {self.ref}\n> {head}', f'Yes, merge {self.ref}. R2 is at {head}',
-                      f'Yes, validate {self.ref} at {head}', f'Yes, merge {self.ref} at {head} or {"a" * 40}'):
+                      f'Yes, validate {self.ref} at {head}', f'Yes, merge {self.ref} at {head}. Yes, merge {self.ref} at {"a" * 40}', f'Yes, merge {self.ref}\nat {head}',
+                      f'Yes, merge {self.ref} @ {head}', f'Yes, merge {self.ref}, its newest commit is {head}', f'Yes to R2. Someone asked: merge {self.ref} at {head}'):
             with self.subTest(words):
                 self.assertIn(f'"Yes, merge {self.ref} at {head[:12]}"', self.says(self.merge_call(), ('human', words)) or '')
-        self.assertEqual(self.merge_events(), [])
+        for words in (f"Yes, but don't merge {self.ref} at {head}", f"don't merge {self.ref} at {head}", f'Yes, merge {self.ref}2 at {head}'):
+            with self.subTest(words):
+                self.assertIsNotNone(self.says(self.merge_call(), ('human', words)))
+        self.assertIsNotNone(self.yes(('human', f'Yes, validate {self.ref} at {"a" * 40}, not at {head}')))
+        self.assertEqual([*self.merge_events(), *self.heads()], [])
         for between in (', ', '\nYes, merge '):
             self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge R2 at {"a" * 40}{between}{self.ref} at {head.upper()}')))
         self.assertEqual({e['head'] for e in self.merge_events()}, {head})
