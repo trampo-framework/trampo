@@ -2398,6 +2398,37 @@ class Report(Case):
         out = self.run_cmd('stats')
         self.assertIn('review findings: posted 3, accepted 1, rejected 1, ignored 1, not reviewed 1; people accepted 1 of the 2 they decided', out)
 
+    def test_a_value_that_is_no_text_counts_as_missing_in_a_field_that_holds_one(self):
+        for sid in ('r1', 'r2'):
+            for e in ({'ev': 'start', 'subject': 'billing'}, {'ev': 'touch', 'cause': 'untagged', 'prompt_origin': 'human'},
+                      {'ev': 'touch', 'cause': 'untagged', 'prompt_origin': 'human'}, {'ev': 'touch', 'cause': 'direction'},
+                      {'ev': 'block', 'cause': 'criteria', 'ask_kind': 'concept'}, {'ev': 'block', 'cause': 'criteria', 'ask_kind': 'access'},
+                      {'ev': 'end', 'outcome': 'done'}):
+                common.append(self.ws, sid, {'kind': 'run', **e})
+        f = Path(self.ws) / 'telemetry/events/r1.jsonl'
+        lines = [json.loads(l) for l in f.read_text().splitlines()]
+
+        def said(line, field, **value):
+            odd = {k: v for k, v in lines[line].items() if k != field} | value
+            f.write_text(''.join(json.dumps(e) + '\n' for e in (*lines[:line], odd, *lines[line + 1:])))
+            return event.report(self.ws)
+        for line, field, shown in ((1, 'cause', 'direction 2, untagged 2'), (3, 'cause', 'direction 1, untagged 4'), (1, 'prompt_origin', 'human 3, unknown 1'),
+                                   (6, 'outcome', 'outcomes: done 1'), (4, 'ask_kind', 'access 1, unkinded 1'), (0, 'kind', 'run: sessions 2'),
+                                   (0, 'subject', 'run r1 asks')):
+            missing = said(line, field)
+            for value in (5, 0, 1.5, True, None):
+                with self.subTest(field=field, value=value):
+                    self.assertEqual(said(line, field, **{field: value}), missing)
+            with self.subTest(field):
+                self.assertIn(shown, '\n'.join(missing))
+
+    def test_a_kind_that_is_no_text_hides_no_other_kind_a_ledger_names(self):
+        common.append(self.ws, 'a', {'ev': 'touch', 'kind': 5, 'cause': 'direction'})
+        common.append(self.ws, 'b', {'ev': 'touch', 'kind': 'rehearsal', 'cause': 'direction'})
+        out = self.run_cmd('report')
+        self.assertIn('rehearsal: sessions 1', out)
+        self.assertNotIn('5: sessions', out)
+
     def test_a_label_with_no_time_does_not_stop_a_report_of_a_window(self):
         self.finding('posted')
         self.finding('fixed')
