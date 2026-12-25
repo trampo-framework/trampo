@@ -1839,6 +1839,16 @@ class CheckCommand(unittest.TestCase):
         for words in ('at the first try of the gated action, not when the yes arrives', 'ask again only when the gate refuses'):
             self.assertIn(words, gates)
 
+    def test_a_control_file_given_by_its_path_reads_as_the_gate_reads_it(self):
+        both = 'yes, change workspace.yaml and grants.md'
+        for path in ('memory/shared/grants.md', './memory/shared/grants.md', 'grants.md', 'workspace.yaml'):
+            with self.subTest(path):
+                self.assertEqual(approval.check(path, both)[0], 0)
+        self.assertTrue(approval.check('memory/shared/grants.md', 'Do not change grants.md')[1].startswith('no:'))
+        self.assertTrue(approval.check('memory/shared/grants.md', 'yes, change workspace.yaml')[1].startswith('none:'))
+        self.assertTrue(approval.check('slots/code-host', 'Approved slots/')[1].startswith('yes:'))
+        self.assertTrue(approval.check('docs/grants.md', both)[1].startswith('none:'))
+
     def test_a_yes_that_names_nothing_reads_as_none(self):
         for text in ('Approved', '1. Approved 2. Approved'):
             with self.subTest(text):
