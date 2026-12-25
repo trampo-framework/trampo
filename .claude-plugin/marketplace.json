@@ -8,6 +8,7 @@
     {
       "name": "trampo",
       "source": "./",
+      "homepage": "https://trampo.dev",
       "description": "The core rules, hooks, protocols and setup, the six modes, runbooks, planning and practices, in one plugin; a workspace chooses the parts it uses"
     }
   ]

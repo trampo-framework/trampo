@@ -5,6 +5,8 @@
   "author": {
     "name": "Trampo maintainers"
   },
+  "homepage": "https://trampo.dev",
+  "repository": "https://github.com/trampo-framework/trampo",
   "license": "Apache-2.0",
   "skills": [
     "./core/skills",

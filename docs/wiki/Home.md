@@ -8,7 +8,7 @@ Status: early, first public release. The website, with the video, is [trampo.dev
 
 | You are | Start with |
 | --- | --- |
-| the tech lead mapping the first project | [Lite setup](Lite-setup.md): install, three setup questions, the first load, a first card |
+| starting alone with one project, often the tech lead | [Lite setup](Lite-setup.md): install, four setup questions, the first load, a first card |
 | a teammate joining a project that is already set up | [Joining a workspace](Adopting-it.md#joining-a-workspace-that-is-already-set-up) |
 | teaching it a new playbook or skill | [Teaching it](Adopting-it.md#teaching-it-a-new-playbook-or-skill) |
 | setting up a whole team with the full interview | [Adopting it](Adopting-it.md) |
@@ -27,7 +27,7 @@ The diagram answers: which page do I read for which question? Start with Lite se
 ```mermaid
 flowchart TD
   home["Home"]
-  lite["Lite setup<br/>the tech lead maps the first project"]
+  lite["Lite setup<br/>start alone with one project"]
   how["How it works<br/>the life of a piece of work"]
   parts["The parts<br/>what to install"]
   adopt["Adopting it<br/>a whole team, joining, teaching it more"]

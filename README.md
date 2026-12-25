@@ -27,7 +27,7 @@
 Trampo is for a tech lead and a team who work with coding agents in Claude Code. It gives them one shared way of
 working, kept as plain files in their own git repository: what the agents know about each system, the steps they
 follow, the checks they must pass, and the record of every decision. It starts with one project and grows as the
-team does.
+team does. See it in two and a half minutes on [trampo.dev](https://trampo.dev).
 
 ## Get started
 
@@ -49,7 +49,7 @@ Then, in Claude Code:
 3. **Run your first task.** Run `/trampo:card` with a piece of work, for example "run card demo-1". It checks the
    task, asks its questions once, and waits for your yes before it starts.
 
-Next: [Lite setup](docs/wiki/Lite-setup.md) for the tech lead,
+Next: [Lite setup](docs/wiki/Lite-setup.md) to start alone with one project,
 [joining a workspace](docs/wiki/Adopting-it.md#joining-a-workspace-that-is-already-set-up) for a teammate, and
 [Adopting it](docs/wiki/Adopting-it.md) for a whole team with the full interview.
 
@@ -180,7 +180,7 @@ or step label; they are not caused by the upgrade.
 | Page | What it answers |
 | --- | --- |
 | [Home](docs/wiki/Home.md) | where everything is |
-| [Lite setup](docs/wiki/Lite-setup.md) | the tech lead maps the first project |
+| [Lite setup](docs/wiki/Lite-setup.md) | start alone with one project |
 | [How it works](docs/wiki/How-it-works.md) | the life of a piece of work, end to end |
 | [The parts](docs/wiki/The-parts.md) | what each part adds and needs |
 | [Adopting it](docs/wiki/Adopting-it.md) | a whole team from nothing, joining a workspace, teaching it more |
