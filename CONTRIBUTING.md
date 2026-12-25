@@ -23,9 +23,10 @@ repository.
    person reloads it, while the scripts are the new version's already. `test_change_version.py` holds the commands of the
    last release; at a release, put the new ones there.
 4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`. `scripts/test.py` runs the same suites in parallel and is much faster.
-   One suite fails on a new comment block or docstring over one line in a script, or an old one that grew: delete it,
+   One suite, `test_prose_check.py`, fails on a new comment block or docstring over one line in a script, or an old one that grew: delete it,
    rename the code, or move the fact to `docs/`. A module docstring the script prints with `__doc__` is usage text and
-   is not counted. `scripts/prose_baseline.txt` lists the long ones that were there first.
+   is not counted. A test file holds no comment and no docstring at all: let the name of the test say it. A shebang, a
+   coding line and a bare marker a tool reads, such as `# noqa: E402`, stay. `scripts/prose_baseline.txt` lists the long ones that were there first.
    After you shorten or delete one, or on a merge conflict in that file (take either side), run
    `python3 -B scripts/prose_check.py --update`: it lowers and drops entries and never adds or raises one. If you rename
    or move code and edit its docstring in the same change, put the new name on its line by hand.
