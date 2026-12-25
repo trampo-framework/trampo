@@ -1955,6 +1955,7 @@ CONFIG_TAKES = ('-f', '--file', '--type', '--default', '--comment', '--value', '
 
 
 def moves_hooks(ws, args, folder):
+    # None when the caller has to ask which repository it is run in
     import prepush
     opts, words = shellread.options(args, CONFIG_TAKES)
     verb = words.pop(0) if words[:1] in (['set'], ['unset'], ['get'], ['list']) else ''

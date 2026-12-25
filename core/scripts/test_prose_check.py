@@ -165,6 +165,11 @@ class Check(Tree):
         self.assertEqual([line.split(' ')[0] for line in prose.check(self.root)],
                          ['core/scripts/a.py:2', f'{AGENT}:1', f'{AGENT}:4', f'{AGENT}:8'])
 
+    def test_the_same_text_over_more_lines_fails(self):
+        self.write('def f():\n    """One. \\\n    Two."""\n')
+        [said] = prose.check(self.root)
+        self.assertIn('the docstring in f has 2 lines', said)
+
     def test_a_long_docstring_of_a_module_is_told_about_usage_text_and_no_other_is(self):
         self.write('"""A.\nB."""\n' + LONG_DOC)
         [module, function] = prose.check(self.root)
