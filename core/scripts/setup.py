@@ -20,7 +20,8 @@ ANSWERS is a file in the workspace.yaml subset:
   outside: ask-first           slots: mock | stub           mock_home: <shared folder of the mock>
   rules: (list, the team's own rules, in their words)
   repository_facts: workspace | repository, where lasting facts about a code repository are kept (workspace when left out);
-                               it decides the first paragraph under "Memory" in AGENTS.md, the one place that holds the choice
+                               it decides the first paragraph under "Memory" in the AGENTS.md setup writes. One that is there
+                               already keeps its own text, and that text decides
   findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen parts use the findings slot>
   telemetry: <the address of the team's own collector, only on the person's yes; anything else leaves it off>
   people_hours: / agent_hours: / release_days:  see core/seeds/workspace.yaml; the working week, 09:00 to 17:00, and agents following it, when left out
@@ -53,9 +54,8 @@ from untrusted import shown
 
 CORE = Path(__file__).resolve().parent.parent
 READY = CORE / 'findings'
-FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory, for every code repository it works on too.**"
+FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory"
 FACTS_IN_REPOSITORY = CORE / 'templates' / 'memory-in-repository.md'
-FACTS_KEPT = {'workspace': "in this workspace's `memory/`", 'repository': "in that repository's memory file"}
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer
@@ -236,7 +236,6 @@ def who(ws, a):
 def not_new(ws, a):
     # never told only from a file in the folder, which a session could empty
     ws = Path(ws)
-    a['brought'] = None
     local = ws / 'workspace.yaml'
     if local.is_file() and common.listed(common.config(ws), 'approvers'):
         return 'this folder already holds a workspace that names its approvers'
@@ -259,19 +258,6 @@ def not_new(ws, a):
     return None
 
 
-def agents_fetched(repo):
-    entry = git(repo, 'ls-tree', 'FETCH_HEAD', 'AGENTS.md')[1]
-    if not entry:
-        return None
-    try:
-        ok, text = git(repo, 'cat-file', 'blob', 'FETCH_HEAD:AGENTS.md') if entry.startswith('100') else (False, '')
-    except UnicodeError:
-        ok = False
-    if not ok:
-        raise Refused('the AGENTS.md in the shared repository cannot be read as text, or is a link: a person mends it there first')
-    return text
-
-
 def remote_state(ws, a):
     probe = ws if Path(ws).is_dir() else Path.cwd()
     ok, refs = git(probe, 'ls-remote', str(a['remote']), f"refs/heads/{a['branch']}")
@@ -285,10 +271,7 @@ def remote_state(ws, a):
     try:
         if not git(tmp.parent, 'init', '-q', '--bare', str(tmp))[0] or not git(tmp, 'fetch', '-q', '--depth', '1', str(a['remote']), a['branch'])[0]:
             return 'unreachable'
-        if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
-            return 'workspace'
-        a['brought'] = None if (Path(ws) / '.git').exists() else agents_fetched(tmp)
-        return 'branch'
+        return 'workspace' if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0] else 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -301,47 +284,15 @@ def slots_line(a):
             + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
 
 
-def facts_choices(text):
-    flat = ' '.join(text.split())
-    repository = ' '.join(FACTS_IN_REPOSITORY.read_text(encoding='utf-8').split()).split('.**')[0] + '.**'
-    return [name for name, words in (('workspace', FACTS_IN_WORKSPACE), ('repository', repository)) if words in flat]
-
-
-def agents_place(ws, a):
-    return 'in the shared repository' if a.get('brought') is not None and not (Path(ws) / 'AGENTS.md').exists() else 'already in this folder'
-
-
-def facts_lines(ws, a):
-    wanted, stated = a['repository_facts'], facts_choices(agents_text(ws, a))
-    if stated not in ([wanted], []) or (not stated and wanted == 'repository'):
-        says = ' and '.join(FACTS_KEPT[s] for s in stated) or "nothing on it in setup's words"
-        raise Refused(f'by the answers, lasting facts about a code repository are kept {FACTS_KEPT[wanted]}, and the AGENTS.md {agents_place(ws, a)} '
-                      f'says: {says}. Setup changes neither. Ask the person which one holds. Then the full interview\'s answers '
-                      f'say it as `repository_facts:`, or a person edits the file (the two texts are {FACTS_IN_REPOSITORY} and the first '
-                      f"paragraph under Memory in {CORE / 'seeds' / 'AGENTS.md'}) or moves it away. Then show the summary again")
-    taken = {'workspace': 'in this workspace', 'repository': 'in that repository'}[wanted] if stated else (
-        f"the AGENTS.md {agents_place(ws, a)} doesn't say it in setup's words, and it stays as it is")
-    return [f'Lasting facts about a code repository are kept: {taken}. What each choice means:',
+def facts_lines(a):
+    written = 'in that repository' if a['repository_facts'] == 'repository' else 'in this workspace'
+    return [f'Lasting facts about a code repository are kept {written}: setup writes this into a new AGENTS.md. What each choice means:',
             '  - in this workspace: they go in its `memory/`, for the people who can read the workspace, and every later session here finds them '
             '(the default)',
             '  - in that repository: they go in its own memory file, so everyone who can read the repository can read them. Facts about the '
             'team, its process and its systems stay in this workspace',
+            '  An AGENTS.md that is already in this folder or in the shared repository keeps its own text on this, and that text decides instead',
             "  It can be changed later, on an approver's yes naming AGENTS.md"]
-
-
-def agents_text(ws, a):
-    seed = (CORE / 'seeds' / 'AGENTS.md').read_text(encoding='utf-8')
-    own = Path(ws) / 'AGENTS.md'
-    try:
-        text = own.read_text(encoding='utf-8') if own.exists() else a.get('brought')
-    except (OSError, UnicodeError):
-        raise Refused('the AGENTS.md already in this folder cannot be read as text: a person mends it or moves it away')
-    if text is None:
-        text = seed
-        if a.get('repository_facts') == 'repository':
-            paragraph = next(p for p in seed.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
-            text = seed.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
-    return text.replace('<team name>', str(a['team'])).replace('<core>', str(CORE))
 
 
 def summary(ws, a):
@@ -360,7 +311,7 @@ def summary(ws, a):
     lines += [f"A file change outside the workspace waits for an approver: {'yes' if a.get('outside') == 'ask-first' else 'no'}",
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
-              *facts_lines(ws, a),
+              *facts_lines(a),
               slots_line(a),
               *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
                  + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
@@ -427,7 +378,7 @@ def agreed(ws, a, sitting):
 
 
 def write_control_files(ws, a):
-    agents = agents_text(ws, a)
+    new_agents = not (ws / 'AGENTS.md').exists()
     for src in sorted(p for p in (CORE / 'seeds').rglob('*') if p.is_file()):
         dst = ws / src.relative_to(CORE / 'seeds')
         if not dst.exists():
@@ -462,7 +413,12 @@ def write_control_files(ws, a):
     rules = ''.join(f'- {r}\n' for r in a['rules'])
     const = (CORE / 'seeds' / 'constitution.md').read_text(encoding='utf-8').replace('<team name>', str(a['team']))
     (ws / 'constitution.md').write_text(const + rules, encoding='utf-8')
-    (ws / 'AGENTS.md').write_text(agents, encoding='utf-8')
+    agents = ws / 'AGENTS.md'
+    text = agents.read_text(encoding='utf-8')
+    if new_agents and a.get('repository_facts') == 'repository':
+        paragraph = next(p for p in text.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
+        text = text.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
+    agents.write_text(text.replace('<team name>', str(a['team'])).replace('<core>', str(CORE)), encoding='utf-8')
     gates = (CORE / 'seeds' / 'memory' / 'shared' / 'approval-gates.md').read_text(encoding='utf-8').rstrip('\n') + '\n'
     for g in a['gated_commands']:
         stop = a['backstops'].get(g) or 'nothing yet; the health check warns until one is named'
@@ -543,23 +499,13 @@ def build(ws, a, sitting):
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet; from here a control file changes on an '
                       'approver\'s approval, as for any other change')
     me, said = agreed(ws, a, sitting)
-    text_sha, facts = approval.sha(summary(ws, a)), facts_lines(ws, a)
+    text_sha = approval.sha(summary(ws, a))
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
-        a['brought'] = None
-        try:
-            on_branch = a.get('remote') and remote_state(ws, a) == 'branch'
-            if on_branch and git(ws, 'fetch', '-q', str(a['remote']), a['branch'])[0]:
-                a['brought'] = agents_fetched(ws)
-            if facts_lines(ws, a) != facts:
-                raise Refused('the AGENTS.md in the shared repository changed since the summary was shown, on facts about a code repository. '
-                              'Nothing is built: show the summary again and wait for the person\'s answer')
-        except Refused:
-            shutil.rmtree(ws / '.git')
-            raise
-        if on_branch:
+        if a.get('remote') and remote_state(ws, a) == 'branch':
             # the shared repository was made with a first file in it: build on that commit, keeping its files
+            git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
             git(ws, 'checkout-index', '-a')
     if a['storage'] == 'git' and not git_name(ws):

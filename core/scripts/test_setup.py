@@ -196,176 +196,60 @@ class RepositoryFacts(Case):
         self.assertIn('Everyone who can read the repository can read that file', text)
         self.assertEqual(doctor.check(self.ws)[0], [])
 
-    def test_the_summary_shows_both_choices_and_which_one_is_taken(self):
-        for line, taken in (('', 'in this workspace'), ('repository_facts: repository\n', 'in that repository')):
+    def says_the_choice(self, text, line):
+        written = 'in that repository' if 'facts: repository' in line else 'in this workspace'
+        self.assertIn(f'Lasting facts about a code repository are kept {written}: setup writes this into a new AGENTS.md', text)
+        for words in ('  - in this workspace: ', '  - in that repository: ', 'everyone who can read the repository can read them',
+                      'An AGENTS.md that is already in this folder or in the shared repository keeps its own text on this, and that text decides instead',
+                      "on an approver's yes naming AGENTS.md"):
+            self.assertIn(words, text)
+
+    def test_the_summary_shows_both_choices_and_which_one_setup_writes(self):
+        for line in ('', 'repository_facts: repository\n'):
             self.choose(line)
-            text = self.show()
-            self.assertIn(f'Lasting facts about a code repository are kept: {taken}', text)
-            self.assertIn('  - in this workspace: ', text)
-            self.assertIn('  - in that repository: ', text)
-            self.assertIn('everyone who can read the repository can read them', text)
-            self.assertIn("on an approver's yes naming AGENTS.md", text)
+            self.says_the_choice(self.show(), line)
 
     def test_another_word_is_refused(self):
         self.choose('repository_facts: both\n')
         self.assertIn('repository_facts is workspace or repository', self.run_setup('show', status=1))
 
-    def test_the_repository_choice_is_refused_where_the_folders_own_text_has_no_place_for_it(self):
-        (self.ws / 'AGENTS.md').write_text('Our own instructions.\n')
-        self.choose('repository_facts: repository\n')
-        self.assertIn('AGENTS.md', self.run_setup('show', status=1))
-        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Our own instructions.\n')
-        self.choose('')
-        self.run_setup('show')
+    def existing(self):
+        seed = (setup.CORE / 'seeds/AGENTS.md').read_text().replace('<team name>', 'Ours').replace('<core>', 'core')
+        paragraph = next(p for p in seed.split('\n\n') if p.startswith(self.WORKSPACE))
+        return 'Ours.\n', seed, seed.replace(paragraph, setup.FACTS_IN_REPOSITORY.read_text().rstrip('\n'))
 
-    def seed(self):
-        return (setup.CORE / 'seeds/AGENTS.md').read_text()
+    def fresh(self, n):
+        top = Path(self.tmp.name) / f'case-{n}'
+        self.ws, self.remote = top / 'ws', top / 'team.git'
+        self.ws.mkdir(parents=True)
+        testenv.sh(top, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.remote))
+        return top
 
-    def chosen(self):
-        paragraph = next(p for p in self.seed().split('\n\n') if p.startswith(self.WORKSPACE))
-        return self.seed().replace(paragraph, setup.FACTS_IN_REPOSITORY.read_text().rstrip('\n'))
+    def test_a_file_already_in_the_folder_is_kept_with_either_answer(self):
+        for n, (line, text) in enumerate((l, t) for l in ('', 'repository_facts: repository\n') for t in self.existing()):
+            with self.subTest(n):
+                self.fresh(n)
+                self.choose(line)
+                (self.ws / 'AGENTS.md').write_text(text)
+                self.says_the_choice(self.show(), line)
+                self.built()
+                self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
 
-    def own(self, text):
-        (self.ws / 'AGENTS.md').write_text(text)
-
-    def refused_naming_both(self, verb='show'):
-        said = self.run_setup(verb, status=1)
-        for words in ("in this workspace's `memory/`", "in that repository's memory file", 'AGENTS.md'):
-            self.assertIn(words, said)
-        self.assertFalse((self.ws / 'workspace.yaml').exists())
-
-    def test_a_file_that_states_the_other_choice_is_refused_with_both_named(self):
-        for line, text in (('', self.chosen()), ('repository_facts: workspace\n', self.chosen()),
-                           ('repository_facts: repository\n', self.seed())):
-            self.choose(line)
-            self.own(text)
-            self.refused_naming_both()
-            self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
-
-    def test_a_file_that_states_both_choices_is_refused(self):
-        self.own(self.seed() + '\n' + setup.FACTS_IN_REPOSITORY.read_text())
-        for line in ('', 'repository_facts: repository\n'):
-            self.choose(line)
-            self.refused_naming_both()
-
-    def test_a_file_that_states_the_same_choice_is_accepted_and_kept(self):
-        for line, text, taken in (('repository_facts: repository\n', self.chosen(), 'in that repository'), ('', self.seed(), 'in this workspace')):
-            self.choose(line)
-            self.own(text)
-            self.assertIn(f'are kept: {taken}', self.show())
-        text = self.chosen().replace('<team name>', 'Ours').replace('<core>', 'core')
-        self.choose('repository_facts: repository\n')
-        self.own(text)
-        self.built()
-        self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
-
-    def test_the_summary_says_when_the_folders_own_file_is_silent(self):
-        self.own('Our own instructions.\n')
-        text = self.show()
-        self.assertIn("are kept: the AGENTS.md already in this folder doesn't say it in setup's words", text)
-        self.assertNotIn('are kept: in this workspace', text)
-        self.says(('human', 'Yes, go ahead with the setup.'))
-        self.run_setup('build')
-        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Our own instructions.\n')
-
-    def test_a_file_that_appears_after_the_summary_is_not_built_on(self):
-        for text, words in (('Our own instructions.\n', 'has not been shown'), (self.chosen(), "in that repository's memory file")):
-            (self.ws / 'AGENTS.md').unlink(missing_ok=True)
-            self.show()
-            self.says(('human', 'Yes, go ahead with the setup.'))
-            self.own(text)
-            self.assertIn(words, self.run_setup('build', status=1))
-            self.assertFalse((self.ws / 'workspace.yaml').exists())
-
-    def first_file_on_the_remote(self, name, text):
-        first = Path(self.tmp.name) / 'first'
-        if not first.is_dir():
-            first.mkdir()
-            testenv.sh(first, 'git', 'init', '-q', '-b', 'main')
-        (first / name).unlink(missing_ok=True)
-        if isinstance(text, Path):
-            (first / name).symlink_to(text)
-        else:
-            (first / name).write_text(text)
-        testenv.sh(first, 'git', 'add', name)
-        testenv.sh(first, 'git', 'commit', '-q', '-m', 'a file')
-        testenv.sh(first, 'git', 'push', '-q', str(self.remote), 'main')
-
-    def in_the_folder(self):
-        return {str(p.relative_to(self.ws)): p.read_bytes() if p.is_file() else None for p in self.ws.rglob('*')}
-
-    def test_the_summary_says_when_the_shared_repositorys_file_is_silent_and_one_agreement_builds_on_it(self):
-        self.first_file_on_the_remote('AGENTS.md', 'Ours.\n')
-        self.assertIn("are kept: the AGENTS.md in the shared repository doesn't say it", self.show())
-        self.built()
-        self.assertEqual(self.on_team_copy('AGENTS.md'), 'Ours.')
-
-    def test_the_folders_own_file_stands_before_the_shared_repositorys(self):
-        self.first_file_on_the_remote('AGENTS.md', self.chosen())
-        self.own(self.seed())
-        self.assertIn('are kept: in this workspace', self.show())
-
-    def test_the_other_choice_in_the_shared_repository_is_refused_before_anything_is_fetched(self):
-        self.first_file_on_the_remote('AGENTS.md', self.chosen())
-        self.refused_naming_both()
-        self.assertEqual([rel for rel in self.in_the_folder() if not rel.startswith('.trampo')], [])
-        self.choose('repository_facts: repository\n')
-        self.built()
-        self.assertIn(self.REPOSITORY, self.on_team_copy('AGENTS.md'))
-
-    def test_a_link_or_unreadable_file_in_the_shared_repository_is_refused(self):
-        self.first_file_on_the_remote('AGENTS.md', Path('README.md'))
-        self.assertIn('cannot be read as text', self.run_setup('show', status=1))
-        with mock.patch.object(setup, 'git', side_effect=[(True, '100644 blob x\tAGENTS.md'), UnicodeDecodeError('utf-8', b'x', 0, 1, 'no')]):
-            with self.assertRaises(setup.Refused):
-                setup.agents_fetched(self.ws)
-
-    def test_a_shared_repository_that_cannot_be_reached_is_no_new_refusal(self):
-        self.put_answers(remote=Path(self.tmp.name) / 'nowhere.git')
-        self.assertIn('are kept: in this workspace', self.show())
-
-    def test_a_refused_build_leaves_the_folder_as_it_was_whenever_the_shared_repository_changed(self):
-        real = setup.git
-        for when in ('before the build', 'between the look and the fetch'):
-            for n, text in enumerate(('Ours.\n', self.chosen())):
-                self.first_file_on_the_remote('AGENTS.md', self.seed())
-                (self.ws / 'README.md').write_text('mine\n')
-                self.show()
-                self.says(('human', 'Yes, go ahead with the setup.'))
-                before = self.in_the_folder()
-                change = mock.Mock(side_effect=lambda t=text: self.first_file_on_the_remote('AGENTS.md', t))
-
-                def moved(ws, *args, **kw):
-                    if args[0] == 'fetch' and Path(ws) == self.ws.resolve():
-                        change()
-                    return real(ws, *args, **kw)
-                if when == 'before the build':
-                    change()
-                    self.run_setup('build', status=1)
-                else:
-                    with mock.patch.object(setup, 'git', moved):
-                        self.run_setup('build', status=1)
-                change.assert_called_once()
-                self.assertEqual(self.in_the_folder(), before, (when, n))
-
-    def test_after_a_refused_build_another_shared_repository_gets_nothing_of_the_first(self):
-        self.first_file_on_the_remote('AGENTS.md', self.seed())
-        self.first_file_on_the_remote('secret.txt', 'x\n')
-        self.show()
-        self.says(('human', 'Yes, go ahead with the setup.'))
-        self.first_file_on_the_remote('AGENTS.md', 'Ours.\n')
-        self.run_setup('build', status=1)
-        self.remote = Path(self.tmp.name) / 'second.git'
-        testenv.sh(self.ws.parent, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.remote))
-        self.put_answers()
-        self.built()
-        self.assertNotIn('secret.txt', testenv.sh(self.remote, 'git', 'log', '--all', '--name-only', '--format='))
-        self.assertIn(self.WORKSPACE, self.on_team_copy('AGENTS.md'))
-
-    def test_another_file_from_the_shared_repository_needs_no_second_summary(self):
-        self.first_file_on_the_remote('README.md', 'Ours.\n')
-        self.built()
-        self.assertEqual(self.on_team_copy('README.md'), 'Ours.')
+    def test_a_file_in_the_shared_repository_is_kept_with_either_answer(self):
+        for n, (line, text) in enumerate((l, t) for l in ('', 'repository_facts: repository\n') for t in self.existing()):
+            with self.subTest(n):
+                first = self.fresh(n) / 'first'
+                first.mkdir()
+                (first / 'AGENTS.md').write_text(text)
+                testenv.sh(first, 'git', 'init', '-q', '-b', 'main')
+                testenv.sh(first, 'git', 'add', 'AGENTS.md')
+                testenv.sh(first, 'git', 'commit', '-q', '-m', 'first')
+                testenv.sh(first, 'git', 'push', '-q', str(self.remote), 'main')
+                self.choose(line)
+                self.says_the_choice(self.show(), line)
+                self.built()
+                self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
+                self.assertEqual(self.on_team_copy('AGENTS.md'), text.strip())
 
     def test_no_text_reads_a_missing_paragraph_as_a_choice(self):
         for rel in ('constitution.md', 'protocols/write.md'):
@@ -476,7 +360,8 @@ class Lite(Case):
         self.assertIn('lite takes only', self.run_setup('show', status=1))
 
     def test_lite_shows_where_repository_facts_are_kept_and_asks_nothing_about_it(self):
-        self.assertIn('Lasting facts about a code repository are kept: in this workspace', self.show_text())
+        self.assertIn('Lasting facts about a code repository are kept in this workspace', self.show_text())
+        self.assertIn('keeps its own text on this, and that text decides instead', self.show_text())
         self.put_answers(self.answers.read_text() + 'repository_facts: repository\n')
         self.assertIn('lite takes only', self.run_setup('show', status=1))
 

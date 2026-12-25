@@ -152,8 +152,10 @@ for an approver"). Write down the person's words.
     stands in one place, the first paragraph under "Memory" in the workspace's `AGENTS.md`. To change it later, on an
     approver's yes naming AGENTS.md, replace that paragraph with the text of
     `${CLAUDE_PLUGIN_ROOT}/core/templates/memory-in-repository.md`, or with the one in `${CLAUDE_PLUGIN_ROOT}/core/seeds/AGENTS.md`
-    for the way back. An `AGENTS.md` that is already in the folder, or in the shared repository, is kept: where it states the other choice than the
-    answers, setup refuses and names both, and where it says nothing on this, the summary says that. Facts already written stay where they are until a person says to move them.
+    for the way back. The answer decides only the
+    text of an `AGENTS.md` that setup writes new. One that is already in the folder or in the shared repository keeps its
+    own text on this, and that text decides instead: setup doesn't compare the two, and the summary says so.
+    Facts already written stay where they are until a person says to move them.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
 does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.
@@ -172,8 +174,8 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not
    shorten it and do not answer for them. If they want a change, change the answers file and show it again.
-   With it, in lite too, compare the choice on facts about a code repository with the person's own general
-   instructions: the `CLAUDE.md` in the runtime's config folder (`~/.claude` unless it was moved) and the files it
+   With it, in lite too, compare the choice on facts about a code repository (where an `AGENTS.md` is there already, what that file
+   says) with the person's own general instructions: the `CLAUDE.md` in the runtime's config folder (`~/.claude` unless it was moved) and the files it
    imports. Where they contradict it, quote the line and name the exception the person adds there: "In a session
    started in <the workspace's folder>, lasting facts about a code repository go in that workspace's `memory/`, not in
    the repository", or, when the team chose the repository, "... go in that repository's memory file, and every other

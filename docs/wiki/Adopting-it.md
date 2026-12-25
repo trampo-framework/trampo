@@ -54,7 +54,9 @@ flowchart TD
    - the periodic review, the size prompts, the team's own rules, and the shared repository's address
    - where lasting facts about a code repository are kept: the workspace's `memory/` (the default), or that repository's
      own memory file, which everyone who can read the repository can read. The first paragraph under "Memory" in
-     `AGENTS.md` holds the choice, and it changes later on an approver's yes naming that file
+     `AGENTS.md` holds the choice, and it changes later on an approver's yes naming that file.
+     Setup writes it only into a new `AGENTS.md`: one already in the folder or in the shared repository keeps its own
+     text, and that text decides
 
 5. **Read the summary.** Setup shows one summary of what the control files will say.
 
