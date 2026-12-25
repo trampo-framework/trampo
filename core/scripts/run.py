@@ -72,6 +72,7 @@ import re
 import contextlib
 import functools
 import io
+import itertools
 import shlex
 import shutil
 import stat
@@ -336,25 +337,33 @@ class Run:
             finally:
                 WRITING.discard(me)
 
-    def put(self, texts):
-        drafts, done = {}, []
+    def steps(self, ledger, log, register):
+        # what holds an item goes first and what frees one last, so a call that dies between two starts no item early
+        rows = [holding(*pair) for pair in itertools.zip_longest(self.blockers(), register, fillvalue={})]
+        early = self.render({i: still_held(r, ledger[i]) for i, r in self.ledger().items() if i in ledger}, log, rows)
+        last = self.render(ledger, log, register)
+        first = [(n, early[n]) for n in ('blockers', 'run-ledger') if early[n] == last[n] or early[n] != self.text(n)]
+        return [*first, ('phase-log', last['phase-log']), *((n, last[n]) for n in ('run-ledger', 'blockers') if early[n] != last[n])]
+
+    def put(self, steps):
+        drafts, done = [], {}
         with contextlib.ExitStack() as stack:
             try:
-                for name in SAVE_ORDER:
+                for name, text in steps:
                     self.dir.mkdir(parents=True, exist_ok=True)
-                    drafts[name] = draft(stack, Path(os.path.realpath(self.files[name])), texts[name])
-                for name in SAVE_ORDER:
-                    os.replace(*drafts[name])
-                    done.append(f'sessions/{self.name}/{name}.md')
+                    drafts.append(draft(stack, Path(os.path.realpath(self.files[name])), text))
+                for n, (name, _) in enumerate(steps):
+                    os.replace(*drafts[n])
+                    done[name] = f'sessions/{self.name}/{name}.md is written' + (' in part' if name in dict(steps[n + 1:]) else '')
             except OSError as e:
                 raise Refused(f'sessions/{self.name}/{name}.md cannot be written ({e.strerror or e}): '
-                              + (f"{' and '.join(done)} {'is' if len(done) == 1 else 'are'} written, the rest is not: read them with run.py state "
-                                 'and write again what is missing' if done else 'nothing was written to the records of the run')) from None
+                              + (f"{', '.join(done.values())}, the rest is not: read them with run.py state and write again what is missing"
+                                 if done else 'nothing was written to the records of the run')) from None
 
     def save(self, ledger, log, register, message):
         with self.writing():
             self.readable()
-            self.put(self.render(ledger, log, register))
+            self.put(self.steps(ledger, log, register))
             if common.storage_of(self.ws) == 'git':
                 paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
                 return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
@@ -362,8 +371,19 @@ class Run:
             return True
 
 
-# a call that dies between two leaves a blocker for an item not yet parked, never a parked item that nothing holds
-SAVE_ORDER = ('blockers', 'run-ledger', 'phase-log')
+def holding(was, now):
+    if not was.get('status', '').startswith('open'):
+        return now
+    if not now.get('status', '').startswith('open'):
+        return was
+    return now if now['items'] == was['items'] else {**now, 'items': f"{was['items']}, {now['items']}"}
+
+
+def still_held(was, now):
+    return {**now, 'needs': ' '.join(dict.fromkeys(f"{now['needs']} {was['needs']}".split())),
+            'worker': was['worker'] if GONE.fullmatch(now['worker']) else now['worker']}
+
+
 DRAFT_SECONDS = 3600
 
 

@@ -851,6 +851,91 @@ class WholeFiles(RunMessages):
             resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
         self.assertEqual(self.texts(), self.old)
 
+    def free(self):
+        phases = self.run.phases()
+        return {i for i in self.run.ledger() if phases.get(i, 'Open') in ('Open', 'parked') and not self.run.waiting_on(i)}
+
+    def between(self, *batch):
+        before, real, seen = self.free(), os.replace, []
+
+        def replace(src, dst):
+            real(src, dst)
+            if str(dst).endswith('.md'):
+                seen.append((Path(dst).stem, self.free()))
+        with mock.patch.object(os, 'replace', replace):
+            self.write(*batch)
+        after = self.free()
+        self.assertEqual({n for n, _ in seen}, set(self.run.files))
+        moved = [n for n, _ in seen].index('phase-log')
+        for n, (name, free) in enumerate(seen):
+            self.assertLessEqual(free, before if n < moved else after, (name, batch))
+        return [name for name, _ in seen]
+
+    def held(self, item, phase='parked'):
+        self.write({'op': 'block', 'missing': 'a word', 'items': item, 'owner': 'controller', 'resume': 'it is there'},
+                   {'op': 'move', 'item': item, 'to': phase, 'why': f'made up {len(self.run.moves())}'})
+        return {'op': 'edit', 'id': self.run.blockers()[-1]['id'], 'status': 'cleared'}
+
+    def test_no_item_can_start_between_two_files_that_a_batch_which_clears_a_blocker_keeps_held(self):
+        for more in ({'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'}, {'op': 'item', 'item': 'W-1', 'set': {'needs': 'W-3'}},
+                     {'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'made up'}):
+            with self.subTest(more):
+                self.assertEqual(self.between(self.held('W-1'), more)[-1], 'blockers')
+                self.write({'op': 'item', 'item': 'W-1', 'set': {'needs': ''}})
+
+    def test_no_item_can_start_between_two_files_when_a_batch_clears_and_sets_blockers_at_once(self):
+        block = {'op': 'block', 'missing': 'a sign', 'items': 'W-3', 'owner': 'controller', 'resume': 'it is there'}
+        self.assertEqual(self.between(self.held('W-1'), block, {'op': 'move', 'item': 'W-3', 'to': 'parked', 'why': 'made up'},
+                                      {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'}),
+                         ['blockers', 'run-ledger', 'phase-log', 'blockers'])
+
+    def test_no_item_can_start_between_two_files_when_what_it_needs_or_its_row_changes_with_its_phase(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'needs': 'W-3'}})
+        self.between({'op': 'item', 'item': 'W-1', 'set': {'needs': ''}}, {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'})
+        self.between({'op': 'item', 'item': 'W-9', 'set': {'title': 'made up'}}, {'op': 'move', 'item': 'W-9', 'to': 'Coding', 'why': 'made up'})
+        self.between({'op': 'item', 'item': 'W-3', 'set': {'needs': 'W-2'}}, {'op': 'move', 'item': 'W-3', 'to': 'parked', 'why': 'made up'})
+        self.held('W-3')
+        self.between({'op': 'edit', 'id': self.run.blockers()[-1]['id'], 'items': 'W-2'}, {'op': 'move', 'item': 'W-3', 'to': 'Abandoned', 'why': 'made up'})
+
+    def test_a_worker_is_said_to_be_gone_only_after_the_move_in_the_same_batch(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'made-up'}})
+        real, seen = os.replace, []
+
+        def replace(src, dst):
+            real(src, dst)
+            seen.append((self.run.ledger()['W-1']['worker'][:4], self.run.phases().get('W-1')))
+        with mock.patch.object(runtime, 'listing', return_value=([], '')), mock.patch.object(os, 'replace', replace):
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'gone'}}, {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'})
+        self.assertEqual(seen[-1], ('gone', 'Abandoned'))
+        self.assertNotIn(('gone', None), seen)
+
+    def test_no_item_can_start_between_two_files_in_batches_made_at_random(self):
+        rng = random.Random(410)
+        with mock.patch.object(common, 'git', return_value=(True, '')):
+            for n in range(150):
+                batch = []
+                for _ in range(rng.randint(1, 5)):
+                    item, op = f'W-{rng.randint(1, 5)}', rng.choice(('move', 'block', 'edit', 'item'))
+                    rows = self.run.blockers()
+                    batch.append({'op': op, 'item': item, 'to': rng.choice(('Open', 'parked', 'Coding', 'Merged', 'Abandoned')), 'why': f'reopen: {n}'} if op == 'move' else
+                                 {'op': op, 'missing': 'a key', 'items': item, 'owner': 'controller', 'resume': 'made up'} if op == 'block' else
+                                 {'op': op, 'item': item, 'set': {'needs': rng.choice(('', 'W-2', 'W-3 W-4'))}} if op == 'item' else
+                                 {'op': op, 'id': rng.choice(rows)['id'], **rng.choice(({'status': 'cleared'}, {'status': 'open'}, {'items': item}))})
+                self.between(*batch)
+
+    def test_a_save_that_fails_between_the_two_writes_of_one_file_says_it_is_written_in_part(self):
+        batch, real = (self.held('W-1'), {'op': 'block', 'missing': 'a sign', 'items': 'W-3', 'owner': 'controller', 'resume': 'it is there'}), os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith('run-ledger.md'):
+                raise OSError(errno.EIO, 'made up')
+            return real(src, dst)
+        with mock.patch.object(os, 'replace', replace):
+            said = self.write(*batch, status=1)
+        self.assertIn('sessions/export/blockers.md is written in part, the rest is not', said)
+        self.assertIn('a word', str(self.run.waiting_on('W-1')))
+        self.assertIn('a sign', str(self.run.waiting_on('W-3')))
+
     def test_a_save_that_fails_between_two_files_says_which_are_written(self):
         real, done = os.replace, []
 
