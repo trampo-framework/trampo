@@ -10,6 +10,8 @@
                                                 (state, write and merge end with one line for the merges they recorded,
                                                 and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
+                                                (a call that writes them waits up to 10 seconds for another one of the
+                                                same run, then is refused with nothing written)
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start and that its hooks would find
                                                 Python 3.12 or later, bind its worktree, write its sandbox
@@ -77,6 +79,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -138,6 +141,10 @@ class Refused(Exception):
 
 
 class Unreadable(Refused):
+    pass
+
+
+class Busy(Refused):
     pass
 
 
@@ -304,16 +311,62 @@ class Run:
                            + ''.join('| ' + ' | '.join(b[k] for k in ('id', *CELLS, 'status')) + ' |\n' for b in register))
         return out
 
+    @contextlib.contextmanager
+    def writing(self):
+        # around the read, the change and the save: nothing slow, no slot and no other lock inside
+        me = threading.get_ident(), os.path.realpath(writer_file(self))
+        if me in WRITING:
+            yield
+            return
+        with contextlib.ExitStack() as stack:
+            try:
+                f = writer_file(self)
+                f.parent.mkdir(parents=True, exist_ok=True)
+                hold(stack.enter_context(f.open('a')), WRITER_SECONDS)
+            except BlockingIOError:
+                raise Busy(f'another call is writing the records of the run {self.name} and did not end in {WRITER_SECONDS} seconds, so '
+                           'nothing was written: run this again') from None
+            except OSError as e:
+                # as `sync.py` does: a file system without locks still takes the write
+                print(f'run: the records of the run {self.name} cannot be held for this call ({e.strerror or e}): make one call at a time '
+                      'that writes them, or a change can be lost', file=sys.stderr)
+            WRITING.add(me)
+            try:
+                yield
+            finally:
+                WRITING.discard(me)
+
     def save(self, ledger, log, register, message):
-        self.readable()
-        self.dir.mkdir(parents=True, exist_ok=True)
-        for name, text in self.render(ledger, log, register).items():
-            self.files[name].write_text(text, encoding='utf-8')
-        if common.storage_of(self.ws) == 'git':
-            paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
-            return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
-                                                                    or common.git(self.ws, 'commit', '-q', '-m', message, '--', *paths)[0])
-        return True
+        with self.writing():
+            self.readable()
+            self.dir.mkdir(parents=True, exist_ok=True)
+            for name, text in self.render(ledger, log, register).items():
+                self.files[name].write_text(text, encoding='utf-8')
+            if common.storage_of(self.ws) == 'git':
+                paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
+                return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
+                                                                        or common.git(self.ws, 'commit', '-q', '-m', message, '--', *paths)[0])
+            return True
+
+
+WRITER_SECONDS = 10
+WRITING = set()
+
+
+def writer_file(run):
+    # kept from workers, and never shared through git
+    return common.proof_dir(run.ws) / 'writing' / f'{run.name}.lock'
+
+
+def hold(lock, seconds):
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.05)
 
 
 def of_a_person(run, owner):
@@ -332,7 +385,7 @@ def owner_gate(ws):
     return not (said == 'off' and str(decisions.get('owner_validation') or '').strip()), None
 
 
-def apply(run, batch, skipped=None):
+def apply(run, batch, skipped=None, looked=None):
     # saves nothing but the run's own name (record_run): the caller gives what this returns to run.save
     if not isinstance(batch, dict) or not str(batch.get('message') or '').strip() or not isinstance(batch.get('records'), list):
         raise Refused('a batch is {"message": "<commit subject>", "records": [...]}')
@@ -412,8 +465,8 @@ def apply(run, batch, skipped=None):
             if unnamed:
                 raise Refused(f'{where}: {unnamed}')
             given = {k: cell(v) for k, v in given.items()}
-            if given.get('worker', '').lower().split()[:1] == ['gone']:
-                given['worker'] = said_gone(run, item, given['worker'].lower())
+            if names_gone(given):
+                given['worker'] = said_gone(run, item, given['worker'].lower(), looked or sessions_now())
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(given)
         else:
             raise Refused(f'record {n}: op is one of block, edit, move, item')
@@ -528,16 +581,19 @@ def apart(run, item):
 
 def plan(run, items):
     run.readable()
-    ledger = run.ledger()
+    read = {}
     for item in items:
         apart(run, item)
         rows = slot_rows(run.ws, 'tracker', 'read', item)
         if not rows:
             raise Refused(f'{item} could not be read from the tracker slot: fill the slot, or write its ledger row with an item record')
-        ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(
-            title=cell(shown(rows[0].get('title'), 80)), needs=' '.join(str(n) for n in rows[0].get('needs') or []))
-    record_run(run.ws, run.name)
-    run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
+        read[item] = {'title': cell(shown(rows[0].get('title'), 80)), 'needs': ' '.join(str(n) for n in rows[0].get('needs') or [])}
+    with run.writing():
+        ledger = run.ledger()
+        for item, cells in read.items():
+            ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(cells)
+        record_run(run.ws, run.name)
+        run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
     return lanes(ledger)
 
 
@@ -783,19 +839,31 @@ def claimed_away(run, item):
             for n, r in run.shared if r.get('item') == item and r.get('copy') != here}
 
 
-def said_gone(run, item, typed):
+def names_gone(given):
+    return cell(given.get('worker', '')).lower().split()[:1] == ['gone']
+
+
+def sessions_now():
+    # the time comes first: a worker started while the list is read is then newer than the word that it is gone
+    at = now_stamp()
+    rows = runtime.listing()
+    return at, lambda: rows
+
+
+def said_gone(run, item, typed, looked):
     if os.environ.get(WORKER_ENV) or os.environ.get('TRAMPO_AGENT'):
         raise Refused('only a person or the controller says that a worker is gone')
-    fate, why, row = worker_fate(run, item, runtime.listing)
+    at, listing = looked
+    fate, why, row = worker_fate(run, item, listing)
     if row and fate != 'ended':
         raise Refused(f'{item} is not said to be gone: {worker_next(run, item, fate, why, row)}')
     who = cell(shown(common.identity(run.ws), 40)).replace('`', "'")
     seen = typed[5:] if re.fullmatch(r'gone( [0-9a-f]{8})+', typed) else ''
-    return f"gone {now_stamp()} by {who or 'someone with no name set'}" + (f' (claims seen: {seen})' if seen else '')
+    return f"gone {at} by {who or 'someone with no name set'}" + (f' (claims seen: {seen})' if seen else '')
 
 
-def cell_command(run, item, worker):
-    batch = {'message': f'run {run.name}: worker of {item}', 'records': [{'op': 'item', 'item': item, 'set': {'worker': worker}}]}
+def cell_command(run, item, value, name='worker'):
+    batch = {'message': f'run {run.name}: {name} of {item}', 'records': [{'op': 'item', 'item': item, 'set': {name: value}}]}
     return f'`printf %s {shlex.quote(json.dumps(batch))} | {typed(run)} write -`'
 
 
@@ -2037,6 +2105,24 @@ def validation_sheet(ws, item, row):
     return '\n'.join(out).rstrip() + '\n'
 
 
+def write(run, batch):
+    given = batch.get('records') if isinstance(batch, dict) else None
+    gone = any(isinstance(r, dict) and isinstance(r.get('set'), dict) and names_gone(r['set']) for r in (given if isinstance(given, list) else ()))
+    looked, skipped = sessions_now() if gone else None, []
+    with run.writing():
+        before, new = run.moves(), apply(run, batch, skipped, looked)
+        if not run.save(*new, str(batch['message'])):
+            if any(run.text(name) != text for name, text in run.render(*new).items()):
+                raise Refused('the commit was refused, and another call has written the files since: read them with run.py state and '
+                              'write again what is missing')
+            raise Refused('the files were written but the commit was refused: commit them by path')
+        after = run.moves()
+        for r in batch['records']:
+            if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
+                write_sheet(run, str(r['item']))
+    return skipped, batched(before, after)
+
+
 def write_sheet(run, item):
     f = run.ws / 'sessions' / item / 'validation.md'
     if not ITEM_ID.fullmatch(item) or (run.ws / 'sessions').resolve() not in f.resolve().parents:
@@ -2064,21 +2150,27 @@ def validate(run, review):
     return f'{item}: {who} said yes naming {review}, so it may move to Ready for release'
 
 
+def mergeable(run):
+    ledger = run.ledger()
+    return {item: ledger[item]['review'] for item, phase in run.phases().items() if phase in PROVEN and ledger.get(item, {}).get('review')}
+
+
 def record_merges(run):
     # the status row is read, so a merge made elsewhere is seen too
     import event
-    ledger, moves = run.ledger(), []
-    for item, phase in run.phases().items():
-        review = ledger.get(item, {}).get('review')
-        if phase not in LADDER[LADDER.index('Ready'):LADDER.index('Merged')] or not review:
-            continue
+    moves, asked = [], mergeable(run)
+    for item, review in asked.items():
         rows = slot_rows(run.ws, 'code-host', 'status', review)
         if rows and rows[0].get('state') == 'merged':
             who = event.spent_merge_approver(run.ws, review, rows[0].get('head'))
             moves.append({'op': 'move', 'item': item, 'to': 'Merged',
                           'why': f"merged on the code host on {who}'s yes" if who else 'merged on the code host, with no yes for it on record'})
     if moves:
-        run.save(*apply(run, {'message': f'run {run.name}: merged', 'records': moves}), f'run {run.name}: merged')
+        with run.writing():
+            now = mergeable(run)
+            moves = [m for m in moves if now.get(m['item']) == asked[m['item']]]
+            if moves:
+                run.save(*apply(run, {'message': f'run {run.name}: merged', 'records': moves}), f'run {run.name}: merged')
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
 
 
@@ -2199,15 +2291,7 @@ def keep_told(run, change):
     f = told_file(run)
     f.parent.mkdir(parents=True, exist_ok=True)
     with f.with_name(f'{run.name}.lock').open('a') as lock:
-        until = time.monotonic() + TOLD_LOCK_SECONDS
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= until:
-                    raise
-                time.sleep(0.05)
+        hold(lock, TOLD_LOCK_SECONDS)
         try:
             told = json.loads(common.read_record(f) or '{}')
         except (ValueError, RecursionError):
@@ -2379,7 +2463,13 @@ def merge(run, item):
         code = slot.main([str(run.ws), 'code-host', 'merge', review])
     if code != 0:
         raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split()))
-    return record_merges(run) or [f'{item}: the code host does not report {review} as merged']
+    try:
+        said = record_merges(run)
+    except Busy:
+        raise Refused(f'{item} is merged on the code host, but another call is writing the records of the run, so nothing was written: '
+                      f'`{typed(run)} state` records the merge')
+    return said or [f'{item}: Merged, as another call recorded' if run.phases().get(item) in PERSONS else
+                    f'{item}: the code host does not report {review} as merged']
 
 
 def publish(run, item):
@@ -2403,9 +2493,16 @@ def publish(run, item):
     if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
     if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
-        ledger[item]['review'] = cell(value)
-        run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
-                 f'run {run.name}: {item} shared as {cell(value)}')
+        try:
+            with run.writing():
+                ledger = run.ledger()
+                ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, ''))['review'] = cell(value)
+                run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(),
+                         f'run {run.name}: {item} shared as {cell(value)}')
+        except Busy:
+            # what went out is not sent again, and the next publish may not name the review request
+            return 'failed', notes + [f'{item}: its review request {cell(value)} is not in the run ledger, as another call is writing the '
+                                      f'records of the run: record it with {cell_command(run, item, cell(value), "review")}']
     phase = run.phases().get(item)
     onward = 'move it on to Ready with run.py write'
     then = {'asked': 'park it with run.py write, naming the question in its blocker: nothing else it left went out',
@@ -2717,12 +2814,8 @@ def main(argv=None):
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
             with merges_told(run):
-                skipped, before = [], run.moves()
-                if not run.save(*apply(run, batch, skipped), str(batch['message'])):
-                    raise Refused('the files were written but the commit was refused: commit them by path')
+                skipped, moved = write(run, batch)
                 for r in batch['records']:
-                    if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
-                        write_sheet(run, str(r['item']))
                     if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
                         outward.release(run.ws, item=str(r['item']))
                 for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
@@ -2732,7 +2825,7 @@ def main(argv=None):
                             print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
                         for f in unread:
                             print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
-                print('\n'.join([*skipped, *batched(before, run.moves()), f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
+                print('\n'.join([*skipped, *moved, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':

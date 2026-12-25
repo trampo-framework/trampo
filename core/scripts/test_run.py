@@ -397,6 +397,266 @@ class MergeMessage(RunMessages):
         self.assertIn('items left: 2 of 3', self.cmd('state'))
 
 
+class OneWriter(RunMessages):
+    CALL = ('-B', str(HERE / 'run.py'))
+
+    def setUp(self):
+        super().setUp()
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: made up\n')
+        self.run = run.Run(self.ws, 'export')
+
+    def start(self, *args, stdin=''):
+        call = subprocess.Popen([sys.executable, *self.CALL, '--ws', str(self.ws), '--run', 'export', *args], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        call.stdin.write(stdin)
+        call.stdin.close()
+        call.stdin = None
+        return call
+
+    def ended(self, *calls):
+        said = [c.communicate() for c in calls]
+        self.assertEqual([c.returncode for c in calls], [0] * len(calls), said)
+        return said
+
+    def batch(self, *records):
+        return json.dumps({'message': 'run export: tick', 'records': list(records)})
+
+    def moved(self, item, to='Coding'):
+        return {'op': 'move', 'item': item, 'to': to, 'why': 'made up'}
+
+    def in_git(self, name):
+        return testenv.sh(self.ws, 'git', 'show', f'HEAD:sessions/export/{name}.md')
+
+    def texts(self):
+        return {n: f.read_text() for n, f in self.run.files.items()}
+
+    def merged(self, item):
+        ref = self.reviewed(item)
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        self.slot('code-host', 'sim-merge', ref)
+        return ref
+
+    @contextlib.contextmanager
+    def held(self):
+        f = run.writer_file(self.run)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open('a') as lock, mock.patch.object(run, 'WRITER_SECONDS', 0.05):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def free(self):
+        f = run.writer_file(self.run)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_two_writes_at_once_are_both_in_the_files_and_in_git(self):
+        self.ended(*(self.start('write', '-', stdin=self.batch(self.moved(i))) for i in ('W-1', 'W-2')))
+        self.assertEqual(self.run.phases(), {'W-1': 'Coding', 'W-2': 'Coding'})
+        self.assertEqual(run.moves_of(self.in_git('phase-log')), self.run.moves())
+
+    def test_five_writes_at_once_are_all_in_the_files_and_in_git(self):
+        items = [f'W-{n}' for n in range(1, 6)]
+        said = self.ended(*(self.start('write', '-', stdin=self.batch({'op': 'item', 'item': i, 'set': {'next': f'step {i}'}}, self.moved(i)))
+                            for i in items))
+        self.assertNotIn('times in one batch', str(said))
+        self.assertEqual(self.run.phases(), dict.fromkeys(items, 'Coding') | self.run.phases())
+        for text in (self.texts()['run-ledger'], self.in_git('run-ledger')):
+            self.assertEqual({i: r['next'] for i, r in run.ledger_of(text).items()}, {i: f'step {i}' for i in items})
+
+    def test_a_write_and_a_state_that_finds_a_merge_at_once_are_both_kept(self):
+        self.merged('W-1')
+        self.ended(self.start('state'), self.start('write', '-', stdin=self.batch(self.moved('W-2'))))
+        self.assertEqual(self.run.phases(), {'W-1': 'Merged', 'W-2': 'Coding'})
+        self.assertEqual(run.moves_of(self.in_git('phase-log')), self.run.moves())
+
+    def during(self, name, record, module=run):
+        real, done = getattr(module, name), []
+
+        def slow(*args, **kwargs):
+            if not done:
+                done.append(1)
+                self.ended(self.start('write', '-', stdin=self.batch(record)))
+            return real(*args, **kwargs)
+        return mock.patch.object(module, name, slow)
+
+    def test_a_write_made_while_state_asks_the_code_host_is_kept(self):
+        self.merged('W-1')
+        with self.during('slot_rows', self.moved('W-2')):
+            self.assertIn('W-1: Merged', self.cmd('state'))
+        self.assertEqual(self.run.phases(), {'W-1': 'Merged', 'W-2': 'Coding'})
+
+    def test_a_merge_that_no_longer_holds_once_the_code_host_answered_is_not_recorded(self):
+        for record in ({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'reopen: made up'}, {'op': 'item', 'item': 'W-1', 'set': {'review': ''}},
+                       self.moved('W-1', 'Merged')):
+            with self.subTest(record):
+                self.merged('W-1')
+                with self.during('slot_rows', record):
+                    self.assertNotIn('merged on the code host', self.cmd('state'))
+                self.assertEqual(self.run.phases()['W-1'], record.get('to', 'Ready for release'))
+
+    def test_a_write_made_while_plan_reads_the_tracker_is_kept(self):
+        with self.during('slot_rows', {'op': 'item', 'item': 'W-2', 'set': {'next': 'look'}}):
+            self.cmd('plan', 'W-1')
+        self.assertEqual(self.run.ledger()['W-2']['next'], 'look')
+
+    def delivered(self, *args, **kwargs):
+        return 'continue', 'R-9', ['W-1: shared abc, R-9']
+
+    def test_a_write_made_while_publish_shares_is_kept(self):
+        with mock.patch.object(outward, 'deliver', self.delivered), self.during('deliver', {'op': 'item', 'item': 'W-1', 'set': {'next': 'look'}}, outward):
+            self.cmd('publish', 'W-1')
+        self.assertEqual([self.run.ledger()['W-1'][k] for k in ('review', 'next')], ['R-9', 'look'])
+
+    def test_a_call_that_waits_past_the_limit_is_refused_and_writes_nothing(self):
+        self.merged('W-1')
+        before, head = self.texts(), testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD')
+        shutil.rmtree(run.runs_record(self.ws))
+        with self.held():
+            for args in (('write', '-'), ('state',), ('plan', 'W-2')):
+                with self.subTest(args):
+                    said = self.cmd(*args, stdin=self.batch({'op': 'item', 'item': 'W-2', 'set': {'next': 'look'}}), status=1)
+                    self.assertIn('nothing was written', said)
+                    self.assertIn('run this again', said)
+                    self.assertNotIn('the files were written', said)
+        self.assertEqual((self.texts(), testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD')), (before, head))
+        self.assertFalse(run.runs_record(self.ws).exists())
+        self.assertIn('W-1: Merged', self.cmd('state'))
+
+    def test_a_publish_that_cannot_record_its_review_request_says_what_went_out_and_how_to_record_it(self):
+        with self.held(), mock.patch.object(outward, 'deliver', self.delivered):
+            said = self.cmd('publish', 'W-1', status=1)
+        self.assertIn('W-1: shared abc, R-9', said)
+        self.assertEqual(self.run.ledger()['W-1']['review'], '')
+        done = subprocess.run(['bash', '-c', re.search(r'`(printf .*?)`', said)[1]], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.run.ledger()['W-1']['review'], 'R-9')
+
+    def merging(self, then=lambda: None):
+        def merge(args):
+            self.slot('code-host', 'sim-merge', args[-1])
+            then()
+            return 0
+        return mock.patch.object(slot, 'main', merge)
+
+    def test_a_merge_that_cannot_be_recorded_says_that_it_happened(self):
+        self.reviewed('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        with mock.patch.object(slot, 'merge_refusal', return_value=None), self.merging(), self.held():
+            said = self.cmd('merge', 'W-1', status=1)
+        self.assertRegex(said, r'W-1 is merged on the code host.*nothing was written.* state` records the merge')
+        self.assertIn('W-1: Merged', self.cmd('state'))
+
+    def test_a_merge_that_another_call_recorded_first_is_not_called_unmerged(self):
+        self.reviewed('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        with mock.patch.object(slot, 'merge_refusal', return_value=None), self.merging(lambda: self.ended(self.start('state'))):
+            said = self.cmd('merge', 'W-1')
+        self.assertIn('W-1: Merged', said)
+        self.assertNotIn('does not report', said)
+
+    def test_a_call_that_dies_frees_the_run(self):
+        code = ("import sys, run\nwith run.Run(sys.argv[1], 'export').writing():\n    print('held', flush=True)\n    sys.stdin.read()")
+        with subprocess.Popen([sys.executable, '-B', '-c', code, str(self.ws)], cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as call:
+            self.assertEqual(call.stdout.readline(), 'held\n')
+            with mock.patch.object(run, 'WRITER_SECONDS', 0.05):
+                self.assertIn('nothing was written', self.write(self.moved('W-1'), status=1))
+                call.kill()
+                call.wait()
+                self.write(self.moved('W-1'))
+        self.assertEqual(self.run.phases(), {'W-1': 'Coding'})
+
+    def test_a_call_that_only_reads_and_a_write_of_another_run_are_not_held_up(self):
+        with self.held():
+            self.assertIn('no worker turn ended', self.cmd('wait', '--minutes', '0'))
+            self.assertIn('items left', self.cmd('state'))
+            self.cmd('follow')
+            self.assertEqual(list(run.idle(self.run)), [])
+            testenv.sh(HERE, sys.executable, '-B', 'event.py', 'report', '--ws', str(self.ws))
+            self.cmd('write', '-', stdin=self.batch({'op': 'item', 'item': 'X-1', 'set': {'title': 'made up'}}), run_name='other')
+
+    def test_a_call_nested_in_another_of_the_same_process_does_not_wait_for_itself(self):
+        with mock.patch.object(run, 'WRITER_SECONDS', 0), self.run.writing():
+            with run.Run(self.ws, 'export').writing():
+                self.run.save(*run.apply(self.run, json.loads(self.batch(self.moved('W-1')))), 'made up')
+            self.assertRaises(BlockingIOError, self.free)
+        self.free()
+        self.assertEqual(self.run.phases(), {'W-1': 'Coding'})
+
+    def test_nothing_slow_and_no_other_lock_is_taken_while_the_records_are_held(self):
+        self.merged('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        self.reviewed('W-3')
+        seen = []
+
+        def watched(module, name):
+            real = getattr(module, name)
+
+            def call(*args, **kwargs):
+                self.free()
+                seen.append(name)
+                return real(*args, **kwargs)
+            return mock.patch.object(module, name, call)
+        with contextlib.ExitStack() as stack:
+            for module, name in ((run, 'slot_rows'), (run, 'notify'), (run, 'keep_told'), (runtime, 'listing'), (outward, 'deliver'),
+                                 (outward, 'release'), (slot, 'main')):
+                stack.enter_context(watched(module, name))
+            stack.enter_context(mock.patch.object(slot, 'merge_refusal', return_value=None))
+            self.cmd('state')
+            self.cmd('plan', 'W-2')
+            self.cmd('publish', 'W-2')
+            self.write({'op': 'item', 'item': 'W-2', 'set': {'worker': 'gone'}}, self.moved('W-2', 'Ready'))
+            with self.merging():
+                self.cmd('merge', 'W-3')
+        self.assertEqual(set(seen), {'slot_rows', 'notify', 'keep_told', 'listing', 'deliver', 'release'})
+
+    def test_a_worker_is_said_to_be_gone_as_of_the_time_its_session_was_looked_for(self):
+        looked = []
+        with mock.patch.object(runtime, 'listing', side_effect=lambda: looked.append(run.now_stamp()) or ([], '')):
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'gone'}})
+        self.assertEqual(len(looked), 1)
+        self.assertLessEqual(self.run.ledger()['W-1']['worker'].split()[1], looked[0])
+
+    def test_where_no_lock_can_be_made_a_write_goes_on_and_says_so(self):
+        proof = common.proof_dir(self.ws)
+        for what, spoil in (('no locks here', lambda: mock.patch.object(fcntl, 'flock', side_effect=OSError(errno.ENOTSUP, 'no locks here'))),
+                            ('Permission denied', lambda: self.unwritable(proof))):
+            with self.subTest(what), spoil():
+                to = 'Coding' if what == 'no locks here' else 'Local checks'
+                said = self.write(self.moved('W-1', to))
+                self.assertIn(what, said)
+                self.assertIn('one call at a time', said)
+                self.assertEqual(self.run.phases(), {'W-1': to})
+        self.assertNotIn('one call at a time', self.write(self.moved('W-2')))
+
+    @contextlib.contextmanager
+    def unwritable(self, folder):
+        shutil.rmtree(folder / 'writing', ignore_errors=True)
+        folder.chmod(0o500)
+        try:
+            yield
+        finally:
+            folder.chmod(0o700)
+
+    def test_a_refused_commit_says_that_the_files_were_written_only_while_the_change_is_in_them(self):
+        lock = self.ws / '.git/index.lock'
+        lock.touch()
+        self.assertIn('the files were written but the commit was refused', self.write(self.moved('W-1'), status=1))
+        lock.unlink()
+        self.assertEqual(self.run.phases(), {'W-1': 'Coding'})
+        real, log = common.git, self.run.files['phase-log']
+
+        def overtaken(ws, *args, **kwargs):
+            if args[0] == 'commit':
+                log.write_text('')
+                return False, ''
+            return real(ws, *args, **kwargs)
+        with mock.patch.object(common, 'git', overtaken):
+            said = self.write(self.moved('W-2'), status=1)
+        self.assertNotIn('the files were written', said)
+        self.assertIn('another call', said)
+
+
 class StallMessage(RunMessages):
     def setUp(self):
         super().setUp()

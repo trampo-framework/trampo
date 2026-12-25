@@ -35,6 +35,16 @@ Where things are written, in what shape, and what is checked.
 - A triage: a row in `incidents/index.md` and in `incidents/decisions.md` every time; a folder
   `incidents/<YYYY-MM-DD>-<slug>/` with `README.md`, `analysis.md` and `actions.md` once anything is investigated. The
   health check fails a folder missing a file or its index row.
+- A run: `run-ledger.md`, `phase-log.md` and `blockers.md` in `sessions/<run>/`, written only by `run.py`. `plan`, `write`,
+  `publish`, `state` and `merge` (the last two when they record a merge) read, change, save and commit the three under one
+  lock per run, `.trampo/state/proof/writing/<run>.lock`, so calls made at once on one machine each keep their change. A
+  second call waits up to 10 seconds, then exits 1 and has written nothing to them: run it again. A `publish` or `merge` refused there
+  has already acted outside, and prints the command that records it. The lock ends with its process, so a dead call blocks
+  nothing; no slot is called and nothing is fetched or shared under it, and `wait`, `follow`, the hooks and `event.py report`
+  don't take it. Its limits: two copies of the workspace, on two machines or one, are merged by git; a sync and an edit by hand don't wait for it;
+  and where no lock can be made (a file system without locks, a state folder that can't be written) a call goes on without it and says so.
+  Another git process in the workspace can still make git refuse the commit: the change is then in the files, `write` says
+  so and exits 1, the others say nothing, and the run's next saved change commits it too.
 - A record is written as things happen. Anything sent or run on a yes is kept word for word under Approved text.
 
 ## The ledger
