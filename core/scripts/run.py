@@ -528,6 +528,8 @@ def apply(run, batch, skipped=None, looked=None):
             if unnamed:
                 raise Refused(f'{where}: {unnamed}')
             given = {k: cell(v) for k, v in given.items()}
+            if given.get('worker', '').upper() == PLACEHOLDER:
+                raise Refused(f"{where}: {PLACEHOLDER} is not a session: put the worker's id in its place")
             if names_gone(given):
                 given['worker'] = said_gone(run, item, given['worker'].lower(), looked or sessions_now())
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(given)
@@ -732,7 +734,7 @@ def state(run, item=None):
         phase = phases.get(item, 'Open')
         fate = worker_fate(run, item, listing) if phase in ('Open', *WORKED) else None
         if fate and (phase in WORKED or keeps_open(run, item, fate)):
-            lines.append('  ' + state_next(run, item, phase, fate))
+            lines.append('  ' + state_next(run, item, phase, fate, listing))
         area = area_note(run, item, phase, seen)
         lines += [f'  {item}: {area}'] if area else []
         blind = ungated(run, item, listing, fate)
@@ -752,7 +754,7 @@ def state(run, item=None):
         at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
         lines.append(f"{i}: {at}{'' if (halted or phase in WORKED) and fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
         if halted or held or phase in WORKED and fate[0] != 'live' and record_left(run, i) != 'closed':
-            lines.append(f'  {i}: {state_next(run, i, phase, fate)}')
+            lines.append(f'  {i}: {state_next(run, i, phase, fate, listing)}')
         deaf = phase in WORKED and fate[0] == 'live' and not halted and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
         area = area_note(run, i, phase, seen)
@@ -865,6 +867,11 @@ def last_dispatch(ws, item):
     return None
 
 
+def dispatched(ws, item):
+    # closing an item removes its binding, and its goal file still says that it was dispatched
+    return last_dispatch(ws, item) or (max((f.stat().st_mtime for f in (Path(ws) / 'sessions').glob(f'*/workers/{item}.goal')), default=0), None)
+
+
 def newest_record(events, item, since=''):
     events = events[::-1]
     sid = next((e.get('sid') for e in events if (e.get('ev'), e.get('subject'), e.get('kind')) == ('start', item, 'card')), None)
@@ -952,8 +959,7 @@ def worker_fate(run, item, listing):
     ident = cell if WORKER_ID.fullmatch(cell) else ''
     other, shared = others(run, item, ident)
     known = [*marks, *([ident] if ident and not other else [])]
-    # closing an item removes its binding, and its goal file still says that it was dispatched
-    since, tree = last or (max((f.stat().st_mtime for f in (Path(run.ws) / 'sessions').glob(f'*/workers/{item}.goal')), default=0), None)
+    since, tree = dispatched(run.ws, item)
     begun = max([since, *(seconds(at) for at, i, _, to, _ in run.moves() if i == item and to in WORKED)])
     said, who, seen = last_word(run, item)
     gone = said >= begun and not any(at > said for at, _ in marks.values()) and said
@@ -1072,6 +1078,7 @@ def limited(run, item, fate, row, read=common.limit_stop):
     return None if halted and record_left(run, item, marked(run.ws, item).get(row['session'], halted)[0]) else halted
 
 
+PLACEHOLDER = 'SESSION_ID'
 REPLACEABLE = ('none', 'ended', 'gone')
 
 
@@ -1079,22 +1086,44 @@ def keeps_open(run, item, fate):
     return fate[0] not in REPLACEABLE or bool(limited(run, item, fate[0], fate[2]))
 
 
-def state_next(run, item, phase, fate):
+def state_next(run, item, phase, fate, listing):
     said = worker_next(run, item, *fate)
     if phase in WORKED or limited(run, item, fate[0], fate[2]):
         return said
-    missing = unrecorded(run, item, fate[0], fate[2])
-    return f'{missing} {said}' if fate[0] == 'live' else f'{said} {missing}'
+    sure, missing = unrecorded(run, item, listing, fate[0], fate[2])
+    return f'{missing} {said}' if sure else f'{said} {missing}'
 
 
-def unrecorded(run, item, fate, row):
-    # dispatch refuses an Open item whose worker runs, so `state` names the two records its controller still owes
-    live, worker = fate == 'live', (run.ledger().get(item, {}).get('worker') or '').strip().lower()
-    known = worker and not GONE.fullmatch(worker) and (not live or row['session'].startswith(worker) or worker in (row['id'], row['name'].lower()))
-    records = [] if known else [{'op': 'item', 'item': item, 'set': {'worker': runtime.short(row['session'], row) if live else 'SESSION_ID'}}]
+def unrecorded(run, item, listing, fate, row):
+    marks, since = marked(run.ws, item), dispatched(run.ws, item)[0]
+    worker = (run.ledger().get(item, {}).get('worker') or '').strip().lower()
+    ident = worker if WORKER_ID.fullmatch(worker) else ''
+    if GONE.fullmatch(worker) or worker == PLACEHOLDER.lower() or others(run, item, ident)[0]:
+        worker = ident = ''
+    rows = listing()[0] if marks or ident or since else []
+    named = [r for r in rows or () if ident and (r['session'].startswith(ident) or r['id'] and ident.startswith(r['id']))
+             or worker and r['name'].lower() == worker and r['started'] >= since]
+    began = {**{r['session']: r['started'] for r in named}, **{s: at for s, (at, _) in marks.items() if ident and s.startswith(ident)}}
+    began.update((s, marks[s][0]) for s in began if s in marks)
+    runs = any(may_run(r) for r in named)
+    mine = [r for r in rows or () if r['session'] in marks and r['kind'] == 'background' and may_run(r) and not others(run, item, r['session'])[1]]
+    known = runs or not mine and (any(at >= since for at in began.values()) or rows is None and bool(worker) and not began)
+    # only a mark ties a session to the item: a name or a folder may be a stranger's
+    sure = fate == 'live' and (runs or len(mine) == 1)
+    value = runtime.short(mine[0]['session'], mine[0]) if sure and mine else PLACEHOLDER
+    records = [] if known else [{'op': 'item', 'item': item, 'set': {'worker': value}}]
     command = write_command(run, f'{item} dispatched', *records, {'op': 'move', 'item': item, 'to': 'Coding', 'why': 'dispatched'})
     lacks = 'the move to Coding' if known else "its worker's id and the move to Coding"
-    return f'the run lacks {lacks}. Write that: {command}.' if live else f'Once you know that it runs, write what the run lacks, {lacks}: {command}.'
+    said = f'the run lacks {lacks}. Write that' if sure else f'Once you know that it runs, write what the run lacks, {lacks}'
+    said += (f", and put the session's id in place of {PLACEHOLDER}" if not known and value == PLACEHOLDER else '') + f': {command}.'
+    if row and row['session'] not in marks and row not in named:
+        said += (f" The session {row['session']} is known only by its name or folder: make sure that it is the worker of {item} "
+                 f"(`claude logs {runtime.short(row['session'], row)}` shows what it works on) before you write its id or send it anything.")
+    return sure, said
+
+
+def may_run(row):
+    return row['process'] or row['state'] not in runtime.ENDED
 
 
 def worker_next(run, item, fate, why, row):
@@ -1117,7 +1146,7 @@ def worker_next(run, item, fate, why, row):
     me = typed(run)
     if fate in ('unsure', 'unseen'):
         find = ('Find its session: `claude agents --json --all` lists them, and `claude logs` with the `id` of a row shows what that one works '
-                f'on. Write its id in place of SESSION_ID, and ask again: {cell_command(run, item, "SESSION_ID")}.') if fate == 'unseen' else 'Check that and ask again.'
+                f'on. Write its id in place of {PLACEHOLDER}, and ask again: {cell_command(run, item, PLACEHOLDER)}.') if fate == 'unseen' else 'Check that and ask again.'
         return f'whether its worker still runs cannot be told: {why}.' + ('' if row else (
             f' {find} Only when you know that none runs, since it never started, it ended or its machine is gone, say so, which records '
             f'your name and the time, and ask again: {cell_command(run, item, " ".join(["gone", *claimed_away(run, item)]))}. If you do not know, ask the person.'))

@@ -560,7 +560,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   still in a working phase: `run.py state` tells that. An item is also named when `dispatch` would refuse every item because
   of a setting in `workspace.yaml` (`run: ports`, or `credential_env` without probes): these are not looked at. All this on which item
   is named holds for the stall line of `run.py wait` too, and for the line in `run.py state`, except that `state` looks at the
-  runtime's session list: it names no item whose worker may still run, and none at all while a worker of the run is seen to run.
+  runtime's session list: it names no item whose worker may still run, and none at all while the worker of an Open or
+  parked item, or of one from Intake up to Ready, is seen to run. The worker of an item at Ready or later is not looked at.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
   turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`. It reads each

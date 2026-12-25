@@ -15,7 +15,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** nothing to set.
 - `run.py state` no longer offers an item for dispatch while a worker of it runs or that cannot be told, which `dispatch`
   refuses (issue #429). It says that the run lacks the worker's id and the move to Coding, and prints the command that
-  writes them. An item whose worker ended or is gone is offered as before. An item just dispatched is not offered again
+  writes them. It fills in the id only of a session the hooks marked as the item's worker, and otherwise prints
+  `SESSION_ID`, which `run.py write` now refuses as a worker. An item whose worker ended or is gone is offered as before. An item just dispatched is not offered again
   before its worker is seen or said to be gone. The line that names an item that could start leaves out one whose worker
   may still run. **Upgrade:** nothing to set.
 
