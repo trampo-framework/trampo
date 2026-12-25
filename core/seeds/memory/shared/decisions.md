@@ -1,8 +1,9 @@
 # Kept decisions
 
 What a person answered to a readiness question, kept so that no later run asks it again. Everyone with this workspace
-reads this file, so nothing secret and no personal data goes in. An entry never opens a gate: an approval, a merge, a
-release or work on production data needs a typed yes or a grant, and is not written here.
+reads this file, so nothing secret and no personal data goes in. An entry never opens a gate: an approval, a merge or a
+release needs a typed yes or a grant, and is not written here. Nor is an answer about money, something irreversible,
+production data or an outside party's cost: such a question is asked each time, whatever stands here.
 
 Each decision is one entry:
 

@@ -56,7 +56,8 @@ First match wins.
 
 1. **Already settled** (a decision on the same subject, one kept in `memory/shared/decisions.md` with no `Replaced` line,
    a standing grant, a house rule): cite it. Never ask it again, not even as a confirmation. A kept decision never opens
-   a gate: only a grant or the typed yes does. When the facts behind a kept answer have changed since, it is a new
+   a gate: only a grant or the typed yes does. Nor does it settle a question about money, anything irreversible,
+   production data or an outside party's cost: that is asked each time (3 below). When the facts behind a kept answer have changed since, it is a new
    question: ask it, and quote the kept answer in it.
 2. **An approval to create or publish** is not a readiness point: it rides with the draft the owner approves.
 3. **Always a question, never a default the agent takes:** a boundary move (which component owns, serves or reads a
@@ -80,8 +81,9 @@ answers come back, walk again over what they changed; what that opens is one mor
 Then keep the person's own answers in `memory/shared/decisions.md`, in the form its head shows, for the next run.
 
 - **Kept:** each answer the person gave themselves, unless they limited it to this work.
-- **Not kept:** a default they let pass, an answer an agent gave, and a yes to an approval, a merge, a release or
-  production data. Nor anything secret or personal: everyone with the workspace reads the file.
+- **Not kept:** a default they let pass, an answer an agent gave, a yes to an approval, a merge or a release, and any
+  answer about money, something irreversible, production data or an outside party's cost. Nor anything secret or
+  personal: everyone with the workspace reads the file.
 - **A different answer to the same question** replaces the kept one: the old entry stays and gets the line
   `Replaced <date>`, and the new answer is a new entry.
 

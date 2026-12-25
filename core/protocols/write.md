@@ -25,7 +25,8 @@ Where things are written, in what shape, and what is checked.
 7. **Promotion at close is per tagged prompt:** each one yields a new entry, a corrected entry, an instruction or
    runbook update, or "no durable lesson" with the reason.
 8. **A person's own answer to a readiness question goes in `memory/shared/decisions.md`**, in the form that file's head
-   shows, unless they limited it to that work. A default they let pass and an answer an agent gave are not kept. Here a new
+   shows, unless they limited it to that work. Not kept are a default they let pass, an answer an agent gave, and an answer
+   about money, something irreversible, production data or an outside party's cost, which is asked each time. Here a new
    answer does not edit the old entry: that one stays, marked `Replaced <date>`. A kept decision opens no gate.
 
 ## Records

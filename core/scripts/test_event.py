@@ -2744,7 +2744,7 @@ class RunNeeds(Case):
                              ('- Export format (2026-01-05)\n\n* Regions covered (2026-01-06)\n', '2'),
                              ('- Export format (2026-01-05)\n- Export format (2026-01-05)\n', '1'),
                              ('- Export format of the\n  monthly file (2026-01-05)\n- Regions covered (2026-01-06)\n', '2'),
-                             ('- None of the regions left out (2026-01-05)\n', '1'),
+                             ('- Regions with none left out (2026-01-05)\n', '1'), ('- Fee <5% (2026-01-05)\n', '1'),
                              ('- Export format (2026-01-05)\n\n## Questions\n1. none\n- W-1\n', '1'),
                              ('- Export format (2026-01-05)\n\n## Hosts\n- W-1: none\n\n## Kept decisions\n- Regions covered (2026-01-06)\n', '2')):
             for ends in ('\n', '\r\n'):
@@ -2761,6 +2761,8 @@ class RunNeeds(Case):
                            (head + '## Kept decisions\n', odd), (head + '## Kept decisions\n\n## Questions\n1. none\n', odd),
                            (head + '## Kept decisions\nsee the chat\n', odd), (head + '## Kept decisions\n- a (2026-01-05)\nsee the chat\n', odd),
                            (head + '## Kept decisions\n- none\n- a (2026-01-05)\n', odd), (head + '## Kept decisions\n- ?\n', odd),
+                           (head + '## Kept decisions\n- none: nothing kept yet\n', odd), (head + '## Kept decisions\n- **None** used\n', odd),
+                           (head + "## Kept decisions\n- <the entry's heading>\n", odd), (head + '## Kept decisions\n- `<subject> (<date>)`\n', odd),
                            (head + '## Kept decisions\n- a (2026-01-05)\n  - b (2026-01-06)\n', odd),
                            ((Path(event.__file__).resolve().parents[1] / 'templates/readiness.md').read_text(), odd)):
             with self.subTest(text):
@@ -2771,6 +2773,33 @@ class RunNeeds(Case):
         (self.records().dir / 'readiness.md').symlink_to(Path(self.ws) / 'workspace.yaml')
         self.assertEqual(self.line('questions'), 'questions already answered in the decisions file: not recorded (readiness.md is a link)')
         self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+
+    def test_a_readiness_record_that_cannot_be_opened_spoils_only_its_own_number(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        f = self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).dir / 'readiness.md'
+        f.mkdir()
+        self.assertRegex(self.line('questions'), r'decisions file: not recorded \(readiness\.md .+\)$')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+        self.assertIn('merged items: 1;', self.line('messages'))
+        f.rmdir()
+        for error in (PermissionError(13, 'Permission denied'), OSError(5, 'Input/output error')):
+            real = event.held_text
+            broken = lambda ws, parts, *a: (_ for _ in ()).throw(error) if parts[-1] == 'readiness.md' else real(ws, parts, *a)
+            with self.subTest(error), mock.patch.object(event, 'held_text', broken):
+                self.assertIn(f'not recorded (readiness.md could not be read ({error.strerror}))', self.line('questions'))
+                self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+
+    def test_a_long_record_is_counted_in_linear_time(self):
+        head, entry = '## Kept decisions\n', '- Export format (2026-01-05)\n'
+        r = self.records()
+        for name, text, count in (('spaces', f"{head}-{' ' * 200_000}!\n", None), ('carried on', head + entry + '  more words here\n' * 200_000, 1),
+                                  ('opening marks', f"{head}- {'<' * 200_000}\n", None), ('spaces before a word', f"{head}{entry}{' ' * 200_000}*\n", None)):
+            with self.subTest(name):
+                (r.dir / 'readiness.md').write_text(text)
+                start = time.process_time()
+                got = event.kept_decisions(self.ws, r)
+                self.assertLess(time.process_time() - start, 2)
+                self.assertEqual(got if count else 'not recorded' in got, count or True)
 
     def test_blank_lines_in_a_record_do_no_harm(self):
         self.session('r1', 'billing', 'run', ('human',))
