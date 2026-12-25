@@ -16,6 +16,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 
+- A lasting fact about a code repository goes in the workspace's `memory/`, never in a memory file inside that repository, also when a person's own general instructions ask for one there (issue #399) (new). A session followed such an instruction, and no later session of the workspace read what it had learned. **Upgrade:** in `AGENTS.md`, under "Memory", "Write", take over what step 1 now says about a code repository (a control file, so it needs an approver's yes).
 - A script written with `1>`, `1>>`, `&>` or `&>>` and run in the same command is read for a push that skips git's hooks, as with `>` (issue #391), and a very long run of spaces in a line in brackets no longer takes the gate past its time limit (issue #386) (new). **Upgrade:** nothing to set. A command that only mentions such a push, as in a search for the words, is refused with these spellings too when its output goes to a file.
 
 ## [0.16.1] - 2026-12-25
