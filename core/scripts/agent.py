@@ -610,7 +610,7 @@ def held_rows(blockers):
 
 def others_worker(ws, name, item):
     # the stop program knows only the item, and a stop that waited no longer keeps others off it
-    why = collides(ws, item, agent=name)
+    why = collides(ws, item, agent=name, stopping=True)
     if why:
         return why
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):

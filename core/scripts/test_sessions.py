@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import shutil
 import sys
 import time
 import types
@@ -543,6 +544,21 @@ class PersonsSession(RecoveryWorld):
                 self.assertFalse((self.top / 'ended').exists())
                 self.assertEqual(self.told().count(f'{item}: its worker ended and was not stopped'), 1)
                 agent.mark(self.bot, 'other', suffix, '{}')
+
+    def test_a_stop_that_waited_runs_beside_another_items_run_record_that_cannot_be_read(self):
+        item = self.held_then_free()
+        for name, spoil in (('folder', lambda f: f.mkdir()), ('not text', lambda f: f.write_bytes(b'\xff\xfe'))):
+            with self.subTest(name):
+                ledger = self.bot / 'sessions' / f"W-{name.replace(' ', '-')}" / 'run-ledger.md'
+                ledger.parent.mkdir(parents=True)
+                spoil(ledger)
+                agent.mark(self.bot, 'card-agent', 'retry', json.dumps({item: 'stop'}))
+                self.raw(worker(1, 'done'))
+                agent.tick(self.bot, 'card-agent')
+                self.assertEqual((self.top / 'ended').read_text().split() if (self.top / 'ended').exists() else [], [item])
+                self.assertIn('cannot be read', run.collides(self.bot, item, agent='other') or '')
+                (self.top / 'ended').unlink()
+                shutil.rmtree(ledger.parent)
 
     def test_a_stop_that_waited_is_not_run_after_a_run_started_on_the_item(self):
         item = self.held_then_free()
