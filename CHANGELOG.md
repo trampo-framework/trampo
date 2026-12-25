@@ -35,6 +35,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   id: the command holds `SESSION_ID`, which `run.py write` now refuses as a worker. An item whose worker ended or is gone
   is offered as before. An item just dispatched is not offered again before its worker is seen or said to be gone. The
   line that names an item that could start leaves out one whose worker may still run. **Upgrade:** nothing to set.
+- The hooks no longer compile their modules again on every tool call (issue #440) (new). The two hooks of a tool call took 438 ms
+  together on a quiet laptop and take 279 ms. The first hooks after an install or an update write the compiled files into the
+  plugin's own folder, for each Python version in use. A file counts only while it fits the content of its source. Where it can't be
+  written or is damaged, the hooks work as before.
+  **Upgrade:** nothing to set.
 
 ## [0.18.0] - 2026-12-25
 

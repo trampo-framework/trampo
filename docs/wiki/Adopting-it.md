@@ -206,6 +206,10 @@ prompt: the cleared session has a new id, so nothing says which version it ran b
 When a workspace isn't reached in the time the hook has, the next prompts try again. After three tries the session names it and
 says to start a new session, which puts the check in. A session start says the same of a workspace it doesn't reach.
 
+The first hooks after an install or an update write their compiled modules into the plugin's own folder, and later calls are
+faster for it. Nobody has to do anything for that, nothing is written in the workspace, and the files go when that version's
+folder is removed.
+
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 

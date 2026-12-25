@@ -33,7 +33,7 @@ repository.
    test say it. A shebang, a coding line and a bare marker a tool reads, such as `# noqa: E402`, stay.
    `python3 -B scripts/prose_check.py` runs the check alone.
 5. **Security paths are changed by maintainers.** The hooks and the checks they run (`core/hooks/`,
-   `core/scripts/hooks.py`, `shellread.py`, `approval.py`, `prepush.py`, `pushcheck.py`), the gate protocol
+   `core/scripts/hooks.py`, `compiled.py`, `shellread.py`, `approval.py`, `prepush.py`, `pushcheck.py`), the gate protocol
    (`core/protocols/gates.md`) and the seeds every workspace copies (`core/seeds/`) are the product's safety boundary.
    A pull request from outside that changes them is closed; open an issue that describes the problem instead.
 6. **Work from current main, and say how it was made.** Rebase on main before you open the pull request, and check the

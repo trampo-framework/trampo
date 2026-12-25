@@ -199,6 +199,12 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
 ## Where the hooks live
 
 - The session hooks (the gate, the prompt counter, the start steps, the stop checks) come with the trampo plugin.
+- The session hooks keep their modules compiled in the plugin's own folder, `core/scripts/__pycache__/*.hooks.pyc`, so that a
+  tool call doesn't wait for that work. A file is used only when its check over the source and the compiled code fits, and else the
+  source is compiled as if there were no file. The check finds a change or damage, not a forger: who can write in
+  that folder can edit the scripts too, and Python reads its own compiled files from there as well. The gate doesn't guard
+  the installed scripts, nor these files. A plugin installed read-only, or by an administrator, closes both; the hooks then
+  compile on each call, unless whoever installed it runs a hook there once.
 - Git's hooks are installed by a session start, inside the workspace repository's own `.git/hooks` folder. Nothing
   outside the repository is written.
 - The install writes `pre-push` and `prepare-commit-msg`. A hook already there is renamed to `<name>.next` and
