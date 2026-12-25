@@ -147,6 +147,19 @@ def ledger_of(text):
     return rows
 
 
+def register_of(text):
+    rows = []
+    for line in text.splitlines():
+        if ROW.match(line):
+            c = [x.strip() for x in line.strip().strip('|').split('|')]
+            rows.append(dict(zip(('id', *CELLS, 'status'), c)))
+    return rows
+
+
+def moves_of(text):
+    return [m.groups() for m in map(MOVE.match, text.splitlines()) if m]
+
+
 def trusted_runs(ws, hand=None, read=None):
     # a worker can write a ledger in its own folder: only records no worker writes say that a folder is an item, never a run
     import agent
@@ -211,8 +224,7 @@ def recorded_runs(ws):
 
 def held_moves(ws, name):
     # unlike Run.moves this follows no link, which a worker may have put there
-    text = held_text(ws, ('sessions', name, 'phase-log.md'))[0] or ''
-    return [m.groups() for m in map(MOVE.match, text.splitlines()) if m]
+    return moves_of(held_text(ws, ('sessions', name, 'phase-log.md'))[0] or '')
 
 
 class Run:
@@ -232,15 +244,10 @@ class Run:
         return f.read_text(encoding='utf-8') if f.is_file() else ''
 
     def blockers(self):
-        rows = []
-        for line in self.text('blockers').splitlines():
-            if ROW.match(line):
-                c = [x.strip() for x in line.strip().strip('|').split('|')]
-                rows.append(dict(zip(('id', *CELLS, 'status'), c)))
-        return rows
+        return register_of(self.text('blockers'))
 
     def moves(self):
-        return [m.groups() for m in map(MOVE.match, self.text('phase-log').splitlines()) if m]
+        return moves_of(self.text('phase-log'))
 
     def phases(self):
         return {item: to for _, item, _, to, _ in self.moves()}

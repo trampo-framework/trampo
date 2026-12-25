@@ -9,6 +9,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Added
 
 - A controller's turn that says "Needs you: nothing" while an item of its run could start and no worker is at work is sent back once, and the reason names the item (issue #326, first part) (new). The controller dispatches it or says in "Needs you" what holds it. An item could start when it is open, or parked with no open blocker, all it needs is ready, and none of the checks `run.py dispatch` makes on the records refuses it. The check is part of `needs-you` and follows its setting, and the hook log calls it `idle`. It lets the turn through when it can't read the run's records. **Upgrade:** nothing to set.
+- `event.py report` shows for each run what it needed of its owner: how many times an item waited for a person after the start, how many messages a person typed for each merged item, and each stop with its item, its kind and what it asked (issue #328) (new). A number the records cannot give reads "not recorded" with the reason. How many questions had already been answered always reads so for now. **Upgrade:** nothing to set. A run from a version that did not record who typed a prompt has no count of messages.
 
 ### Changed
 
