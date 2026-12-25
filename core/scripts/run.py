@@ -852,6 +852,16 @@ def open_question(ws, item):
 LIMIT_STOPS = 3
 
 
+def idle(run):
+    ledger, phases = run.ledger(), run.phases()
+    log = [line for line in run.text('phase-log').splitlines() if MOVE.match(line)]
+    # a line the readers skip could be the one that says an item waits or is worked on
+    whole = all(run.text(name) == text for name, text in run.render(ledger, log, run.blockers()).items())
+    if not whole or any(at_work(run, i) for i in {**ledger, **phases}):
+        return []
+    return [i for i in ledger if phases.get(i, 'Open') in ('Open', 'parked') and not run.waiting_on(i)]
+
+
 # a session a limit stopped is listed as blocked, or as done and then for up to an hour with its process
 NOT_HALTED = {*runtime.RUNNING, 'stopped'} - {'blocked'}
 

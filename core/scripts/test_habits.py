@@ -17,6 +17,7 @@ import common  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import run  # noqa: E402
 import severity  # noqa: E402
 
 SEEDS = HERE.parent / 'seeds'
@@ -269,6 +270,131 @@ class ControllerNeedsYou(Case):
         (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  needs-you: log\n')
         self.assertIsNone(self.stop(self.PLAIN))
         self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('missing', False)])
+
+
+class IdleRun(Case):
+    stop = NeedsYou.stop
+    rows = LateAsk.rows
+    opened = ControllerNeedsYou.opened
+    NOTHING = '**Merged the third item.**\n\n**Needs you:** nothing'
+
+    def setUp(self):
+        super().setUp()
+        self.opened('run')
+
+    def records(self, items, *moves, blockers=()):
+        its = run.Run(self.ws, 'epic')
+        ledger = {i: {**dict.fromkeys(run.LEDGER_CELLS, ''), 'title': 'a made-up item', 'needs': needs} for i, needs in items.items()}
+        log = [f'2026-01-05T09:00Z {item} Open -> {to}  made up' for item, to in moves]
+        rows = [{'id': str(n), 'missing': 'a test key', 'items': item, 'owner': 'Robin Vale', 'resume': 'the key is there', 'status': status}
+                for n, (item, status) in enumerate(blockers, 1)]
+        its.dir.mkdir(parents=True, exist_ok=True)
+        for name, text in its.render(ledger, log, rows).items():
+            its.files[name].write_text(text)
+        return its
+
+    def mode(self, value):
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + f'hooks:\n  needs-you: {value}\n')
+
+    def test_nothing_needed_while_an_item_could_start_is_sent_back_and_names_the_item(self):
+        self.records({'W-1': '', 'W-2': 'W-1', 'W-3': 'W-2'}, ('W-1', 'Merged'))
+        said = self.stop(self.NOTHING)['block']
+        self.assertIn('W-2', said)
+        self.assertNotIn('W-1', said)
+        self.assertNotIn('W-3', said)
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('idle', True)])
+
+    def test_each_spelling_of_nothing_is_read(self):
+        self.records({'W-1': ''})
+        for text in ('**Needs you:** nothing', '**Needs you:** nothing.', '**Needs you:** **nothing**', '**Needs you:** Nothing for this pass.',
+                     '**Needs you:**\nnothing', '**Needs you:**\n\nNothing.', '**Needs you:**\n- nothing', '**Needs you:**\n1. nothing right now.',
+                     '**Needs you**: nothing', '**\u2b50\ufe0f Needs you:** nothing', '\u2b50\ufe0f **Needs you:** nothing needed from you',
+                     '**Needs you:** nothing\n**Detail** merged one item.', '**Needs you:** nothing\n\nW-1 is next.'):
+            self.assertIn('W-1', (self.stop(text) or {}).get('block', ''), text)
+
+    def test_a_block_that_asks_or_says_what_holds_the_item_passes(self):
+        self.records({'W-1': ''})
+        for text in ('**Needs you:**\n1. Start W-1 today: yes costs one worker, no waits to Monday. Your call.',
+                     '**Needs you:** nothing but a yes for the host of W-1.', '**Needs you:** nothing, unless you want W-1 today.',
+                     '**Needs you:** nothing\n\n1. The key for W-1, because its test reads it.',
+                     '**Needs you:** nothing. W-1 waits for the end of the freeze.', '**Needs you:** nothing\nW-1 waits for the end of the freeze.',
+                     '**Needs you:**\n1. nothing\n2. The key for W-1, because its test reads it.'):
+            self.assertIsNone(self.stop(text), text)
+        self.assertEqual({r['verdict'] for r in self.rows()}, {'pass'})
+
+    def test_a_parked_item_could_start_once_its_blocker_is_cleared(self):
+        self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'open 2026-01-05')])
+        self.assertIsNone(self.stop(self.NOTHING))
+        self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'cleared 2026-01-06')])
+        self.assertIn('W-1', self.stop(self.NOTHING)['block'])
+
+    def test_three_items_are_named_and_the_rest_counted(self):
+        self.records({f'W-{n}': '' for n in range(1, 4)})
+        said = self.stop(self.NOTHING)['block']
+        self.assertIn('W-1, W-2, W-3 could start', said)
+        self.assertNotIn('more', said)
+        self.records({f'W-{n}': '' for n in range(1, 6)})
+        said = self.stop(self.NOTHING)['block']
+        self.assertIn('W-1, W-2, W-3 and 2 more could start', said)
+        self.assertNotIn('W-4', said)
+
+    def test_a_worker_at_work_passes(self):
+        for phase in ('Intake', 'Coding', 'Waiting review'):
+            self.records({'W-1': '', 'W-2': ''}, ('W-1', phase))
+            self.assertIsNone(self.stop(self.NOTHING), phase)
+
+    def test_an_item_dispatched_and_still_open_counts_as_at_work(self):
+        self.records({'W-1': '', 'W-2': ''})
+        with mock.patch.object(run, 'last_dispatch', lambda ws, item: (1.0, self.top) if item == 'W-1' else None):
+            self.assertIsNone(self.stop(self.NOTHING))
+
+    def test_a_finished_run_and_one_whose_items_all_wait_pass(self):
+        self.records({'W-1': '', 'W-2': 'W-1'}, ('W-1', 'Merged'), ('W-2', 'Done'))
+        self.assertIsNone(self.stop(self.NOTHING))
+        self.records({'W-1': '', 'W-2': 'W-1', 'W-3': 'X-9'}, blockers=[('W-1', 'open 2026-01-05')])
+        self.assertIsNone(self.stop(self.NOTHING))
+
+    def test_another_kind_of_session_reads_no_run(self):
+        self.records({'W-1': ''})
+        self.open('W-1', session='c2')
+        with mock.patch.object(run, 'idle', side_effect=AssertionError):
+            self.assertIsNone(self.stop(self.NOTHING, session_id='c2'))
+        self.assertEqual([(r['verdict'], 'error' in r) for r in self.rows()], [('pass', False)])
+
+    def test_a_second_stop_passes(self):
+        self.records({'W-1': ''})
+        self.assertIsNone(self.stop(self.NOTHING, stop_hook_active=True))
+        self.assertEqual([(r['verdict'], r['retry'], r['blocked']) for r in self.rows()], [('idle', True, False)])
+
+    def test_log_mode_logs_it_and_off_does_not_look(self):
+        self.records({'W-1': ''})
+        kept = (self.ws / 'workspace.yaml').read_text()
+        self.mode('log')
+        self.assertIsNone(self.stop(self.NOTHING))
+        (self.ws / 'workspace.yaml').write_text(kept)
+        self.mode('off')
+        self.assertIsNone(self.stop(self.NOTHING))
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('idle', False)])
+
+    def test_a_workspace_without_the_run_mode_passes(self):
+        self.records({'W-1': ''})
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'parts:\n  - mode-card\n')
+        self.assertIsNone(self.stop(self.NOTHING))
+
+    def test_records_that_are_missing_or_damaged_pass(self):
+        for name in ('run-ledger', 'phase-log', 'blockers'):
+            for damage in (None, b'\xff\xfe', b'<<<<<<< mine\n', b'| 1 | a test key |\n', b'2026-01-05T09:00Z W-1 Open\n'):
+                f = self.records({'W-1': '', 'W-2': ''}).files[name]
+                f.write_bytes(f.read_bytes() + damage) if damage else f.unlink()
+                self.assertIsNone(self.stop(self.NOTHING), (name, damage))
+
+    def test_a_check_that_fails_or_hangs_leaves_the_others_standing(self):
+        self.records({'W-1': ''})
+        late = self.NOTHING.replace('**Needs', '**Detail** first.\n\n**Needs') + '\n\n' + LateAsk.LONG + '\n\nShould I go ahead?'
+        for failure in (OSError, hooks.OutOfTime):
+            with mock.patch.object(run, 'idle', side_effect=failure):
+                self.assertIsNone(self.stop(self.NOTHING))
+                self.assertIn('headline', self.stop(late)['block'])
 
 
 class Index(Case):

@@ -463,6 +463,10 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   length of a command and not with its square, so 200 KB in any shape measured is answered in a few seconds. What can still
   outlast its limit: a command of a megabyte or more, and a pattern of the team's own under `gated_commands` that is slow on
   long text.
+- The `needs-you` check sends a controller's turn back once when its "Needs you" block says only "nothing" while an item
+  of the run could start and no worker is at work, by the run's records. It reads "nothing" with a few plain words after
+  it, such as "nothing right now"; a block that says more passes. It passes too when a record is missing or holds a line
+  `run.py` did not write, and when a worker died with its item still in a working phase: `run.py state` tells that.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
   turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`. It reads each

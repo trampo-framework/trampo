@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A controller's turn that says "Needs you: nothing" while an item of its run could start and no worker is at work is sent back once, and the reason names the item (issue #326, first part) (new). The controller dispatches it or says in "Needs you" what holds it. An item could start when it is open, or parked with no open blocker, and all it needs is ready. The check is part of `needs-you` and follows its setting, and the hook log calls it `idle`. It lets the turn through when it can't read the run's records. **Upgrade:** nothing to set.
+
 ### Changed
 
 - The check on prose in this repository's own code covers the test files: a comment or docstring there is refused, whatever its length, unless it is a marker a tool reads (issue #368) (new). The list of old long comments and the check's `--update` are gone. **Upgrade:** nothing to set.
