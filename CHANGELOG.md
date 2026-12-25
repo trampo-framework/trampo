@@ -14,8 +14,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   person when their own general instructions contradict it. The first paragraph under "Memory" in `AGENTS.md` holds the choice.
   **Upgrade:** nothing to set, and a workspace keeps what its `AGENTS.md` says. A team that keeps such facts in its repositories,
   one that left that paragraph out included, can state it: on an approver's yes naming AGENTS.md, put the text of
-  `core/templates/memory-in-repository.md` there. `upgrade.py` may go on listing the default paragraph as missing: leave it out. A team that keeps facts
-  in its repositories also takes over the sentence on a code repository in part 7 of `modes/triage.md`.
+  `core/templates/memory-in-repository.md` there. `upgrade.py` may go on listing the default paragraph as missing: leave it out.
+  Such a team also takes over the sentence on a code repository in part 7 of `modes/triage.md`.
 
 ### Fixed
 
