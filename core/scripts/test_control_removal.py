@@ -255,7 +255,7 @@ class TakenByGit(test_approval.Case):
             self.assertEqual([p.name for p in out.parent.iterdir() if p.name.startswith(('out', 'ran'))], [], cmd)
 
     def test_no_answer_in_time_lets_it_through_and_leaves_the_other_checks_standing(self):
-        many = ''.join(f'git clean -f a{n}; git reset --hard b{n}; ' for n in range(3000))
+        many = ''.join(f'git clean -f a{n}; git reset --hard no-commit-{n}; ' for n in range(3000))
         began = time.monotonic()
         self.assertIn('constitution.md is a control file', self.bash(many + 'echo a > constitution.md'))
         self.assertLess(time.monotonic() - began, 5)
