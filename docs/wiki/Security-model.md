@@ -326,7 +326,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. It does tell two calls: Trampo's own check of a yes, described above, and a note, which is
+  read. The same holds for a text with a line that would list the environment, such as `set` alone on a line of a page or a
+  script. It does tell two calls: Trampo's own check of a yes, described above, and a note, which is
   the body of a closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
   - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
     `&&` or a new line;
@@ -335,12 +336,17 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
-  A call of a listed form is judged once more as if the note were not there, so a read before, after or beside it is
-  refused. Any other call is judged as before, names in its notes included, so these are refused: a text written through
+  A call of a listed form is judged once more as if the note were not there, so a read or a listing before, after or beside
+  it is refused. A variable named as a secret that a line of the note prints counts as anywhere else. A listing is
+  left out only when the whole call has such a form, never for a script inside it that has one. Some texts that are only
+  written stay refused, for example one that leaves a quote open (`it isn't`) with a line after the note, or one that
+  holds a heredoc itself. Any other call is
+  judged as before, names and listings in its notes included, so these are refused: a text written through
   `python3 - <<'E'`, a message inside `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or
   `printf`.
 
-  The refusal of a read names the file tool as the way to write such a text. The way around: search with the
+  The refusal of a read, and that of a listing in a call with a heredoc, names the file tool as the way to write such a
+  text: a pipe into `mask.py` does not help there. The way around: search with the
   Grep tool, give the pattern after `-e` in quotes or in a pattern file, and write a script that names the file with the file tool.
 - False refusals the check keeps around folders: a search with no `--include` in a clean folder after `cd <folder>;`, one after two `cd`s or in a group
   other than one pair of brackets around a line that passes without them, when the start folder holds a secret file; a search after a subshell that visited one; and a search in a folder the text
