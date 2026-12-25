@@ -2655,6 +2655,114 @@ class WorkerWorld(DispatchWorld):
         return [(e['subject'], e['worker'], e['model'], e['effort'], e.get('note')) for e in common.load_events(self.ws)[0] if e['ev'] == 'spawn']
 
 
+class OfferedByState(WorkerWorld):
+    OFFER, START, LACKS = '(can be dispatched now)', 'W-1 could start and no worker is at work', "its worker's id and the move to Coding"
+
+    def cell(self, worker):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': worker}})
+
+    def again(self):
+        self.go()
+        self.cell('gone')
+        self.go()
+
+    def opened(self, n=1, word='working'):
+        self.prompt(n)
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', sid(n)])
+        self.listed(self.row(n, word, cwd=str(self.tree)))
+
+    def state(self):
+        self.asked = 0
+        whole = self.cmd('state')
+        self.assertLessEqual(self.asked, 1)
+        mine = [l for l in whole.splitlines() if l.startswith(('W-1: ', '  W-1: '))]
+        return whole, mine[0], '\n'.join(l[7:] for l in mine[1:]), self.cmd('state', 'W-1')
+
+    def held(self, *words):
+        whole, line, notes, one = self.state()
+        self.assertNotIn(self.OFFER, line)
+        self.assertNotIn(self.START, whole)
+        for word in words:
+            self.assertIn(word, notes)
+            self.assertIn(word, one)
+        self.refused('W-1 is at Open')
+        return notes
+
+    def offered(self):
+        _, line, notes, one = self.state()
+        self.assertIn(self.OFFER, line)
+        for said in (notes, one):
+            self.assertNotIn('the run lacks', said)
+            self.assertNotRegex(said, 'cannot be told|still runs')
+        self.go()
+
+    def test_a_worker_opened_after_the_last_one_was_gone_is_recorded_and_not_offered(self):
+        self.again()
+        self.opened()
+        self.assertIn('(worker session open', self.state()[1])
+        self.printed(self.held(self.LACKS, f'lists session {sid(1)} as working'), 'worker": "' + sid(1)[:8] + '"}}, {"op')
+        now = run.Run(self.ws, 'export')
+        self.assertEqual((now.ledger()['W-1']['worker'], now.phases()['W-1']), (sid(1)[:8], 'Coding'))
+        whole, _, notes, one = self.state()
+        self.assertNotIn('the run lacks', whole + one)
+        self.assertEqual(notes, '')
+
+    def test_only_what_is_missing_is_named(self):
+        self.again()
+        self.opened()
+        for known in (sid(1), sid(1)[:8]):
+            self.cell(known)
+            self.assertNotIn("its worker's id", self.held('the run lacks the move to Coding. Write that'))
+        self.cell(sid(2))
+        self.printed(self.held(self.LACKS), 'move')
+
+    def test_a_worker_that_cannot_be_told_is_not_offered_and_the_fact_is_asked_for(self):
+        self.again()
+        for rows in ([], None):
+            self.rows = rows
+            self.assertIn('SESSION_ID', self.held('cannot be told', 'Once you know that it runs', self.LACKS))
+        self.opened()
+        self.rows = None
+        self.held('no answer', self.LACKS)
+        self.rows = [self.person(1)]
+        self.held('open at a terminal')
+
+    def test_a_live_worker_is_named_also_while_the_item_waits_or_its_binding_is_gone(self):
+        self.again()
+        self.opened()
+        self.cell(sid(1))
+        self.to('Abandoned')
+        self.to('Open')
+        self.assertIsNone(run.last_dispatch(self.ws, 'W-1'))
+        self.held('its worker still runs', 'the move to Coding')
+        self.write({'op': 'block', 'missing': 'a key', 'items': 'W-1', 'owner': 'controller', 'resume': 'the key is there'})
+        self.assertIn('(blocker 1: a key)', self.state()[1])
+        self.held('its worker still runs')
+
+    def test_a_parked_item_whose_worker_runs_is_not_said_to_be_able_to_start(self):
+        self.coding(1)
+        self.to('parked')
+        self.listed((1, 'working'))
+        self.assertNotIn('could start', self.cmd('state'))
+        self.listed((1, 'failed'))
+        self.assertIn(self.START, self.cmd('state'))
+
+    def test_an_item_that_dispatch_takes_is_still_offered(self):
+        self.assertIn(self.START, self.cmd('state'))
+        self.offered()
+        self.cell('gone')
+        self.offered()
+        self.opened(word='done')
+        self.offered()
+        self.prompt(2)
+        self.listed()
+        self.offered()
+        self.cell('gone')
+        self.rows = None
+        self.offered()
+
+
 class Ungated(WorkerWorld):
     LINE = 'the gate hook has not run in its worker'
 

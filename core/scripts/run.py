@@ -3,7 +3,8 @@
 
   run.py --ws W --run R plan ITEM...            read each item from the tracker slot, write the run ledger, print the lanes
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
-                                                worker has ended, runs without the gate hook or waits for its work
+                                                worker has ended, runs while its item is still at Open,
+                                                runs without the gate hook or waits for its work
                                                 area to be claimed, or was stopped by a usage limit, with what to do
                                                 about it, the finished worktrees, how many items are left, and an item
                                                 that could start while no worker is at work, with since when
@@ -728,34 +729,35 @@ def state(run, item=None):
         lines += [f'  waits: {w}' for w in run.waiting_on(item)]
         old = phases.get(item) in PROVEN and outdated(run, item)
         lines += [f'  {item}: {old}'] if old else []
-        fate = worker_fate(run, item, listing) if at_work(run, item) else None
-        if fate and (phases.get(item) in WORKED or limited(run, item, fate[0], fate[2])):
-            lines.append('  ' + worker_next(run, item, *fate))
-        area = area_note(run, item, phases.get(item, 'Open'), seen)
+        phase = phases.get(item, 'Open')
+        fate = worker_fate(run, item, listing) if phase in ('Open', *WORKED) else None
+        if fate and (phase in WORKED or keeps_open(run, item, fate)):
+            lines.append('  ' + state_next(run, item, phase, fate))
+        area = area_note(run, item, phase, seen)
         lines += [f'  {item}: {area}'] if area else []
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
-    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run), f'open blockers: {len(opened)}']
+    fates = {i: worker_fate(run, i, listing) for i in ledger if phases.get(i, 'Open') in ('Open', 'parked', *WORKED)}
+    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run, fates), f'open blockers: {len(opened)}']
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
     for i, row in ledger.items():
         phase = phases.get(i, 'Open')
         waits = run.waiting_on(i) if phase == 'Open' else []
-        fate = worker_fate(run, i, listing) if at_work(run, i) else ('live', '', None)
-        halted = limited(run, i, fate[0], fate[2])
-        if phase not in WORKED and not halted:
-            fate = 'live', '', None
-        mark = 'can be dispatched now' if phase == 'Open' and not waits and not halted else '; '.join(waits)
+        fate = fates.get(i)
+        halted = fate and limited(run, i, fate[0], fate[2])
+        held = phase == 'Open' and keeps_open(run, i, fate)
+        mark = 'can be dispatched now' if phase == 'Open' and not waits and not held else '; '.join(waits)
         reason = next((why for _, item, _, _, why in reversed(run.moves()) if item == i), '') if phase == 'parked' else ''
         at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
-        lines.append(f"{i}: {at}{'' if fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
-        if halted or fate[0] != 'live' and record_left(run, i) != 'closed':
-            lines.append(f'  {i}: {worker_next(run, i, *fate)}')
+        lines.append(f"{i}: {at}{'' if (halted or phase in WORKED) and fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
+        if halted or held or phase in WORKED and fate[0] != 'live' and record_left(run, i) != 'closed':
+            lines.append(f'  {i}: {state_next(run, i, phase, fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and not halted and unheard(run, i, fate[2])
         lines += [f'  {i}: {deaf}'] if deaf else []
         area = area_note(run, i, phase, seen)
         lines += [f'  {i}: {area}'] if area else []
-        blind = ungated(run, i, listing, fate if phase in WORKED else None)
+        blind = ungated(run, i, listing, fate)
         lines += [f'  {i}: {blind}'] if blind else []
         old = phase in PROVEN and outdated(run, i)
         lines += [f'  {i}: {old}'] if old else []
@@ -928,7 +930,11 @@ def said_gone(run, item, typed, looked):
 
 
 def cell_command(run, item, value, name='worker'):
-    batch = {'message': f'run {run.name}: {name} of {item}', 'records': [{'op': 'item', 'item': item, 'set': {name: value}}]}
+    return write_command(run, f'{name} of {item}', {'op': 'item', 'item': item, 'set': {name: value}})
+
+
+def write_command(run, message, *records):
+    batch = {'message': f'run {run.name}: {message}', 'records': records}
     return f'`printf %s {shlex.quote(json.dumps(batch))} | {typed(run)} write -`'
 
 
@@ -1064,6 +1070,31 @@ def limited(run, item, fate, row, read=common.limit_stop):
         return None
     halted = read(row['session'])
     return None if halted and record_left(run, item, marked(run.ws, item).get(row['session'], halted)[0]) else halted
+
+
+REPLACEABLE = ('none', 'ended', 'gone')
+
+
+def keeps_open(run, item, fate):
+    return fate[0] not in REPLACEABLE or bool(limited(run, item, fate[0], fate[2]))
+
+
+def state_next(run, item, phase, fate):
+    said = worker_next(run, item, *fate)
+    if phase in WORKED or limited(run, item, fate[0], fate[2]):
+        return said
+    missing = unrecorded(run, item, fate[0], fate[2])
+    return f'{missing} {said}' if fate[0] == 'live' else f'{said} {missing}'
+
+
+def unrecorded(run, item, fate, row):
+    # dispatch refuses an Open item whose worker runs, so `state` names the two records its controller still owes
+    live, worker = fate == 'live', (run.ledger().get(item, {}).get('worker') or '').strip().lower()
+    known = worker and not GONE.fullmatch(worker) and (not live or row['session'].startswith(worker) or worker in (row['id'], row['name'].lower()))
+    records = [] if known else [{'op': 'item', 'item': item, 'set': {'worker': runtime.short(row['session'], row) if live else 'SESSION_ID'}}]
+    command = write_command(run, f'{item} dispatched', *records, {'op': 'move', 'item': item, 'to': 'Coding', 'why': 'dispatched'})
+    lacks = 'the move to Coding' if known else "its worker's id and the move to Coding"
+    return f'the run lacks {lacks}. Write that: {command}.' if live else f'Once you know that it runs, write what the run lacks, {lacks}: {command}.'
 
 
 def worker_next(run, item, fate, why, row):
@@ -2010,7 +2041,7 @@ def dispatch(run, item, brief, worktree):
     if phase not in ('Open', 'parked', *WORKED):
         raise Refused(f'{item} is at {phase}: a worker already has it. Send it back to that worker')
     fate, found, row = worker_fate(run, item, runtime.listing)
-    if phase in WORKED or fate not in ('none', 'ended', 'gone') or limited(run, item, fate, row):
+    if phase in WORKED or fate not in REPLACEABLE or limited(run, item, fate, row):
         raise Refused(f'{item} is at {phase}: {worker_next(run, item, fate, found, row)}')
     waits = run.waiting_on(item)
     if waits:
@@ -2277,10 +2308,12 @@ def unchanged(run):
     return keep_told(run, look)
 
 
-def could_start(run):
+def could_start(run, fates):
     # for `state`, which says the rest also when this cannot be told
+    if any(fate == 'live' for fate, _, _ in fates.values()):
+        return []
     try:
-        item = next(idle(run), None)
+        item = next((i for i in idle(run) if fates[i][0] in REPLACEABLE), None)
         if not item:
             return []
         try:

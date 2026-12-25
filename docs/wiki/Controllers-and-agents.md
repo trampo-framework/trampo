@@ -52,6 +52,7 @@ Setting it up:
 7. Each tick: `run.py state`, which also marks an item whose worker has ended and prints the command that parks it so
    it can be dispatched again (a session whose folder is `sessions/<item>/` or the item's worktree counts as its worker),
    asks for the session's id or for word that the worker is gone when it cannot tell,
+   names the worker's id and the move to Coding when an Open item's worker runs and they were not written,
    says when a usage limit stopped a worker, when it resets, and after that to send the worker a message to go on,
    and records in the run's ledger the model and effort each ended worker really used,
    read reports, `run.py publish <item>` for each worker that handed something over,
