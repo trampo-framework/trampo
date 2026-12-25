@@ -23,6 +23,10 @@ repository.
    person reloads it, while the scripts are the new version's already. `test_change_version.py` holds the commands of the
    last release; at a release, put the new ones there.
 4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`. `scripts/test.py` runs the same suites in parallel and is much faster.
+   In a pull request CI runs them in nine parts (`scripts/test.py --part 1/9`), and the check `checks` is green only when every
+   part, the seeded workspace and the leak scans succeeded. `scripts/test_times.json` holds the seconds of the slow classes and
+   only balances the parts: a new test needs no entry. When one part takes much longer than the others, a maintainer saves the logs of
+   a few runs with `gh run view <id> --log` and gives them to `scripts/test.py --learn`. A push to a branch runs the leak scans only.
    One suite, `test_prose_check.py`, fails on a comment block or docstring over one line in a script, each 120 characters
    counted as a line: delete it, rename the code, or move the fact to `docs/`. A module docstring the script prints with
    `__doc__` is usage text and is not counted. A test file holds no other docstring and no comment: let the name of the
