@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `approval.py check` reads a control file given by its path (`memory/shared/grants.md`) under the short name the gate uses
+  (`grants.md`), so it no longer says that a yes opens nothing when the gate accepts it (issue #424).
+  It also says no where the gate refuses every typed yes: a skill with a name the gate rejects, and a control file on a
+  shared folder.
+  **Upgrade:** nothing to set.
+
 ## [0.18.0] - 2026-12-25
 
 ### Added

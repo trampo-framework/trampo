@@ -87,6 +87,10 @@ def skill_problem(label):
     return why
 
 
+def is_label(key):
+    return key.startswith('skills/') or key in {*map(control_label, CONTROL_FILES), *(f'{d}/' for d in CONTROL_DIRS)}
+
+
 def is_control(rel):
     return control_label(rel) is not None
 
@@ -683,6 +687,12 @@ TRY_IT = 'Once it is typed, try the action: its approve line is written at that 
 
 
 def check(key, text):
+    key = control_label(os.path.normpath(key)) or key
+    if skill_problem(key):
+        return 1, f'no: {skill_problem(key)}'
+    if is_label(key) and storage_of(os.getcwd()) == 'files':
+        return 1, (f'no: on a shared folder {key} changes only through `event.py journal --approval proposals/<file>.md`, '
+                   'after an approver said yes to that proposal by name')
     said = read_yes(os.getcwd(), text, key)
     tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
     if said == 'yes':
