@@ -27,8 +27,7 @@ from untrusted import shown
 
 YES = re.compile(r'\b(yes|go ahead|approved?|do it|run it)\b', re.I)
 NO = re.compile(r"\b(no|not|don'?t|wait|hold|stop)\b", re.I)
-# A bridge reply approves only as a bare yes: any other word may carry a condition, and no word list names every one.
-# A false refusal costs one more ask; a false pass runs the action.
+# a false refusal costs one more ask and a false pass runs the action; no word list names every condition
 SAID_YES = {'yes', 'y', 'approve', 'approved', 'ok', 'okay', 'agreed', 'agree', 'yep', 'yeah', 'sure'}
 SAID_NO = {'no', 'n', 'nope', 'decline', 'declined'}
 FILLER = {'please', 'go', 'ahead', 'run', 'it', 'thanks', 'for', 'and'}
@@ -37,21 +36,16 @@ BARE_MARKS = re.compile(r'^[\s,.!]*$')
 CITE = re.compile(r'#\s*ask-yes\s+([\w.-]+)')
 REPLIES = ('answer', 'note', 'objection')
 
-# The paths that decide what the assistant may do. modes/ is left out: working instructions are edited directly.
-# A directory counts whole, but only as a path component: hooks-old is not hooks.
-# what every session loads from the workspace's top; other repositories hold files of these names, so only the top one counts
 INSTRUCTIONS = ('AGENTS.md', 'CLAUDE.md')
 CONTROL_FILES = (*INSTRUCTIONS, 'workspace.yaml', 'constitution.md', '.trampo/records_check.py', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
                  '.claude/settings.json')
 CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents')
-# each skill is approved under skills/<name>, never the bare name: a skill called notes is not opened by a yes about notes
 SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
 
 
 def control_label(rel):
-    """The name a yes must carry to approve a change to this path, or None when the path is not a control path."""
     rel = Path(str(rel)).as_posix().casefold()
     rel = rel[2:] if rel.startswith('./') else rel
     for f in CONTROL_FILES:
@@ -69,13 +63,12 @@ def control_label(rel):
 
 @functools.lru_cache(maxsize=8)
 def checkouts(ws):
-    """The workspace and every other checkout of its repository."""
     listed_by_git = git(ws, 'worktree', 'list', '--porcelain')[1].splitlines()
     return [os.path.realpath(ws), *(os.path.realpath(line[9:]) for line in listed_by_git if line.startswith('worktree '))]
 
 
 def control_at(ws, path):
-    """The control label of the file at this path, by the folder it is in: a link counts as itself."""
+    # a link counts as itself, so only the folder is resolved
     folder, name = os.path.split(path)
     here = os.path.join(os.path.realpath(folder), name).casefold()
     return next((label for top in checkouts(str(ws)) if (label := control_label(os.path.relpath(here, top.casefold())))), None)
@@ -96,11 +89,9 @@ def skill_problem(label):
 def is_control(rel):
     return control_label(rel) is not None
 
-# What no grant may open: approving or granting, and changing the gates, approvers, agents, grants, adapters or core rules
 NEVER = re.compile(r'(?i)\b(approv(?:e|es|al|als|ing)|granting|standing grants?|grants? file|gates?|approvers?|agents?|adapters?|slots?|'
                    r'constitution|core rules?|hooks?|settings)\b')
-# Strong actions by their effect, each with the words a gate's name says it in. A word taken out leaves every gate
-# named with it weak, so a grant on it may name no target and any holder.
+# a word taken out leaves every gate named with it weak, so a grant on it may name no target and any holder
 STRONG_CLASSES = {
     'send outside the team': r'send(?:s|ing)?|sent|e-?mail(?:s|ed|ing)?|mail(?:s|ed|ing)?|shar(?:e|es|ed|ing)|'
                              r'repl(?:y|ies|ied|ying)|notif(?:y|ies|ied|ying)',
@@ -118,7 +109,7 @@ TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
 
 
 def signed(line, approvers, landed=False):
-    """(approver, reference) of the text after `Approved-by:`, or None. `landed` also takes the shapes older versions did."""
+    # `landed` also takes the shapes older versions did
     name, ref = (line.rsplit(None, 1) + ['', ''])[:2]
     by = next((a for a in approvers if same(name, a)), None)
     if landed and not by:
@@ -132,8 +123,6 @@ def sha(text):
 
 
 def approved_text(ws, rel):
-    """A control file as the team last agreed it: origin's copy on storage: git once there is one, else the file
-    on disk. An unshared edit in this copy counts for nothing."""
     if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
         ok, out = git(ws, 'show', f'{common.team_ref(ws)}:{rel}', strip=False)
         # the blank lines on top stay, so that a line number is the file's own
@@ -143,7 +132,6 @@ def approved_text(ws, rel):
 
 
 def approved_names(ws, folder):
-    """The names of the files in a control folder as the team last agreed it, read where approved_text reads a file."""
     if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
         ok, out = git(ws, 'ls-tree', '--name-only', common.team_ref(ws), f'{folder}/')
         return [Path(line).name for line in out.splitlines()] if ok else []
@@ -156,9 +144,6 @@ def approved_config(ws):
 
 
 def approver(ws, rel):
-    """The approver the record of a control file's agreed text names, in the team's spelling, or None when no record names
-    one: on git, the Approved-by line of the last commit on the team's branch that changed it; on files, the yes behind
-    the journal write that left it as it reads."""
     approvers = listed(approved_config(ws), 'approvers')
     if storage_of(ws) == 'git':
         said = git(ws, 'log', '-1', '--format=%B', common.team_ref(ws), '--', rel)[1]
@@ -176,7 +161,7 @@ def approver(ws, rel):
 
 
 def names(text, key):
-    # a folder's key ends in its slash and is met by any path under it; agents/ is not met by .claude/agents/ or .pi/agents/
+    # a path under .claude/, .pi/ or .agents/ is not in the workspace's own folder of that name
     before = r'(?<![\w-])' + (r'(?<!\.claude/)(?<!\.pi/)(?<!\.agents/)' if key.endswith('/') and not key.startswith('.') else '')
     return bool(key) and bool(re.search(rf'{before}{re.escape(key)}' + ('' if key.endswith('/') else r'(?![\w-])'), text, re.I))
 
@@ -189,12 +174,10 @@ ABOUT_SOMETHING = 4
 
 
 def described(text, also):
-    """Whether the text uses one of the other names the subject was shown under: a code whole, a word by its start."""
     return any(re.search(rf'(?<![\w-]){re.escape(a)}' + (r'(?![\w-])' if re.search(r'\d', a) else ''), text, re.I) for a in also)
 
 
 def beside(text, key):
-    """The text without the subject's whole name, if the name holds a refusal or condition word among others and the text says more."""
     if key.endswith('/') or not (NO.search(key) or CONDITION.search(key)) or NO.fullmatch(key) or CONDITION.fullmatch(key):
         return text
     rest = re.sub(rf'(?<![\w-]){re.escape(key)}(?![\w-])', '_', text, flags=re.I)
@@ -206,25 +189,16 @@ POINTS_BACK = re.compile(r"\b(?:no|not|don'?t|wait|hold|stop)\b(?:\W+[\w']+){0,2
 
 
 def action_words(gate):
-    """The words of a gated action's name that a person would use for it."""
     name = re.sub(re.escape(common.AGAIN).replace(r'\{\}', r'\d+') + '$', '', str(gate))
     return tuple(w for w in WORD.findall(name.lower()) if len(w) > 3)
 
 
 def verdict(text, key, also=(), action=()):
-    """'yes', 'no' or None for what one typed message says about the subject. It is a no when the sentence naming the
-    subject, or the one after it on the same line, refuses or sets a condition, or when the message holds a refusal
-    too short to be about anything else. It is a yes when no such thing is found and a sentence that agrees, with no
-    refusal or condition word in it, names the subject or is followed on its line by the sentence that does. A
-    refusal elsewhere in the message is about another point and is not read. `also` is for the one item the sitting
-    is waiting on: its other names count, and so does a short refusal that names nothing. `action` is the gated
-    action's own words: one subject can have several gated actions, so beside an agreement that uses them, a longer
-    sentence after it or a short refusal before it that does not use them is about another of those actions. What
-    follows a colon in the agreeing sentence is the terms being agreed to, not a condition, unless it opens as one."""
     def named(s):
         return names(s, key) or described(s, also)
 
     def parts(s):
+        # what follows a colon in the agreeing sentence is the terms agreed to, not a condition, unless it opens as one
         head, colon, terms = s.partition(': ')
         return (head, terms) if colon and YES.search(head) and named(head) else (s, '')
 
@@ -239,6 +213,7 @@ def verdict(text, key, also=(), action=()):
         return len([w for w in WORD.findall(s.lower()) if not NO.fullmatch(w)])
 
     def elsewhere(s, other):
+        # one subject can have several gated actions, so a sentence with none of this one's words may be about another
         return bool(action) and described(s, action) and not described(other, action) and not POINTS_BACK.search(other) \
             and not OPENS_CONDITION.search(other) and length(other) >= ABOUT_SOMETHING
 
@@ -262,7 +237,6 @@ CONTROL_KEYS = {control_label(p) for p in (*CONTROL_FILES, *(f'{d}/x' for d in C
 
 
 def read_yes(ws, text, key, also=(), action=()):
-    """verdict(), but a path that leads to another file is no yes to the control file of its name."""
     said = verdict(text, key, also, action)
     if said != 'yes' or not (key in CONTROL_KEYS or key.startswith('skills/')):
         return said
@@ -280,7 +254,6 @@ def read_yes(ws, text, key, also=(), action=()):
 
 
 def said_by_person(transcript):
-    """Every message the runtime marks as a person's, once each; `turn` counts the ones sent between turns before it."""
     out, seen, turn = [], set(), 0
     for line in transcript.split('\n'):
         if '"user"' not in line and '"queued_command"' not in line:
@@ -310,12 +283,11 @@ def said_by_person(transcript):
 
 
 def typed(transcript):
-    """The messages a person sent between turns. An open sitting keeps a count of these, so no other kind may join them."""
+    # an open sitting keeps a count of these, so no other kind may join them
     return [t for t in said_by_person(transcript) if not t['midturn']]
 
 
 def latest(said):
-    """The word that decides: the last one, unless it is a yes that waited in the queue while a no was typed after it."""
     last = sorted(said, key=lambda t: t['at'])[-1] if said else None
     if last and last['yes']:
         return next((t for t in said if not t['yes'] and t.get('sent', t['at']) > last.get('sent', last['at'])), last)
@@ -340,7 +312,6 @@ def bridge_files(ws):
 
 
 def bridge_events(ws):
-    """The bridge's records, one list per profile: ask, answer, withdrawn lines written by the team's adapter."""
     out = []
     for f in bridge_files(ws):
         events = []
@@ -358,8 +329,7 @@ def opens_yes(option):
 
 
 def says_yes(text, options, key):
-    """Whether a bridge reply is a bare yes. A letter is a yes only when the ask's option under that letter opens
-    with one and no other option does. A question mark or any mark but , . ! may make it a question."""
+    # a letter counts only when its option alone opens with a yes; any mark but , . ! may make it a question
     rest = re.sub(rf'(?<![\w-]){re.escape(key)}(?![\w-])', ' ', text.lower())
     words = WORD.findall(rest)
     if not words or not BARE_MARKS.match(WORD.sub(' ', rest)):
@@ -370,8 +340,7 @@ def says_yes(text, options, key):
 
 
 def says_no(text, key):
-    """Whether a bridge reply is a bare no, read as strictly as a yes: a no with a reason or a question is a word to a
-    person, and a false no would drop what it refuses for good."""
+    # a no with a reason or a question is a word to a person, and a false no drops what it refuses for good
     rest = re.sub(rf'(?<![\w-]){re.escape(key.lower())}(?![\w-])', ' ', str(text).lower())
     words = WORD.findall(rest)
     return bool(words) and bool(BARE_MARKS.match(WORD.sub(' ', rest))) and words[0] in SAID_NO and \
@@ -379,7 +348,6 @@ def says_no(text, key):
 
 
 def thread_refusal(rid, key, threads, approvers):
-    """Why the cited bridge reply does not approve this subject, or None."""
     for events in threads:
         reply = next((e for e in events if e.get('ev') == 'answer' and str(e.get('id')) == rid), None)
         if not reply:
@@ -410,9 +378,7 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
 
 
 def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None):
-    """(None, by, via, ref, proof) when an approver's latest word on this subject is a yes, else (why, None, None, None, {}).
-    The proof ties the line the hook writes to the message it read. `also` are other names the subject was shown under, read
-    from message number `since` on, never for a yes typed during a turn: it may have been typed before the ask."""
+    # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
     approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
     me = common.identity(ws)
     mine = any(same(me, a) for a in approvers)
@@ -461,15 +427,12 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
 
 
 def strong_class(gate, cfg):
-    """The strong action a gate's name says, or None. A name that opens with a class and a colon, as a team slot's write
-    does, is of that class. A gate the team lists under strong_gates: is strong whatever its name."""
     said = next((c for c in STRONG_CLASSES if str(gate).casefold().startswith(f'{c}:')), None)
     said = said or next((c for c, words in STRONG_CLASSES.items() if re.search(rf'(?i)\b(?:{words})\b', gate)), None)
     return said or ('listed under strong_gates' if any(same(s, gate) for s in listed(cfg, 'strong_gates')) else None)
 
 
 def grants(ws, cfg=None, text=None):
-    """Every entry of the grants file as the team agreed it, each with the problems that keep it from standing."""
     cfg = cfg if cfg is not None else approved_config(ws)
     text = approved_text(ws, GRANTS) if text is None else text
     approvers, out = listed(cfg, 'approvers'), []
@@ -504,7 +467,6 @@ def grants(ws, cfg=None, text=None):
 
 
 def has_path(token, item):
-    """Whether the item's path components appear, in order and whole, among the token's."""
     have, want = [x for x in token.split('/') if x], [x for x in item.split('/') if x]
     return bool(want) and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
 
@@ -518,14 +480,11 @@ def in_scope(ws, item, cwd, args):
 
 
 def standing(ws, cfg=None):
-    """The grants that stand today."""
     today = date.today().isoformat()
     return [g for g in grants(ws, cfg) if not g['problems'] and not (g['expires'] and g['expires'] < today)]
 
 
 def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
-    """For each command, the standing grant that covers it, or None. A command is its words as the gate matched them, comments
-    dropped: a target or a scope named in a comment, or inside another word, is not what the command runs on."""
     holders = ('any', str(kind).casefold(), str(sid).casefold(), common.identity(ws).casefold())
     held = [g for g in standing(ws, cfg) if same(g['gate'], gate) and any(h in holders for h in g['holder'])]
 
@@ -536,7 +495,6 @@ def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
 
 
 def grant_findings(ws, cfg):
-    """(fails, warns) the health check reports about the grants file."""
     fails, warns = [], []
     days = (cfg.get('grants') or {}).get('review_days', REVIEW_DAYS) if isinstance(cfg.get('grants'), dict) else REVIEW_DAYS
     for g in grants(ws, cfg):
@@ -558,21 +516,15 @@ def proposal_targets(text):
 
 
 def transcripts_dir():
-    """Where the runtime keeps its transcripts: its config folder, which a person or a harness may have moved."""
     return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
 
 
 def transcripts_dirs(top=None):
-    """The transcript root, or `[top]` when a caller pins one."""
     return [Path(os.path.realpath(top if top is not None else transcripts_dir()))]
 
 
 def project_dirs(ws, top=None):
-    """The folders the runtime keeps this workspace's transcripts in: one per spelling of the workspace's path
-    (-path-with-dashes)."""
-    # ponytail: the runtime names the folder after the path, each character that is no letter or digit made a dash,
-    # and shortens a very long path its own way. A workspace on such a path is not found and its yes is refused at
-    # the boundary; read the folder from the session start's own transcript path if that ever bites.
+    # ponytail: the runtime shortens a very long path its own way, so a yes there is not found and the push is refused
     spellings = list(dict.fromkeys((os.path.realpath(ws), os.path.abspath(ws))))
     out = []
     for root in transcripts_dirs(top):
@@ -584,9 +536,6 @@ def project_dirs(ws, top=None):
 
 
 def sitting_transcripts(ws, sitting, top=None):
-    """The runtime's own transcripts of a sitting in this workspace, as text, found by the sitting's id (<sitting>.jsonl).
-    A path a ledger line names is never read, and neither is another workspace's folder: either would point the check
-    at a file a session put there."""
     if not re.fullmatch(r'[\w-]{1,100}', sitting):
         return []
     exact = f'{sitting}.jsonl'
@@ -611,7 +560,6 @@ ELSEWHERE = 'cannot be read on this machine'
 
 
 def yes_of(e):
-    """The yes this line records, the same under any id: what it points to, its gate and subject, else the line's own id."""
     told = [e.get(k) for k in POINTS_TO.get(str(e.get('via')), (None,))]
     if any(v in (None, '') for v in told):
         return str(e.get('event_id'))
@@ -619,15 +567,11 @@ def yes_of(e):
 
 
 def marks_of(e):
-    """The ids and hash of this line's yes. Its time is left out: a reader without the transcript cannot prove it."""
     return {(k, str(e[k])) for k in ('event_id', 'msg_sha', 'ref') if e.get(k) not in (None, '')}
 
 
 def proof_problem(ws, e, approvers, strict=True, transcripts=None):
-    """Why this approve line cannot be tied to a person's yes, or None. A line stands only on what the hook read: the
-    message a person typed, found by its hash and time in the runtime's transcript of the line's sitting, or the bridge
-    reply it cites. `strict` refuses a transcript no longer there and a line with no time; the health check does not.
-    `transcripts` names the runtime's transcript folder for a caller that must not take it from its environment."""
+    # `transcripts` is for a caller that must not take the folder from its environment
     if e.get('ev') != 'approve':
         return 'it is not an approve line'
     if e.get('via') == 'bridge':
@@ -645,6 +589,7 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         texts = sitting_transcripts(ws, sitting, transcripts)
     except OSError:
         texts = []
+    # without `strict` a missing transcript passes: never turn it off to open a gate on a line new to the team's copy
     if not texts:
         return (f'the approve line cannot be tied to a typed message: the transcript of its sitting {ELSEWHERE} (looked in '
                 f'{project_dirs(ws, transcripts)[0]})') if strict else None
@@ -660,8 +605,6 @@ def by_approver(e, approvers):
 
 
 def control_approval(ws, sid, rel, approval):
-    """What a journaled write carries about its approval. A control file is written only under a proposal that names
-    it under target: and that an approver said yes to, as the proposal reads now."""
     if not is_control(rel) and not approval:
         return {}
     if not approval:
@@ -691,8 +634,6 @@ LAST_WITHOUT = [0, 12, 0]
 
 
 def unapproved_control_writes(ws, events):
-    """Journal lines that wrote a control file with no approval behind them: a ledger line someone wrote by hand, or an
-    approve line the hook did not write."""
     approvers = listed(approved_config(ws), 'approvers')
     said = {(e.get('proposal'), e.get('text_sha')) for e in events if e.get('ev') == 'approve' and by_approver(e, approvers)
             and proof_problem(ws, e, approvers, strict=False) is None}
@@ -707,8 +648,7 @@ def unapproved_control_writes(ws, events):
 
 
 def shortest_yes(key):
-    """The plainest line that opens the gate on this subject. Shown to the person on its own line: an explanation on
-    the same line, with a refusal or condition word in it, reads as a no."""
+    # shown on a line of its own: an explanation beside it that holds a refusal or condition word reads as a no
     return f'Approved {key}'
 
 
@@ -716,7 +656,6 @@ TRY_IT = 'Once it is typed, try the action: its approve line is written at that 
 
 
 def check(key, text):
-    """(exit status, what to print) for `approval.py check`: 0 yes, 1 no or none."""
     said = read_yes(os.getcwd(), text, key)
     tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
     if said == 'yes':
