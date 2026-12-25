@@ -218,6 +218,19 @@ class Push(unittest.TestCase):
         self.assertTrue(sr.push_bypass('x=$(echo push); git $x --no-verify'))
 
 
+class OutputToAFile(unittest.TestCase):
+    WRITES = ('> f', '>f', '>> f', '>| f', '1> f', '1>f', '1>> f', '1>>f', '1>| f', '&> f', '&>f', '&>> f', '&>>f', '1> "f"', '&> "f"', '2>&1 1> f', '&> /dev/null > f')
+    STAYS = ('', '2> f', '2>> f', '2>&1', '1>&2', '1>& 2', '>&2', '>/dev/null', '> /dev/null', '1>/dev/null', '1>> /dev/null', '&>/dev/null', '&> /dev/null', '&>>/dev/null',
+             '1> "/dev/null"', '&> "/dev/null"', '11> f', '21>f', 'x1>f', '2>&1>f', '>/dev/null 2>&1')
+
+    def test_a_script_written_from_a_heredoc_is_read_for_a_push(self):
+        for form in self.WRITES + self.STAYS:
+            for cmd in (f"cat <<'E' {form}\ngit push --no-verify\nE\nbash f", f"cat {form} <<'E'\ngit push --no-verify\nE\nbash f",
+                        f"echo 'git push --no-verify' {form}; bash f"):
+                with self.subTest(cmd):
+                    self.assertEqual(sr.push_bypass(cmd), form in self.WRITES)
+
+
 class PipedPush(unittest.TestCase):
     def test_a_push_or_the_check_piped_through_a_filter_is_seen(self):
         for cmd in ('git push origin main | tail -3', 'git push origin main 2>&1 | head', 'git push |& grep -v x',

@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A script written with `1>`, `1>>`, `&>` or `&>>` and run in the same command is read for a push that skips git's hooks, as with `>` (issue #391), and a very long run of spaces in a line in brackets no longer takes the gate past its time limit (issue #386) (new). **Upgrade:** nothing to set. A command that only mentions such a push, as in a search for the words, is refused with these spellings too when its output goes to a file.
+
 ## [0.16.1] - 2026-12-25
 
 ### Fixed
