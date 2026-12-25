@@ -682,7 +682,8 @@ def shortest_yes(key):
 TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'
 
 
-def check(key, text): key = control_label(key) or key
+def check(key, text):
+    key = control_label(key) or key
     said = read_yes(os.getcwd(), text, key)
     tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
     if said == 'yes':
