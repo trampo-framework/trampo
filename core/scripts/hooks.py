@@ -887,9 +887,9 @@ def review_named(toks):
     return (event.MERGE_GATE, [w for w in words[4:] if w != '--rows']) if words[2:4] == ['code-host', 'merge'] else None
 
 
-def names_commit(said, head):
-    named = re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{%d,64}(?![0-9a-fA-F])' % HEAD_WORDS, said)
-    return any(head.lower().startswith(m.lower()) for m in named)
+def names_commit(said, key, gate, head):
+    named = approval.commit_named(said, key, gate) or ''
+    return len(named) >= HEAD_WORDS and head.lower().startswith(named)
 
 
 def note_validation(ws, data, key, cmd):
@@ -899,8 +899,8 @@ def note_validation(ws, data, key, cmd):
     given, seen = event.approvals_of(ws, event.OWNER_GATE, key), {}
 
     def accept(said):
-        head = slot.head_of(ws, key) if re.search(r'[0-9a-fA-F]{%d}' % HEAD_WORDS, said) else None
-        if head and names_commit(said, head) and head not in {e.get('head') for e in given}:
+        head = slot.head_of(ws, key) if approval.commit_named(said, key, event.OWNER_GATE) else None
+        if head and names_commit(said, key, event.OWNER_GATE, head) and head not in {e.get('head') for e in given}:
             seen['head'] = head
         return 'it adds nothing to the validation on record' if given and not seen else None
     why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen)
@@ -931,9 +931,9 @@ def review_yes_why(ws, data, cmd):
             words = f'Yes, merge {key} at {head[:HEAD_WORDS]}'
 
             def accept(said, head=head, key=key, words=words):
-                if names_commit(said, head):
+                if names_commit(said, key, event.MERGE_GATE, head):
                     return None
-                return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, so that nobody '
+                return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, right after the review it is for, so that nobody '
                         f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
             why = ask(ws, data, gate, key, cmd, **fields)

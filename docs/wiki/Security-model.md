@@ -128,6 +128,8 @@ push, and it can still undo a control-file change that the clone has not fetched
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
 
+A merge yes, and an owner's validation that names a commit, count the commit only where the approver's own statement ties it to that review and that action,
+as in "Yes, merge <review> at <head>". A commit in a quoted line, a code block or another sentence does not count.
 A merge yes is used once for each review it names. It counts as used by the message's hash or the reply's id, the gate
 and the review, in any letter case, so a copy of a used record opens no second merge because its time, session or
 approver was changed. The same words typed again are no new yes, whoever types them: the refused merge asks for other

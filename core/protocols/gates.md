@@ -209,7 +209,8 @@ every part is judged against the `head` and `base` in it. It is read again right
   A QA pass at an older commit counts as it does for `confirm`: while the item's own change is the same at the `head` in that row;
 - the row of `code-host status` names the review request, open, with its full `head` and `base`, at least one check, each
   `passed`, and `open_findings` 0;
-- each item behind the review request, also one of another run, is at Ready for release, passes `confirm` in the same way (so the worker of none of them
+- each item behind the review request is looked at in each run whose ledger ties it to that request, also when it stands in this run too. A row of any run's ledger that
+  cannot be read, such as one cut in the middle, may be such an item and counts as missing. Each item is at Ready for release in that run, passes `confirm` in the same way (so the worker of none of them
   is the reviewer), is graded on both sides and is not Red. `R1` and `r1`, or `7` and `code#7` with one repository, are one request;
 - where the owner validates, an approver did at that commit, in words that name it: "Yes, validate <review> at <head>", with at least 12
   characters of the commit. The gate hook records the commit at `run.py validate <review>` when it is the head the code host gives then. Words with no
@@ -235,7 +236,7 @@ need one too. A build definition or instruction file with another name is not kn
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
 killed, or a merge the code host refuses, has used one. A second line marks a merge that went through. The count is by the entry's
 heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read in either, such as one cut in the middle,
-makes it unknown, and nothing merges.
+makes it unknown, and nothing merges. So does `telemetry/events` on the team's branch when it is a link, or anything but a folder of plain files.
 A gate the team wrote for the call itself stays closed.
 
 **What this does not show.** The ledger and the runtime's session id prove which session holds the run open, not that it dispatched
@@ -330,6 +331,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
+  A yes that names a commit, to a merge or to an owner's validation, counts the commit only where the approver's own statement ties it to that
+  review and that action (new): "Yes, merge <review> at <head>", or "Yes, validate <review> at <head>". The statement opens with the yes. The commit is the full
+  id or at least 12 characters of it, in any letter case, and may stand on the next line. One message can name several reviews, each with its
+  own commit: "Yes, merge R1 at <head>, R2 at <head>", or a line for each that opens with its own yes. A commit elsewhere in the message, in a quoted line, a code
+  block or a question, or beside another review or another action, is not counted. Two different commits for one review count for neither.
   A merge yes is used once for each review it names, by the message's hash or the reply's id, whatever time its record
   carries: a merge does not read the transcript, so the time proves nothing there. The same words typed again are no new
   yes for that review, whoever types them: the approver types it in other words, such as with the full head commit. A

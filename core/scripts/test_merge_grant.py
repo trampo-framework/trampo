@@ -568,6 +568,34 @@ class Evidence(World):
         broken.unlink()
         self.merges()
 
+    def elsewhere(self, *lines):
+        other = self.ws / 'sessions/billing/run-ledger.md'
+        other.parent.mkdir(parents=True, exist_ok=True)
+        head = '# Run ledger: billing\n\n| item | title | needs | worker | branch | review | next |\n| --- | --- | --- | --- | --- | --- | --- |\n'
+        other.write_text(head + ''.join(f'{line}\n' for line in lines))
+
+    def test_an_item_of_this_run_that_another_run_ties_to_the_request_is_looked_at_there(self):
+        colours.save(self.ws, 'W-3', self.graded('red', 'red'))
+        self.elsewhere(f'| W-3 | t | - | - | - | {self.ref} | - |')
+        self.refused('W-3 is graded Red', 'the run billing')
+        self.elsewhere('| W-3 | t | - | - | - | R77 | - |')
+        self.merges()
+
+    def test_a_row_of_any_runs_ledger_that_cannot_be_read_holds_the_merge(self):
+        whole = '| W-8 | t | - | - | - | R77 | - |'
+        for row in (f'| W-9 | - | {self.ref} | - | - ', f'| W-9 | t | - | - | - | {self.ref} | nex', f'|W-9 | t | - | - | - | {self.ref} | - |', f' | W-9 | t | - | - | - | {self.ref} | - |',
+                    f'W-9 {self.ref}', f'| W-9 | t | - | - | - | {self.ref} | - |\n| W-9 | t | - | - | - | - | - |', f'| W-9 | t | a | b | - | - | - | {self.ref} | - |'):
+            with self.subTest(row):
+                self.elsewhere(whole, row)
+                self.refused('sessions/billing/run-ledger.md')
+        self.elsewhere(whole)
+        own = self.ws / 'sessions/export/run-ledger.md'
+        text = own.read_text()
+        own.write_text(f'{text}| W-9 | t | {self.ref}\n')
+        self.refused('sessions/export/run-ledger.md')
+        own.write_text(text)
+        self.merges()
+
     def test_all_proof_is_of_one_commit_whenever_the_request_moves(self):
         reviewed, late = self.at(), self.commit({'src/late.py': 'x = 1\n'})
         real = run.slot_rows
@@ -818,6 +846,30 @@ class Ceiling(World):
         common.append(self.ws, 'other', {'ev': 'note', 'kind': 'run'})
         self.share()
         f.unlink()
+        self.merges()
+
+    def test_a_ledger_folder_on_the_teams_branch_that_is_no_folder_of_plain_files_makes_the_count_unknown(self):
+        events, keep = self.ws / 'telemetry/events', Path(self.tmp.name) / 'keep'
+        shutil.move(events, keep)
+        for name, make in (('a link', lambda: events.symlink_to('../x')), ('a file', lambda: events.write_text('x\n')),
+                           ('a folder in it', lambda: ((events / 'more').mkdir(parents=True), (events / 'more/a.jsonl').write_text('x\n'))),
+                           ('a link in it', lambda: (events.mkdir(), (events / 'note').symlink_to('../x')))):
+            with self.subTest(name):
+                make()
+                self.share()
+                shutil.rmtree(events) if events.is_dir() and not events.is_symlink() else events.unlink()
+                shutil.copytree(keep, events)
+                self.refused('how many merges')
+                shutil.rmtree(events)
+        above = self.ws / 'telemetry'
+        shutil.move(above, keep.with_name('above'))
+        above.symlink_to('x')
+        self.share()
+        above.unlink()
+        shutil.move(keep.with_name('above'), above)
+        shutil.copytree(keep, events)
+        self.refused('how many merges')
+        self.share()
         self.merges()
 
     def test_a_use_that_only_the_teams_branch_holds_counts(self):

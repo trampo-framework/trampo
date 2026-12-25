@@ -5311,6 +5311,29 @@ class OwnerValidation(Case):
                 self.assertNotIn('head', line)
                 self.cmd('validate', self.ref)
 
+    def test_a_commit_counts_only_where_the_words_tie_it_to_the_validation_of_the_review(self):
+        head = slot.head_of(self.ws, self.ref)
+        for words in (f'Yes, validate {self.ref} at {"a" * 12}. I have read nothing of {head[:12]}', f'Yes, validate {self.ref}\n\n> {self.ref} is at {head} now',
+                      f'Yes, validate {self.ref}\n```\nHEAD {head}\n```', f'Yes, validate {self.ref}. R2 is at {head}', f'Yes, merge {self.ref} at {head}'):
+            with self.subTest(words):
+                self.tearDown()
+                self.setUp()
+                self.assertIsNone(self.yes(('human', words)))
+                self.assertEqual(self.heads(), [None])
+        self.assertIsNone(self.yes(('human', f'Yes, validate R2 at {"a" * 12}, {self.ref} at {head[:12]}')))
+        self.assertEqual(self.heads(), [None, head])
+
+    def test_a_merge_yes_counts_only_with_the_commit_its_words_tie_to_the_review(self):
+        head = self.head()
+        for words in (f'Yes, merge {self.ref} at {"a" * 12}. I have read nothing of {head[:12]}', f'Yes, merge {self.ref}\n> {head}', f'Yes, merge {self.ref}. R2 is at {head}',
+                      f'Yes, validate {self.ref} at {head}', f'Yes, merge {self.ref} at {head} or {"a" * 40}'):
+            with self.subTest(words):
+                self.assertIn(f'"Yes, merge {self.ref} at {head[:12]}"', self.says(self.merge_call(), ('human', words)) or '')
+        self.assertEqual(self.merge_events(), [])
+        for between in (', ', '\nYes, merge '):
+            self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge R2 at {"a" * 40}{between}{self.ref} at {head.upper()}')))
+        self.assertEqual({e['head'] for e in self.merge_events()}, {head})
+
     def test_the_code_host_is_asked_only_when_the_words_name_a_commit(self):
         with mock.patch.object(slot, 'head_of', side_effect=AssertionError('asked')):
             self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))

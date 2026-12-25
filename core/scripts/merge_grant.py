@@ -112,10 +112,11 @@ def shared_lines(ws):
         return []
     try:
         ask = lambda *args: subprocess.run([*common.GIT, '-C', str(ws), *args], capture_output=True, timeout=FETCH_SECONDS, stdin=subprocess.DEVNULL)
+        folders = [ask('ls-tree', '-z', common.team_ref(ws), path) for path in ('telemetry', 'telemetry/events')]
         there = ask('ls-tree', '-z', common.team_ref(ws), 'telemetry/events/')
         r = ask('grep', '-h', '-a', '--no-color', '--no-line-number', '--no-column', '-e', '', common.team_ref(ws), '--', ':(glob)telemetry/events/*.jsonl')
-        whole = there.returncode == 0 and r.returncode in (0, 1) and all(
-            row.startswith(b'100') for row in there.stdout.split(b'\0') if row.endswith(b'.jsonl'))
+        whole = all(a.returncode == 0 for a in (*folders, there)) and r.returncode in (0, 1) and all(
+            a.stdout.startswith(b'040000 tree ') or not a.stdout for a in folders) and all(row.startswith(b'100') for row in there.stdout.split(b'\0')[:-1])
     except (OSError, subprocess.SubprocessError):
         whole = False
     lines = [common.ledger_event(line) for line in r.stdout.decode('utf-8', 'replace').split('\n') if line.strip()] if whole else [None]
@@ -188,12 +189,25 @@ def one_review(cfg, a, b):
     return local == its and (repo == other or None in (repo, other))
 
 
+def rows_of(run):
+    import run as runs
+    seen = set()
+    for n, line in enumerate(run.text('run-ledger').splitlines(), 1):
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if not line.strip() or line.startswith('#') or cells in (['item', *runs.LEDGER_CELLS], ['---'] * (len(runs.LEDGER_CELLS) + 1)):
+            continue
+        if not line.startswith('| ') or not line.rstrip().endswith('|') or len(runs.ledger_of(line)) != 1 or cells[0] in seen:
+            raise Unknown(f'line {n} of sessions/{run.name}/run-ledger.md cannot be read as the one row of an item, and that item may be behind the review request')
+        seen.add(cells[0])
+    return run.ledger()
+
+
 def behind(run, item, review):
     import run as runs
-    cfg, own = approval.approved_config(run.ws), run.ledger()
-    found = [(run, i) for i in dict.fromkeys([item, *(i for i, r in own.items() if one_review(cfg, r.get('review'), review))])]
-    return found + [(other, i) for other in runs.trusted_runs(run.ws)[0] if other.name != run.name
-                    for i, r in other.ledger().items() if i not in own and one_review(cfg, r.get('review'), review)]
+    cfg = approval.approved_config(run.ws)
+    others = [other for other in runs.trusted_runs(run.ws)[0] if other.name != run.name]
+    found = [(r, i) for r in (run, *others) for i, row in rows_of(r).items() if one_review(cfg, row.get('review'), review)]
+    return list(dict.fromkeys([(run, item), *found]))
 
 
 def closed(run, review, g):
@@ -437,7 +451,8 @@ def evidence(run, item, review, g):
     items, repo = behind(run, item, review), repository(approval.approved_config(run.ws), review)
     whole = row if row and all(isinstance(row.get(k), str) and COMMIT.fullmatch(row[k]) for k in ('head', 'base')) else None
     for its_run, i in items if whole and one_review(approval.approved_config(run.ws), row.get('review'), review) else ():
-        lacks += [w if i in w else f'{i}: {w}' for w in closed_out(its_run, i, {**row, 'review': str(row['review'])}) if w not in lacks]
+        where = '' if its_run is run else f' in the run {its_run.name}'
+        lacks += [w if i in w and not where else f'{i}{where}: {w}' for w in closed_out(its_run, i, {**row, 'review': str(row['review'])}) if w not in lacks]
     grades = {i: grade(run.ws, i) for _, i in items}
     lacks += [w for _, w in grades.values() if w]
     owner, why = validated(run, items, review, whole)
@@ -448,7 +463,7 @@ def evidence(run, item, review, g):
     if lacks:
         return None, lacks
     return Use(run, item, review, g, sid, row, items, [
-        f"close-out checklist at {row['head']} of {', '.join(i for _, i in items)}: nothing missing",
+        f"close-out checklist at {row['head']} of {', '.join(dict.fromkeys(i for _, i in items))}: nothing missing",
         f"checks passed at {row['head']}: {', '.join(row['checks'])}",
         'review by another session at that commit: on record, 0 open findings',
         f"{len(files)} changed file{'' if len(files) == 1 else 's'} against {row['base']} and the main branch: none that needs a typed yes",
