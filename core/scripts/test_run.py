@@ -724,6 +724,15 @@ class OpenPoints(DispatchWorld):
                 self.ready(defaults=f'\n{heading}\n')
                 self.assertIn('--bg', self.go())
 
+    def test_the_kept_decisions_a_record_cites_hold_no_item_and_settle_nothing(self):
+        cited = '\n## Kept decisions\n- Questions about hosts and gates (2026-01-05)\n- W-1: which title\n1. plain\n'
+        self.ready(hosts=f'- W-1: none\n- W-2: none\n- W-3: none\n{cited}')
+        self.assertIn('--bg', self.go())
+        self.ready(questions='1. Which title?\n', defaults=cited)
+        self.assertIn('question 1 "Which title?"', self.go(status=1))
+        self.ready(gates=f'- W-2: none\n{cited}- W-1: release: yes Robin Vale, run session\n')
+        self.assertIn('W-1 cannot start', self.go(status=1))
+
     def test_a_default_under_a_heading_that_says_it_is_only_proposed_settles_nothing(self):
         self.ready(questions='1. Which title?\n', defaults='\n## Accepted defaults (proposed, not accepted yet)\n1. plain\n')
         self.assertIn('question 1 "Which title?"', self.go(status=1))

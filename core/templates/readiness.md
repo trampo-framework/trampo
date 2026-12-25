@@ -29,6 +29,11 @@ does a heading that is almost one of these: keep the exact ones, or use a name o
 ## Accepted defaults
 Questions the owner left to the default: `<number>. <default>`.
 
+## Kept decisions
+One line per decision of memory/shared/decisions.md this run used instead of asking: `- <the entry's heading>`, or `- none`.
+Replace this text: `event.py report` counts the lines and gives no count with any other line here. Dispatch reads none of
+them: a value still goes on its item's line above, and a kept decision settles no gate.
+
 ## Gates
 One line per item: each gated action it will reach, and how it is settled. `- <item>: <action>: <how>; <action>: <how>`, or
 `- <item>: none`. A gate is settled by `yes <approver>, <where they said it>`, `grant <heading>` of a standing grant in
