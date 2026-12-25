@@ -3,7 +3,7 @@
 A path for a new team, from nothing to a first session. The commands are for Claude Code. The sources are
 `README.md`, `core/skills/setup/SKILL.md` and `docs/agents.md`.
 
-One person on their own can take the lite setup instead (card mode and runbooks, three questions): see
+One person on their own can take the lite setup instead (card mode and runbooks, four questions): see
 [Lite setup](Lite-setup.md).
 
 ## Before you start

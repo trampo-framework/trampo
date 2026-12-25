@@ -9,8 +9,8 @@ tracker, chat tool, code host or monitoring product, no real names, and no compa
 | # | Time | Scene | What is on screen | What is said, in short |
 | --- | --- | --- | --- | --- |
 | 1 | 0:00 to 0:20 | What lite is | The top of [Lite setup](../docs/wiki/Lite-setup.md), "What you get, and what you do not" | The core, the card mode and runbooks. One person, one card, end to end |
-| 2 | 0:20 to 0:40 | Install | A terminal running the four commands under "Set it up" | Three plugins, nothing else |
-| 3 | 0:40 to 1:20 | Setup interview | `/trampo:setup` in an empty folder: lite chosen, then the three questions (name, repository folder, approver from git) | Three questions, one at a time. Everything else takes the full interview's recommended answers |
+| 2 | 0:20 to 0:40 | Install | A terminal running the commands under "Set it up" | One plugin, nothing else |
+| 3 | 0:40 to 1:20 | Setup interview | `/trampo:setup` in an empty folder: lite chosen, then the four questions (name, repository folder, approver from git, telemetry) | Four questions, one at a time. Everything else takes the full interview's recommended answers |
 | 4 | 1:20 to 1:40 | Summary and agreement | The one summary, then the typed "Yes, go ahead with the setup.", then `/trampo:doctor` and `/trampo:first-load` drafting the first runbooks | Nothing is built until you agree. The first runbooks are drafts read from code |
 | 5 | 1:40 to 2:30 | First card | `/trampo:card`, "run card demo-1", the card's text pasted, the intake (premise check, goal list, questions), the goal list confirmed, then slices. Beside it, the diagram in [Lite setup](../docs/wiki/Lite-setup.md), "Your first card" | Nothing is built on an unchecked premise |
 | 6 | 2:30 to 2:50 | A close refused without PASS | A close as done tried before QA has passed, and the refusal message it prints | Done needs the last verdict line of the QA report to be `Verdict: PASS`. The check catches a forgotten step, not a dishonest one |
@@ -22,7 +22,7 @@ tracker, chat tool, code host or monitoring product, no real names, and no compa
 
 - Before recording, run the whole page once for real and fix the page where it was wrong. Then record the same path.
 - Scene 6 needs a card with no QA pass yet, or one whose last line is `Verdict: FAIL`. Do not stage a dishonest pass.
-- Scene 3 shows all three questions; there is nothing to cut.
+- Scene 3 shows all four questions; there is nothing to cut.
 - Check every command against the docs at the version being recorded. This plan was checked against 0.4.9.
 
 ## Recording checklist

@@ -48,7 +48,7 @@ Then, in Claude Code:
 3. **Run your first task.** Run `/trampo:card` with a piece of work, for example "run card demo-1". It checks the
    task, asks its questions once, and waits for your yes before it starts.
 
-Next: [Lite setup](docs/wiki/Lite-setup.md) for the tech lead,
+Next: [Lite setup](docs/wiki/Lite-setup.md) to start alone with one project,
 [joining a workspace](docs/wiki/Adopting-it.md#joining-a-workspace-that-is-already-set-up) for a teammate, and
 [Adopting it](docs/wiki/Adopting-it.md) for a whole team with the full interview.
 
@@ -179,7 +179,7 @@ or step label; they are not caused by the upgrade.
 | Page | What it answers |
 | --- | --- |
 | [Home](docs/wiki/Home.md) | where everything is |
-| [Lite setup](docs/wiki/Lite-setup.md) | the tech lead maps the first project |
+| [Lite setup](docs/wiki/Lite-setup.md) | start alone with one project |
 | [How it works](docs/wiki/How-it-works.md) | the life of a piece of work, end to end |
 | [The parts](docs/wiki/The-parts.md) | what each part adds and needs |
 | [Adopting it](docs/wiki/Adopting-it.md) | a whole team from nothing, joining a workspace, teaching it more |
