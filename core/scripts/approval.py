@@ -26,7 +26,13 @@ from common import git, listed, parse_yaml, same, state_dir, storage_of
 from untrusted import shown
 
 YES = re.compile(r'\b(yes|go ahead|approved?|do it|run it)\b', re.I)
-NO = re.compile(r"\b(no|not|don'?t|wait|hold|stop)\b", re.I)
+REFUSAL = r"(?:no|not|never|cannot|(?:do|does|did|ca|wo|is|was|are|were|has|have|had|should|could|would|must)n'?t|wait|hold|stop)"
+NO = re.compile(rf'\b{REFUSAL}\b', re.I)
+APOSTROPHES = str.maketrans(dict.fromkeys('\u2018\u2019\u201b\u02bc\u02b9\u2032\uff07\u00b4`', "'"))
+# what may stand in front of a yes: a list mark, a courtesy
+LEAD = r"\W*(?:\d+[.)]\W*)?(?:(?:ok|okay|fine|sure|great|good|looks good|all good|lgtm|perfect|right|yep|yeah|hi|hello|thanks|thank you|please|and|so)\W+)*"
+AGREES = re.compile(LEAD + r'(?:i\s+approve|yes|go ahead|approved?|do it|run it)\b', re.I)
+TAKES_BACK = re.compile(LEAD + r'(?:i\s+)?(?:cancel|revoke|reject|refuse|decline|withdraw)\b', re.I)
 # a false refusal costs one more ask and a false pass runs the action; no word list names every condition
 SAID_YES = {'yes', 'y', 'approve', 'approved', 'ok', 'okay', 'agreed', 'agree', 'yep', 'yeah', 'sure'}
 SAID_NO = {'no', 'n', 'nope', 'decline', 'declined'}
@@ -185,8 +191,15 @@ def beside(text, key):
     return rest if re.search(r'[^\W_]', rest) else text
 
 
+LEAVES_OUT = r'\b(?:without|except|excepting|excluding|besides|apart from|other than|all but)\b(?:\W+(?:for|the|item))*\W+'
+
+
+def left_out(text, key):
+    return bool(re.search(rf'{LEAVES_OUT}{re.escape(key)}(?![\w-])', text, re.I))
+
+
 # a refusal that points back at the thing just agreed to: "don't send it", "not that one", "hold this"
-POINTS_BACK = re.compile(r"\b(?:no|not|don'?t|wait|hold|stop)\b(?:\W+[\w']+){0,2}?\W+(?:it|that|this)\b", re.I)
+POINTS_BACK = re.compile(rf"\b{REFUSAL}\b(?:\W+[\w']+){{0,2}}?\W+(?:it|that|this)\b", re.I)
 
 
 def action_words(gate):
@@ -194,7 +207,26 @@ def action_words(gate):
     return tuple(w for w in WORD.findall(name.lower()) if len(w) > 3)
 
 
+# what a message only shows: a line with a > in front, an indented line, words in quotation marks
+SHOWN = re.compile(r'(?m)^\s*(?:[-*]\s*)?>.*$|^(?: {4}|\t).*$|["\u201c][^"\u201c\u201d]*["\u201d]' r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)")
+WHOLLY_QUOTED = re.compile(r'^\s*["\u201c]([^"\u201c\u201d\n]*)["\u201d]\.?\s*$')
+
+
+def own_words(text):
+    import checks
+    text = SHOWN.sub(lambda m: '|' if YES.search(m[0]) else m[0], checks.FENCE.sub('|', checks.COMMENT.sub('|', WHOLLY_QUOTED.sub(r'\1', text))))
+    return re.sub(r'`[^`\n]*`', lambda m: '|' if YES.search(m[0]) else m[0], text)
+
+
 def verdict(text, key, also=(), action=()):
+    # a refusal counts wherever it stands, a yes only in the person's own words
+    said = sentences_say(str(text), key, also, action)
+    return said if said != 'yes' or sentences_say(own_words(str(text)), key, also, action) == 'yes' else None
+
+
+def sentences_say(text, key, also, action):
+    text = text.translate(APOSTROPHES)
+
     def named(s):
         return names(s, key) or described(s, also)
 
@@ -205,10 +237,17 @@ def verdict(text, key, also=(), action=()):
 
     def refuses(s):
         head, terms = (beside(p, key) for p in parts(s))
-        return bool(NO.search(head) or CONDITION.search(head) or NO.search(terms) or OPENS_CONDITION.search(terms))
+        return bool(NO.search(head) or CONDITION.search(head) or NO.search(terms) or OPENS_CONDITION.search(terms) or TAKES_BACK.match(head) or left_out(s, key))
+
+    def opens(s):
+        if s.rstrip(' "\'*_)').endswith('?'):
+            return False
+        whole = re.sub(r'[\s*_`"\'.!]+', ' ', s).strip()
+        about = re.match(rf'\W*{re.escape(key)}\W*[:,-]\s*', s, re.I)
+        return bool(AGREES.match(s[about.end():] if about else s) or re.fullmatch(rf'{re.escape(key)} (?:is )?approved', whole, re.I))
 
     def agrees(s, after):
-        return bool(YES.search(parts(s)[0])) and not refuses(s) and (named(s) or named(after))
+        return opens(s) and bool(YES.search(parts(s)[0])) and not refuses(s) and (named(s) or named(after))
 
     def length(s):
         return len([w for w in WORD.findall(s.lower()) if not NO.fullmatch(w)])
@@ -233,15 +272,11 @@ def verdict(text, key, also=(), action=()):
     return None
 
 
-# what a message only shows: a line with a > in front, an indented line, words in quotation marks
-SHOWN = re.compile(r'(?m)^\s*(?:[-*]\s*)?>.*$|^(?: {4}|\t).*$|["\u201c][^"\u201c\u201d]*["\u201d]' r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)")
-
-
 def commit_named(text, key, gate):
     # `<action> ... <review> at <commit>` in the sentence that holds the yes, and nothing looser
     import checks
     act, found = str(gate).split()[0], set()
-    text = re.sub(r'^\s*["\u201c]([^"\u201c\u201d\n]*)["\u201d]\.?\s*$', r'\1', str(text))
+    text = WHOLLY_QUOTED.sub(r'\1', str(text))
     text = SHOWN.sub('|', checks.FENCE.sub('|', checks.COMMENT.sub('|', text)))
     text = re.sub(r'`[^`\n]*`', lambda m: '|' if ' ' in m[0] else m[0], text).lower()
     for s in (s for line in text.split('\n') for s in SENTENCE.split(line) if YES.search(s) and '?' not in s):

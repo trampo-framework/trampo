@@ -1591,6 +1591,54 @@ class TheYesARefusalSuggests(Case):
 PIECES = ('t', 'T', 'don', 'as', 'long')
 
 
+class OnlyAPlainYesOpens(Case):
+    REFUSES = ("Don't approve {}", 'Don\u2019t approve {}', 'Don\u2018t approve {}', 'Don\u02bct approve {}', 'Dont approve {}', 'I don\u2019t want {} approved',
+               '{}: don\u2019t run it', "I can't approve {}", 'I can\u2019t approve {}', 'I cannot approve {}', "I won't approve {}", 'Never approve {}',
+               'I never approved {}', "{} isn't approved", "I haven't approved {}", 'Yes, I saw it. I cannot approve {}', "Approved? No, I can't approve {}",
+               'Cancel {}, the approved text is wrong', 'I reject {}, it was approved by mistake', 'I revoke {}, it was approved too early',
+               'Go ahead without {}', 'Yes, everything except {}', 'Yes, send all of them except for {}', 'Approved, all apart from {}', 'Yes, the rest, excluding `{}`')
+    OPENS_NOTHING = ('Who approved {}?', 'Is {} approved?', 'Should I approve {}?', 'Yes, send {}?', 'Can you run it for {}?', 'The log says approved {}',
+                     'Sam approved {}', 'I approved {} last week', 'The bot wrote "approved {}" in the log', 'The bot wrote \u201capproved {}\u201d in the log',
+                     'look at this email:\n> Approved {}, go ahead', 'look at this email:\n\n    Approved {}', 'it prints this:\n```\nApproved {}\n```',
+                     '<!-- Approved {} -->', 'the text is `Approved {}` for now')
+    OPENS = ('Approved {}', 'approved {}.', 'Approve {}', 'Yes, send {}', 'yes {}', 'YES, send {}!', '{}: go ahead', '{} approved', '{} is approved', '1. Yes, send {}',
+             '2) Approved {}', '- Approved {}', '**Approved {}**', 'Ok, approved {}', 'Thanks, yes, send {}', 'I approve {}', 'Go ahead and send {}', 'Please go ahead with {}',
+             'Fine. Yes, send {}.', '"Approved {}"', '\u201cApproved {}\u201d', 'Approved `{}`', 'yes, that\u2019s right, send {}', 'Yes, close {} as done without QA.',
+             'Looks good, approved {}', 'LGTM, approve {}', 'Hi, yes, send {}', 'Right, yes, send {}', 'Yep, approved {}', 'Yes, send {} without the footer')
+
+    def test_a_refusal_in_any_common_wording_is_a_no(self):
+        for text in self.REFUSES:
+            with self.subTest(text):
+                self.assertEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'no')
+
+    def test_a_question_a_report_or_a_shown_text_opens_nothing(self):
+        for text in self.OPENS_NOTHING:
+            with self.subTest(text):
+                self.assertNotEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'yes')
+
+    def test_the_ordinary_ways_to_agree_still_open(self):
+        for text in self.OPENS:
+            with self.subTest(text):
+                self.assertEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'yes')
+
+    def test_none_of_them_runs_a_gated_command_or_writes_a_control_file(self):
+        new = {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'approvers:\n  - Sam Okoro\n'}
+        for text in (*self.REFUSES, *self.OPENS_NOTHING):
+            with self.subTest(text):
+                self.assertIsNotNone(self.bash(SEND, ('human', text.format('refund-letter'))))
+                self.assertIsNotNone(self.gate('Write', new, ('human', text.format('workspace.yaml'))))
+        self.assertIsNone(self.bash(SEND, ('human', 'Approved refund-letter')))
+        self.assertIsNone(self.gate('Write', new, ('human', 'Approved workspace.yaml')))
+
+    def test_a_later_refusal_with_a_curly_apostrophe_takes_back_an_earlier_yes(self):
+        self.assertIsNotNone(self.bash(SEND, ('human', 'Yes, send refund-letter'), ('human', 'I can\u2019t approve refund-letter')))
+
+    def test_a_merge_is_not_opened_by_a_refusal_that_names_its_commit(self):
+        for text in ('Don\u2019t approve: merge app#7 at {}', "I can't approve merge app#7 at {}", 'Never approved: merge app#7 at {}'):
+            with self.subTest(text):
+                self.assertNotEqual(approval.verdict(text.format('a1' * 20), 'app#7', action=('merge', 'review', 'request')), 'yes')
+
+
 class ANameThatHoldsARefusalWord(unittest.TestCase):
     def test_every_other_word_is_read_as_before(self):
         for said, key in (('no, stop-loss', 'stop-loss'), ('stop stop-loss', 'stop-loss'), ('Yes, go ahead with stop-loss. No, stop.', 'stop-loss'),
