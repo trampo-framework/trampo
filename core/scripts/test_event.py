@@ -19,6 +19,8 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
+import run  # noqa: E402
+import untrusted  # noqa: E402
 
 REAL_TIME = time.time
 
@@ -2441,6 +2443,212 @@ class Report(Case):
         self.assertEqual([w['note'] for w in event.waiting(self.ws)], ['draft:r2'])
         self.emit('--ev', 'clear')
         self.assertEqual(event.waiting(self.ws), [])
+
+
+class RunNeeds(Case):
+    NOT_YET = '    questions already answered in the decisions file: not recorded (no decisions file is read yet)'
+
+    def session(self, sid, subject, kind='card', prompts=(), tagged=0, day='2026-01-05'):
+        common.append(self.ws, sid, {'ev': 'start', 'kind': kind, 'subject': subject}, ts=f'{day}T09:00:00Z')
+        for origin in prompts:
+            common.append(self.ws, sid, {'ev': 'touch', 'kind': kind, 'cause': 'untagged', 'prompt_origin': origin}, ts=f'{day}T10:00:00Z')
+        for _ in range(tagged):
+            common.append(self.ws, sid, {'ev': 'touch', 'kind': kind, 'cause': 'direction'}, ts=f'{day}T11:00:00Z')
+
+    def records(self, name='billing', items=('W-1', 'W-2'), moves=(), rows=()):
+        r = run.Run(self.ws, name)
+        r.dir.mkdir(parents=True, exist_ok=True)
+        ledger = {i: {'worker': 'ab12cd34'} for i in items}
+        register = [dict(zip(('id', *run.CELLS, 'status'), (str(n), *row))) for n, row in enumerate(rows, 1)]
+        log = [f'2026-01-05T10:0{n}Z {item} {was} -> {to}  {why}' for n, (item, was, to, why) in enumerate(moves)]
+        for f, text in r.render(ledger, log, register).items():
+            r.files[f].write_text(text)
+        return r
+
+    def needs(self, name='billing', *args):
+        lines = self.run_cmd('report', *args).splitlines()
+        at = next(n for n, l in enumerate(lines) if l.startswith(f'  run {name} needed of its owner'))
+        end = next(n for n, l in enumerate(lines[at + 1:], at + 1) if not l.startswith('    '))
+        return lines[at:end]
+
+    def line(self, start, name='billing'):
+        return next(l.strip() for l in self.needs(name) if l.strip().startswith(start))
+
+    def test_the_numbers_of_a_run_worked_out_by_hand(self):
+        (Path(self.ws) / 'agents').mkdir()
+        (Path(self.ws) / 'agents' / 'builder.yaml').write_text('name: builder\n')
+        self.session('r1', 'billing', 'run', ('human', 'human', 'notification'), tagged=1)
+        self.session('r2', 'billing', 'run', ('human', 'loop'))
+        self.session('c1', 'W-1', prompts=('peer', 'human'), tagged=1)
+        self.session('c2', 'W-2', prompts=('peer',))
+        self.session('other', 'W-9', prompts=('human',))
+        self.records(moves=(('W-1', 'Ready', 'Owner review', 'owner validation gate on'), ('W-1', 'Owner review', 'Coding', 'po: a wrong label'),
+                            ('W-1', 'Ready', 'Owner review', 'the label is right now'), ('W-1', 'Ready for release', 'Merged', 'merged'),
+                            ('W-2', 'Ready for release', 'Merged', 'merged'), ('W-2', 'Merged', 'Released', 'released')),
+                     rows=(('the test account', 'W-1, W-2', 'Robin Vale', 'the login works', 'cleared 2026-01-05 ask=access: given'),
+                           ('the spare host', 'W-2', 'Robin Vale', 'the host answers', 'open 2026-01-05 no_ask: Robin is away until Monday'),
+                           ('a green build', 'W-1', 'builder', 'the build is green', 'open 2026-01-05'),
+                           ('a rebase', 'W-2', 'ab12cd34', 'the branch is rebased', 'cleared 2026-01-05')))
+        self.assertEqual(self.needs(), [
+            '  run billing needed of its owner:',
+            '    stops for a person after the start: 5',
+            self.NOT_YET,
+            '    messages typed by a person: 4; merged items: 2; messages per merged item: 2.00',
+            f'    each stop ({untrusted.DATA}):',
+            '      W-1, access: the test account',
+            '      W-2, access: the test account',
+            '      W-2, not asked: the spare host',
+            '      W-1, owner review: owner validation gate on',
+            '      W-1, owner review: the label is right now'])
+
+    def test_a_register_with_no_row_of_a_person_is_a_true_zero_and_lists_nothing(self):
+        self.session('r1', 'billing', 'run', ('notification',))
+        self.records(rows=(('a green build', 'W-1', 'controller', 'the build is green', 'open 2026-01-05'),))
+        self.assertEqual(self.needs()[1:], [
+            '    stops for a person after the start: 0', self.NOT_YET,
+            '    messages typed by a person: 0; merged items: 0; messages per merged item: no merged item yet'])
+
+    def test_a_file_that_is_missing_or_cannot_be_read_gives_no_count_of_stops(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        for name in ('blockers', 'phase-log', 'run-ledger'):
+            for state, spoil in (('is not there', lambda f: f.unlink()), ('is empty', lambda f: f.write_text('')),
+                                 ('holds bytes that are not text', lambda f: f.write_bytes(b'\xff\xfe\x00')),
+                                 ('is a link', lambda f: (f.unlink(), f.symlink_to(Path(self.ws) / 'workspace.yaml')))):
+                with self.subTest(name=name, state=state):
+                    r = self.records()
+                    spoil(r.files[name])
+                    self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md {state})')
+                    r.files[name].unlink(missing_ok=True)
+
+    def test_a_damaged_row_or_move_gives_no_count_and_the_stops_that_can_be_read_are_still_listed(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        good = ('a grant', 'W-1', 'Robin Vale', 'it is given', 'open 2026-01-05 ask=grant')
+        for name, line in (('blockers', '| 2 | a key | W-2 |'), ('blockers', '|2 | a key | W-2 | Robin Vale | x | open 2026-01-05 |'),
+                           ('phase-log', '2026-01-05T10:00Z W-2 Ready -> Owner review gate')):
+            with self.subTest(line):
+                r = self.records(rows=(good,))
+                with r.files[name].open('a') as f:
+                    f.write(line + '\n')
+                self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md has a damaged line)')
+                self.assertIn('      W-1, grant: a grant', self.needs())
+
+    def test_a_damaged_row_of_the_run_ledger_gives_no_count_of_messages(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        r = self.records()
+        with r.files['run-ledger'].open('a') as f:
+            f.write('| W-3 | a title |\n')
+        self.assertIn('not recorded (run-ledger.md has a damaged line)', self.line('messages'))
+
+    def test_a_damaged_line_of_the_phase_log_gives_no_count_of_merged_items(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        r = self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),))
+        with r.files['phase-log'].open('a') as f:
+            f.write('2026-01-05T10:00Z W-2 Ready -> Merged\n')
+        self.assertIn('merged items: not recorded (phase-log.md has a damaged line); messages per merged item: not recorded', self.line('messages'))
+
+    def test_what_the_run_writer_writes_is_what_the_report_reads(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        r = self.records(items=())
+        ask = {'op': 'block', 'missing': 'the test account', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the login works', 'ask': 'access'}
+        quiet = {**ask, 'missing': 'the spare host', 'ask': None, 'no_ask': 'away until Monday'}
+        r.save(*run.apply(r, {'message': 'm', 'records': [
+            {'op': 'item', 'item': 'W-1', 'set': {'title': 'a | b'}}, ask, quiet, {**ask, 'owner': 'controller'},
+            {'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'given'}, {'op': 'move', 'item': 'W-1', 'to': 'Owner review', 'why': 'to look at'}]}), 'm')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 3')
+        self.assertEqual(self.needs()[-3:], ['      W-1, access: the test account', '      W-1, not asked: the spare host', '      W-1, owner review: to look at'])
+
+    def test_messages_and_merged_items_are_not_recorded_when_their_file_is_not(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.records().files['phase-log'].unlink()
+        self.assertEqual(self.line('messages'), 'messages typed by a person: 1; merged items: not recorded (phase-log.md is not there); '
+                                                'messages per merged item: not recorded')
+        self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).files['run-ledger'].unlink()
+        self.assertEqual(self.line('messages'), 'messages typed by a person: not recorded (run-ledger.md is not there); merged items: 1; '
+                                                'messages per merged item: not recorded')
+
+    def test_sessions_whose_prompts_have_no_origin_give_no_count_of_messages(self):
+        merged = (('W-1', 'Ready', 'Merged', 'merged'),)
+        unknown = 'a prompt on record does not say who typed it'
+        for state, sessions, why in (
+                ('none has one', ((None,), (None,)), unknown), ('the run has, the worker has not', (('human',), (None,)), unknown),
+                ('one prompt of a session has not', (('human', None), ('peer',)), unknown),
+                ('no prompt anywhere', ((), ()), 'no prompt is on record')):
+            with self.subTest(state):
+                for f in (Path(self.ws) / 'telemetry' / 'events').glob('*.jsonl'):
+                    f.unlink()
+                self.session('r1', 'billing', 'run', sessions[0])
+                self.session('c1', 'W-1', prompts=sessions[1])
+                self.records(moves=merged)
+                self.assertEqual(self.line('messages'), f'messages typed by a person: not recorded ({why}); merged items: 1; '
+                                                        'messages per merged item: not recorded')
+
+    def test_a_close_that_tagged_more_prompts_than_the_hook_saw_gives_no_count(self):
+        self.session('r1', 'billing', 'run', ('notification',), tagged=1)
+        self.records()
+        self.assertIn('not recorded (a close tagged a message the prompt hook did not record)', self.line('messages'))
+
+    def test_a_session_ledger_that_cannot_be_read_gives_no_count_of_messages(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.records()
+        events = Path(self.ws) / 'telemetry' / 'events'
+        (events / 'W-7-20260105T0900.jsonl').symlink_to(events / 'r1.jsonl')
+        self.assertIn('typed by a person: 1;', self.line('messages'))
+        (events / 'W-1-20260105T0900.jsonl').symlink_to(events / 'r1.jsonl')
+        self.assertIn('not recorded (a session ledger is damaged)', self.line('messages'))
+        (events / 'W-1-20260105T0900.jsonl').unlink()
+        with (events / 'r1.jsonl').open('a') as f:
+            f.write('{half a line\n')
+        self.assertIn('not recorded (a session ledger is damaged)', self.line('messages'))
+
+    def test_sessions_with_no_prompt_and_merged_items_with_no_session_are_said_beside_the_count(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.session('r2', 'billing', 'run')
+        self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),))
+        self.assertEqual(self.line('messages'), 'messages typed by a person: 1; merged items: 1; messages per merged item: 1.00; '
+                                                'sessions with no prompt on record: 1; merged items with no session on record: 1')
+
+    def test_a_window_shows_only_runs_with_a_session_in_it_and_the_whole_of_each(self):
+        self.session('r1', 'billing', 'run', ('human', 'human'))
+        self.session('r2', 'billing', 'run', ('human',), day='2026-02-05')
+        self.session('r3', 'exports', 'run', ('human',))
+        self.records()
+        lines = self.needs('billing', '--since', '2026-02-01')
+        self.assertEqual(lines[0], '  run billing needed of its owner (the whole run, not only this window):')
+        self.assertIn('typed by a person: 3;', lines[3])
+        self.assertNotIn('run exports', self.run_cmd('report', '--since', '2026-02-01'))
+
+    def test_the_text_of_a_stop_is_one_short_line_and_a_long_list_is_cut_and_said(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.records(rows=[('a key \x1b[31m' + 'x y ' * 80, f'W-{n}', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant') for n in range(23)])
+        lines = self.needs()
+        self.assertIn('23', lines[1])
+        self.assertEqual((len(lines), lines[-1]), (5 + 20 + 1, '      and 3 more'))
+        self.assertTrue(all(len(l) < 260 and l.isprintable() and l.endswith(untrusted.CUT) for l in lines[5:-1]), lines)
+
+    def test_a_note_that_mentions_an_ask_is_not_read_as_the_kind(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.records(rows=(('a key', 'W-1', 'Robin Vale', 'given', 'cleared 2026-01-05: ask=grant was wrong'),))
+        self.assertIn('      W-1, not asked: a key', self.needs())
+
+    def test_a_run_whose_records_cannot_be_read_does_not_stop_the_report(self):
+        self.session('r1', 'a/b', 'run', ('human',))
+        self.session('r2', 'exports', 'run', ('human',))
+        self.records('exports')
+        self.assertEqual(self.needs('a/b'), ['  run a/b needed of its owner: not recorded (its records could not be read)'])
+        self.assertIn('0', self.line('stops', 'exports'))
+
+    def test_a_folder_that_is_an_item_of_another_run_is_not_read_as_a_run(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.session('c1', 'W-1', 'run', ('human',))
+        self.records()
+        self.records('W-1', items=('W-5',))
+        self.assertEqual(self.needs('W-1'), ['  run W-1 needed of its owner: not recorded (its folder is also named as an item, so a worker may have written it)'])
+        self.assertIn('0', self.line('stops'))
+
+    def test_a_report_with_no_run_says_nothing_of_one(self):
+        self.session('c1', 'W-1', prompts=('human',))
+        self.records()
+        self.assertNotIn('needed of its owner', self.run_cmd('report'))
 
 
 class Stats(Case):

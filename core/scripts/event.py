@@ -9,7 +9,7 @@
                    [--ask CLASS] [--ask-kind concept|access|merge|framework|process] [--by agent|review] [--source S] [--risk R] [--prior P] [--fp SYSTEM:CLASS]
                    [--outcome O] [--goal-met HOW] [--refs a,b] [--min N] [--note TEXT] [--usage JSON]
                    [--worker ID] [--model NAME] [--effort LEVEL] [--what W] [--severity S] [--verdict V] [--rank R]
-  event.py report  --ws DIR [--since DAY] [--until DAY]   (sessions, touches by cause, blocks, outcomes, repeated failure classes)
+  event.py report  --ws DIR [--since DAY] [--until DAY]   (sessions, touches by cause, blocks, outcomes, what each run needed of its owner, repeated failure classes)
   event.py waiting --ws DIR                               (every block nobody has cleared, oldest first)
   event.py whoami  --ws DIR                               (who this machine says is at the keyboard)
   event.py journal --ws DIR --sid SID --path REL (--from FILE | --remove | --diff | --restore | --adopt --accepted-by NAME)
@@ -40,7 +40,7 @@ import common
 import hours
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
-from untrusted import DATA, FILE_LINE_CHARS, SID_RE, lines as file_lines, outlast_reader, shown
+from untrusted import DATA, FILE_LINE_CHARS, SID_RE, held_text, lines as file_lines, outlast_reader, shown
 
 KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong')
@@ -1485,8 +1485,124 @@ def asks_by_kind(sids, by_sid):
     return out
 
 
+STOPS_SHOWN, STOP_CHARS = 20, 160
+ROW_STATUS = re.compile(r'(?:open|cleared)\b(?: \d[\d-]*)?(?: ask=(\w+))?')
+LEDGER_HEAD = re.compile(r'\|\s*(?:item\s*\||-)')
+OPENED_SID = re.compile(r'(.+)-\d{8}T\d{4}x*')
+
+
+def not_recorded(why):
+    return f'not recorded ({why})'
+
+
+def row_items(row):
+    items = [i for i in dict.fromkeys(re.split(r'[\s,;]+', row.get('items', ''))) if i]
+    return items if ROW_STATUS.match(row.get('status', '')) and row['owner'] else []
+
+
+def damaged_line(name, text):
+    import run
+    lines = text.splitlines()
+    if name == 'phase-log':
+        return len(run.moves_of(text)) != sum(' -> ' in l for l in lines)
+    if name == 'run-ledger':
+        return len(run.ledger_of(text)) != sum(l.startswith('|') and not LEDGER_HEAD.match(l) for l in lines)
+    rows = run.register_of(text)
+    return len(rows) != sum(bool(re.match(r'\|\s*\d', l)) for l in lines) or not all(map(row_items, rows))
+
+
+def run_files(ws, r):
+    text, why = {}, {}
+    for f in r.files:
+        got, problem = held_text(ws, ('sessions', r.name, f'{f}.md'))
+        if problem in ('not there', 'behind a link'):
+            problem = f'is {problem}'
+        elif not problem and not got.strip():
+            problem = 'is empty'
+        elif not problem and '\ufffd' in got:
+            problem = 'holds bytes that are not text'
+        text[f] = '' if problem else got
+        if not problem and damaged_line(f, got):
+            problem = 'has a damaged line'
+        if problem:
+            why[f] = f'{f}.md {problem}'
+    return text, why
+
+
+def run_stops(r, text, why):
+    import run
+    stops = [(item, ROW_STATUS.match(row['status'])[1] or 'not asked', row['missing'])
+             for row in run.register_of(text['blockers']) if 'run-ledger' not in why
+             for item in row_items(row) if run.of_a_person(r, row['owner'])]
+    return stops + [(item, 'owner review', reason) for _, item, _, to, reason in run.moves_of(text['phase-log']) if to == 'Owner review']
+
+
+def messages_typed(by_sid, sids, subjects, bad):
+    stems = {str(b).split('.jsonl')[0] for b in bad}
+    if any(s in sids or (m := OPENED_SID.fullmatch(s)) and m[1] in subjects for s in stems):
+        return None, 'a session ledger is damaged'
+    typed, prompts = 0, 0
+    for sid in sids:
+        touches = [e for e in by_sid[sid] if e.get('ev') == 'touch']
+        origins = [e.get('prompt_origin') for e in touches if (e.get('cause') or 'untagged') == 'untagged']
+        if any(o not in ('human', *NOT_A_PERSON) for o in origins):
+            return None, 'a prompt on record does not say who typed it'
+        if len(touches) - len(origins) > origins.count('human'):
+            return None, 'a close tagged a message the prompt hook did not record'
+        typed, prompts = typed + origins.count('human'), prompts + len(origins)
+    return (typed, None) if prompts else (None, 'no prompt is on record')
+
+
+def run_needs(ws, name, sids_of, by_sid, bad, trusted):
+    import run
+    r = run.Run(ws, name)
+    text, why = run_files(ws, r)
+    if 'run-ledger' not in why and name not in trusted:
+        return [not_recorded('its folder is also named as an item, so a worker may have written it')]
+    stops, unknown = run_stops(r, text, why), next(iter(why.values()), None)
+    moves = run.moves_of(text['phase-log'])
+    items = {*run.ledger_of(text['run-ledger']), *(m[1] for m in moves)}
+    merged = {m[1] for m in moves if m[3] in run.PERSONS}
+    sids = [s for (kind, subject), got in sids_of.items() if subject in items or (kind, subject) == ('run', name) for s in got]
+    typed, unsaid = (None, why['run-ledger']) if 'run-ledger' in why else messages_typed(by_sid, sids, {name, *items}, bad)
+    unmerged = why.get('phase-log')
+    each = ('not recorded' if unmerged else 'no merged item yet' if not merged else 'not recorded' if unsaid else f'{typed / len(merged):.2f}')
+    silent = sum(all(e.get('ev') != 'touch' for e in by_sid[s]) for s in sids)
+    unfiled = len(merged - {subject for _, subject in sids_of})
+    out = ['', f'    stops for a person after the start: {not_recorded(unknown) if unknown else len(stops)}',
+           f"    questions already answered in the decisions file: {not_recorded('no decisions file is read yet')}",
+           f'    messages typed by a person: {not_recorded(unsaid) if unsaid else typed}; '
+           f'merged items: {not_recorded(unmerged) if unmerged else len(merged)}; messages per merged item: {each}'
+           + (f'; sessions with no prompt on record: {silent}' if silent and not unsaid else '')
+           + (f'; merged items with no session on record: {unfiled}' if unfiled and not unsaid else '')]
+    if stops:
+        out.append(f'    each stop ({DATA}):')
+        out += [f'      {shown(item, 60)}, {shown(kind, 40)}: {shown(asked, STOP_CHARS)}' for item, kind, asked in stops[:STOPS_SHOWN]]
+    return out + ([f'      and {len(stops) - STOPS_SHOWN} more'] if len(stops) > STOPS_SHOWN else [])
+
+
+def needs_lines(ws, everything, bad, kinds, shown_sids, windowed):
+    import run
+    by_sid, sids_of, out = {}, {}, []
+    for e in everything:
+        by_sid.setdefault(e.get('sid'), []).append(e)
+    subject = {sid: next((e['subject'] for e in es if e.get('subject')), sid) for sid, es in by_sid.items()}
+    for sid, name in subject.items():
+        sids_of.setdefault((kinds[sid], name), []).append(sid)
+    runs, conflicts, _ = run.trusted_runs(ws)
+    trusted = {r.name for r in runs} - set(conflicts)
+    for name in dict.fromkeys(subject[s] for s in shown_sids):
+        try:
+            first, *rest = run_needs(ws, name, sids_of, by_sid, bad, trusted)
+        except (run.Refused, OSError, ValueError):
+            first, rest = not_recorded('its records could not be read'), []
+        window = ' (the whole run, not only this window)' if windowed else ''
+        out += [f"  run {shown(name, 60)} needed of its owner{window}:{' ' if first else ''}{first}", *rest]
+    return out
+
+
 def report(ws, since=None, until=None):
-    everything = load_events(ws)[0]
+    everything, bad = load_events(ws)
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
     label_checks = {e.get('sid') for e in everything if e.get('ev') == 'start' and e.get('subject') == 'label-check'}
     by_sid = {}
@@ -1515,7 +1631,7 @@ def report(ws, since=None, until=None):
                 f"  prompts by origin: {fmt(Counter(e.get('prompt_origin') or 'unknown' for e in mine if e.get('ev') == 'touch' and e.get('cause') == 'untagged'))}",
                 f"  outcomes: {fmt(Counter(e['outcome'] for e in mine if e.get('ev') == 'end' and e.get('outcome')))}"]
         if kind == 'run':
-            out += asks_by_kind(sids, by_sid)
+            out += asks_by_kind(sids, by_sid) + needs_lines(ws, everything, bad, kinds, sids, bool(since or until))
     repeats = [f"  {fp}: {len(sids)} sessions ({', '.join(sorted(map(str, sids)))})"
                for fp, sids in sorted(failure_classes(events).items()) if len(sids) > 1]
     verdicts = Counter(e.get('verdict') for e in settled(everything) if measured(e) and in_window(e, since, until))
