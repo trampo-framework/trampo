@@ -2656,8 +2656,8 @@ class WorkerWorld(DispatchWorld):
 
 
 class OfferedByState(WorkerWorld):
-    OFFER, START, LACKS = '(can be dispatched now)', 'W-1 could start and no worker is at work', "its worker's id and the move to Coding"
-    REPLACE = "put the session's id in place of SESSION_ID"
+    OFFER, START = '(can be dispatched now)', 'W-1 could start and no worker is at work'
+    RECORD = 'Once you know which session is the worker of W-1, record it with the move to Coding, with its id in place of SESSION_ID: '
 
     def cell(self, worker):
         self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': worker}})
@@ -2684,7 +2684,7 @@ class OfferedByState(WorkerWorld):
         whole, line, notes, one = self.state()
         self.assertNotIn(self.OFFER, line)
         self.assertNotIn(self.START, whole)
-        for word in words:
+        for word in (*words, self.RECORD):
             self.assertIn(word, notes)
             self.assertIn(word, one)
         self.refused('W-1 is at Open')
@@ -2694,127 +2694,49 @@ class OfferedByState(WorkerWorld):
         _, line, notes, one = self.state()
         self.assertIn(self.OFFER, line)
         for said in (notes, one):
-            self.assertNotIn('the run lacks', said)
+            self.assertNotIn(self.RECORD, said)
             self.assertNotRegex(said, 'cannot be told|still runs')
         self.go()
 
-    def test_a_worker_opened_after_the_last_one_was_gone_is_recorded_and_not_offered(self):
+    def test_a_worker_opened_after_the_last_one_was_gone_is_not_offered_and_its_records_are_asked_for(self):
         self.again()
         self.opened()
         self.assertIn('(worker session open', self.state()[1])
-        self.printed(self.held(self.LACKS, f'lists session {sid(1)} as working'), 'worker": "' + sid(1)[:8] + '"}}, {"op')
+        said = self.held(f'lists session {sid(1)} as working')
+        files = [self.ws / f'sessions/export/{name}.md' for name in ('run-ledger', 'phase-log', 'blockers')]
+        before = [f.read_bytes() for f in files]
+        self.assertIn('is not a session', self.printed(said, 'move', status=1))
+        self.assertEqual([f.read_bytes() for f in files], before)
+        self.printed(said, 'move', SESSION_ID=sid(1)[:8])
         now = run.Run(self.ws, 'export')
         self.assertEqual((now.ledger()['W-1']['worker'], now.phases()['W-1']), (sid(1)[:8], 'Coding'))
         whole, _, notes, one = self.state()
-        self.assertNotIn('the run lacks', whole + one)
+        self.assertNotIn(self.RECORD, whole + one)
         self.assertEqual(notes, '')
 
-    def test_only_what_is_missing_is_named(self):
-        self.again()
-        self.opened()
-        for known in (sid(1), sid(1)[:8]):
-            self.cell(known)
-            self.assertNotIn("its worker's id", self.held('the run lacks the move to Coding. Write that'))
-        self.cell(sid(2))
-        self.printed(self.held(self.LACKS), 'move')
-
-    def stranger(self):
-        return self.row(7, 'working', cwd=str(self.tree), name='look at the diff')
-
-    def recorded(self, said):
-        self.printed(said, 'move')
-        now = run.Run(self.ws, 'export')
-        self.assertEqual(now.phases()['W-1'], 'Coding')
-        return now.ledger()['W-1']['worker']
-
-    def test_a_session_that_matches_only_by_name_or_folder_is_never_written_down(self):
+    def test_a_stranger_a_stale_cell_and_a_right_one_get_the_same_sentence_with_no_id_filled_in(self):
         self.go()
-        self.listed(self.stranger())
-        said = self.held(self.LACKS, f'session {sid(7)} is known only by its name or folder', 'make sure', self.REPLACE)
-        self.assertNotIn(f'"worker": "{sid(7)[:8]}', said)
-        self.assertIn('is not a session', self.printed(said, 'SESSION_ID', status=1))
-        self.assertEqual(run.Run(self.ws, 'export').phases().get('W-1', 'Open'), 'Open')
-        self.printed(said, 'SESSION_ID', SESSION_ID=sid(7)[:8])
-        self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['worker'], sid(7)[:8])
-
-    def test_a_stranger_listed_first_hides_neither_a_recorded_nor_a_marked_worker(self):
-        for cell in ('', sid(1), sid(1)[:8]):
-            with self.subTest(cell):
-                self.to('Open')
-                self.cell('')
-                self.rows = []
-                self.cell('gone')
-                self.go()
-                self.prompt(1)
+        stranger, said = self.row(7, 'working', cwd=str(self.tree), name='look at the diff'), set()
+        self.prompt(1)
+        for cell, rows in (('', [stranger]), (sid(2), [self.row(2, 'done', started=time.time() - 3600), self.row(1, 'working')]),
+                           (sid(1), [self.row(1, 'working')]), (sid(1)[:8], [stranger, self.row(1, 'working')])):
+            with self.subTest(cell=cell):
                 self.cell(cell)
-                self.listed(self.stranger(), (1, 'working'))
-                self.assertEqual(self.recorded(self.held('the move to Coding', 'make sure')), cell or sid(1)[:8])
-
-    def test_a_live_worker_that_only_the_cell_names_is_kept(self):
-        self.go()
-        self.cell(sid(1))
-        self.listed(self.stranger(), (1, 'working'))
-        self.assertEqual(self.recorded(self.held('the run lacks the move to Coding. Write that')), sid(1))
-
-    def test_of_two_live_marked_sessions_none_is_chosen(self):
-        self.go()
-        self.prompt(1)
-        self.prompt(2)
-        self.listed((1, 'working'), (2, 'working'))
-        self.held(self.LACKS, self.REPLACE)
-
-    def test_a_cell_that_cannot_name_the_last_dispatchs_worker_leaves_the_id_missing(self):
-        self.go()
-        self.prompt(1)
-        self.aged(3600, *common.binding_files(), self.mark(1), *(self.ws / 'sessions').glob('*/workers/*'))
-        ended = self.row(1, 'done', started=time.time() - 3500)
-        self.listed(ended)
-        self.cell(sid(1))
-        self.go()
-        for rows in ([ended], [ended, self.row(2, 'working')], [ended, self.stranger()], None):
-            with self.subTest(rows):
                 self.rows = rows
-                self.held(self.LACKS, self.REPLACE)
-        self.prompt(2)
-        self.listed(ended, (2, 'working'))
-        self.assertEqual(self.recorded(self.held(self.LACKS)), sid(2)[:8])
+                said.add(self.held('its worker still runs').partition(self.RECORD)[2])
+        self.assertEqual(len(said), 1, said)
+        self.assertNotRegex(said.pop(), '0000000[0-9]')
 
-    def test_a_placeholder_or_another_items_worker_in_the_cell_is_no_id(self):
-        self.go()
-        its = run.Run(self.ws, 'export')
-        ledger = its.ledger()
-        ledger['W-1']['worker'] = 'SESSION_ID'
-        its.save(ledger, [], its.blockers(), 'made up')
-        self.held(self.LACKS, self.REPLACE)
-        self.prompt(3, 'W-3')
-        self.cell(sid(3))
-        self.listed((3, 'working'))
-        self.held(self.LACKS, self.REPLACE)
-        self.rows = None
-        self.held(self.LACKS, self.REPLACE)
-
-    def test_a_recorded_worker_is_not_called_missing_while_the_list_cannot_be_read(self):
-        self.go()
-        self.cell(sid(1))
-        self.rows = None
-        self.assertNotIn("its worker's id", self.held('no answer', 'Once you know that it runs', 'the move to Coding'))
-
-    def test_a_worker_that_cannot_be_told_is_not_offered_and_the_fact_is_asked_for(self):
+    def test_a_worker_that_cannot_be_told_is_not_offered(self):
         self.again()
         for rows in ([], None):
             self.rows = rows
-            self.assertIn('SESSION_ID', self.held('cannot be told', 'Once you know that it runs', self.LACKS))
+            self.held('cannot be told')
         self.opened()
         self.rows = None
-        self.held('no answer', self.LACKS)
+        self.held('no answer')
         self.rows = [self.person(1)]
         self.held('open at a terminal')
-        self.listed((1, 'dreaming'))
-        self.held('a word not known here', 'Once you know that it runs', self.REPLACE)
-        self.listed((1, 'working'))
-        self.cell(sid(1))
-        self.write({'op': 'item', 'item': 'W-3', 'set': {'worker': sid(1)}})
-        self.held('the worker cell of W-3 names it too', 'Once you know that it runs')
 
     def test_a_live_worker_is_named_also_while_the_item_waits_or_its_binding_is_gone(self):
         self.again()
@@ -2823,7 +2745,7 @@ class OfferedByState(WorkerWorld):
         self.to('Abandoned')
         self.to('Open')
         self.assertIsNone(run.last_dispatch(self.ws, 'W-1'))
-        self.held('its worker still runs', 'the move to Coding')
+        self.held('its worker still runs')
         self.write({'op': 'block', 'missing': 'a key', 'items': 'W-1', 'owner': 'controller', 'resume': 'the key is there'})
         self.assertIn('(blocker 1: a key)', self.state()[1])
         self.held('its worker still runs')
