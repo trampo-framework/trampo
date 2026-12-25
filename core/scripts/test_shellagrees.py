@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The gate and the shell agree on where a heredoc, a comment and a quote end: what runs after one is read as a command."""
 import shutil
 import subprocess
 import sys
@@ -17,7 +16,6 @@ READ = 'cat .env'
 WRITE = 'echo x > constitution.md'
 ODD_BLANKS = ('\r', '\v', '\f', '\x1c', '\x85', '\u00a0', '\u2003', '\u2028', '\u3000')
 FIRST, LAST = 'echo M"1"M', 'echo M"2"M'
-# text that ends before the shell thinks it does: what stands for {} runs
 HIDDEN = {
     'a plain note': "cat <<'E'\nhi\nE\n{}",
     'an opener in a parameter': "cat ${{x:+<<'E'\n}}\n{}\nE",
@@ -57,7 +55,6 @@ HIDDEN = {
     **{f'{ch!r} after the delimiter': f"cat <<'E'{ch}\nhi\nE{ch}\n{{}}\nE" for ch in ODD_BLANKS},
     **{f'{ch!r} before a #': f'echo hi{ch}# ; {{}}' for ch in ODD_BLANKS},
 }
-# only one of the two shells runs what follows
 HIDDEN_IN_ONE = {
     'a substitution that ends in the body': "x=$(cat <<'E'\na) b\n{}\nE\n)",
     'an opener in an array': "a=(<<'E')\n{}\nE",
@@ -213,8 +210,6 @@ def shells():
 
 
 class TheShellItself(unittest.TestCase):
-    """Runs harmless markers and holds every reading of the text against what ran."""
-
     def ran(self, shell, cmd):
         with tempfile.TemporaryDirectory() as folder:
             said = subprocess.run([shell, *(['-f'] if shell.endswith('zsh') else []), '-c', cmd], cwd=folder, capture_output=True, timeout=20,

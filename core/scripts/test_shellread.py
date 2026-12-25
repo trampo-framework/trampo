@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The one reader of shell command text: what it sees as running, as a write onto a guarded file, and as a push
-that skips git's hooks. The cases under Ceilings pass on purpose: they are what a text reader cannot see."""
 import random
 import shutil
 import subprocess
@@ -234,9 +232,6 @@ class PipedPush(unittest.TestCase):
 
 
 class AVariableThatRunsAProgram(unittest.TestCase):
-    """git and less run a program that a variable set in front of them names, so a part that sets one only reads
-    nothing: it is read whole, like any other program."""
-
     def test_the_write_checks_see_the_write_it_runs(self):
         for cmd in ("GIT_EXTERNAL_DIFF='sh${IFS}-c${IFS}echo${IFS}x>state/approvals.jsonl' git diff",
                     "LESSOPEN='|echo${IFS}x>state/approvals.jsonl;cat${IFS}%s' less notes.md",
@@ -255,8 +250,6 @@ class SearchesWithALog(unittest.TestCase):
 
 
 class Ceilings(unittest.TestCase):
-    """Ways around a reader of typed text. Each is listed in docs/decisions.md; none is closed here."""
-
     def test_a_script_file_hides_the_command(self):
         self.assertNotIn('deliver.sh', sr.live('sh ./wrapper.sh'))
 
@@ -294,8 +287,6 @@ class Ceilings(unittest.TestCase):
 
 
 class MAIN:
-    """The reader as main had it before it followed bash's quoting, frozen here as the floor the reader may not read under."""
-
     @staticmethod
     def segments(text):
         out, cur, quote = [], '', None
@@ -351,8 +342,6 @@ QUOTE_FORMS = ["echo \\' ; git push --force", 'echo "a\\"" ; git push --force', 
 
 
 class Quoting(unittest.TestCase):
-    """The reader follows bash's quoting: a backslash outside single quotes, $'...' strings and backticks."""
-
     def test_bash_runs_the_command_after_each_form(self):
         for cmd in QUOTE_FORMS:
             with self.subTest(cmd):
@@ -407,7 +396,6 @@ class ContinuedLines(unittest.TestCase):
 
 
 class Grouped(unittest.TestCase):
-    """The words and brackets that group, repeat, choose, negate or time a command are taken off it, in one place."""
     RUN = ('{ X; }', '{ X & }', '( X )', '(X)', '((X); :)', '! X', '! { X; }', 'time X', 'time -p { X; }', 'time -p (X)', 'coproc X', 'coproc { X; }',
            'coproc N { X; }', 'coproc N ( X )', 'for i in 1; do X; done', 'for ((i=0;i<1;i++)); do X; done', 'for i in 1; { X; }',
            'for i in 1\ndo\n  X\ndone', 'while X; do break; done', 'while :; do X; break; done', 'until X; do break; done',
@@ -436,7 +424,7 @@ class Grouped(unittest.TestCase):
             with self.subTest(form):
                 script = 'exec 9>&1 >/dev/null 2>&1\nsay() { printf "[%s]" "$@" >&9; }\n' + form.replace('X', 'say a "b c"') + '\nwait'
                 said = subprocess.run(['bash', '-c', script], capture_output=True, text=True).stdout
-                self.assertIn(said, ('[a][b c]', '') if form.startswith('coproc') else ('[a][b c]',))  # bash 3.2 has no coproc
+                self.assertIn(said, ('[a][b c]', '') if form.startswith('coproc') else ('[a][b c]',))
 
     def test_words_that_only_look_like_a_group_stay_text(self):
         for form in self.TEXT:
@@ -467,8 +455,6 @@ class Grouped(unittest.TestCase):
 
 
 class Folders(unittest.TestCase):
-    """placed() gives each command the folder it runs in: a group's `cd` stays or ends with the group, as in bash."""
-    # @ is a stand-in that says its folder; the words after the bar are the folders, in the order the text has them
     STATES = {
         'cd b; (@); @': 'b b', '(@); cd b; @': '. b', '(cd b; @); @': 'b .', '(cd b); (@)': '.', '(cd a; @); (cd b; @)': 'a b', '((cd b); @); @': '. .',
         '{ @; }; cd b; @': '. b', '{ cd b; @; }; @': 'b b', 'cd b; { @; }; @': 'b b',
@@ -486,7 +472,6 @@ class Folders(unittest.TestCase):
     TOP = '/w'
 
     def numbered(self, text):
-        """The text with each @ made a call that says its own number."""
         parts = text.split('@')
         return parts[0] + ''.join(f'say {n}{p}' for n, p in enumerate(parts[1:]))
 

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The sync for storage: git: local commits reach origin through a throwaway worktree, the checkout moves without
-losing anyone's uncommitted work, and a conflict stops, waits or is stranded. Slow: every case builds two clones."""
 import contextlib
 import fcntl
 import io
@@ -67,7 +65,6 @@ class Case(unittest.TestCase):
         return testenv.sh(repo or self.ws, 'git', 'rev-parse', name).strip()
 
     def session(self):
-        """What a session start says, and the exit code of the sync it starts, run to its end here."""
         ran = []
         with unittest.mock.patch.object(hooks, 'detach', lambda argv, log: ran.append(self.sync(argv[-1]))), \
                 unittest.mock.patch.object(hooks, 'install_hooks', return_value=[]):
@@ -142,8 +139,6 @@ class Usage(unittest.TestCase):
 
 
 class Worker(Case):
-    """A dispatched worker is known by its variable and its binding together: either alone is a person's session."""
-
     def setUp(self):
         super().setUp()
         self.tree = Path(self.tmp.name) / 'tree'
@@ -304,7 +299,6 @@ if __name__ == '__main__':
 
 
 class Accounted(Case):
-    """Every local commit is replayed, named as skipped, or named in an error that keeps the local commits."""
     MODE = ()
     LEDGER = 'telemetry/events/s1.jsonl'
 
@@ -435,7 +429,6 @@ class Accounted(Case):
         sh(self.ws, 'config', 'core.commentChar', ';')
         for n, message in enumerate(messages):
             with self.subTest(message):
-                # git itself writes a message that is not UTF-8 as the same text in UTF-8
                 kept = message.decode('latin-1').encode() if b'\xe9' in message else message
                 self.theirs(f'theirs {n}', **{self.LEDGER: (self.ws / self.LEDGER).read_text() + f'theirs {n}\n'})
                 with (self.ws / self.LEDGER).open('a') as f:
@@ -538,7 +531,6 @@ class Resumed(Case):
         self.assertIn('no sync in progress', text)
 
     def killed(self, verb, nth, done, *mode):
-        """Runs a sync that dies just before or just after its nth git call of that verb."""
         real, seen = sync.git, []
 
         def git(cwd, *args):
@@ -625,7 +617,6 @@ class Resumed(Case):
 
 
 class Asked(Case):
-    """A sync that stopped and asked keeps whatever a person then does in the folder it named."""
     mine, filter, replay_folder, killed = Accounted.mine, Accounted.filter, Accounted.replay_folder, Resumed.killed
     LEDGER = Accounted.LEDGER
     KINDS = ('conflict', 'hook', 'git', 'push')
@@ -638,7 +629,6 @@ class Asked(Case):
         return hook
 
     def stopped(self, kind):
-        """The folder after a settled conflict, then a stop of this kind; repair() takes its cause away."""
         (self.ws / '.git' / 'info' / 'exclude').write_text('*.ign\n.tmp/\n')
         self.theirs('theirs', **{'notes.md': 'theirs\n', 'b.md': 'theirs\n', self.LEDGER: '{"n": 1}\ntheirs\n',
                                  '.gitattributes': '*.guard filter=guard\n'})
@@ -854,7 +844,6 @@ class Asked(Case):
         self.assertEqual({n: (self.ws / n).read_bytes() for n in drafts}, drafts, (did, text))
         if code:
             self.assertEqual(self.rev('HEAD'), head, (did, text))
-        # past the push the workspace itself is moved, and only what is uncommitted there has to stay
         if shared == self.rev('refs/heads/main', self.origin):
             self.assertEqual(files(self.ws, '.git', '.tmp'), outside, (did, text))
         for path, data in put.items():
@@ -881,7 +870,6 @@ class PutBack(Case):
         return {rel: (self.ws / rel).read_text() if (self.ws / rel).is_file() else None for rel in self.MINE}
 
     def sync_with(self, word, at=1, first=lambda: None):
-        """A sync in which another git process holds the index at the call number `at` that has this word."""
         real, calls, lock = sync.git, [], self.ws / '.git' / 'index.lock'
 
         def git(cwd, *args):
@@ -1177,7 +1165,6 @@ class PutBack(Case):
 
 
 class Push(Case):
-    """A push that fails, and commits that land while the sync runs."""
     mine, replay_folder = Accounted.mine, Accounted.replay_folder
     REFUSE = 'if git log --format=%s origin/main..HEAD | grep -q BAD && ! git log --format=%s origin/main..HEAD | grep -q FIX; ' \
              'then echo "the check says: BAD needs FIX" >&2; exit 1; fi'
@@ -1194,7 +1181,6 @@ class Push(Case):
         return hook
 
     def lands(self, name, once=True):
-        """Shell lines that commit a file on the workspace's branch, as another session would."""
         return (f'n=$(git -C "{self.ws}" rev-list --count HEAD)\n[ -e "{self.ws}/{name}" ] && {str(once).lower()} || {{ '
                 f'echo "$n" > "{self.ws}/{name}"; git -C "{self.ws}" add {name}; git -C "{self.ws}" commit -q -m "landed $n" -- {name}; }}')
 
@@ -1211,7 +1197,6 @@ class Push(Case):
         return (self.ws / '.git' / sync.NAME).exists()
 
     def conflict(self):
-        """The folder of a replay whose conflict is settled and added, not continued yet."""
         self.theirs('theirs', **{'notes.md': 'theirs\n'})
         self.commit(self.ws, 'BAD mine', **{'notes.md': 'mine\n'})
         w = self.replay_folder(self.sync()[1])
@@ -1220,7 +1205,6 @@ class Push(Case):
         return w
 
     def pushes(self, *then):
-        """Each push runs and is then treated by the next of `then`: an exit code to report, or an error to raise."""
         real, then = subprocess.run, list(then)
 
         def run(args, *a, **kw):
@@ -1490,7 +1474,6 @@ class Push(Case):
                     self.assertEqual((self.ws / 'telemetry/events/s1.jsonl').read_text(), '{"n": 1}\n{"n": 2}\n{"n": 3}\n')
 
     def toggled(self, *texts, start='off'):
-        """Local commits that set status.md to each text in turn, over a file the team shares."""
         self.theirs('status', **{'status.md': f'{start}\n'})
         self.assertEqual(self.sync()[0], 0)
         for n, text in enumerate(texts):
@@ -1583,7 +1566,6 @@ class Push(Case):
 
 
 class Waits(Case):
-    """A sync that finds another one running, each in a process of its own."""
     HAND = ('', '--continue', '--abort')
     WITH_WAIT = f'import sys; sys.path.insert(0, {str(HERE)!r}); import sync; sync.WAIT_SECONDS = int(sys.argv[1]); sys.exit(sync.main(sys.argv[2:]))'
 
@@ -1714,7 +1696,6 @@ for n in range(12):
 
 
 class OwnFolder(Case):
-    """Sync throws nothing away in a folder that is not provably its own replay."""
     mine, replay_folder, killed = Accounted.mine, Accounted.replay_folder, Resumed.killed
 
     def setUp(self):
@@ -1729,7 +1710,6 @@ class OwnFolder(Case):
         self.state = self.ws / '.git' / sync.NAME
 
     def left(self, asked):
-        """A replay a kill left half done, or one that stopped and asked, under a workspace with uncommitted work."""
         self.theirs('theirs', **{'notes.md': 'theirs\n'})
         self.mine('notes.md', 'mine\n')
         self.commit(self.ws, 'after it', **{'fine.md': 'fine\n'})
@@ -1843,7 +1823,6 @@ class OwnFolder(Case):
                     self.assertEqual({k: v for k, v in self.snapshot().items() if k in before}, before)
 
     def broken(self, make):
-        """A half settled conflict whose folder, outside the workspace, stopped being provably the sync's."""
         self.tearDown()
         self.doCleanups()
         self.setUp()
@@ -1967,8 +1946,6 @@ class Shown(unittest.TestCase):
 
 
 class RefusedWorktree(Case):
-    """A sandbox can allow the temporary folder and the state write but refuse `git worktree add`."""
-
     def refuse_worktree(self, step=('worktree', 'add'), error=None):
         real = sync.git
 
@@ -2057,7 +2034,6 @@ class RefusedWorktree(Case):
                 self.assertTrue(self.level())
 
     def killed_setup(self, tag='', record=True):
-        """The state a hard kill leaves after setup and before the first pick: the team's copy checked out, recorded."""
         self.commit(self.ws, f'mine {tag}', **{'notes.md': f'one\n{tag}\n'})
         testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
         w = Path(tempfile.mkdtemp(prefix=f'{sync.NAME}.'))
@@ -2091,7 +2067,6 @@ class RefusedWorktree(Case):
         self.assertEqual((code, seen), (0, [False]), text)
 
     def left_over(self, tag, reason, age=2 * 3600):
-        """A setup killed inside git or before its record: an unrecorded worktree still under a setup lock."""
         w = self.killed_setup(tag, record=False)
         gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
         (gitdir / 'locked').write_text(reason)
@@ -2100,7 +2075,6 @@ class RefusedWorktree(Case):
         return w, gitdir
 
     def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears_an_hour_later(self):
-        # git writes its lock first and a placeholder head before the real one, and a kill can land on any of them
         for state in ('no head', 'zero head', 'empty head', 'checking out'):
             with self.subTest(state=state):
                 w, gitdir = self.left_over(state, sync.SETTING_UP if state == 'checking out' else sync.ADDING)
@@ -2152,7 +2126,6 @@ class RefusedWorktree(Case):
         seen, refused, real = [], [], sync.git
 
         def git(cwd, *args):
-            # git before 2.33 takes --reason only on `worktree lock`, and refuses it on `worktree add` as a usage error
             if args[:2] == ('worktree', 'add') and '--reason' in args:
                 refused.append(args)
                 return subprocess.CompletedProcess(args, 129, b'', b'usage')

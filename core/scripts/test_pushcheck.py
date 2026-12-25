@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""A push of card code with no passing check, or one that adds stubs, is written to the card's record. Only `push-proof: block`
-and `card-check: block` stop one."""
 import contextlib
 import io
 import json
@@ -303,7 +301,6 @@ class Proof(Case):
 
 
 class SelfReviewProof(Case):
-    """The push proof reads the self review record beside the QA pass, and names each missing proof apart."""
     BLOCK, mode, head, passed = Proof.BLOCK, Proof.mode, Proof.head, Proof.passed
 
     def ready(self, mode=Proof.BLOCK):
@@ -517,7 +514,6 @@ class SelfReviewProof(Case):
 
 
 class Independence(Case):
-    """Who wrote the QA report is read from its content: the hooks note its hash before a call and, after it, record a change."""
     R = 'sessions/refund-letter/qa-report.md'
 
     def setUp(self):
@@ -679,7 +675,6 @@ class Independence(Case):
 
 
 class RecordsFolder(Case):
-    """The records live in one folder the gate refuses to the session and a worker's sandbox denies."""
     FOLDER = '.trampo/state/proof'
     R, wrote = Independence.R, Independence.wrote
 
@@ -707,7 +702,6 @@ class RecordsFolder(Case):
             self.assertIsNone(hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': f'cat {rel}'}, 'cwd': str(self.ws), 'session_id': 'c1'}))
 
     P = '.trampo/state/proof/runs/X'
-    # one row per spelling: the next spelling found is one more row
     WRITES = (f'echo x > {P}', f'echo x >> {P}', f'touch {P}', f"touch '{P}'", f'touch a {P} b', f'cp a {P}',
               'cp a .trampo/state/proof/runs/', f'mv a {P}', f'mv {P} /tmp/x', 'mv .trampo/state/proof /tmp/p', f'rm {P}',
               'rmdir .trampo/state/proof/runs', 'mkdir .trampo/state/proof/runs/Y', 'mkdir -p .trampo/state/proof/runs/Y',
@@ -742,7 +736,6 @@ class RecordsFolder(Case):
         for cmd in self.READS:
             self.assertIsNone(hooks.records_why(self.ws, cmd, None), cmd)
 
-    # the rule reads the whole line: a line that names the folder and a writer is refused even when it only reads
     REFUSED_READS = (f'cp {P} /tmp/copy', 'git commit -m "touch .trampo/state/proof"', f'git tag -m "rm {P}" v1',
                      f'touch -r {P} /tmp/stamp', 'grep -r touch .trampo/state/proof')
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The gate answers in time that grows with a command and not with its square, so that no shape outlasts the hook's limit."""
 import contextlib
 import io
 import os
@@ -49,7 +48,6 @@ class Grows(unittest.TestCase):
             began = time.process_time()
             said = read(cmd)
             spent.append(time.process_time() - began)
-        # four times the text: a square takes sixteen times as long, and a busy machine far less than twice its four
         self.assertLess(spent[1], max(0.15, spent[0] * 9), piece)
         return said
 
@@ -113,7 +111,6 @@ class Grows(unittest.TestCase):
 
 
 class LongFolders(unittest.TestCase):
-    """A folder path past the system's limit gets no write past the gate (issue #266)."""
     DEEP = 'a/' * 2500
     BACK_AT_THE_TOP = ('cd ' + './' * 2020 + ';cd .;', 'cd sub && cd .. && ' * 800, 'cd ' + 'sub/../' * 700 + '.;cd .;', 'cd WS' + '/' * 4100 + ';cd .;',
                        'cd ' + '../' * 2000 + 'WS;cd .;', 'pushd ' + './' * 2500 + ';pushd .;', '(cd sub); { cd ' + './' * 2500 + ';cd .; }; ')
@@ -165,7 +162,6 @@ class LongFolders(unittest.TestCase):
 
 
 class FailedMoves(unittest.TestCase):
-    """A `cd` that fails leaves the shell where it was, so what follows is judged there as well (issue #275)."""
     why = LongFolders.why
     STAYS = ('cd nope; X', 'cd nope\nX', 'pushd nope; X', 'cd note.txt; X', 'cd shut; X', 'cd nope; cd nope2; X', 'cd nope; cd sub/..; X', 'cd sub; cd nope; cd ..; X', '(cd nope; X)', '{ cd nope; }; X',
              "sh -c 'cd nope; X'", "cd nope; sh -c 'X'", 'for i in 1; do cd nope; X; done', 'if cd nope; then :; fi; X', 'f() { X; }; cd nope; f', 'cd nope && make; X', 'cd nope && make | cat; X',
@@ -173,7 +169,6 @@ class FailedMoves(unittest.TestCase):
              'cd nope || { exit 1; } | cat; X', 'cd nope || { true || exit 1; }; X', '! cd nope || exit 1; X', '(cd nope || exit 1); X', 'cd nope || return; X',
              'cd sub/nope/..; X', 'cd nope/../sub; X', 'pushd sub/../nope/../sub; X', 'cd in/../deep/../deep; X', 'cd ' + 'nope/../' * 700 + 'sub; X', 'cd -P in/../sub; X',
              *(f'for i in 1; do cd nope || {{ {w}; exit 1; }}; done; X' for w in ('break', 'continue', 'echo a; break', 'eval break', '\\break', 'echo $(a)')), 'f() { cd nope || { return; exit 1; }; }; f; X')
-    # the text can't tell these from a `cd` that fails, or a shell may go on after it
     ASKS_TOO = ('mkdir x; cd x; X', 'git clone u x; cd x; X', 'mkdir -p a/b\ncd a/b\nX', 'set -e; cd x; X', 'mkdir x && cd x && git init; X', 'if ! cd x; then exit 1; fi; X', 'if cd x; then X; fi', 'cd x && a || exit 1; X')
     PASSES = ('cd nope && X', 'cd nope &&\nX', 'cd nope && make && X', 'cd nope && { X; }', 'mkdir x && cd x && X', 'cd sub; X', 'cd sub\nX', 'cd in/../code; X', 'cd sub/../code; X', 'cd in/..; cd code; X', 'cd code; cd nope; X', 'cd "$D"; X', 'cd "$D/a"; X',
               'cd x || exit 1; X', 'cd x || exit; X', 'cd x || { echo no; exit 1; }; X', 'cd x || {\n  echo no >&2\n  exit 1\n}\nX', 'cd x || { echo "no $D"; printf no; exit 1; }; X')

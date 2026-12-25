@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""A gated action runs on an approver's own yes, read from what they typed or from the bridge's records, or on a
-standing grant. Nothing the assistant writes counts as a yes, and the files that decide who may say it are guarded."""
 import contextlib
 import io
 import itertools
@@ -153,7 +151,6 @@ class SubjectOfTheCommand(Case):
             self.refused('./deliver.sh ' + form.format('price-list'))
 
     def test_the_gaps_the_gate_protocol_lists_are_still_these(self):
-        """When one of these starts to be refused or asked about, its line in core/protocols/gates.md goes."""
         for command in ('./deliver.sh -q price-list -l refund-letter.log', './deliver.sh --to price-list -- refund-letter',
                         './deliver.sh -- price-list --log refund-letter.log', 'flock refund-letter.lock ./deliver.sh price-list',
                         'find sessions/refund-letter -name x -exec ./deliver.sh price-list \\;', 'sessions/refund-letter/deliver.sh price-list'):
@@ -289,7 +286,6 @@ class TypedYes(Case):
 
 
 class TheOneThingWaiting(Case):
-    """While one gated action is all the sitting waits on, a yes in that action's own words is about it."""
     ASKED = ('human', 'please get the reply ready')
 
     def test_a_yes_in_the_actions_words_opens_the_one_gated_action_that_is_waiting(self):
@@ -316,14 +312,12 @@ class TheOneThingWaiting(Case):
 
 
 def person(text, minute, sent=None, **over):
-    """A line for a message the person sent between turns; `sent` is the minute they typed it, when it waited in the queue."""
     waited = {} if sent is None else {'sentAtMs': approval.when({'at': f'2026-01-05T09:{sent:02d}:00.000Z'}) * 1000}
     return {'type': 'user', 'uuid': f'u{minute}', 'sessionId': 'c1', 'origin': {'kind': 'human'}, 'message': {'content': text},
             'timestamp': f'2026-01-05T09:{minute:02d}:00.000Z', **waited, **over}
 
 
 def midturn(text, minute, origin=None, **over):
-    """A line for a message delivered inside a running turn, as the runtime stores it: the time is when it was typed."""
     return {'type': 'attachment', 'uuid': f'a{minute}', 'sessionId': 'c1', 'timestamp': f'2026-01-05T09:{minute:02d}:00.000Z',
             'attachment': {'type': 'queued_command', 'prompt': text, 'commandMode': 'prompt', 'source_uuid': f'q{minute}',
                            'origin': {'kind': 'human'} if origin is None else origin, **over}}
@@ -427,7 +421,7 @@ class TypedDuringATurn(Case):
         self.assertIsNone(self.bash(SEND, *before, person('Yes, send it to the client.', 9)))
 
 
-SKILL_PATH_CASES = (  # (command, refused with no yes, with a yes for skills/deploy, with one for skills/deploy-notes), as on 0.11.0
+SKILL_PATH_CASES = (
     ('echo x > .claude/skills/deploy/SKILL.md', (True, False, True)),
     ('echo x >> .agents/skills/deploy/SKILL.md', (True, False, True)),
     ('echo x | tee .claude/skills/deploy/SKILL.md', (True, False, True)),
@@ -479,7 +473,6 @@ SKILL_PATH_CASES = (  # (command, refused with no yes, with a yes for skills/dep
 
 
 class SkillFiles(Case):
-    """A skill changes what the assistant does, so adding or changing one waits for an approver's yes naming it."""
     SKILL = '.claude/skills/deploy-notes/SKILL.md'
 
     def write(self, *said):
@@ -562,8 +555,6 @@ class SkillFiles(Case):
 
 
 class ControlFolders(Case):
-    """A control folder is approved by its path with the slash, never by the everyday word it is named with."""
-
     def write(self, rel, *said):
         return self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}, *said)
 
@@ -643,8 +634,6 @@ class ControlFolders(Case):
 
 
 class OutsideTheWorkspace(Case):
-    """A sitting that began in the workspace is still the workspace's after its shell moves to another folder."""
-
     def test_a_gated_command_run_from_a_folder_outside_the_workspace_still_waits_for_a_yes(self):
         code = Path(self.tmp.name) / 'code'
         code.mkdir()
@@ -663,8 +652,6 @@ class OutsideTheWorkspace(Case):
 
 
 class Reader(Case):
-    """The typed-answer reader judges the sentence that carries the agreement and names the item. The agreeing messages
-    are the shapes an approver's clear yes took when a reader of the whole message refused it."""
     AGREES = (
         ('j-4410', 'Thank you. I checked the three rows myself.\n\n1. Yes, account acct-77 is the clinic. That is the job I mean.\n'
                    '2. The sums are right, so probe 7 fails.\n3. Yes. Issue J-4410 as shown: 11 certificates and 1 fail report.\n'
@@ -759,7 +746,6 @@ class Reader(Case):
 
 
 class GateReadsTheCommand(Case):
-    """A gate pattern is tested against what the command runs, not against what it says or reads."""
     SAYS = ('git commit -m "sent with deliver.sh for refund-letter" -- sessions/refund-letter/session.md',
             'python3 event.py close --ws . --summary "ran deliver.sh for refund-letter, it went out"',
             "python3 event.py note --ws . --file - <<'END'\n./deliver.sh sessions/refund-letter/reply.txt\nEND",
@@ -827,7 +813,6 @@ class GateReadsTheCommand(Case):
 
 
 class ContinuedLines(Case):
-    """A command with a continued line is read as written, then joined: the second reading only adds refusals."""
     extra = GATES + 'hooks:\n  secret-read: block\n'
     J = '\\\n'
     WHOLE = ('cat .env', 'echo x > workspace.yaml', 'sed -i s/a/b/ workspace.yaml', 'claude --bg hello', 'git config user.name X',
@@ -1126,7 +1111,6 @@ class StrongClasses(unittest.TestCase):
 
 
 class TeamSlotWrites(Case):
-    """A write verb of a slot the team declares is gated by the effect class its contract names: no yes, no write."""
     who = 'Sam Okoro'
     GATE = 'release: process mark-released'
     WRITE = 'python3 core/scripts/slot.py . process mark-released R-1'
@@ -1327,8 +1311,6 @@ class ACopyOutOfSlots(Case):
 
 
 class InstructionFiles(Case):
-    """AGENTS.md and CLAUDE.md are control files at the top of the workspace, and ordinary files everywhere else."""
-    # {f}: the file as the command names it, seen from the workspace's top
     WRITES = ('echo x > {f}', 'echo x >> {f}', 'echo x > "{f}"', 'echo x 2>{f}', 'echo x &> {f}', 'echo x >& {f}', '> {f}', "sed -i '' s/a/b/ {f}", 'mv new.md {f}',
               'cp new.md {f}', 'echo x | tee -a {f}', 'curl -o{f} https://x.invalid/a', '"curl" -o{f} https://x.invalid/a', 'f={f}; echo x > $f',
               "cat > {f} <<'EOF'\nx\nEOF", "bash -c 'echo x > {f}'", "python3 -c \"open('{f}', 'w').write('x')\"",
@@ -1439,8 +1421,6 @@ class InstructionFiles(Case):
 
 
 class APathInAYes(Case):
-    """A yes names a control file of the workspace, and a path in it that leads elsewhere names another file."""
-
     def test_a_path_that_leads_elsewhere_does_not_name_the_workspaces_file(self):
         for rel in ('AGENTS.md', 'constitution.md', 'workspace.yaml', 'memory/shared/grants.md', '.claude/settings.json', 'slots/tracker',
                     '.claude/skills/tidy-up/SKILL.md'):
@@ -1509,7 +1489,6 @@ class Outside(Case):
 
 
 class Pending(Case):
-    """The write that was refused and asked for the yes is the item last shown, so the yes need not spell its file name."""
     who = 'Robin Vale'
     extra = GATES + 'outside: ask-first\n'
     SHOWN = ('agent-said', 'The offset is ready: P-12 from +0.20 to -0.20.')
@@ -1576,7 +1555,6 @@ REFUSING = ('no', 'not', "don't", 'dont', 'wait', 'hold', 'stop', 'if', 'unless'
 
 
 class TheYesARefusalSuggests(Case):
-    """Whatever yes a refusal shows the person opens that gate when they type it, also for a name that holds a refusal word."""
     extra = GATES + 'outside: ask-first\n'
 
     def setUp(self):
@@ -1655,8 +1633,6 @@ class ANameThatHoldsARefusalWord(unittest.TestCase):
 
 
 class PushesThatRunNoHook(Case):
-    """The gate hook on a push git runs no pre-push hook for, or one told of another place, in the workspace's repository only."""
-
     def setUp(self):
         super().setUp()
         self.code = testenv.workspace(self.ws / 'code')
@@ -1668,7 +1644,6 @@ class PushesThatRunNoHook(Case):
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'workspace')
         testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(self.linked))
 
-    # A stands for the act, C for a code repository in the workspace, E for one elsewhere, L for a linked worktree
     PLACES = {
         'workspace': ('A', 'cd C && cd .. && A', '(cd C); A', '(cd C && git status); A', 'cd C | cat; A', 'if true; then A; fi', '{ A; }', '! A', 'for i in 1; do A; done',
                       'cd -- . && A', "sh -c 'A'", "(cd C; ls); bash -c 'A'", 'bash <<EOF\nA\nEOF', 'if cd C; then cd ..; A; fi', 'cd L && A', 'pushd L && A'),
@@ -1845,8 +1820,6 @@ class Tripwire(Case):
 
 
 class CheckCommand(unittest.TestCase):
-    """approval.py check: how the gate reads a line before a person is asked to type it."""
-
     def test_an_explanation_with_a_refusal_word_reads_as_no_and_the_plain_line_as_yes(self):
         explained = 'Approved slots/ (yes unlocks writing slots/tracker; no leaves slots/ untouched)'
         self.assertEqual(approval.check('slots/', explained)[0], 1)
