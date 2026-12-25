@@ -10,7 +10,7 @@ KEY, ACCOUNT = 'TKT' + '-' + '1234', '4' * 12
 
 
 class DenyScan(unittest.TestCase):
-    def scan(self, files, terms=''):
+    def scan(self, files, terms='', before=''):
         with tempfile.TemporaryDirectory() as tmp:
             env = {'PATH': os.environ['PATH'], 'HOME': tmp, 'GIT_CONFIG_GLOBAL': str(Path(tmp) / 'gitconfig'),
                    'GIT_CONFIG_NOSYSTEM': '1', 'DENY_TERMS': terms}
@@ -21,7 +21,7 @@ class DenyScan(unittest.TestCase):
                 (repo / name).parent.mkdir(parents=True, exist_ok=True)
                 (repo / name).write_text(text)
             subprocess.run(['git', 'add', '.'], cwd=repo, env=env, check=True)
-            r = subprocess.run(['bash', str(SCAN)], cwd=repo, env=env, capture_output=True, text=True)
+            r = subprocess.run(['bash', '-c', f'{before}exec bash "$0"', str(SCAN)], cwd=repo, env=env, capture_output=True, text=True)
             return r.returncode, r.stdout + r.stderr
 
     def test_a_ticket_key_and_a_twelve_digit_number_are_each_found(self):
@@ -44,7 +44,7 @@ class DenyScan(unittest.TestCase):
         self.assertEqual(self.scan({page: f'<p>\n{line}\n</p>\n'}, terms=surname), (0, 'deny-scan: clean\n'))
         for files in ({page: f'{line} the Harbour team\n'}, {page: f'{line}\nHarbour\n'}, {page: f'{line}\n{surname}\n'}, {page: f' {line}\n'},
                       {page: line.replace('github.com/', 'github.com/harbour-') + '\n'}, {'README.md': f'{line}\n'}, {'docs/site/index.html': f'{line}\n'},
-                      {page: f'{line}\n', 'notes.md': f'{name}\n'}):
+                      {page: f'{line}\n', 'notes.md': f'{name}\n'}, {page: f'{line}\n{line}\n'}):
             with self.subTest(files):
                 code, out = self.scan(files, terms=f'{surname}\nharbour')
                 self.assertEqual(code, 1)
@@ -55,8 +55,17 @@ class DenyScan(unittest.TestCase):
             fake = Path(tmp) / 'git'
             fake.write_text(f'#!/bin/sh\n[ "$1" = rev-parse ] && echo {tmp} && exit 0\nexit 128\n')
             fake.chmod(0o755)
-            r = subprocess.run(['bash', str(SCAN)], env={'PATH': f"{tmp}:{os.environ['PATH']}", 'DENY_TERMS': 'harbour'}, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
+            for terms in ('harbour', ''):
+                with self.subTest(terms):
+                    r = subprocess.run(['bash', str(SCAN)], env={'PATH': f"{tmp}:{os.environ['PATH']}", 'DENY_TERMS': terms}, capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 1)
+                    self.assertNotIn('clean', r.stdout)
+
+    def test_many_finds_are_refused_when_no_file_can_be_written(self):
+        self.assertEqual(self.scan({'notes.md': 'the Harbour team\n' * 5000}, terms='harbour', before='ulimit -f 100; ')[0], 1)
+
+    def test_the_last_term_of_a_file_without_a_newline_counts(self):
+        self.assertEqual(self.scan({'deny-terms.txt': 'harbour', 'notes.md': 'the Harbour team\n'}, terms='other')[0], 1)
 
 
 if __name__ == '__main__':
