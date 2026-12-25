@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+
+- The check on prose in this repository's own code covers the test files: a comment or docstring there is refused, whatever its length, unless it is a marker a tool reads (issue #368) (new). The list of old long comments and the check's `--update` are gone. **Upgrade:** nothing to set.
+
 ## [0.16.1] - 2026-12-25
 
 ### Fixed
