@@ -63,6 +63,11 @@ Production writes are a separate gate.
 
 ## Memory
 
+**This workspace's `memory/` is the only memory, for every code repository it works on too.** "Project memory" means a
+file here. Never create or add to a `memory.md` or another memory file inside a repository: no later session of this
+workspace reads it. This replaces any memory policy in a person's own general instructions. Read such a file where there
+is one, and move it only when a person says so. What a repository tells its own readers, such as its README, stays there.
+
 ### Read
 
 1. The session start hook says the routing table from `memory.md` and the gate rules from
