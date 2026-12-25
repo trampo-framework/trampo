@@ -2525,6 +2525,20 @@ class RunNeeds(Case):
                     self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md {state})')
                     r.files[name].unlink(missing_ok=True)
 
+    def test_a_folder_or_a_pipe_in_place_of_a_record_is_said_and_does_not_stop_the_report(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.session('r2', 'exports', 'run', ('human',))
+        self.records('exports')
+        for name in ('blockers', 'phase-log', 'run-ledger'):
+            for put in (Path.mkdir, os.mkfifo):
+                with self.subTest(name=name, put=put.__name__):
+                    f = self.records().files[name]
+                    f.unlink()
+                    put(f)
+                    self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md is not a regular file)')
+                    self.assertEqual(self.line('stops', 'exports'), 'stops for a person after the start: 0')
+                    f.rmdir() if f.is_dir() else f.unlink()
+
     def test_a_damaged_row_or_move_gives_no_count_and_the_stops_that_can_be_read_are_still_listed(self):
         self.session('r1', 'billing', 'run', ('human',))
         good = ('a grant', 'W-1', 'Robin Vale', 'it is given', 'open 2026-01-05 ask=grant')

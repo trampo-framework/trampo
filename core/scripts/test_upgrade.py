@@ -311,7 +311,7 @@ class Folders(Case):
         (self.ws / 'sessions/tide/run-ledger.md').mkdir(parents=True)
         code, out = self.run_it('--run', 'tide')
         self.assertEqual(code, 2)
-        self.assertIn('the run ledger of tide cannot be read: it is a folder', out)
+        self.assertIn('the run ledger of tide cannot be read: is not a regular file', out)
         self.assertNotIn('Errno', out)
         (self.ws / 'sessions/tide/run-ledger.md').rmdir()
         self.put_run({'W-1': 'Coding'})
@@ -320,11 +320,11 @@ class Folders(Case):
         (self.ws / 'sessions/tide/phase-log.md').mkdir()
         code, out = self.run_it('--run', 'tide')
         self.assertEqual(code, 2)
-        self.assertIn('the phase log of tide cannot be read: it is a folder', out)
+        self.assertIn('the phase log of tide cannot be read: is not a regular file', out)
 
     def test_a_folder_in_place_of_a_file_of_a_step_is_put_to_a_person(self):
         (self.ws / 'AGENTS.md').mkdir()
-        self.assertIn('could not be read here (it is a folder)', self.run_it()[1])
+        self.assertIn('could not be read here (is not a regular file)', self.run_it()[1])
 
 
 class CannotTell(Case):
