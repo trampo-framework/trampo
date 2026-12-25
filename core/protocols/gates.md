@@ -151,7 +151,8 @@ not asked about, and running a script file never is.
 
 The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
 line to the ledger with a hash of the message it read. So after a yes that names the subject, try the action, don't look
-for the line first, and ask again only when the gate refuses. `event.py approvals` lists the lines. Nothing else writes that line, and `event.py emit` refuses to.
+for the line first, and ask again only when the gate refuses. `event.py approvals` lists the lines. Beside the gate hook only
+`setup.py` writes an `approve` line, the founding approval when it builds the workspace, and `event.py emit` refuses to.
 
 When an approve line is checked later, the typed message is looked up in the runtime's own transcript of that
 sitting, found by the sitting's id in the runtime's folder for this workspace. A path written in the ledger is never
