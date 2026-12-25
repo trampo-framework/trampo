@@ -513,21 +513,47 @@ class PersonsSession(RecoveryWorld):
         agent.let_go(self.bot, 'card-agent', cfg, [], time.time())
         self.assertEqual((self.top / 'ended').read_text().split(), [item])
 
-    def test_an_item_stays_its_launchers_until_the_stop_that_was_held_back_is_done(self):
+    def held_then_free(self):
         self.stopper()
+        yaml = (self.bot / 'agents/card-agent.yaml').read_text()
+        (self.bot / 'agents/other.yaml').write_text(yaml.replace('Tin Agent', 'Other Agent'))
         item = self.start_one()
-        for move in (('move', item, 'ready', 'for', 'release'), ('assign', item, 'Robin Vale')):
-            run.slot_rows(self.lead, 'tracker', *move)
-            self.raw(person(1))
-            for _ in range(2):
-                agent.tick(self.bot, 'card-agent')
-                self.assertIn('belongs to the agent card-agent', run.collides(self.bot, item, agent='other') or '')
+        run.slot_rows(self.lead, 'tracker', 'assign', item, 'Other Agent')
+        self.raw(person(1))
+        agent.tick(self.bot, 'card-agent')
+        self.assertIsNone(run.collides(self.bot, item, agent='other'))
         self.assertFalse((self.top / 'ended').exists())
+        return item
+
+    def test_a_stop_that_waited_runs_when_nobody_else_started_a_worker_on_the_item(self):
+        item = self.held_then_free()
         self.raw(worker(1, 'done'))
         agent.tick(self.bot, 'card-agent')
-        agent.tick(self.bot, 'card-agent')
         self.assertEqual((self.top / 'ended').read_text().split(), [item])
-        self.assertIsNone(run.collides(self.bot, item, agent='other'))
+
+    def test_a_stop_that_waited_never_ends_the_worker_another_agent_started_also_after_that_one_left_its_place(self):
+        item, now = self.held_then_free(), agent.stamp(time.time())
+        for suffix, value in (('launched', {item: now}), ('opened', {item: full(2)}), ('retry', {item: 'stop'}), ('sessions', '{')):
+            with self.subTest(suffix):
+                agent.mark(self.bot, 'other', suffix, value if value == '{' else json.dumps({**value}))
+                agent.mark(self.bot, 'card-agent', 'retry', json.dumps({item: 'stop'}))
+                self.raw(worker(1, 'done'), person(2))
+                agent.tick(self.bot, 'card-agent')
+                agent.tick(self.bot, 'card-agent')
+                self.assertFalse((self.top / 'ended').exists())
+                self.assertEqual(self.told().count(f'{item}: its worker ended and was not stopped'), 1)
+                agent.mark(self.bot, 'other', suffix, '{}')
+
+    def test_a_stop_that_waited_is_not_run_after_a_run_started_on_the_item(self):
+        item = self.held_then_free()
+        folder = self.bot / 'sessions/old'
+        folder.mkdir(parents=True)
+        (folder / 'run-ledger.md').write_text(f'| {item} | a title | | | | | |\n')
+        (folder / 'phase-log.md').write_text(f'2026-01-05T10:00Z {item} Open -> Coding  started\n2026-01-06T10:00Z {item} Coding -> Merged  merged\n')
+        self.raw(worker(1, 'done'))
+        agent.tick(self.bot, 'card-agent')
+        self.assertFalse((self.top / 'ended').exists())
+        self.assertIn(f'{item}: its worker ended and was not stopped', self.told())
 
     def test_no_new_worker_starts_on_an_item_whose_last_session_a_person_has_open(self):
         item = self.start_one()

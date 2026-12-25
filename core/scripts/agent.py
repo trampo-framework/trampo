@@ -31,7 +31,7 @@ import prepush
 import records
 import runtime
 import severity
-from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, never_an_item, old_python, ported, slot_rows, worker_config
+from run import ITEM_ID, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, never_an_item, old_python, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -608,10 +608,24 @@ def held_rows(blockers):
     return {k.partition(':')[2] for k, b in blockers.items() if k.startswith(('unshared:', 'unread:')) and not b['cleared']}
 
 
-def unstopped(ws, name, cfg):
-    # each stays in the launched mark, which keeps every other launcher off the item until the stop is done
-    stops = {u for u, act in load(ws, name, 'retry').items() if act == 'stop'}
-    return (stops | held_rows(load(ws, name, 'blockers'))) if cfg.get('stop') else set()
+def others_worker(ws, name, item):
+    # the stop program knows only the item, and a stop that waited no longer keeps others off it
+    why = collides(ws, item, agent=name)
+    if why:
+        return why
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            if f.stem != name and (begun(ws, f.stem, item) or item in held_rows(load(ws, f.stem, 'blockers'))):
+                return f'the agent {f.stem} started a worker on it too'
+        except Damaged:
+            return f'the state of the agent {f.stem} cannot be read'
+    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
+        try:
+            if item in Run(ws, f.parent.name).phases():
+                return f'the run {f.parent.name} worked on it too'
+        except Refused:
+            continue
+    return None
 
 
 def let_go(ws, name, cfg, units, now, skip=(), released=()):
@@ -624,7 +638,8 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
     unread = [f for f in common.unread_bindings() if common.BINDING_NAME.fullmatch(f.name)]
     retry, pool, launched = (load(ws, name, suffix) for suffix in ('retry', 'pool', 'launched'))
     again = {u for u, act in retry.items() if act == 'stop' and u not in pool}
-    for unit in sorted((set(units) | open_rows | again | set(released)) - set(skip)):
+    late = open_rows | again | set(released)
+    for unit in sorted((set(units) | late) - set(skip)):
         tree = bound_tree(ws, unit)
         if not tree and unit not in released and unread:
             # the binding that cannot be read may be this unit's own record of where its unshared commits are
@@ -658,18 +673,20 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
         retry.pop(unit, None)
         if not cfg.get('stop'):
             continue
-        ours = unit in launched
-        why = held_back(ws, name, unit, 'stopped', now) if ours else None
+        unproven = None if unit in launched or unit in late else 'no record says that this agent launched it'
+        why = None if unproven else held_back(ws, name, unit, 'stopped', now)
         if why:
             notes.append(why)
             retry[unit] = 'stop'
             continue
-        ok, said = program(ws, cfg, 'stop', unit) if ours else (False, 'no record says that this agent launched it')
+        other = None if unproven or unit in launched else others_worker(ws, name, unit)
+        unproven = unproven or other and 'another agent or a run may have a worker on it'
+        ok, said = (False, unproven) if unproven else program(ws, cfg, 'stop', unit)
         if ok:
             notes.append(f'{unit}: its worker ended and was stopped')
         else:
             tell(ws, name, [f'unstopped:{unit}'], f'{unit}: its worker ended and was not stopped ({shown(said, 120)}). It may still be '
-                 'running: stop it by hand.', now, every=float('inf'))
+                 'running: stop it by hand.', now, every=float('inf'), research=other or '')
     mark(ws, name, 'retry', json.dumps(retry))
     if json.dumps(held, sort_keys=True) != before:
         mark(ws, name, 'blockers', json.dumps(held))
@@ -702,8 +719,6 @@ def let_go_held(ws, name, item, now):
             mark(ws, name, suffix, json.dumps({u: v for u, v in load(ws, name, suffix).items() if u != item}))
         claims.release(ws, item=item, kinds=('worker',))
         notes.append(f'{item}: its earlier worker is let go and was not stopped: if it still runs, stop it by hand')
-    elif item not in load(ws, name, 'pool') and item not in unstopped(ws, name, cfg):
-        mark(ws, name, 'launched', json.dumps({u: at for u, at in load(ws, name, 'launched').items() if u != item}))
     return None, notes
 
 
@@ -1421,8 +1436,8 @@ def tick(ws, name, now=None):
         else:
             waits = {i: k for i, k in waits.items() if i not in held}
     by_id, launched = {r['id']: r for r in mine}, load(ws, name, 'launched')
-    ran, held_over = launched, unstopped(ws, name, cfg) - set(pool) - set(waits)
-    reassigned = [i for i in ran if i not in by_id and i not in held_over]
+    ran = launched
+    reassigned = [i for i in ran if i not in by_id]
     for item in reassigned:
         why = held_back(ws, name, item, 'stopped after its item was reassigned', now) if cfg.get('stop') else None
         if why:
@@ -1501,12 +1516,14 @@ def tick(ws, name, now=None):
             notes.append(f'{item}: the worker did not start ({said})')
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
+    # what ended this tick keeps others off its item until its stop has run
     mark(ws, name, 'launched', json.dumps({**launched, **ran}))
     gone = set(load(ws, name, 'sessions')) - set(pool)
     wrote += settle(ws, name, cfg, pool, now)
-    let, said = let_go(ws, name, cfg, gone, now, skip=reassigned)
-    left_over = unstopped(ws, name, cfg)
-    mark(ws, name, 'launched', json.dumps({**{i: at for i, at in launched.items() if i in left_over}, **ran}))
+    try:
+        let, said = let_go(ws, name, cfg, gone, now, skip=reassigned)
+    finally:
+        mark(ws, name, 'launched', json.dumps(ran))
     busy = set(ran) | set(load(ws, name, 'retry'))
     prune(ws, name, lambda i: i not in busy and (by_id[i]['state'] == 'done' if i in by_id else closed(ws, i)))
     notes += said
