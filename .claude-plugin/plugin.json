@@ -1,7 +1,7 @@
 {
   "name": "trampo",
   "version": "0.16.1",
-  "description": "A team's working system with an assistant, made reusable: the core rules, hooks and setup, the modes, runbooks, planning and practices, in one plugin",
+  "description": "People approve what matters, runbooks learn from every finished task, and each decision stays on record. A way of working with coding agents for engineering teams, kept as plain files in your own git repository.",
   "author": {
     "name": "Trampo maintainers"
   },
