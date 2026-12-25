@@ -108,7 +108,8 @@ Three things open a gate, and the assistant can write none of them.
    approver's latest on an ask for the same subject, not withdrawn, and a bare yes: any other word may carry a
    condition. A yes with a condition is not recorded; it is a new question once the condition is met.
 3. **A standing grant** in `memory/shared/grants.md`: gate, scope and holder required; target, ceiling, expiry and
-   review date optional. It must name an approver and where they said yes.
+   review date optional. It must name an approver and where they said yes. One for merging needs more lines and proof
+   for each merge: see "Merging under a grant".
 
 A gated command needs an open session and must name the session's subject: a yes is for one subject. The hook reads the
 line as the commands the shell would run: comments and data heredocs left out, each command inside a substitution, an
@@ -175,6 +176,75 @@ a tracker item), in one list in `scripts/approval.py`. A gate is strong when its
 the class's own name or another way of saying it the list holds (production, merge, ship, purge, post and the rest). A
 strong action can be granted only with `Target:` naming the exact target and a holder that is not `any`. A gate whose
 name does not say its effect is made strong by listing its name under `strong_gates:`.
+
+## Merging under a grant
+
+An entry with `Gate: merge a review request` opens a merge in one place only: `run.py merge <item>`, when no usable typed
+yes is on record. A typed yes is looked at first and works as before. A merge called directly through `slot.py` and
+the gate hook never use such an entry. The code is `scripts/merge_grant.py` (new).
+
+**The entry** has every one of these lines, each once, or it opens nothing and the health check says what it lacks:
+`Gate:`, `Scope:` (short names of repositories), `Holder: run`, `Target:` (the run), `Expires:` (one date, at most 14 days
+after the one date in the heading), `Ceiling:` (a whole number, the most merges), `Data-paths:` (where migrations and steps
+on production data are, or `none`), `Merge-releases: no` and `Approved-by:`. Only the entry on the team's branch counts, or on
+storage: files the one written on an approver's yes. Which branch is the team's is what `workspace.yaml` on the main branch of origin
+says, never this copy's own file; a main branch without that file opens nothing. One in a comment, a code fence (also one a quote opened and
+nobody closed) or `<pre>` is no entry, and two with one heading open nothing. Other HTML that hides text is not known.
+
+**`Data-paths:`** is `none` in two cases: the repositories hold no migrations and no steps on production data, or the product holds no
+production data yet, so that a migration can harm none. Once there is production data, the approver writes the paths, and a migration
+needs the typed yes again. An entry lasts at most 14 days, so the answer is given anew each time. No script checks whether it is true.
+Each named path has to match a file on the main branch of a repository in `Scope:`, as its origin has it now. One that matches
+none (a missing comma, a typing mistake, words) protects nothing, so the entry opens nothing and the refusal names that part. With several repositories
+one match in any of them is enough, since one line names the paths of all: a folder that only one repository has is no mistake. So
+the match does not show that each repository's paths are named.
+
+**For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
+every part is judged against the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
+
+- the call comes from the controller: a session that holds the run's ledger open under its own id, opened outside a
+  worker's folder, that worked on no item of the run, in a copy that acts as no agent;
+- `run.py confirm` finds nothing missing. The review by another session at the newest commit is required, also where
+  `review_required` is off, and what `confirm` otherwise only says, that two commits could not be compared, counts as missing.
+  A QA pass at an older commit counts as it does for `confirm`: while the item's own change is the same at the `head` in that row;
+- the row of `code-host status` names the review request, open, with its full `head` and `base`, at least one check, each
+  `passed`, and `open_findings` 0;
+- each item behind the review request is looked at in each run whose ledger ties it to that request, also when it stands in this run too. A row of any run's ledger that
+  cannot be read, such as one cut in the middle, may be such an item and counts as missing. Each item is at Ready for release in that run, passes `confirm` in the same way (so the worker of none of them
+  is the reviewer), is graded on both sides and is not Red. `R1` and `r1`, or `7` and `code#7` with one repository, are one request;
+- where the owner validates, an approver did at that commit, in words that name it: "Yes, validate <review> at <head>", with at least 12
+  characters of the commit. The gate hook records the commit at `run.py validate <review>` when it is the head the code host gives then. Words with no
+  commit, or another one, count for the move to Ready for release as before, and not under a grant. So a team with
+  owner validation on types one yes for each item instead of two, and a team with it off types none;
+- no changed file needs a typed yes.
+
+**The changed files** are read by git from a clone of the team's on this machine: what differs between the `base` and the `head` the
+code host names, and between the `head` and the commit where it left the main branch. So a change that main took back counts when the merge
+would bring it again. The main branch is the one the repository's origin names, read from origin at each merge, and `base` has to be a commit of it.
+The slot's `diff` is not used: it does not say which commit it belongs to, and a cut-off one looks whole. Both
+sides of a move count, and so do a removal, a mode change and a binary file. When no clone holds the two commits and the newest one of main,
+nothing merges until someone fetches, also after each merge of the run. When `base` is the tip of the main branch, what main took since the
+item's branch left it counts as changed too: merge main into the branch.
+
+**A typed yes stays needed** for a change to a control file (the list above, at the top of the repository) and for these at any depth:
+`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `SKILL.md`, `workspace.yaml`, `constitution.md`, `grants.md`, `approval-gates.md`,
+`hooks.json`, and any name that starts with a dot but `.gitignore`, `.gitkeep` and `.editorconfig`, since such a name holds tools'
+instructions, hooks and build definitions. A top-level `hooks` folder, a repository inside the repository and a path under `Data-paths:`
+need one too. A build definition or instruction file with another name is not known: the approver adds it to `Data-paths:`.
+
+**The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
+under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
+killed, or a merge the code host refuses, has used one. A second line marks a merge that went through. The count is by the entry's
+heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read in either, such as one cut in the middle,
+makes it unknown, and nothing merges. So does `telemetry/events` on the team's branch when it is a link, or anything but a folder of plain files.
+A gate the team wrote for the call itself stays closed.
+
+**What this does not show.** The ledger and the runtime's session id prove which session holds the run open, not that it dispatched
+the workers: any session of a person that opens the run counts as its controller, and so does a helper inside the controller's own session,
+which shares its id. A process that sets another session's id in its environment, or a hand-written ledger line, passes, as for any approval.
+Two copies of the workspace that have not shared their ledgers can each merge up to the ceiling. A colour does not prove that a person
+gave it. Nothing asks a person whether the answers in the entry are right. The code host's row does not say into which branch the request
+merges, and the address of origin is the one in the clone's own settings. When main renamed a file that the item changes, only the name the item uses is looked at.
 
 ## Changing a control file
 
@@ -261,6 +331,11 @@ name does not say its effect is made strong by listing its name under `strong_ga
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
+  A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1
+  at <head>". That stands on one line and in one sentence, with the yes: the word merge or validate, then the review's id, `at` and 12 to 64 characters of the commit, with only
+  spaces, backticks or a comma between those three. "Yes, merge R1 at <a>, R2 at <b>" names one for each. A question, a quoted line, words in quotation marks, a code block
+  and a comment name none, and two different commits for one review and action name neither. Not caught: a sentence that says yes to one thing and
+  retells such words about another, as in "Yes to R2, someone asked: merge R1 at <head>".
   A merge yes is used once for each review it names, by the message's hash or the reply's id, whatever time its record
   carries: a merge does not read the transcript, so the time proves nothing there. The same words typed again are no new
   yes for that review, whoever types them: the approver types it in other words, such as with the full head commit. A

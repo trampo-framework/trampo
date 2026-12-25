@@ -5,7 +5,7 @@ description: Run an epic, a set of work items, in parallel with one background w
 
 First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check mode-run`. If it exits non-zero, tell the person what it printed and stop: the workspace has not turned this part on, and only a person turns it on.
 
-Open through the core `session` skill (kind `run`, subject the run's name), then follow `modes/run.md` in the workspace. The team owns that file; it wins over anything here. Every record goes through `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/run.py --ws . --run <run> ...` (subcommands plan, state, write, dispatch, publish, confirm, follow, rails, wait); never edit the ledger, phase log or register by hand.
+Open through the core `session` skill (kind `run`, subject the run's name), then follow `modes/run.md` in the workspace. The team owns that file; it wins over anything here. Every record goes through `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/run.py --ws . --run <run> ...` (subcommands plan, state, write, dispatch, publish, confirm, merge, follow, rails, wait); never edit the ledger, phase log or register by hand.
 
 Before you open the run, look at your own model and effort (`echo $CLAUDE_EFFORT`; empty when the runtime does not say). When they are not Opus at `medium`, suggest that to the person once, with `/model opus` and `/effort medium`, and go on with what they choose: this session is theirs. The run's `start` and `end` lines record what you ran on.
 
@@ -30,6 +30,8 @@ When `run.py confirm <item>` prints that no review by another session is on reco
 `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/event.py emit --ws . --sid <the run's sid> --kind review --ev spawn --worker <the helper's id> --model <its model> --effort <its effort> --outcome done --refs <review>,<the full head commit the helper reported>`
 
 Type the head the helper read, never the newest one, and `unknown` for a model or effort you cannot tell. Recording a review does not say that it was clean: open findings are a separate check of `confirm`.
+
+When an approver wrote a grant for merging this run, `run.py merge <item>` merges a proven item with no typed yes, and the ledger keeps the grant, the commit and the proof (`${CLAUDE_PLUGIN_ROOT}/core/scripts/merge_grant.py` reads them). The refusal names what is missing: get that, or ask the approver for the typed yes it spells out. Run it from this session only, never through a worker or a helper. Never write or change the entry yourself: draft it for the approver, as `modes/run.md` says under "Merging".
 
 Never close the run's ledger to record a review. A review by the worker or a helper of it does not count, and neither does one recorded in the item's own ledger or by a session in the item's record folder or checkout. A person can review in a session of their own through the `review` skill.
 

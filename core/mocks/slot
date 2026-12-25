@@ -298,8 +298,8 @@ def code_host(verb, args):
         return {'review': r['review'], 'branch': r['branch'], 'state': r['state'], 'author': r['author'], 'title': r['title'],
                 'approvals': r['approvals'], 'checks': r['checks'],
                 'open_findings': len([f for f in r['findings'] if f['state'] == 'open']), 'behind': r.get('behind', 0),
-                'head': hashlib.sha1(f"{r['review']}:{r.get('pushes', 0)}".encode()).hexdigest(),
-                'base': hashlib.sha1(f"{r['review']}:base".encode()).hexdigest()}
+                'head': r.get('head') or hashlib.sha1(f"{r['review']}:{r.get('pushes', 0)}".encode()).hexdigest(),
+                'base': r.get('base') or hashlib.sha1(f"{r['review']}:base".encode()).hexdigest()}
 
     with Store('code-host', {'seq': 0, 'reviews': {}, 'rule': {'approvals': 1, 'checks': True, 'agents': []}}) as db:
         reviews = db['reviews']
@@ -363,7 +363,11 @@ def code_host(verb, args):
         elif verb == 'sim-push':
             r = review(need(args, 1, 'code-host sim-push <review>')[0])
             r['pushes'] = r.get('pushes', 0) + 1
+            r.pop('head', None)
             out(line(r))
+        elif verb == 'sim-head':
+            ref, head, base = need(args, 3, 'code-host sim-head <review> <head> <base>')
+            review(ref).update(head=head, base=base)
         elif verb == 'sim-behind':
             ref, count = need(args, 2, 'code-host sim-behind <review> <commits>')
             review(ref)['behind'] = int(count)

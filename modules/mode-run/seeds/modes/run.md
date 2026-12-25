@@ -101,6 +101,14 @@ Workers commit their code in their own worktree and report; their sandbox cannot
 
 The worker's rows in `sessions/<item>/review-findings.md`, and a row for each finding of the review after the push, are copied into `memory/review/findings.md` at close-out, with whether the self review caught each. The review agent writes a finding's family in square brackets before its title: copy it into the Family column.
 
+## Merging
+
+`run.py merge <item>` merges an item at Ready for release on an approver's typed yes that names the review request and its head commit.
+
+An approver can write one grant for the whole run in `memory/shared/grants.md` instead, with the run, its repositories, an end date at most 14 days ahead and the most merges. Then the same command merges with no typed yes, once `confirm` finds nothing missing, the checks passed at the newest commit, another session reviewed that commit with no finding open, and the item is graded and not Red. Every other item behind the same review request passes the same. Fetch the clone before each merge, since main moved with the last one. A review is needed here also where `review_required` is off. When something is missing, the refusal names it: get it, or ask for the typed yes. Never work around it.
+
+A typed yes stays needed for a change to what steers agents or the checks, for a migration or a step on production data (unless the grant says `Data-paths: none`), for a Red item or one its owner has not validated at that commit, and where a merge releases to production. With owner validation on, ask the owner for "Yes, validate <review> at <head>", with at least 12 characters of the newest commit, and run `run.py validate <review>`: that one yes validates the item and lets the grant merge it, so the owner types one yes for each item instead of two. A new commit needs a new one. With it off, they type none. The grant covers no release. Only this session uses it, never a worker or an agent. `core/protocols/gates.md` ("Merging under a grant") has the whole list.
+
 ## Production reads and shared test environments
 
 Production reads (rule in `AGENTS.md`) run only in this session or its read-only helper through the redacting monitoring slot, never inside a worker's sandbox. Only `run.py publish` deploys to a test environment, under its lock. A change to a test environment that more than

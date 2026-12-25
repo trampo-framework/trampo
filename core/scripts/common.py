@@ -360,8 +360,12 @@ def storage_of(ws):
     return config(ws).get('storage')
 
 
+# workspace to the branch origin itself names as the team's, for a call this copy's own file must not steer
+AGREED_BRANCH = {}
+
+
 def branch_of(ws):
-    return str(config(ws).get('branch') or 'main')
+    return AGREED_BRANCH.get(os.path.realpath(ws)) or str(config(ws).get('branch') or 'main')
 
 
 def entries(cfg, key):

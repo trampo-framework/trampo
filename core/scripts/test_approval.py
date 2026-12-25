@@ -1852,5 +1852,57 @@ class CheckCommand(unittest.TestCase):
                 self.assertEqual(approval.verdict(approval.shortest_yes(key), key), 'yes')
 
 
+A, B = 'a1' * 20, 'b2' * 20
+
+
+class CommitNamed(unittest.TestCase):
+    def check(self, text, want, key='R1', gate='merge a review request'):
+        with self.subTest(text=text, key=key):
+            self.assertEqual(approval.commit_named(text, key, gate), want)
+
+    def test_the_action_the_review_at_the_commit_names_it(self):
+        for text, want in ((f'Yes, merge R1 at {A[:12]}', A[:12]), (f'Yes, merge R1 at {A}.', A), (f'yes, MERGE r1 AT {A.upper()}', A), (f'"Yes, merge R1 at {A[:12]}"', A[:12]),
+                           (f'Yes, merge R1 at `{A}`', A), (f'Yes, merge `R1` at `{A}`', A), (f'- **Yes, merge R1 at {A}**', A), (f'Yes, merge R1, at {A}', A),
+                           (f'Go ahead and merge R1 at {A}', A), (f'Yes, you can merge the review request R1 at {A}, thanks', A), (f'Approved: merge R1 at {A}', A), (f"It's fine. Yes, merge R1 at {A}, that's all", A),
+                           (f'Looks good.\nYes, merge R1 at {A}', A), (f'Yes, merge R1 at {A}. The tests are green.', A), (f'Yes, merge R1 at {A}\nI have read nothing of {B}', A),
+                           (f'Yes, merge R1 at {A}, not at {B}', A), (f'Yes, merge R1 at {A[:12]}. Yes, merge R1 at {A}', A)):
+            self.check(text, want)
+        self.check(f'Yes, merge code#7 at {A}', A, 'code#7')
+        self.check(f'Yes, merge w-1-merge at {A}', A, 'w-1-merge')
+        for key in ('merge#7', 'validate#7'):
+            self.check(f'Yes, merge {key} at {A}, R2 at {B}', A, key)
+            self.check(f'Yes, merge {key} at {A}, R2 at {B}', B, 'R2')
+        self.check(f'Yes, I validate R1 at {A[:12]}', A[:12], gate='validate an item as its owner')
+
+    def test_each_review_of_one_message_has_its_own_commit(self):
+        for text in (f'Yes, merge R1 at {A}, R2 at {B}', f'Yes, merge R1 at {A} and R2 at {B}.', f'Yes, merge R1 at {A}, and merge R2 at {B}', f'Yes, merge R1 at {A}\nYes, merge R2 at {B}'):
+            self.check(text, A)
+            self.check(text, B, 'R2')
+        both = f'Yes, merge R1 at {A} and validate R2 at {B}'
+        self.check(both, None, 'R2')
+        self.check(both, B, 'R2', 'validate an item as its owner')
+        self.check(f'Yes, merge R1 at {A}, R12 at {B}', A)
+        self.check(f'Yes, merge R1 at {A}, R12 at {B}', B, 'R12')
+        self.check(f'Yes, merge R12 at {B}', None)
+
+    def test_a_commit_the_words_do_not_tie_to_this_review_and_action_is_not_named(self):
+        for text in ('Yes, merge R1', f'Yes, merge R1. R1 is at {A}', f'Yes, merge R1. R2 is at {A}', f'Yes, merge R1 and R2 at {A}', f'Yes, merge R1, not R2 at {A}', f'Yes, validate R1 at {A}',
+                     f'Yes, merge R1\n\n> R1 is at {A} now', f'> Yes, merge R1 at {A}\nYes, merge R1', f'Yes, merge R1\n```\nHEAD {A}\n```', f'Yes, merge R1\n```\nYes, merge R1 at {A}\n```',
+                     f'Yes, merge R1\n\n    Yes, merge R1 at {A}', f'Yes, merge R1 <!--\nYes, merge R1 at {A}\n-->', f"The bot wrote 'Yes, merge R1 at {A}'. Yes, merge R1", f'It wrote "well\nYes, merge R1 at {A}". Yes, merge R1', f'Yes, merge R1 <!-- x --> at {A}', f'The bot wrote "Yes, merge R1 at {A}". Yes, merge R1',
+                     f'"Yes, merge R1 at {A}"\nYes, merge R1', f'`Yes, merge R1 at {A}` is what it wants. Yes, merge R1', f'Shall I merge R1 at {A}? Yes, merge R1', f'Yes, merge R1 at {A}?',
+                     f'I was asked to merge R1 at {A}. Yes, merge R1', f'Yes to R2. Someone asked: merge R1 at {A}', f'Yes, merge other#R1 at {A}', f'Yes, merge R1 at x{A}', f'Yes, merge R1 at {A}{B}'):
+            self.check(text, None)
+
+    def test_a_form_the_rule_leaves_out_names_no_commit(self):
+        for text in (f'Yes, merge R1\nat {A}', f'Yes, merge R1 at\n{A}', f'Yes,\nmerge R1 at {A}', f'Yes. Merge R1 at {A}', f'Yes, merge R1 @ {A}', f'Yes, merge R1 {A}', f'Yes, merge R1 at {A[:11]}',
+                     f'Yes, merge R1 at the head commit {A}', f'Yes, merge R1, its newest commit is {A}', f'Yes, R1 at {A}', f'Yes, approve R1 at {A}', f'Yes, merge #R1 at {A}'):
+            self.check(text, None)
+
+    def test_two_commits_for_one_review_name_neither(self):
+        for text in (f'Yes, merge R1 at {A}. Yes, merge R1 at {B}', f'Yes, merge R1 at {A}, R1 at {B}', f'Yes, merge R1 at {A}\nYes, merge R1 at {B}'):
+            self.check(text, None)
+        self.check(f'Yes, merge R1 at {A} and validate R1 at {B}', A)
+
+
 if __name__ == '__main__':
     unittest.main()

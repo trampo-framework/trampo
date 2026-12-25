@@ -128,6 +128,7 @@ push, and it can still undo a control-file change that the clone has not fetched
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
 
+A merge yes, and an owner's validation, name a commit only as "merge <review> at <head>" or "validate <review> at <head>", in the sentence with the yes.
 A merge yes is used once for each review it names. It counts as used by the message's hash or the reply's id, the gate
 and the review, in any letter case, so a copy of a used record opens no second merge because its time, session or
 approver was changed. The same words typed again are no new yes, whoever types them: the refused merge asks for other
@@ -179,6 +180,21 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   effect is made strong by listing it under `strong_gates:`.
 - The health check asks for a review of any grant with no ceiling and no expiry after `grants.review_days`
   (90 in the seed).
+
+**A grant for merging** (new). An approver can let the controller of one run merge its finished work without a typed yes each time.
+The entry names the run, its repositories, an end at most 14 days after its own date and the most merges. Each merge still
+needs proof: nothing missing at `run.py confirm`, every check passed and another session's review at the newest commit, no open finding,
+a grade that is not Red. All of it is judged at one commit, and holds for every item behind the review request. A typed yes stays needed for a change to control files, hooks, gates, slots or grants, for a
+migration or a step on production data, for an item its owner has not validated at that commit ("Yes, validate <review> at <head>"), and where a merge releases to production.
+While the product holds no production data, the approver may write `Data-paths: none`, and a migration then needs no typed yes. Once it does, the
+approver writes the paths. The entry lasts at most 14 days, so the answer is given anew each time, and no script checks whether it is true. What cannot be read counts
+as missing. The team's branch is fetched and the entry read again right before the merge, so a removed entry ends at once.
+Each use is written to the ledger first, so a killed call counts.
+
+What it does not prove: that the calling session is the one that dispatched the workers (any session of a person that opens the run counts, and so
+does a helper inside the controller's session), that a person gave the item its colour, or that the entry's answers are right. Two copies of the
+workspace that have not shared their ledgers can together go over the ceiling. The branch rule on the code host stands behind all of it. The
+whole list is in `core/protocols/gates.md`, "Merging under a grant".
 
 ## Where the hooks live
 

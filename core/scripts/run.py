@@ -23,6 +23,8 @@
                                                 call that claims its work area sends nothing out (outward.py)
   run.py --ws W --run R confirm ITEM            the close-out checklist, read from the item's own records, and whether
                                                 the item's own change is still the one the last QA pass saw
+  run.py --ws W --run R merge ITEM              merge an item at Ready for release on an approver's typed yes, or without one
+                                                under a grant for this run once all its proof is there (merge_grant.py)
   run.py --ws W --run R follow                  move each tracker item to the state its last phase earns,
                                                 and say each one that is ready on a proof older than its commit
   run.py --ws W --run R rails                   the rules a controller keeps, as the start hook says them
@@ -2221,13 +2223,15 @@ def mergeable(run):
 def record_merges(run):
     # the status row is read, so a merge made elsewhere is seen too
     import event
+    import merge_grant
     moves, asked = [], mergeable(run)
     for item, review in asked.items():
         rows = slot_rows(run.ws, 'code-host', 'status', review)
         if rows and rows[0].get('state') == 'merged':
             who = event.spent_merge_approver(run.ws, review, rows[0].get('head'))
             moves.append({'op': 'move', 'item': item, 'to': 'Merged',
-                          'why': f"merged on the code host on {who}'s yes" if who else 'merged on the code host, with no yes for it on record'})
+                          'why': f"merged on the code host on {who}'s yes" if who else
+                          merge_grant.recorded(run.ws, review, rows[0].get('head')) or 'merged on the code host, with no yes for it on record'})
     if moves:
         with run.writing():
             now = mergeable(run)
@@ -2510,6 +2514,7 @@ def write_spawns(run, items, closing, out):
 
 
 def merge(run, item):
+    import merge_grant
     import slot
     run.readable()
     review = run.ledger().get(item, {}).get('review')
@@ -2519,13 +2524,16 @@ def merge(run, item):
     if old:
         raise Refused(f'{item} is not merged: {old}')
     why = slot.merge_refusal(run.ws, [review])
-    if why:
-        raise Refused(why)
     err, out = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-        code = slot.main([str(run.ws), 'code-host', 'merge', review])
+    with merge_grant.settled(run.ws):
+        use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
+        if why and not use:
+            raise Refused(why + lacks)
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
     if code != 0:
-        raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split()))
+        raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split())
+                      + ('. It counts as one merge of the grant' if use and use.line else ''))
     try:
         said = record_merges(run)
     except Busy:
@@ -2609,7 +2617,8 @@ def qa_outdated(run, item, review, seen, head):
             f'what is new and appends its pass at the new head to sessions/{item}/qa-report.md (read against {main} as last fetched here)'), None
 
 
-def confirm(run, item):
+def confirm(run, item, at=None):
+    # `at` is the one status row a grant's merge is proved on, and what is otherwise only said then counts as missing
     lacks, row = [], run.ledger().get(item, {})
     try:
         unplanted(run.ws, item)
@@ -2667,7 +2676,8 @@ def confirm(run, item):
         lacks.append(f"{row['review']} does not name its repository: {unnamed}")
     elif row.get('review'):
         import release_gate
-        rows = slot_rows(run.ws, 'code-host', 'status', row['review'])
+        rows = [at] if at else slot_rows(run.ws, 'code-host', 'status', row['review'])
+        review = at['review'] if at else row['review']
         if rows is None:
             lacks.append(f"the code-host slot could not read {row['review']}: ask a person for its build and review state")
         elif rows:
@@ -2679,17 +2689,19 @@ def confirm(run, item):
             head = rows[0].get('head')
             keeps, odd = release_gate.review_agents(run.ws)
             lacks += [f"{', '.join(odd)} cannot be read or names no kind, so whether a review agent must review the head is unknown"] if odd else []
-            lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, row['review'], head) else []
+            lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, review, head) else []
         if rows is not None and verdict == 'PASS' and qa_saw:
             unseen, untold = qa_outdated(run, item, row['review'], qa_saw, str(rows and rows[0].get('head') or '').lower())
             lacks += [unseen] if unseen else []
-            if untold:
+            if untold and at:
+                lacks.append(untold)
+            elif untold:
                 print(untold)
         if rows is not None and not release_gate.review_agents(run.ws)[0]:
             head = rows[0].get('head') if rows else None
-            shown_to, why = release_gate.other_review(run.ws, item, row['review'], head)
+            shown_to, why = release_gate.other_review(run.ws, item, review, head)
             said = f"{row['review']}: no review by another session on record at {(head or 'unknown')[:7]}{why and ': ' + why}"
-            if not shown_to and str(worker_config(run.ws).get('review_required', 'off')).lower() not in ('off', 'false', 'no'):
+            if not shown_to and (at or str(worker_config(run.ws).get('review_required', 'off')).lower() not in ('off', 'false', 'no')):
                 lacks.append(said)
             elif not shown_to:
                 print(said)

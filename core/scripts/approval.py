@@ -43,6 +43,7 @@ CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents'
 SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
+MERGE_GATE = 'merge a review request'
 
 
 def control_label(rel):
@@ -102,7 +103,7 @@ STRONG_CLASSES = {
     'release': r'releas(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|ship(?:s|ped|ping)?',
     'create a tracker item': r'creat(?:e|es|ed|ing|ion)|rais(?:e|es|ed|ing)',
 }
-FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by):[ \t]*(.*)$')
+FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by|Data-paths|Merge-releases):[ \t]*(.*)$')
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 REVIEW_DAYS = 90
 TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
@@ -230,6 +231,26 @@ def verdict(text, key, also=(), action=()):
     if any(agrees(s, after) for s, after in pairs):
         return 'yes'
     return None
+
+
+# what a message only shows: a line with a > in front, an indented line, words in quotation marks
+SHOWN = re.compile(r'(?m)^\s*(?:[-*]\s*)?>.*$|^(?: {4}|\t).*$|["\u201c][^"\u201c\u201d]*["\u201d]' r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)")
+
+
+def commit_named(text, key, gate):
+    # `<action> ... <review> at <commit>` in the sentence that holds the yes, and nothing looser
+    import checks
+    act, found = str(gate).split()[0], set()
+    text = re.sub(r'^\s*["\u201c]([^"\u201c\u201d\n]*)["\u201d]\.?\s*$', r'\1', str(text))
+    text = SHOWN.sub('|', checks.FENCE.sub('|', checks.COMMENT.sub('|', text)))
+    text = re.sub(r'`[^`\n]*`', lambda m: '|' if ' ' in m[0] else m[0], text).lower()
+    for s in (s for line in text.split('\n') for s in SENTENCE.split(line) if YES.search(s) and '?' not in s):
+        words = re.split(r'(?<![\w#.:-])(merge|validate)(?![\w#-])', s)
+        for said, rest in zip(words[1::2], words[2::2]):
+            if said == act:
+                found |= set(re.findall(rf'(?<![\w#.:/-]){re.escape(key.lower())}[ \t`,]+at[ \t`,]+([0-9a-f]{{12,64}})(?![\w-])', rest))
+    longest = max(found, key=len, default=None)
+    return longest if all(longest.startswith(c) for c in found) else None
 
 
 PATH_IN_TEXT = re.compile(r"""[^\s"'`()\[\]{}<>*,;:]*/[^\s"'`()\[\]{}<>*,;:]*""")
@@ -462,6 +483,9 @@ def grants(ws, cfg=None, text=None):
                 g['problems'].append(f'a strong action ({cls}) needs a "Target:" line naming the exact target')
             if 'any' in g['holder']:
                 g['problems'].append(f'a strong action ({cls}) names its exact holder, never "any"')
+        if same(g['gate'], MERGE_GATE):
+            import merge_grant
+            merge_grant.complete(g, body, text, cfg)
         out.append(g)
     return out
 
@@ -485,6 +509,9 @@ def standing(ws, cfg=None):
 
 
 def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
+    if same(gate, MERGE_GATE):
+        # only `run.py merge` has the proof such an entry asks for
+        return [None for _ in commands]
     holders = ('any', str(kind).casefold(), str(sid).casefold(), common.identity(ws).casefold())
     held = [g for g in standing(ws, cfg) if same(g['gate'], gate) and any(h in holders for h in g['holder'])]
 
