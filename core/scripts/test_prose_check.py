@@ -16,14 +16,19 @@ SPEC.loader.exec_module(prose)
 
 LONG_DOC = 'def f():\n    """One.\n    Two.\n    Three."""\n'
 AGENT = 'core/scripts/agent.py'
+TEST = 'core/scripts/test_agent.py'
 
 
-def found(source):
-    return [(b.kind, b.owner, b.lines) for b in prose.blocks('x.py', source)]
+def found(source, path='x.py'):
+    return [(b.kind, b.owner, b.lines) for b in prose.blocks(path, source)]
+
+
+def in_test(source):
+    return found(source, TEST)
 
 
 class ThisRepository(unittest.TestCase):
-    def test_no_script_adds_a_long_comment_or_docstring(self):
+    def test_no_script_holds_a_long_comment_or_docstring_and_no_test_holds_any(self):
         problems = prose.check(prose.ROOT)
         self.assertFalse(problems, '\n' + '\n'.join(problems))
 
@@ -71,6 +76,48 @@ class Blocks(unittest.TestCase):
         self.assertEqual(found(f'{usage}print(__doc__)\n' + LONG_DOC), [('docstring', 'f', 3)])
 
 
+class BlocksOfATest(unittest.TestCase):
+    def test_every_comment_and_docstring_is_found_whatever_its_length(self):
+        self.assertEqual(in_test('# a\nx = 1  # b\n'), [('comment', '<module>', 1), ('comment', '<module>', 1)])
+        self.assertEqual(in_test('"""A."""\nclass C:\n    """B."""\n    def test_f(self):\n        """C."""\n'),
+                         [('docstring', '<module>', 1), ('docstring', 'C', 1), ('docstring', 'C.test_f', 1)])
+        self.assertEqual(in_test('def f():\n    """"""\n#\n'), [('docstring', 'f', 1), ('comment', '<module>', 1)])
+
+    def test_the_same_lines_in_a_script_are_allowed(self):
+        self.assertEqual(found('"""A."""\n# a\nx = 1  # b\ndef f():\n    """B."""\n'), [])
+
+    def test_a_marker_in_a_script_counts_as_a_line_of_its_block(self):
+        self.assertEqual(found('# noqa\n# why\nx = 1\n'), [('comment', '<module>', 2)])
+
+    def test_a_marker_that_a_tool_reads_is_allowed(self):
+        for marker in ('# noqa', '#noqa', '# NOQA', '# noqa: E402', '# noqa:E402', '# noqa: E402,F401', '# noqa: E402, F401'):
+            self.assertEqual(in_test(f'import os  {marker}\n'), [], marker)
+
+    def test_a_marker_with_prose_or_another_comment_that_only_resembles_one_is_refused(self):
+        for comment in ('# noqa: E402 the path is set first', '# noqa the path is set first', '# noqa: E402, F401 # why',
+                        '# noqa: why', '# noqas', '# why noqa', '# type: ignore', '# pragma: no cover'):
+            self.assertEqual(in_test(f'import os  {comment}\n'), [('comment', '<module>', 1)], comment)
+
+    def test_a_comment_below_a_marker_is_found_on_its_own_line(self):
+        [block] = prose.blocks(TEST, 'import os  # noqa\n# why\nx = 1\n')
+        self.assertEqual((block.at, block.lines), (2, 1))
+
+    def test_a_shebang_and_a_coding_line_are_allowed_only_where_they_are_read(self):
+        for coding in ('# -*- coding: utf-8 -*-', '# coding: utf-8', '# coding=utf-8'):
+            self.assertEqual(in_test(f'#!/usr/bin/env python3\n{coding}\nx = 1\n'), [], coding)
+            self.assertEqual(in_test(f'{coding}\nx = 1\n'), [], coding)
+            self.assertEqual(in_test(f'x = 1\ny = 2\n{coding}\n'), [('comment', '<module>', 1)], coding)
+        self.assertEqual(in_test('x = 1\n#!/usr/bin/env python3\n'), [('comment', '<module>', 1)])
+        self.assertEqual(in_test('# coding: utf-8 since names are odd\n'), [('comment', '<module>', 1)])
+
+    def test_only_a_module_docstring_that_the_file_prints_is_allowed(self):
+        self.assertEqual(in_test('"""Do it.\n  x.py go"""\nprint(__doc__)\n'), [])
+        self.assertEqual(in_test('"""Do it."""\nprint(__doc__)\ndef f():\n    """A."""\n'), [('docstring', 'f', 1)])
+
+    def test_a_string_that_only_looks_like_a_comment_is_allowed(self):
+        self.assertEqual(in_test('x = """a\n# b\n"""\n'), [])
+
+
 class Tree(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -82,23 +129,11 @@ class Tree(unittest.TestCase):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(source, encoding='utf-8')
 
-    def baselined(self, source):
-        self.write(source)
-        prose.save(self.root, prose.scan(self.root))
-
-    def update(self):
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = prose.main(['--update'], self.root)
-        return code, out.getvalue()
-
-    def entries(self):
-        return [(e.path, e.owner, e.lines) for e in prose.load(self.root)]
-
 
 class Scope(Tree):
-    def test_scripts_are_covered_and_tests_are_not(self):
-        covered = [AGENT, 'modules/mode-x/scripts/y.py', 'scripts/test.py']
-        for path in covered + ['core/scripts/test_agent.py', 'core/scripts/testenv.py', 'docs/z.py']:
+    def test_scripts_and_tests_are_covered(self):
+        covered = [AGENT, TEST, 'core/scripts/testenv.py', 'modules/mode-x/scripts/test_y.py', 'modules/mode-x/scripts/y.py', 'scripts/test.py']
+        for path in covered + ['docs/z.py']:
             self.write(LONG_DOC, path)
         self.assertEqual([b.path for b in prose.scan(self.root)], covered)
 
@@ -113,89 +148,47 @@ class Check(Tree):
             for words in ('delete it', 'rename', 'docs/'):
                 self.assertIn(words, line)
 
-    def test_existing_prose_passes_wherever_its_lines_move(self):
-        self.baselined(LONG_DOC + '# a\n# b\n')
-        self.write('import os\n\n# a\n# b\nx = 1\n' + LONG_DOC)
-        self.assertEqual(prose.check(self.root), [])
+    def test_a_short_comment_or_docstring_in_a_test_fails_and_says_what_to_do(self):
+        source = 'def test_f():\n    """A."""\n    x = 1  # b\n'
+        for path in (TEST, 'core/scripts/testenv.py'):
+            self.write(source, path)
+        self.write(source)
+        said = prose.check(self.root)
+        self.assertEqual([line.split(' ')[0] for line in said],
+                         [f'{TEST}:2', f'{TEST}:3', 'core/scripts/testenv.py:2', 'core/scripts/testenv.py:3'])
+        for line in said:
+            self.assertIn('delete it, or let the name of the test say it', line)
 
-    def test_a_renamed_function_or_one_moved_to_another_file_passes(self):
-        self.baselined(LONG_DOC)
-        self.write(LONG_DOC.replace('def f', 'def g'))
-        self.assertEqual(prose.check(self.root), [])
-        self.write('x = 1\n')
-        self.write('class C:\n    ' + LONG_DOC.replace('\n    ', '\n        '), 'core/scripts/run.py')
-        self.assertEqual(prose.check(self.root), [])
-
-    def test_an_edit_of_the_same_length_passes_and_a_longer_one_fails(self):
-        self.baselined(LONG_DOC)
-        self.write(LONG_DOC.replace('Two', 'Other'))
-        self.assertEqual(prose.check(self.root), [])
-        self.write(LONG_DOC.replace('Two.', 'Two.\n    More.'))
-        [said] = prose.check(self.root)
-        self.assertIn('from 3 lines to 4', said)
+    def test_every_long_block_is_refused_in_the_order_of_the_files(self):
+        self.write('# a\n# b\n' + LONG_DOC + LONG_DOC.replace('def f', 'def g'))
+        self.write(LONG_DOC, 'core/scripts/a.py')
+        self.assertEqual([line.split(' ')[0] for line in prose.check(self.root)],
+                         ['core/scripts/a.py:2', f'{AGENT}:1', f'{AGENT}:4', f'{AGENT}:8'])
 
     def test_the_same_text_over_more_lines_fails(self):
-        self.baselined(LONG_DOC)
-        self.write(LONG_DOC.replace('Two.', 'Two.\\\n'))
+        self.write('def f():\n    """One. \\\n    Two."""\n')
         [said] = prose.check(self.root)
-        self.assertIn('from 3 lines to 4', said)
+        self.assertIn('the docstring in f has 2 lines', said)
 
-    def test_a_copy_or_a_different_docstring_elsewhere_fails(self):
-        self.baselined(LONG_DOC)
-        self.write(LONG_DOC + LONG_DOC.replace('def f', 'def g'))
-        self.assertEqual(len(prose.check(self.root)), 1)
-        self.write(LONG_DOC.replace('def f', 'def g').replace('Two', 'Other'))
-        self.assertIn(f'{AGENT}:2', prose.check(self.root)[0])
+    def test_a_long_docstring_of_a_module_is_told_about_usage_text_and_no_other_is(self):
+        self.write('"""A.\nB."""\n' + LONG_DOC)
+        [module, function] = prose.check(self.root)
+        self.assertIn('__doc__', module)
+        self.assertNotIn('__doc__', function)
 
-    def test_an_entry_for_less_prose_or_none_fails_and_names_the_command(self):
-        for source in (LONG_DOC.replace('    Two.\n', ''), 'x = 1\n'):
-            self.baselined(LONG_DOC)
+    def test_the_command_says_ok_or_prints_each_refusal_and_fails(self):
+        for source, code, start in (('# a\nx = 1\n', 0, 'OK\n'), (LONG_DOC, 1, f'{AGENT}:2 the docstring in f has 3 lines')):
             self.write(source)
-            [said] = prose.check(self.root)
-            self.assertIn(prose.COMMAND, said)
-
-
-class Blame(Tree):
-    def two(self, first, second):
-        body = ''.join(''.join(f'    # {word}{n}\n' for n in range(lines)) + f'    x = {lines}\n'
-                       for word, lines in (first, second))
-        return f'def f():\n{body}'
-
-    def test_the_comment_that_grew_is_named_and_not_the_one_reworded(self):
-        for a, b, grown in ((3, 2, 3), (2, 3, 4), (3, 3, 4), (5, 2, 4)):
-            for word in ('new', 'other', 'fresh', 'late'):
-                self.baselined(self.two(('a', a), ('b', b)))
-                self.write(self.two((word, a), ('b', grown)))
-                [said] = prose.check(self.root)
-                self.assertTrue(said.startswith(f'{AGENT}:{a + 3} '), said)
-                self.assertIn(f'from {b} lines to {grown}', said)
-
-    def test_the_first_comment_is_named_when_it_is_the_one_that_grew(self):
-        self.baselined(self.two(('a', 2), ('b', 3)))
-        self.write(self.two(('a', 3), ('new', 3)))
-        [said] = prose.check(self.root)
-        self.assertTrue(said.startswith(f'{AGENT}:2 '), said)
-
-    def test_when_it_cannot_tell_it_names_the_function_and_lists_every_candidate(self):
-        self.baselined(self.two(('a', 3), ('b', 1)))
-        self.write(self.two(('new', 3), ('other', 2)))
-        [said] = prose.check(self.root)
-        self.assertIn('in f', said)
-        self.assertIn('line 2 (3 lines)', said)
-        self.assertIn('line 6 (2 lines)', said)
-
-    def test_edits_that_all_fit_pass_in_any_order(self):
-        self.baselined(self.two(('a', 2), ('b', 3)))
-        self.write(self.two(('new', 3), ('other', 2)))
-        self.assertEqual(prose.check(self.root), [])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(prose.main([], self.root), code)
+            self.assertTrue(out.getvalue().startswith(start), out.getvalue())
 
 
 class Unreadable(Tree):
     def refused(self, *words):
-        for said in (prose.check(self.root), self.update()[1].splitlines()):
-            self.assertEqual(len(said), 1)
-            for word in words:
-                self.assertIn(word, said[0])
+        [said] = prose.check(self.root)
+        for word in words:
+            self.assertIn(word, said)
 
     def test_a_syntax_error_is_one_line_with_its_place(self):
         self.write('x = 1\ny = )\n')
@@ -209,55 +202,6 @@ class Unreadable(Tree):
         self.write('')
         (self.root / AGENT).write_bytes(b'# \xff\n')
         self.refused(AGENT, 'UTF-8')
-
-    def test_conflict_markers_in_the_baseline_are_one_line_and_stay_in_place(self):
-        self.write('x = 1\n')
-        self.write('<<<<<<< HEAD\n', prose.BASELINE)
-        self.refused(f'{prose.BASELINE}:1', 'take either side')
-        self.assertEqual((self.root / prose.BASELINE).read_text(), '<<<<<<< HEAD\n')
-
-
-class Update(Tree):
-    def test_it_lowers_and_drops_entries(self):
-        self.baselined(LONG_DOC + '# a\n# b\n')
-        self.write(LONG_DOC.replace('    Two.\n', ''))
-        self.assertEqual(self.update()[0], 0)
-        self.assertEqual(self.entries(), [(AGENT, 'f', 2)])
-        self.assertEqual(prose.check(self.root), [])
-
-    def test_it_never_adds_or_raises_one(self):
-        self.baselined(LONG_DOC)
-        before = self.entries()
-        for source in (LONG_DOC + '# a\n# b\n', LONG_DOC.replace('Two.', 'Two.\n    More.')):
-            self.write(source)
-            code, said = self.update()
-            self.assertEqual((code, self.entries()), (1, before))
-            self.assertIn('docs/', said)
-
-    def test_a_rename_with_an_edit_is_refused_and_says_to_rename_the_entry(self):
-        self.baselined(LONG_DOC)
-        self.write(LONG_DOC.replace('def f', 'def g').replace('Two', 'Other'))
-        code, said = self.update()
-        self.assertEqual(code, 1)
-        self.assertIn('put the new path and name on that line', said)
-        f = self.root / prose.BASELINE
-        f.write_text(f.read_text().replace(' f ', ' g '))
-        self.assertEqual(self.update(), (0, 'OK\n'))
-        self.assertEqual(self.entries(), [(AGENT, 'g', 3)])
-
-    def test_a_missing_baseline_allows_nothing(self):
-        self.write(LONG_DOC)
-        self.assertEqual(self.update()[0], 1)
-        self.assertFalse((self.root / prose.BASELINE).exists())
-
-    def test_a_hash_holds_no_digit_so_the_deny_scan_never_reads_one_as_an_account_id(self):
-        self.write(''.join(f'# {n}\n# {n}\nx = 1\n' for n in range(300)))
-        for b in prose.scan(self.root):
-            self.assertRegex(b.text, r'\A[a-p]{12}\Z')
-
-    def test_the_baseline_reads_back_as_written(self):
-        self.baselined(LONG_DOC + '# a\n# b\n')
-        self.assertEqual([b._replace(at=0) for b in prose.scan(self.root)], prose.load(self.root))
 
 
 if __name__ == '__main__':

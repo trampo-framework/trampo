@@ -30,7 +30,8 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
   workspace takes to reach it, or `[]` (`CONTRIBUTING.md` says how to write one).
 - Comments say why, never what. No change narration in code. Facts about how the system behaves go in `docs/`, not in
   comments.
-- No comment by default, and never a new comment or docstring over one line in a script: `test_prose_check.py` fails.
+- No comment by default, never a comment block or docstring over one line in a script, and none at all in a test:
+  `test_prose_check.py` fails. `CONTRIBUTING.md` (step 4) says what is exempt.
 
 ## Layout
 

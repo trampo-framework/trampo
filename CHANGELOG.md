@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+
+- The check on prose in this repository's own code covers the test files: a comment or docstring there is refused, whatever its length, unless it is a marker a tool reads (issue #368) (new). The list of old long comments and the check's `--update` are gone. **Upgrade:** nothing to set.
+
 ### Fixed
 
 - A script written with `1>`, `1>>`, `&>` or `&>>` and run in the same command is read for a push that skips git's hooks, as with `>` (issue #391), and a very long run of spaces in a line in brackets no longer takes the gate past its time limit (issue #386) (new). **Upgrade:** nothing to set. A command that only mentions such a push, as in a search for the words, is refused with these spellings too when its output goes to a file.
