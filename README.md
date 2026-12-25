@@ -89,7 +89,7 @@ itself, and with no baseline from before the team adopted the workflow. Absolute
 | Measure | Change |
 | --- | --- |
 | Runbooks the agents replay, 2 Oct to 20 Nov | 3.9 times (index 100 to 391) |
-| Card records whose systems all had a system runbook, 2 Oct against the end of week 47 | about 63% to about 89% |
+| Agent coverage: card records whose systems all had a system runbook, 2 Oct against the end of week 47 | about 63% to about 89% |
 | Share of card records that cite a runbook, weeks 41 to 43 against weeks 45 to 47 | about 29% to about 45% |
 | Done card sessions per ISO week, week 41 to week 47 | 2.8 times (index 100 to 280) |
 | Done card sessions with no human turn, weeks 41 to 43 against weeks 45 to 47 | about 42% to about 52% |

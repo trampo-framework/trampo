@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p out public
+cp ../../docs/assets/mark.svg public/mark.svg
+cp ../../docs/assets/logo-dark.svg public/logo.svg
 npm run check
 python3 -I scripts/music.py out/music-raw.wav
 python3 -I scripts/master.py out/music-raw.wav public/music.wav

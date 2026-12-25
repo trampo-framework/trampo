@@ -21,8 +21,7 @@ export const NARRATION = Object.fromEntries(Object.entries(narration.lines).map(
 export const VOICE: Record<Scene, number[]> = voice;
 
 export const TEXT = {
-  name: NAME,
-  tagline: 'Working rules for AI coding agents, with people in charge',
+  tagline: 'It learns how your team works, and your team keeps it',
   endLine: 'Open source',
   problem: {
     lines: ['Most AI tools give you pieces: a component, a plugin, a bot.', 'None is a way of working your team builds. And what the AI learns gets lost: in one chat, on one laptop.'],
@@ -45,7 +44,7 @@ export const TEXT = {
     learns: 'learns',
   },
   steer: {
-    lines: ['You give the directions.', 'Nothing starts until you say yes.', 'Not done until an independent check passes.'],
+    lines: ['You give the directions.', 'The agent plans, builds and tests.', 'Not done until an independent check passes.'],
     chat: [
       {from: 'person', text: 'Add a dark mode to the settings page.'},
       {from: 'ai', text: 'Here is my plan. Shall I start?'},
@@ -74,10 +73,10 @@ export const TEXT = {
     today: 'today',
   },
   results: {
-    sections: ['Quality', 'Speed'],
+    sections: ['Quality', 'Automation'],
   },
   end: {
-    lines: ['After a while it runs itself: the memory, the plans and the checks all grow in one place.', "It's all yours. Stop any time and keep everything.", 'Start small.'],
+    lines: ['The longer you use it, the more it knows: the memory, the plans and the checks all grow in one place.', "It's all yours. Stop any time and keep everything.", 'Start small.'],
     parts: ['memory', 'plans', 'checks'],
     yours: 'yours',
   },
@@ -91,7 +90,7 @@ export const RESULTS = {
     'More work follows a playbook.',
     'The backlog of pending software updates is 86% smaller.',
     '57% of work found something on the way.',
-    'It got faster too.',
+    'More of it ran on its own, too.',
   ],
   weeks: ['week 1', 'week 7'],
   coverage: {
@@ -108,7 +107,7 @@ export const RESULTS = {
     {title: 'Finished work done by the agent', from: 70, to: 78},
   ],
   pair: ['first weeks', 'last weeks'],
-  caveat: ["Measured on a real team's work.", 'A person approved every release.'],
+  caveat: ['Measured on the team whose way of working became Trampo.', 'A person approved every release.'],
 };
 
 // Strings outside RESULTS that carry digits but are not measurements.

@@ -27,8 +27,8 @@ xychart-beta
 | All runbooks, 2 Oct to 20 Nov | 3.9 times (index 100 to 391) |
 | System runbooks | 2.7 times |
 | Flow runbooks | 5.2 times |
-| Card records whose systems all had a system runbook, 2 Oct against the end of week 47 | about 63% to about 89% (about 6 in 10 to nearly 9 in 10) |
-| Card records whose systems all had a system runbook, by week end, weeks 1 to 7 of the window (weeks 41 to 47) | start 63%, then 74%, 77%, 80%, 80%, 83%, 86%, 89% |
+| Agent coverage: card records whose systems all had a system runbook, 2 Oct against the end of week 47 | about 63% to about 89% (about 6 in 10 to nearly 9 in 10) |
+| Agent coverage: card records whose systems all had a system runbook, by week end, weeks 1 to 7 of the window (weeks 41 to 47) | start 63%, then 74%, 77%, 80%, 80%, 83%, 86%, 89% |
 | Systems named by card records that had a system runbook, same points | about 1 in 3 to about 4 in 5 (33% to 80%) |
 | Share of card records that cite a runbook, weeks 41 to 43 against weeks 45 to 47 | about 29% to about 45% (+17 points) |
 
@@ -46,6 +46,8 @@ Definitions, all from the workspace's git history:
 Caveats:
 
 - Most of the growth came in weeks 41 and 42. After that coverage grew a little each week.
+- Agent coverage is the share of the work whose systems had a runbook. It is not the share of the work that agents
+  did or finished.
 - A runbook counts once it exists. How complete each one is was not measured.
 - Citing a runbook is not proof that QA replayed every step of it.
 

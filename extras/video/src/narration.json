@@ -20,7 +20,7 @@
     ],
     "steer": [
       "You give the directions.",
-      "Nothing starts until you say yes.",
+      "The agent plans, builds, and tests.",
       "And it is not done until an independent check passes."
     ],
     "memory": [
@@ -43,10 +43,10 @@
       "More work followed a playbook.",
       "The backlog of pending software updates shrank by 86%.",
       "And 57% of work found something on the way. 1 in 6 of those findings is already a fix or planned work.",
-      "It got faster too. Half of finished work needed no one to type a word, and the agent did 78% of it."
+      "More of it ran on its own, too. Half of finished work needed no one to type a word, and the agent did 78% of it."
     ],
     "end": [
-      "After a while, it runs itself: the memory, the plans and the checks all grow in one place.",
+      "The longer you use it, the more it knows: the memory, the plans and the checks all grow in one place.",
       "It's all yours. Stop any time, and keep everything.",
       "Start small. {name}."
     ]
