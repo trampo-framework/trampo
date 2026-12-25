@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A `stop` or `launch` program of an unattended agent that hangs no longer ends the agent's tick (issue #409). At its limit of two minutes it counts as one that failed, with a reason that names the limit, and the tick goes on with the other items. A person is told once that a worker whose `stop` hung may still be running, and at most once a day for an item that a `launch` that hung may have opened a session, since a later tick can start another worker on that item. **Upgrade:** nothing to set. After a notice about a `stop`, end the worker by hand. After one about a `launch`, end a session on the item that is not its current worker.
+
 ## [0.17.0] - 2026-12-25
 
 ### Added

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import ast
+import contextlib
 import hashlib
 import inspect
 import json
@@ -100,6 +101,21 @@ class World(unittest.TestCase):
 
     def tick(self, now=None):
         return agent.tick(self.bot, 'card-agent', now)[0]
+
+    @contextlib.contextmanager
+    def hanging(self, field, item):
+        prog = self.bot / f'agents/{field}.sh'
+        kept, real, calls = prog.read_text(), subprocess.run, []
+        prog.write_text(kept.replace('#!/bin/sh\n', f'#!/bin/sh\n[ "$2" = {item} ] && exec sleep 30\n', 1))
+
+        def cut_short(cmd, *a, **k):
+            if cmd == [str(prog), '--', item]:
+                calls.append(k['timeout'])
+                k['timeout'] = 0.05
+            return real(cmd, *a, **k)
+        with mock.patch.object(subprocess, 'run', cut_short):
+            yield calls
+        prog.write_text(kept)
 
 
 class Sightings(World):
@@ -360,6 +376,24 @@ class StopsItsOwn(CardAgentWorld):
                 self.assertEqual(self.stops(), [])
                 self.assertEqual(len(self.told(item)), 1)
                 self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'retry'))
+
+    def test_a_stop_that_hangs_is_told_once_and_the_tick_goes_on_with_the_other_items(self):
+        for ended in (False, True):
+            with self.subTest(ended=ended):
+                self.tick()
+                first, second, third = self.items
+                run.slot_rows(self.lead, 'tracker', 'move', second, 'ready for release')
+                run.slot_rows(self.lead, 'tracker', *(('move', first, 'ready for release') if ended else ('assign', first, 'Robin Vale')))
+                with self.hanging('stop', first) as calls:
+                    for _ in range(3):
+                        self.tick()
+                self.assertEqual(calls, [120])
+                self.assertEqual((self.stops(), self.sent()), ([second], [first, second, third]))
+                self.assertEqual(len(self.told(first)), 1)
+                self.assertIn('the stop program ran past its limit of 120 seconds', self.told(first)[0])
+                self.assertIn('stop it by hand', self.told(first)[0])
+                self.tearDown()
+                self.setUp()
 
     def test_a_missing_mark_stops_nothing_and_a_damaged_one_stops_the_agent(self):
         self.tick()

@@ -163,7 +163,7 @@ class AgentLaunch(unittest.TestCase):
     def test_a_tick_gives_its_worker_the_agents_name_in_the_launchers_variable(self):
         ws = self.workspace()
         seen = []
-        with mock.patch.object(agent, 'program', side_effect=lambda *a, env=None: seen.append(env) or (True, '')):
+        with mock.patch.object(agent, 'program', side_effect=lambda *a, env=None, now=None: seen.append(env) or (True, '')):
             agent.launch(ws, agent.spec(ws, 'card'), 'W-1')
             agent.launch(ws, agent.spec(ws, 'card'), 'W-2', brief='x')
         self.assertEqual([e.get('TRAMPO_AGENT') for e in seen], ['card', 'card'])
