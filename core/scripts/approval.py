@@ -35,7 +35,7 @@ LEVEL = str.maketrans({**dict.fromkeys('\u2018\u2019\u201b\u02bb\u02bc\u02b9\u20
 LEAD = (r'[\W_]*(?:(?:\d+|[a-z]|q\d+)[.):]\W*)?(?:(?:hi|hello|hey)\s+\w+\s*,\s*)?'
         r'(?:(?:ok|okay|fine|sure|great|good|looks good(?: to me)?|all good|lgtm|perfect|right|yep|yeah|hi|hello|hey|thanks|thank you|please|and|so)\W+)*')
 SAYS_YES = r"(?:i\s+approve|yes|(?:(?:let'?s|you can)\s+)?(?:go ahead|do it|run it)|approved?)"
-AGREES = re.compile(LEAD + SAYS_YES + r'\b(?![-./]\w|\s*[/|]|\s+or\b)', re.I)
+AGREES = re.compile(LEAD + SAYS_YES + r'\b(?![-.]\w|[/|]|\s+[/|]\s|\s+or\b)', re.I)
 BARE_YES = re.compile(rf'{LEAD}(?:(?:{SAYS_YES}|and|please|thanks)\b\W*)*', re.I)
 TAKE = r'(?:cancel|revoke|reject|refuse|decline|withdraw|skip)(?:l?ed|d|n)?'
 TAKES_BACK = re.compile(rf'{LEAD}(?:i\s+)?{TAKE}\b', re.I)

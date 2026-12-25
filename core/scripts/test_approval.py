@@ -1654,7 +1654,7 @@ class AYesIsReadWhole(Case):
         ('workspace.yaml', '{} approved'), ('AGENTS.md', '{} is approved'), ('refund_letter', '{} approved'), ('v1.2', '{} approved'), ('workspace.yaml', '**{}** approved'), ('workspace.yaml', '`{}` approved'),
         ('Sam\u2019s notes.txt', 'Approved Sam\u2019s notes.txt'), ('Sam\u2019s notes.txt', "Approved Sam's notes.txt"), ("Sam's notes.txt", 'Approved Sam\u2019s notes.txt'), ('Sam\u2019s notes.txt', '{} approved'),
         ('X-1', "Let's go ahead with {}"), ('X-1', 'Let\u2019s go ahead with {}'), ('X-1', 'You can go ahead with {}'), ('X-1', 'For {}: yes'), ('X-1', 'For {}, yes'), ('X-1', '{} yes'), ('X-1', '{} \u2014 yes'), ('X-1', '{} approved, thanks'),
-        ('X-1', '- {} approved'), ('X-1', 'a) Yes, {}'), ('X-1', 'Q1: yes, {}'), ('X-1', 'Hi Claude, yes, send {}'), ('X-1', 'Looks good to me, approved {}'), ('X-1', '`Approved {}`'), ('X-1', "'Approved {}'"),
+        ('X-1', 'Yes /srv/notes/{}'), ('X-1', 'Approve /srv/notes/{}'), ('X-1', '- {} approved'), ('X-1', 'a) Yes, {}'), ('X-1', 'Q1: yes, {}'), ('X-1', 'Hi Claude, yes, send {}'), ('X-1', 'Looks good to me, approved {}'), ('X-1', '`Approved {}`'), ('X-1', "'Approved {}'"),
         ('approve-page', 'Approved `{}`'), ('yes-reader', '`{}`: yes'), ('reject-list', '{} approved'), ('reject-list', 'Approved {}'), ('X-1', 'Yes, cancel {}'), ('X-1', 'Yes, reject {}'), ('X-1', 'Go ahead and cancel {}'),
         ('X-1', 'Approved {}. Did you also update the log?'), ('X-1', 'Yes, send {}, see https://a.example/?q=1'), ('X-1', 'Approved {}, reject X-9'), ('X-1', 'Yes, all except X-9. Approved {}'))
     LONG = ('\n', ' \n', ' ', '\t', '<!-- ', '\u201c', '"', " '", '`', '```\n', '````\n```\n', '> ', 'a', 'a/', 'Fine. ', "'", 'stop letting other people ', "no'", ':', '*', '_', '1.', 'yes ', 'ok ', 'the ', 'without ', ', reject ', 'X-1 ', 'X-1/', 'except X-1 ', '?', '~~', '[ ] ')
@@ -1668,6 +1668,20 @@ class AYesIsReadWhole(Case):
         for key, text in self.YES:
             with self.subTest(text, key=key):
                 self.assertEqual(approval.read_yes(self.ws, text.format(key), key), 'yes')
+
+    def test_a_slash_after_the_yes_is_a_path_and_not_a_choice(self):
+        agents, slot = f'{self.ws}/AGENTS.md', f'{self.ws}/slots/tracker'
+        for said, key in ((agents, 'AGENTS.md'), ('./AGENTS.md', 'AGENTS.md'), (f'{self.ws}/slots/../AGENTS.md', 'AGENTS.md'), (slot, 'slots/'), (f'{self.ws}/slots/', 'slots/'), ('./slots/', 'slots/'),
+                          ('AGENTS.md / workspace.yaml', 'AGENTS.md'), ('AGENTS.md / workspace.yaml', 'workspace.yaml'), ('~/notes/X-1', 'X-1'), ('../notes/X-1', 'X-1'), ('/srv/notes/X-1', 'X-1'), ('/srv/my notes/X-1', 'X-1'), ('/srv/my notes and more/X-1', 'X-1')):
+            for yes in ('Approved', 'approve', 'Yes', 'Go ahead with'):
+                with self.subTest(said, yes=yes):
+                    self.assertEqual(approval.read_yes(self.ws, f'{yes} {said}', key), 'yes')
+        for said in ('Approve/reject X-1', 'Approve / reject X-1', 'Approve or reject X-1', 'Approved/rejected: X-1', 'yes|no X-1', 'yes | no X-1', 'X-1: approve / reject'):
+            with self.subTest(said):
+                self.assertNotEqual(approval.read_yes(self.ws, said, 'X-1'), 'yes')
+        for other in ('../AGENTS.md', '~/AGENTS.md', '/srv/AGENTS.md'):
+            with self.subTest(other):
+                self.assertNotEqual(approval.read_yes(self.ws, f'Approved {other}', 'AGENTS.md'), 'yes')
 
     def test_the_time_to_read_grows_in_line_with_the_length(self):
         def took(size, unit, around):
