@@ -26,7 +26,7 @@
 Trampo is for a tech lead and a team who work with coding agents in Claude Code. It gives them one shared way of
 working, kept as plain files in their own git repository: what the agents know about each system, the steps they
 follow, the checks they must pass, and the record of every decision. It starts with one project and grows as the
-team does.
+team does. See it in two and a half minutes on [trampo.dev](https://trampo.dev).
 
 ## Get started
 
