@@ -16,6 +16,7 @@ jobs:
         run: |
           cp docs/assets/mark.svg docs/assets/social-preview.png site/
           curl -fsSL -o site/trampo-intro.mp4 "https://github.com/$GITHUB_REPOSITORY/releases/download/video-1/trampo-intro-720p.mp4"
+          echo "7ee7da451957cbba600554c41b402da63136ab5d1217e327ff004b79794264e3  site/trampo-intro.mp4" | sha256sum -c -
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: site }
