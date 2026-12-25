@@ -343,7 +343,7 @@ class IdleRun(Case):
     def test_a_block_that_starts_with_a_decision_passes(self):
         self.records({'W-1': ''})
         for text in ('**Needs you:**\n1. Start W-1 today: yes costs one worker, no waits to Monday. Your call.',
-                     '**Needs you:** the key for W-1. Nothing else.', '**Needs you:**\n1. The key for W-1.\n2. nothing more'):
+                     '**Needs you:** nothing but a yes for the host of W-1.', '**Needs you:** nothing except the key.', '**Needs you:** the key for W-1. Nothing else.', '**Needs you:**\n1. The key for W-1.\n2. nothing more'):
             self.assertIsNone(self.stop(text), text)
 
     def test_a_parked_item_could_start_once_its_blocker_is_cleared(self):

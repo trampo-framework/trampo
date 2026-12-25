@@ -2678,7 +2678,7 @@ def bare_asks(text):
 
 
 NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?nothing\b', re.I)
-HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked)\b|\?', re.I)
+HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|nothing (but|except|beyond|other than))\b|\?', re.I)
 
 
 def says_nothing(block):
