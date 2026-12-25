@@ -10,8 +10,19 @@ tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 
 status=0
 cd "$root"
-if [ -s "$tmp" ] && git grep -n -i -F -f "$tmp" -- . ':!deny-terms.txt'; then
-  echo "deny-scan: listed terms found above" >&2; status=1
+# The maker chose to be named in the home page's footer. By hash: the name itself would be a find here.
+maker_line=6fc8b55870283303ec96460873f42b91c6c7ace7a353051b459a74a486a19fc3
+if [ -s "$tmp" ]; then
+  found=0
+  hits=$(git grep -n -i -F -f "$tmp" -- . ':!deny-terms.txt') || [ $? -eq 1 ] || { echo "deny-scan: the search failed" >&2; status=1; }
+  while IFS= read -r hit; do
+    case "$hit" in
+      '') continue;;
+      site/index.html:*) [ "$(printf '%s' "${hit#site/index.html:*:}" | shasum -a 256 | cut -c1-64)" != "$maker_line" ] || continue;;
+    esac
+    printf '%s\n' "$hit"; found=1
+  done <<< "$hits"
+  [ $found -eq 0 ] || { echo "deny-scan: listed terms found above" >&2; status=1; }
 fi
 # Generic shapes no public file needs: ticket keys and 12-digit account ids.
 # No \b: git grep -E ignores it on macOS, which left this scan blind there. The edges are spelled out instead.

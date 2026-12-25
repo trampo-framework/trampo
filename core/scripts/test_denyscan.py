@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 SCAN = Path(__file__).resolve().parent.parent.parent / 'scripts' / 'deny-scan.sh'
+PAGE = SCAN.parent.parent / 'site' / 'index.html'
 KEY, ACCOUNT = 'TKT' + '-' + '1234', '4' * 12
 
 
@@ -17,6 +18,7 @@ class DenyScan(unittest.TestCase):
             repo.mkdir()
             subprocess.run(['git', 'init', '-q'], cwd=repo, env=env, check=True)
             for name, text in files.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
                 (repo / name).write_text(text)
             subprocess.run(['git', 'add', '.'], cwd=repo, env=env, check=True)
             r = subprocess.run(['bash', str(SCAN)], cwd=repo, env=env, capture_output=True, text=True)
@@ -34,6 +36,27 @@ class DenyScan(unittest.TestCase):
 
     def test_a_listed_term_is_still_found(self):
         self.assertEqual(self.scan({'notes.md': 'the Harbour team\n'}, terms='harbour')[0], 1)
+
+    def test_the_makers_line_is_allowed_on_the_home_page_and_nowhere_else(self):
+        line = next(x for x in PAGE.read_text(encoding='utf-8').splitlines() if x.startswith('made by '))
+        name = line.split('>')[1].split('<')[0]
+        surname, page = name.split()[-1], 'site/index.html'
+        self.assertEqual(self.scan({page: f'<p>\n{line}\n</p>\n'}, terms=surname), (0, 'deny-scan: clean\n'))
+        for files in ({page: f'{line} the Harbour team\n'}, {page: f'{line}\nHarbour\n'}, {page: f'{line}\n{surname}\n'}, {page: f' {line}\n'},
+                      {page: line.replace('github.com/', 'github.com/harbour-') + '\n'}, {'README.md': f'{line}\n'}, {'docs/site/index.html': f'{line}\n'},
+                      {page: f'{line}\n', 'notes.md': f'{name}\n'}):
+            with self.subTest(files):
+                code, out = self.scan(files, terms=f'{surname}\nharbour')
+                self.assertEqual(code, 1)
+                self.assertIn('listed terms found above', out)
+
+    def test_a_scan_that_cannot_read_is_no_clean_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / 'git'
+            fake.write_text(f'#!/bin/sh\n[ "$1" = rev-parse ] && echo {tmp} && exit 0\nexit 128\n')
+            fake.chmod(0o755)
+            r = subprocess.run(['bash', str(SCAN)], env={'PATH': f"{tmp}:{os.environ['PATH']}", 'DENY_TERMS': 'harbour'}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
 
 
 if __name__ == '__main__':
