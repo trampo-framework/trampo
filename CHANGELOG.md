@@ -8,12 +8,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 
-- A refusal, a question or a shown text no longer counts as a typed yes (new). "Don’t approve X" with a curly apostrophe, "I can't
-  approve X", "Never approve X", "Is X approved?" and a quoted "Approved X" opened the gate, a merge and the setup, and the pre-push
-  check then took the approval on record. The agreeing sentence must now open with its yes, a question never agrees, what a message
-  only shows is left out, and more refusals are read as a no. `core/protocols/gates.md` lists the forms and what can still be misread.
-  **Upgrade:** nothing to set. "Approved X" and "Yes, <action> X" work as before. A yes in the middle of a sentence ("there, X is
-  approved then") no longer counts: say it again in one of those forms.
+- Some refusals, questions, exceptions and quoted texts could be read as a typed yes. A yes must now open its sentence, and
+  `core/protocols/gates.md` lists the forms that count and what can still be misread (new).
+  **Upgrade:** share the approved changes you have not shared yet before you upgrade. An approval on record that was typed in the middle
+  of a sentence no longer counts where the message is read again, so such a change has to be approved again. "Approved X",
+  "Yes, <action> X" and "X: go ahead" work as before.
 
 ## [0.18.0] - 2026-12-25
 
