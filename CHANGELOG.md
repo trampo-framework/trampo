@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-25
+
 ### Added
 
 - `event.py report` shows for each run what it needed of its owner: how many times an item waited for a person after the start, how many messages a person typed for each merged item, and each stop with its item, its kind and what it asked (issue #328) (new). A number the records cannot give reads "not recorded" with the reason. **Upgrade:** nothing to set. A run from a version that did not record who typed a prompt has no count of messages.
