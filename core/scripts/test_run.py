@@ -285,6 +285,17 @@ class Records(Case):
 
 
 class Texts(unittest.TestCase):
+    def test_a_move_is_split_at_its_first_arrow_and_the_first_two_spaces_after_it(self):
+        plain, rng = re.compile(r'^(\S+) (\S+) (.+?) -> (.+?)  (.*)$'), random.Random(397)
+        parts = ('a', 'Z', ' ', '->', '>', '-', '  ', '\t', '\x1f', '\n', ' -> ')
+        found = 0
+        for _ in range(20_000):
+            line = rng.choice(('', 'a Z ')) + ''.join(rng.choices(parts, k=rng.randint(1, 14)))
+            want, got = plain.match(line), run.MOVE.match(line)
+            self.assertEqual(got and got.groups(), want and want.groups(), repr(line))
+            found += bool(want)
+        self.assertGreater(found, 500)
+
     def test_the_skill_and_the_brief_name_the_default_dispatch_uses_for_every_helper(self):
         model, effort = run.worker_model({})
         for rel in ('skills/controller/SKILL.md', 'templates/brief.md'):

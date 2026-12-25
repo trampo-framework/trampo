@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import run  # noqa: E402
 import shellread  # noqa: E402
 
 SMALL, LARGE = 10_000, 40_000
@@ -41,9 +42,9 @@ class Grows(unittest.TestCase):
     def gate(self, cmd):
         return hooks.gate_why({**self.data, 'tool_input': {'command': cmd}})
 
-    def linear(self, read, piece, before='', after=''):
+    def linear(self, read, piece, before='', after='', sizes=(SMALL, LARGE)):
         spent = []
-        for size in (SMALL, LARGE):
+        for size in sizes:
             cmd = before + piece * (size // len(piece)) + after
             began = time.process_time()
             said = read(cmd)
@@ -102,6 +103,13 @@ class Grows(unittest.TestCase):
     def test_an_instruction_file_written_after_many_shells_on_one_line(self):
         instructions = lambda cmd: hooks.instruction_writes(self.ws, cmd, str(self.ws))
         self.assertEqual(self.linear(instructions, 'sh -c ', after='\necho x >> AGENTS.md'), [{'AGENTS.md'}])
+
+    def test_an_arrow_repeated_in_a_line_of_a_phase_log(self):
+        for after, moves in (('', 0), ('  a reason', 5)):
+            with self.subTest(after):
+                read = lambda line: [m for _ in range(5) for m in run.moves_of(line)]
+                said = self.linear(read, ' -> a', '2026-01-05T10:00Z W-1 Open', after, sizes=(5_000, 20_000))
+                self.assertEqual([m[2] for m in said], ['Open'] * moves)
 
     def test_spaces_repeated_in_a_line_in_brackets(self):
         for after in (')', 'y', 'y)'):

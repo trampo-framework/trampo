@@ -101,7 +101,7 @@ REG_CAP, LOG_CAP = 400, 200
 CELLS = ('missing', 'items', 'owner', 'resume')
 LEDGER_CELLS = ('title', 'needs', 'worker', 'branch', 'review', 'next')
 ROW = re.compile(r'^\| (\d+) \| ')
-MOVE = re.compile(r'^(\S+) (\S+) (.+?) -> (.+?)  (.*)$')
+MOVE = re.compile(r'^(\S+) (\S+) (?>(.+?) -> )(.+?)  (.*)$')
 # `follow` moves no tracker item to these: they are a person's to set
 PERSONS = ('Merged', 'Released', 'Done')
 CLOSED = ('Done', 'Abandoned')
