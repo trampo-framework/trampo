@@ -663,6 +663,29 @@ class Release(unittest.TestCase):
         self.assertRegex(ci, r'python3 -B scripts/test\.py\s*\n')
         self.assertIn('GIT_CONFIG_GLOBAL=/dev/null', ci)
 
+    def test_no_workflow_runs_outside_code_by_a_name_that_can_move(self):
+        flows = {p.name: p.read_text() for p in (self.ROOT / '.github/workflows').iterdir()}
+        self.assertLessEqual({'ci.yml', 'site.yml'}, set(flows))
+        for name, text in flows.items():
+            self.assertRegex(text, r'(?m)^permissions:', name)
+            for line in text.splitlines():
+                with self.subTest(f'{name}: {line.strip()}'):
+                    if re.search(r'\buses:', line):
+                        self.assertRegex(line, r'uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
+                    if re.search(r'\bdocker (run|pull)\b|\b(image|container):', line):
+                        self.assertRegex(line, r'@sha256:[0-9a-f]{64}\b')
+        self.assertIn('permissions: { contents: read }\n', flows['ci.yml'])
+
+    def test_a_file_the_site_downloads_is_checked_before_it_is_published(self):
+        site = (self.ROOT / '.github/workflows/site.yml').read_text()
+        fetched = re.findall(r'curl .*-o (\S+)', site)
+        self.assertEqual(len(fetched), len(re.findall(r'\b(?:curl|wget)\b', site)))
+        self.assertTrue(fetched)
+        for path in fetched:
+            check = re.search(rf'echo "[0-9a-f]{{64}}  {re.escape(path)}" \| sha256sum -c -\n', site)
+            self.assertTrue(check, path)
+            self.assertLess(check.end(), site.index('upload-pages-artifact'))
+
     def test_retro_measures_a_change_to_model_output_with_an_eval_it_can_trust(self):
         retro = ' '.join((HERE.parent / 'skills/retro/SKILL.md').read_text().split())
         for words in ('## 5. Measuring a change with an eval', 'telemetry/events/', 'never a 1-to-5 score',
