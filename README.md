@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://trampo.dev">Website</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="docs/wiki/Home.md">Wiki</a> ·
   <a href="docs/wiki/How-it-works.md">How it works</a> ·
@@ -52,7 +53,7 @@ Next: [Lite setup](docs/wiki/Lite-setup.md) for the tech lead,
 [joining a workspace](docs/wiki/Adopting-it.md#joining-a-workspace-that-is-already-set-up) for a teammate, and
 [Adopting it](docs/wiki/Adopting-it.md) for a whole team with the full interview.
 
-https://github.com/user-attachments/assets/6d1bbd68-c45c-45df-bc00-5a1e85d4d3ab
+https://github.com/user-attachments/assets/f2ca32be-da51-42ff-af6e-063dc7d57224
 
 The intro video, 2 minutes 28 seconds. The full-size file is on the
 [video-1 release](https://github.com/trampo-framework/trampo/releases/download/video-1/trampo-intro.mp4), and its

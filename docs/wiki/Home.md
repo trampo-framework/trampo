@@ -2,7 +2,7 @@
 
 Trampo is a toolbox your team builds as it needs, reusing the tools you already have. It runs inside Claude Code,
 starts small with one project, and grows into how your team already works. These pages explain it with diagrams.
-Status: early, first public release.
+Status: early, first public release. The website, with the video, is [trampo.dev](https://trampo.dev).
 
 ## Start here
 
