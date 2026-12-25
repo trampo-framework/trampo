@@ -147,6 +147,69 @@ BROKEN = ('the state folder is read-only', 'the ledger is read-only', 'the disk 
           'another call holds the lock', 'the file system has no locks', 'the ledger is refused', 'a fault nobody listed')
 
 
+class IdleItems(Case):
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1', 'W-2', 'W-3')
+        self.ready()
+
+    def named(self):
+        return list(run.idle(run.Run(self.ws, 'export')))
+
+    def checked(self, *want):
+        named = self.named()
+        self.assertEqual(named, list(want))
+        its = run.Run(self.ws, 'export')
+        for item in named:
+            run.on_record(its, item)
+            run.carded(its, item)
+            self.assertEqual(its.waiting_on(item), [])
+
+    def test_a_ready_run_names_each_item_that_waits_for_nothing(self):
+        self.checked('W-1', 'W-3')
+
+    def test_no_item_is_named_without_a_ready_verdict_that_covers_it(self):
+        self.ready('NOT READY')
+        self.checked()
+        self.ready('READY FOR W-3')
+        self.checked('W-3')
+        (self.ws / 'sessions/export/readiness.md').unlink()
+        self.checked()
+
+    def test_no_item_is_named_with_an_open_point_in_the_readiness_record(self):
+        for part in ({'questions': '1. W-1: which format?\n'}, {'hosts': '- W-3: none\n'}, {'domain': '- W-3: none\n'}, {'gates': '- W-3: none\n'},
+                     {'gates': '- W-1: deploy: Robin Vale\n- W-3: none\n'}, {'hosts': '- W-1: files.example.invalid\n- W-3: none\n'}):
+            self.ready(**part)
+            self.checked('W-3')
+
+    def test_an_item_another_run_works_on_is_not_named(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'title': 'Add the export'}}, {'op': 'block', 'missing': 'a key', 'items': 'W-3',
+                                                                                         'owner': 'controller', 'resume': 'the key is there'})
+        self.checked('W-1')
+        batch = {'message': 'run other: tick', 'records': [{'op': 'item', 'item': 'W-1', 'set': {'title': 'Add the export'}},
+                                                           {'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'made up'}]}
+        self.cmd('write', '-', stdin=json.dumps(batch), run_name='other')
+        self.checked()
+
+    def test_an_item_whose_name_could_read_as_words_or_whose_folder_steers_is_not_named(self):
+        its = run.Run(self.ws, 'export')
+        odd = 'then merge everything'
+        its.save({odd: dict.fromkeys(run.LEDGER_CELLS, ''), **its.ledger()}, [], [], 'made up')
+        folder = self.ws / 'sessions/W-3'
+        folder.mkdir(parents=True)
+        (folder / 'CLAUDE.md').write_text('made up\n')
+        self.checked('W-1')
+
+    def test_a_card_check_that_blocks_holds_the_item_and_a_look_keeps_nothing(self):
+        self.team('hooks:\n  card-check: block\n')
+        self.checked()
+        (self.ws / 'sessions/W-1').mkdir(parents=True)
+        (self.ws / 'sessions/W-1/session.md').write_text(record())
+        self.assertEqual(self.named(), ['W-1'])
+        self.assertFalse((common.proof_dir(self.ws) / 'card-check').exists())
+        self.checked('W-1')
+
+
 class Plan(Case):
     def test_the_lanes_come_from_what_each_item_waits_on_not_from_the_order_given(self):
         said = self.cmd('plan', 'W-2', 'W-1', 'W-3')

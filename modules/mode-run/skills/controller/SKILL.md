@@ -31,4 +31,4 @@ Type the head the helper read, never the newest one, and `unknown` for a model o
 
 Never close the run's ledger to record a review. A review by the worker or a helper of it does not count, and neither does one recorded in the item's own ledger or by a session in the item's record folder or checkout. A person can review in a session of their own through the `review` skill.
 
-Every turn of yours ends with a "Needs you" block, the decisions you wait on or "Needs you: nothing"; the Stop hook sends a turn without one back once.
+Every turn of yours ends with a "Needs you" block, the decisions you wait on or "Needs you: nothing"; the Stop hook sends a turn without one back once. It also sends back once a turn that says "nothing" while an item could start and no worker is at work, and names the item: dispatch it, or say in "Needs you" what holds it.
