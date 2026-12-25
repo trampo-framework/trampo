@@ -551,7 +551,8 @@ BYPASS_WORD = re.compile(r'--no-veri|hookspath|git_config|alias\.|claude_config_
 PUSH = re.compile(r'(?<![\w-])(?:git-)?push(?![\w-])')
 RUNS_TEXT = re.compile(r'\$\(|`|<\(|>\(')
 # an error log is not output going to a file
-WRITES_STDOUT = re.compile(r'(?<![<>&\d])>{1,2}\s*(?!/dev/null|&)[^\s>&]')
+WRITES_STDOUT = re.compile(r'(?:(?<![<>&\d])|(?<![<>&])&|(?<![^\s;&|()])(?<![<>]&)1)>{1,2}\s*(?!/dev/null|&)[^\s>&]')
+DROPS_STDOUT = re.compile(r'''([1&]>{1,2}\s*)(["'])/dev/null\2''')
 WRITES_FILE = re.compile(r'(?<!>)>{1,2}\|?\s*(?!\s|/dev/null|&\s*(?:[\d-]|/dev/null))&?\s*[^\s>&|]')
 # a quoted target is still a target, so a quote is replaced and not deleted
 UNQUOTED = lambda seg: QUOTED.sub(lambda q: '/dev/null' if q.group(0)[1:-1] == '/dev/null' else 'q', seg)
@@ -1549,7 +1550,7 @@ def write_texts(cmd):
 @functools.lru_cache(maxsize=8)
 def spoken(cmd):
     # a line that pipes, substitutes or writes a file may run the text on it, so it is read whole
-    bare = re.sub(r'''"[^"]*"|'[^']*\'''', '', cmd)
+    bare = re.sub(r'''"[^"]*"|'[^']*\'''', '', DROPS_STDOUT.sub(r'\1/dev/null', cmd))
     if RUNS_TEXT.search(cmd) or WRITES_STDOUT.search(bare) or re.search(r'(?<!\|)\|(?!\|)', bare):
         return cmd
     kept = []

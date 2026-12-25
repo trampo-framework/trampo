@@ -103,6 +103,11 @@ class Grows(unittest.TestCase):
         instructions = lambda cmd: hooks.instruction_writes(self.ws, cmd, str(self.ws))
         self.assertEqual(self.linear(instructions, 'sh -c ', after='\necho x >> AGENTS.md'), [{'AGENTS.md'}])
 
+    def test_spaces_repeated_in_a_line_in_brackets(self):
+        for after in (')', 'y', 'y)'):
+            with self.subTest(after):
+                self.linear(lambda cmd: hooks.unbracketed(cmd, str(self.ws)), ' ', '(cd x ', after)
+
     def test_a_write_call_and_a_number_repeated(self):
         for read, piece in ((lambda cmd: shellread.WRITE_API.search(cmd), 'open('), (lambda cmd: shellread.WRITE_API.search(cmd), 'open(a, '), (lambda cmd: shellread.WRITE_API.search('open' + cmd), ' '),
                             (shellread.piped_push, '1'), (lambda cmd: hooks.SECRET_FILE.search(cmd), 'a'), (lambda cmd: hooks.RELATIVE_JSONL.findall(cmd), 'a')):
