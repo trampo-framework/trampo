@@ -154,10 +154,11 @@ def read_held(fd, entry, cap):
         f = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except OSError as e:
         return b'', 'is a link' if e.errno == errno.ELOOP else f'could not be opened ({e.strerror})'
+    st = os.fstat(f)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(f)
+        return b'', 'is not a regular file'
     with os.fdopen(f, 'rb') as held:
-        st = os.fstat(f)
-        if not stat.S_ISREG(st.st_mode):
-            return b'', 'is not a regular file'
         if st.st_nlink != 1:
             return b'', 'has more than one name (a hard link)'
         raw = held.read(cap + 1)

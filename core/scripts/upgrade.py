@@ -84,8 +84,6 @@ def pinned(ws):
 def read(ws, *parts):
     try:
         return held_text(ws, parts)
-    except IsADirectoryError:
-        return None, 'it is a folder'
     except OSError as e:
         return None, e.strerror
 

@@ -101,7 +101,7 @@ REG_CAP, LOG_CAP = 400, 200
 CELLS = ('missing', 'items', 'owner', 'resume')
 LEDGER_CELLS = ('title', 'needs', 'worker', 'branch', 'review', 'next')
 ROW = re.compile(r'^\| (\d+) \| ')
-MOVE = re.compile(r'^(\S+) (\S+) (.+?) -> (.+?)  (.*)$')
+MOVE = re.compile(r'^(\S+) (\S+) (?>(.+?) -> )(.+?)  (.*)$')
 # `follow` moves no tracker item to these: they are a person's to set
 PERSONS = ('Merged', 'Released', 'Done')
 CLOSED = ('Done', 'Abandoned')
@@ -127,6 +127,10 @@ RAILS = """If you are driving a run (workers started in the background), these r
 
 
 class Refused(Exception):
+    pass
+
+
+class Unreadable(Refused):
     pass
 
 
@@ -241,7 +245,24 @@ class Run:
 
     def text(self, name):
         f = self.files[name]
-        return f.read_text(encoding='utf-8') if f.is_file() else ''
+        try:
+            mode = f.stat().st_mode
+            if stat.S_ISREG(mode):
+                return f.read_text(encoding='utf-8')
+            why = 'it is a folder' if stat.S_ISDIR(mode) else 'it is not a regular file'
+        except FileNotFoundError:
+            if not f.is_symlink():
+                return ''
+            why = 'it is a link to nothing'
+        except OSError as e:
+            why = e.strerror
+        except UnicodeDecodeError:
+            why = 'it holds bytes that are not text'
+        raise Unreadable(f'sessions/{self.name}/{name}.md cannot be read ({why}): a person puts the record right first')
+
+    def readable(self):
+        for name in self.files:
+            self.text(name)
 
     def blockers(self):
         return register_of(self.text('blockers'))
@@ -277,6 +298,7 @@ class Run:
         return out
 
     def save(self, ledger, log, register, message):
+        self.readable()
         self.dir.mkdir(parents=True, exist_ok=True)
         for name, text in self.render(ledger, log, register).items():
             self.files[name].write_text(text, encoding='utf-8')
@@ -429,7 +451,7 @@ ITEM_ID = re.compile(r'[\w#][\w.#:-]*')
 TICK_RECORDS = ('agents', 'release-monitor')
 
 
-def collides(ws, item, agent=None, run=None):
+def collides(ws, item, agent=None, run=None, stopping=False):
     # the one check for every place an item enters a pool or gets a worker: one folder belongs to one launcher at a time
     item = str(item)
     if not ITEM_ID.fullmatch(item):
@@ -438,17 +460,17 @@ def collides(ws, item, agent=None, run=None):
         return f'sessions/{item}/ holds what the agents keep for themselves'
     if (Path(ws) / 'agents' / f'{item}.yaml').is_file():
         return f'sessions/{item}/ is named after the agent {item}'
-    if item != run and (Path(ws) / 'sessions' / item / 'run-ledger.md').is_file():
+    if item != run and (Path.is_file if stopping else os.path.lexists)(Path(ws) / 'sessions' / item / 'run-ledger.md'):
         return f'sessions/{item}/ holds the records of a run'
     recorded = recorded_names(ws)
     if item != run and item.casefold() in recorded:
         record = Path(os.path.relpath(runs_record(ws) / recorded[item.casefold()], ws)).as_posix()
         return (f'{item} is the name of a run that plan recorded, so its folder is never read as an item\'s; once that run is '
                 f'over, a person may remove {shown(record, 160)!r} to free the name')
-    return held(ws, item, agent, run)
+    return held(ws, item, agent, run, stopping)
 
 
-def held(ws, item, agent, run):
+def held(ws, item, agent, run, stopping):
     # either worker could leave words there that the other's tick or controller would read as its own
     import agent as agents
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
@@ -464,9 +486,17 @@ def held(ws, item, agent, run):
             other = Run(ws, f.parent.name)
         except Refused:
             continue
-        phases = other.phases()
-        same = [i for i in other.ledger() if i.casefold() == item.casefold()]
-        if other.name != run and any(phases.get(i, 'Open') not in ('Open', 'Abandoned', *PERSONS) for i in same):
+        if other.name == run:
+            continue
+        try:
+            phases, ledger = other.phases(), other.ledger()
+        except Unreadable as e:
+            # a worker can spoil a record, and that must not keep any worker running
+            if stopping:
+                continue
+            return f'sessions/{item}/ may belong to the run {other.name}: {e}'
+        same = [i for i in ledger if i.casefold() == item.casefold()]
+        if any(phases.get(i, 'Open') not in ('Open', 'Abandoned', *PERSONS) for i in same):
             return f'sessions/{item}/ belongs to the run {other.name}, whose worker writes it'
     return None
 
@@ -486,6 +516,7 @@ def apart(run, item):
 
 
 def plan(run, items):
+    run.readable()
     ledger = run.ledger()
     for item in items:
         apart(run, item)
@@ -2083,6 +2114,7 @@ def write_spawns(run, items, closing, out):
 
 def merge(run, item):
     import slot
+    run.readable()
     review = run.ledger().get(item, {}).get('review')
     if run.phases().get(item) != 'Ready for release' or not review:
         raise Refused(f'{item} is not at Ready for release with a review request, so there is nothing to merge')
@@ -2103,6 +2135,7 @@ def merge(run, item):
 def publish(run, item):
     apart(run, item)
     unplanted(run.ws, item)
+    run.readable()
     ledger = run.ledger()
     if item not in ledger:
         raise Refused(f'{item} is not in the run ledger: plan it first')
