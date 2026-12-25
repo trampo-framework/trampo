@@ -2677,15 +2677,14 @@ def bare_asks(text):
     return [(n, it) for n, it in enumerate(needs_you_items(block), 1) if ASK.search(it) and not REASONED.search(it)] if block else []
 
 
-NOTHING = re.compile(r'(?:[-+]\s+|\d+[.)]\s+)?nothing(?:\s+(?:at all|needed|new|yet|now|right now|for now|today|at the moment|from you|'
-                     r'for this [\w ]{1,20})){0,3}[.!]?\s*', re.I)
+NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?nothing\b', re.I)
+HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked)\b|\?', re.I)
 
 
 def says_nothing(block):
-    # needs_you_block runs on past a blank line that follows an answer on the header's own line
-    said = re.split(rf'\n\s*\n(?!{LIST_ITEM})', NEEDS_YOU.sub('', block, count=1).lstrip(' \t:\n'))[0].split('\n')
-    said = [said[0], *itertools.takewhile(lambda line: not LABEL.match(line), said[1:])]
-    return bool(NOTHING.fullmatch(re.sub(r'[*_]', '', '\n'.join(said))))
+    answer, *rest = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n').split('\n')
+    listed = list(itertools.takewhile(str.strip, rest)) if rest and re.match(LIST_ITEM, rest[0]) else []
+    return bool(NOTHING.match(answer)) and not any(HOLDS.search(line) or ASK.search(line) for line in (answer, *listed))
 
 
 def idle_items(ws, data):

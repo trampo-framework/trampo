@@ -312,15 +312,39 @@ class IdleRun(Case):
                      '**Needs you:** nothing\n**Detail** merged one item.', '**Needs you:** nothing\n\nW-1 is next.'):
             self.assertIn('W-1', (self.stop(text) or {}).get('block', ''), text)
 
-    def test_a_block_that_asks_or_says_what_holds_the_item_passes(self):
+    def sent_back(self, *texts):
+        self.records({'W-1': ''})
+        for text in texts:
+            self.assertIn('W-1 could start', (self.stop(text) or {}).get('block', ''), text)
+
+    def test_what_follows_a_blank_line_is_no_part_of_the_answer(self):
+        self.sent_back('**Needs you:** nothing\n\n- W-7 merged, once its checks were green.\n- W-8 closed.',
+                       '**Needs you:** nothing.\n\n1. Is W-7 done? Yes, it merged.',
+                       '**Needs you:** nothing\n\nW-7 merged after its review.',
+                       '**Needs you:**\n\nnothing\n\n- W-7 merged when its checks were green.')
+
+    def test_nothing_with_more_words_on_its_line_is_nothing(self):
+        self.sent_back('**Needs you:** nothing right now, the third item is merged.', '**Needs you:** nothing from you on this one.',
+                       '**Needs you:** Nothing. The report of W-7 is in its record.', '**Needs you:**\n- **Nothing** new, W-7 merged.')
+
+    def test_nothing_with_a_list_on_the_next_line_is_nothing(self):
+        self.sent_back('**Needs you:** nothing to decide:\n- W-7 merged.\n- W-8 closed.', '**Needs you:**\nnothing\n1. W-7 merged.')
+
+    def test_nothing_that_asks_or_says_what_holds_the_run_passes(self):
+        self.records({'W-1': ''})
+        for why in ('until Monday', 'unless you want W-1 today', 'W-1 can wait', 'W-1 waits for the freeze', 'waiting for the freeze', 'I hold W-1',
+                    'the freeze holds W-1', 'W-1 is held', 'because of the freeze', 'W-1 starts after the freeze', 'not before Monday',
+                    'once the freeze ends', 'W-1 starts when the freeze ends', 'the run is paused', 'a usage limit', 'W-1 is blocked',
+                    'or is W-1 yours? I left it', 'want me to start W-1'):
+            for text in (f'**Needs you:** nothing, {why}.', f'**Needs you:**\nNothing. {why.capitalize()}.', f'**Needs you:** nothing\n- W-7 merged.\n- {why}.'):
+                self.assertNotIn('could start', (self.stop(text) or {}).get('block', ''), text)
+        self.assertEqual({r['verdict'] for r in self.rows()} - {'bare-ask'}, {'pass'})
+
+    def test_a_block_that_starts_with_a_decision_passes(self):
         self.records({'W-1': ''})
         for text in ('**Needs you:**\n1. Start W-1 today: yes costs one worker, no waits to Monday. Your call.',
-                     '**Needs you:** nothing but a yes for the host of W-1.', '**Needs you:** nothing, unless you want W-1 today.',
-                     '**Needs you:** nothing\n\n1. The key for W-1, because its test reads it.',
-                     '**Needs you:** nothing. W-1 waits for the end of the freeze.', '**Needs you:** nothing\nW-1 waits for the end of the freeze.',
-                     '**Needs you:**\n1. nothing\n2. The key for W-1, because its test reads it.'):
+                     '**Needs you:** the key for W-1. Nothing else.', '**Needs you:**\n1. The key for W-1.\n2. nothing more'):
             self.assertIsNone(self.stop(text), text)
-        self.assertEqual({r['verdict'] for r in self.rows()}, {'pass'})
 
     def test_a_parked_item_could_start_once_its_blocker_is_cleared(self):
         self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'open 2026-01-05')])
