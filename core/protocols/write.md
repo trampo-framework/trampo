@@ -69,8 +69,9 @@ it by file and line until a person removes it.
   The first 20 are listed with the item, the kind (the ask class, `not asked` or `owner review`) and what was asked.
   Messages are counted in the run's own sessions and in those of its items: per session the prompts with
   `prompt_origin: human` or the touches a close tagged, whichever are more, divided by the items that reached `Merged` or
-  later. A number the records cannot give reads `not recorded` with the reason, never 0. How many questions a decisions
-  file had already answered always reads so: no such file is read yet.
+  later. A number the records cannot give reads `not recorded` with the reason, never 0: a file counts only when every
+  line in it is one `run.py` writes. A run with no `run-ledger.md`, or whose folder is also named as an item, is not read
+  at all. How many questions a decisions file had already answered always reads so: no such file is read yet.
 - A review agent writes one `finding` line per finding it posted and per person's accept, accept risk or reject, per later head that fixed one and per miss, and one per change
   it could not review (verdict posted, accepted, accepted-risk, fixed, rejected, ignored, missed or not-reviewed; only the review agent writes it).
 

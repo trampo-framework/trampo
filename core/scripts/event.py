@@ -1487,7 +1487,6 @@ def asks_by_kind(sids, by_sid):
 
 STOPS_SHOWN, STOP_CHARS = 20, 160
 ROW_STATUS = re.compile(r'(?:open|cleared)\b(?: \d[\d-]*)?(?: ask=(\w+))?')
-LEDGER_HEAD = re.compile(r'\|\s*(?:item\s*\||-)')
 OPENED_SID = re.compile(r'(.+)-\d{8}T\d{4}x*')
 
 
@@ -1495,34 +1494,34 @@ def not_recorded(why):
     return f'not recorded ({why})'
 
 
-def damaged_line(name, text):
+def read_back(r, name, text):
     import run
-    lines = text.splitlines()
-    if name == 'phase-log':
-        return len(run.moves_of(text)) != sum(' -> ' in l for l in lines)
+    ledger, moves, rows = {}, [], []
     if name == 'run-ledger':
-        return len(run.ledger_of(text)) != sum(l.startswith('|') and not LEDGER_HEAD.match(l) for l in lines)
-    rows = run.register_of(text)
-    return len(rows) != sum(bool(re.match(r'\|\s*\d', l)) for l in lines) or not all(
-        ROW_STATUS.match(r.get('status', '')) and r['items'] and r['owner'] for r in rows)
+        ledger = run.ledger_of(text)
+    elif name == 'phase-log':
+        moves = [m for m in run.moves_of(text) if m[3] in (*run.LADDER, *run.OFF_LADDER)]
+    else:
+        rows = [b for b in run.register_of(text) if ROW_STATUS.match(b.get('status', '')) and b['items'] and b['owner']]
+    again = r.render(ledger, [f'{at} {item} {was} -> {to}  {why}' for at, item, was, to, why in moves], rows)[name]
+    whole = [l for l in again.splitlines() if l.strip()] == [l for l in text.splitlines() if l.strip()]
+    return ledger or moves or rows, whole
 
 
 def run_files(ws, r):
-    text, why = {}, {}
+    got, why = {}, {}
     for f in r.files:
-        got, problem = held_text(ws, ('sessions', r.name, f'{f}.md'))
+        text, problem = held_text(ws, ('sessions', r.name, f'{f}.md'))
         if problem in ('not there', 'behind a link'):
             problem = f'is {problem}'
-        elif not problem and not got.strip():
+        elif not problem and not text.strip():
             problem = 'is empty'
-        elif not problem and '\ufffd' in got:
+        elif not problem and '\ufffd' in text:
             problem = 'holds bytes that are not text'
-        text[f] = '' if problem else got
-        if not problem and damaged_line(f, got):
-            problem = 'has a damaged line'
-        if problem:
-            why[f] = f'{f}.md {problem}'
-    return text, why
+        got[f], whole = ([], True) if problem else read_back(r, f, text)
+        if problem or not whole:
+            why[f] = f"{f}.md {problem or 'holds a line run.py did not write'}"
+    return got, why
 
 
 def waits_for_owner(moves):
@@ -1539,15 +1538,16 @@ def waits_for_owner(moves):
     return waits + [(item, 'owner review', asked) for item, (_, asked) in since.items()]
 
 
-def run_stops(r, text, why, items):
+def run_stops(r, got, why, items):
     import run
+    rows = [] if 'run-ledger' in why else got['blockers']
+    person = {owner: run.of_a_person(r, owner) for owner in {b['owner'] for b in rows}}
     stops = []
-    for row in run.register_of(text['blockers']) if 'run-ledger' not in why else ():
-        status = ROW_STATUS.match(row.get('status', ''))
-        if status and run.of_a_person(r, row['owner']):
+    for row in rows:
+        if person[row['owner']]:
             named = dict.fromkeys(i for i in (w.rstrip('.:') for w in run.ITEM_ID.findall(row['items'])) if i in items)
-            stops += [(i, status[1] or 'not asked', row['missing']) for i in named or [row['items']]]
-    return stops + waits_for_owner(run.moves_of(text['phase-log']))
+            stops += [(i, ROW_STATUS.match(row['status'])[1] or 'not asked', row['missing']) for i in named or [row['items']]]
+    return stops + waits_for_owner(got['phase-log'])
 
 
 def messages_typed(by_sid, sids, subjects, bad):
@@ -1568,12 +1568,13 @@ def messages_typed(by_sid, sids, subjects, bad):
 def run_needs(ws, name, sids_of, by_sid, bad, trusted):
     import run
     r = run.Run(ws, name)
-    text, why = run_files(ws, r)
-    if 'run-ledger' not in why and name not in trusted:
-        return [not_recorded('its folder is also named as an item, so a worker may have written it')]
-    moves = run.moves_of(text['phase-log'])
-    items = {*run.ledger_of(text['run-ledger']), *(m[1] for m in moves)}
-    stops, unknown = run_stops(r, text, why, items), next(iter(why.values()), None)
+    if name not in trusted:
+        return [not_recorded('its folder is also named as an item, so a worker may have written it' if os.path.lexists(r.files['run-ledger'])
+                             else 'run-ledger.md is not there')]
+    got, why = run_files(ws, r)
+    moves = got['phase-log']
+    items = {*got['run-ledger'], *(m[1] for m in moves)}
+    stops, unknown = run_stops(r, got, why, items), next(iter(why.values()), None)
     merged = {m[1] for m in moves if m[3] in run.PERSONS}
     sids = [s for (kind, subject), got in sids_of.items() if subject in items or (kind, subject) == ('run', name) for s in got]
     typed, unsaid = (None, why['run-ledger']) if 'run-ledger' in why else messages_typed(by_sid, sids, {name, *items}, bad)
@@ -1598,7 +1599,7 @@ def needs_lines(ws, everything, bad, kinds, shown_sids, windowed):
     by_sid, sids_of, out = {}, {}, []
     for e in everything:
         by_sid.setdefault(e.get('sid'), []).append(e)
-    subject = {sid: next((e['subject'] for e in es if e.get('subject')), sid) for sid, es in by_sid.items()}
+    subject = {sid: next((e['subject'] for e in es if e.get('subject') and isinstance(e['subject'], str)), sid) for sid, es in by_sid.items()}
     for sid, name in subject.items():
         sids_of.setdefault((kinds[sid], name), []).append(sid)
     runs, conflicts, _ = run.trusted_runs(ws)
@@ -1606,7 +1607,7 @@ def needs_lines(ws, everything, bad, kinds, shown_sids, windowed):
     for name in dict.fromkeys(subject[s] for s in shown_sids):
         try:
             first, *rest = run_needs(ws, name, sids_of, by_sid, bad, trusted)
-        except (run.Refused, OSError, ValueError):
+        except Exception:
             first, rest = not_recorded('its records could not be read'), []
         window = ' (the whole run, not only this window)' if windowed else ''
         out += [f"  run {shown(name, 60)} needed of its owner{window}:{' ' if first else ''}{first}", *rest]

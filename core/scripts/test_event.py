@@ -2519,6 +2519,9 @@ class RunNeeds(Case):
                 with self.subTest(name=name, state=state):
                     r = self.records()
                     spoil(r.files[name])
+                    if (name, state) == ('run-ledger', 'is not there'):
+                        self.assertEqual(self.needs(), ['  run billing needed of its owner: not recorded (run-ledger.md is not there)'])
+                        continue
                     self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md {state})')
                     r.files[name].unlink(missing_ok=True)
 
@@ -2531,7 +2534,7 @@ class RunNeeds(Case):
                 r = self.records(rows=(good,))
                 with r.files[name].open('a') as f:
                     f.write(line + '\n')
-                self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md has a damaged line)')
+                self.assertEqual(self.line('stops'), f'stops for a person after the start: not recorded ({name}.md holds a line run.py did not write)')
                 self.assertIn('      W-1, grant: a grant', self.needs())
 
     def test_a_damaged_row_of_the_run_ledger_gives_no_count_of_messages(self):
@@ -2539,14 +2542,14 @@ class RunNeeds(Case):
         r = self.records()
         with r.files['run-ledger'].open('a') as f:
             f.write('| W-3 | a title |\n')
-        self.assertIn('not recorded (run-ledger.md has a damaged line)', self.line('messages'))
+        self.assertIn('not recorded (run-ledger.md holds a line run.py did not write)', self.line('messages'))
 
     def test_a_damaged_line_of_the_phase_log_gives_no_count_of_merged_items(self):
         self.session('r1', 'billing', 'run', ('human',))
         r = self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),))
         with r.files['phase-log'].open('a') as f:
             f.write('2026-01-05T10:00Z W-2 Ready -> Merged\n')
-        self.assertIn('merged items: not recorded (phase-log.md has a damaged line); messages per merged item: not recorded', self.line('messages'))
+        self.assertIn('merged items: not recorded (phase-log.md holds a line run.py did not write); messages per merged item: not recorded', self.line('messages'))
 
     def test_what_the_run_writer_writes_is_what_the_report_reads(self):
         self.session('r1', 'billing', 'run', ('human',))
@@ -2564,8 +2567,8 @@ class RunNeeds(Case):
         self.records().files['phase-log'].unlink()
         self.assertEqual(self.line('messages'), 'messages typed by a person: 1; merged items: not recorded (phase-log.md is not there); '
                                                 'messages per merged item: not recorded')
-        self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).files['run-ledger'].unlink()
-        self.assertEqual(self.line('messages'), 'messages typed by a person: not recorded (run-ledger.md is not there); merged items: 1; '
+        self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).files['run-ledger'].write_text('')
+        self.assertEqual(self.line('messages'), 'messages typed by a person: not recorded (run-ledger.md is empty); merged items: 1; '
                                                 'messages per merged item: not recorded')
 
     def test_sessions_whose_prompts_have_no_origin_give_no_count_of_messages(self):
@@ -2658,7 +2661,7 @@ class RunNeeds(Case):
 
     def test_the_text_of_a_stop_is_one_short_line_and_a_long_list_is_cut_and_said(self):
         self.session('r1', 'billing', 'run', ('human',))
-        self.records(rows=[('a key \x1b[31m' + 'x y ' * 80, f'W-{n}', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant') for n in range(23)],
+        self.records(rows=[('a key \x1b[31m' + 'x y ' * 80 + 'z', f'W-{n}', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant') for n in range(23)],
                      items=[f'W-{n}' for n in range(23)])
         lines = self.needs()
         self.assertIn('23', lines[1])
@@ -2676,6 +2679,72 @@ class RunNeeds(Case):
         self.records('exports')
         self.assertEqual(self.needs('a/b'), ['  run a/b needed of its owner: not recorded (its records could not be read)'])
         self.assertIn('0', self.line('stops', 'exports'))
+
+    def test_nothing_is_read_of_a_folder_that_is_not_a_trusted_run(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.session('c1', 'W-1', 'run', ('human',))
+        self.records()
+        planted = self.records('W-1', items=('W-5',), moves=(('W-5', 'Ready', 'Merged', 'merged'),))
+        read = []
+        real = event.held_text
+        with mock.patch.object(event, 'held_text', lambda ws, parts, *a: (read.append(parts[1]), real(ws, parts, *a))[1]):
+            for ledger in ('with a ledger', 'with none'):
+                with self.subTest(ledger):
+                    read.clear()
+                    self.assertIn('not recorded', self.needs('W-1')[0])
+                    self.assertEqual(set(read), {'billing'})
+                    planted.files['run-ledger'].unlink(missing_ok=True)
+
+    def test_a_subject_that_is_no_text_counts_as_none_and_spoils_no_other_run(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        for n, subject in enumerate((5, True, 1.5, ['W-1'], {'a': 1})):
+            self.session(f'odd{n}', subject, 'run', ('human',))
+        self.records()
+        self.assertIn('typed by a person: 1;', self.line('messages'))
+        self.assertIn('  run odd0 needed of its owner: not recorded (run-ledger.md is not there)', self.run_cmd('report'))
+
+    def test_an_error_of_any_kind_in_one_run_spoils_only_its_own_lines(self):
+        for name in ('billing', 'exports'):
+            self.session(name, name, 'run', ('human',))
+            self.records(name, items=(f'{name}-1',))
+        real = event.run_files
+        with mock.patch.object(event, 'run_files', lambda ws, r: real(ws, r) if r.name == 'exports' else {}['x']):
+            self.assertEqual(self.needs(), ['  run billing needed of its owner: not recorded (its records could not be read)'])
+            self.assertIn('0', self.line('stops', 'exports'))
+
+    def test_a_file_with_any_line_the_run_writer_does_not_write_is_never_a_zero(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        row = '| 1 | a key | W-1 | Robin Vale | given | open 2026-01-05 ask=grant |'
+        move = '2026-01-05T10:00Z W-1 Ready -> Merged  merged'
+        kept = dict(rows=(('a key', 'W-1', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant'),), moves=(('W-1', 'Ready', 'Merged', 'merged', '2026-01-05T10:00Z'),))
+        both = {'junk': lambda t: 'junk\n', 'NUL bytes': lambda t: '\0' * 40, 'a conflict marker': lambda t: t + '<<<<<<< ours\n',
+                'a cut header': lambda t: t[5:], 'a line of prose': lambda t: t + 'see the chat\n'}
+        for name, start, spoils in (
+                ('blockers', 'stops', {**both, 'no id': lambda t: t.replace('| 1 |', '|  |'), 'no first pipe': lambda t: t.replace(row, row[2:]),
+                                       'a cut row': lambda t: t[:-30], 'no owner': lambda t: t.replace('Robin Vale', ''),
+                                       'no status': lambda t: t.replace('open', 'x')}),
+                ('phase-log', 'messages', {**both, 'one space before the reason': lambda t: t.replace('  merged', ' merged'),
+                                           'a phase that is none': lambda t: t.replace('Merged', 'Mergd'), 'no arrow': lambda t: t.replace('->', '')})):
+            for state, spoil in spoils.items():
+                with self.subTest(name=name, state=state):
+                    f = self.records(**kept).files[name]
+                    self.assertIn(move if name == 'phase-log' else row, f.read_text())
+                    f.write_text(spoil(f.read_text()))
+                    self.assertIn(f'not recorded ({name}.md holds a line run.py did not write)', self.line(start))
+
+    def test_blank_lines_in_a_record_do_no_harm(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        for f in self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).files.values():
+            f.write_text(f.read_text().replace('\n', '\n\n') + '  \n')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+        self.assertIn('merged items: 1;', self.line('messages'))
+
+    def test_each_owner_is_looked_up_once_however_many_rows_name_them(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        self.records(rows=[(f'key {n}', 'W-1', ('Robin Vale', 'controller')[n % 2], 'given', 'open 2026-01-05 ask=grant') for n in range(40)])
+        with mock.patch.object(run, 'of_a_person', side_effect=run.of_a_person) as asked:
+            self.assertEqual(self.line('stops'), 'stops for a person after the start: 20')
+        self.assertEqual(asked.call_count, 2)
 
     def test_a_folder_that_is_an_item_of_another_run_is_not_read_as_a_run(self):
         self.session('r1', 'billing', 'run', ('human',))
