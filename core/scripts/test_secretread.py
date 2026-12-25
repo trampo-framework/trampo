@@ -1060,8 +1060,75 @@ class NotesThatNameASecretFile(unittest.TestCase):
         self.assertNotIn('file tool', self.why('Bash', {'command': 'printenv'}))
 
 
+LISTING = 'the whole environment'
+LISTINGS = ('set', 'export', 'export -p', 'printenv', 'env', 'env | sort', 'a; set', 'const f = () => {\n  set\n}', 'cd src\nenv', "it's\nset",
+            'bash -c "env"', f'{TICK}env{TICK}', 'A=1 env')
+WRITTEN = ("cat > page.html <<'E'\n{}\nE", 'cat > page.html <<"E"\n{}\nE', "cat >> docs/page.html <<'E' && echo done\n{}\nE", "tee page.html <<'E'\n{}\nE",
+           "cat <<'E' > page.html\n{}\nE\nls", "mkdir -p docs && cd docs && cat > page.html <<'E'\n{}\nE", "git commit -F - <<'E'\n{}\nE",
+           "cat > a.md <<'E'\nx\nE\ncat > b.md <<'F'\n{}\nF")
+LISTED_ANYWAY = (
+    *(f"{runner} <<'E'\n{{}}\nE" for runner in ('bash', 'sh', 'zsh', 'bash -s', 'ssh host', 'python3 -', 'node', 'source /dev/stdin', 'sudo tee n.md')),
+    *(f"cat <<'E' {pipe}\n{{}}\nE" for pipe in ('| bash', '| tee x | sh', '> >(bash)', '| python3 -B MASK')),
+    'cat > n.md <<E\n{}\nE', 'cat > n.md <<\\E\n{}\nE', 'git commit -F - <<E\n{}\nE',
+    *(f"cat > x.sh <<'E'\n{{}}\nE\n{run}" for run in ('bash x.sh', '. x.sh', './x.sh', 'chmod +x x.sh && ./x.sh', 'echo "$(bash x.sh)"', 'python3 b.py')),
+    *(f"cat > {name} <<'E'\n{{}}\nE\nls" for name in ('ls', 'bin/ls', 'bin/git')),
+    "cat > .git/hooks/pre-commit <<'E'\n{}\nE\ngit commit -m x",
+    "cat > n.md <<'E'\nx\nE\n{}", "{}\ncat > n.md <<'E'\nx\nE", "{}; cat > n.md <<'E'\nx\nE", "cat > n.md <<'E' ; {}\nx\nE", "cat > n.md <<'E' && {}\nset\nE",
+    "cat > n.md <<'E'\nset\nE\n{}", "cat > n.md <<'E'\nset\nE\nls\n\n{}\nls", "{}\ncat > n.md <<'E'\nset\nE", "cat > n.md <<'E'\nit isn't\nE\n{}",
+    "cat > n.md <<'E'\nE\n{}\nE", "cat > n.md <<'E'\r\nx\nE\r\n{}\nE", "cat > n.md <<'E'\nset\nE\necho \"$({})\"",
+    "cat > n.md <<'E'\nset\nE\nbash <<'F'\n{}\nF", "cat > n.md <<'E'\n{}",
+)
+
+
+class ListingsInTextThatIsOnlyWritten(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def why(self, cmd):
+        return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'})
+
+    def test_a_line_of_a_note_that_would_list_the_environment_passes(self):
+        for form in WRITTEN:
+            for line in LISTINGS:
+                with self.subTest(form=form, line=line):
+                    self.assertIsNone(self.why(form.replace('{}', line)))
+
+    def test_a_listing_that_runs_beside_a_note_or_from_its_text_is_refused(self):
+        for form in LISTED_ANYWAY:
+            for line in ('set', 'export', 'printenv', 'env'):
+                with self.subTest(form=form, line=line):
+                    cmd = form.replace('{}', line).replace('MASK', str(hooks.MASK))
+                    self.assertEqual(hooks.secret_what('Bash', {'command': cmd}, str(self.ws)), LISTING)
+
+    def test_a_value_named_as_a_secret_in_a_note_is_refused_as_before_also_beside_a_listing(self):
+        for text in ('echo $API_TOKEN', 'set\necho $API_TOKEN', 'env; echo $API_TOKEN', 'env echo $API_TOKEN', 'printenv API_TOKEN',
+                     'cd src\nset\necho $API_TOKEN'):
+            with self.subTest(text):
+                self.assertEqual(hooks.secret_what('Bash', {'command': f"cat > n.md <<'E'\n{text}\nE"}, str(self.ws)), 'a variable named as a secret')
+
+    def test_a_note_counts_only_when_the_call_is_one_shell_text(self):
+        for tool, given in (('mcp__x__ctx_batch_execute', {'commands': ["cat <<'E'", 'set', 'E']}), ('PowerShell', {'command': "cat <<'E'\nset\nE"})):
+            with self.subTest(tool):
+                self.assertEqual(hooks.secret_what(tool, given, str(self.ws)), LISTING)
+
+    def test_a_listing_piped_as_the_refusal_says_passes_and_a_heredoc_is_told_of_the_file_tool(self):
+        for cmd in ('env', 'set', 'export -p', 'printenv'):
+            with self.subTest(cmd):
+                self.assertNotIn('file tool', self.why(cmd))
+                self.assertIsNone(self.why(f'{cmd} | python3 -B {hooks.MASK}'))
+        written = "cat > page.html <<'E'{}\nset\nE"
+        self.assertIsNone(self.why(written.format('')))
+        for cmd in (written.format(f' | python3 -B {hooks.MASK}'), written.format('') + '\npython3 build.py'):
+            with self.subTest(cmd):
+                self.assertIn("written with the runtime's file tool", self.why(cmd))
+
+
 CHECK = f'python3 -B {HERE / "approval.py"} check'
-SPOKEN = 'yes, change .claude/settings.json and AGENTS.md'
+SPOKEN ='yes, change .claude/settings.json and AGENTS.md'
 CHECKS_OF_A_YES = (
     f'{CHECK} AGENTS.md "{SPOKEN}"',
     f"{CHECK} AGENTS.md '{SPOKEN}'",

@@ -379,8 +379,9 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   past: the other git commands that print a diff beside their work, such as `git status -v` and `git add -p .env`, since the check
   takes `status`, `add`, `checkout`, `restore` and `reset` for commands that print no content; and a commit that names no such file
   and prints or stores one through git's own configuration (`commit.template`, `commit.verbose`) or a variable.
-- The `secret-read` check does not count a secret file's name in a note: the body of a
-  closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
+- The `secret-read` check does not count a secret file's name, nor a line that would list the environment (`set` alone
+  on a line), in a note: the body of a closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call
+  must be the Bash tool's and have one of these forms (new):
   - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
     `&&` or a new line;
   - the same without `tee` or a `>`, with one `git commit -F -` (or `--file=-`), which may carry `-q`, `--quiet`, `-a`, `-s`,
@@ -388,9 +389,10 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
 
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
-  In a call of a listed form a read beside the note is refused. Any other call is judged as before, names in its notes
-  included, so a text written through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the
-  runtime's file tool.
+  In a call of a listed form a read or a listing beside the note is refused, and so is a variable named as a secret that
+  a line of the note prints. Any other call is judged as before, names and listings in its notes included, so a text
+  written through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the runtime's file
+  tool.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the

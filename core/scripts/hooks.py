@@ -1317,6 +1317,7 @@ WALK_LIMIT = 5000
 UNKNOWN_FOLDER = ('what a search finds in a folder the command works out as it runs (write the path of the folder, alone on the line: '
                   '`cd /full/path && grep -rn <word> <folder>`)')
 SECRET_READ = 'a file that holds secrets'
+LISTING = 'the whole environment'
 FOUND_BY_SEARCH = 'a file that holds secrets, which a search of the whole folder reads'
 GIT_GREP = "git grep -n <word> -- <folder> ':!/.*' ':!/*/.*' ':(top,exclude,icase)*.json'"
 TOO_LONG = 'a search on a line with more folders and commands than this check reads (split the line)'
@@ -1376,9 +1377,9 @@ def credential_file(path):
 def dump_or_value(toks):
     prog, args = toks[0].rsplit('/', 1)[-1], toks[1:]
     if prog == 'env' and not [a for a in args if not a.startswith('-') and '=' not in a]:
-        return 'the whole environment'
+        return LISTING
     if prog in ('printenv', 'set') and not args or prog == 'export' and args in ([], ['-p']):
-        return 'the whole environment'
+        return LISTING
     if prog == 'printenv' and any(secret_word(a) for a in args):
         return 'a variable named as a secret'
     if prog in ('echo', 'printf', 'print') and any(secret_word(m.group(2)) for a in args for m in VAR_USE.finditer(a)
@@ -1519,10 +1520,10 @@ def substituted_leak(stage, cwd):
 
 
 @functools.lru_cache(maxsize=None)
-def stage_leak(stage, cwd):
+def stage_leak(stage, cwd, listings=True):
     said, toks = words_of(stage)
     # env is a wrapper too: with no program after it, it is the dump
-    found = (said and dump_or_value(said)) or (toks and dump_or_value(toks))
+    found = next((what for what in (dump_or_value(t) for t in (said, toks) if t) if what and (listings or what != LISTING)), None)
     if found:
         return found
     if substituted_leak(stage, cwd):
@@ -1636,13 +1637,13 @@ def pipelines(cmd):
 SHELL_C = re.compile(r'''(?<![\w./-])(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-c\s+(["'])(.*?)\1''', re.S)
 
 
-def shell_leak(cmd, cwd):
+def shell_leak(cmd, cwd, listings=True):
     for stages in pipelines(cmd):
-        found = next(filter(None, (stage_leak(s, cwd) for s in stages)), None)
+        found = next(filter(None, (stage_leak(s, cwd, listings) for s in stages)), None)
         if found and not (len(stages) > 1 and safe_sink(stages[-1], cwd)):
             return found
     inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(cmd)] + [m.group(2) for m in SHELL_C.finditer(cmd)]
-    return next(filter(None, (shell_leak(body, cwd) for body in inner if body != cmd)), None)
+    return next(filter(None, (shell_leak(body, cwd, listings) for body in inner if body != cmd)), None)
 
 
 def moved_to(stage, folders, moved):
@@ -1664,7 +1665,7 @@ def moved_to(stage, folders, moved):
     return out, True
 
 
-def leak_after_a_move(cmd, folders, judged):
+def leak_after_a_move(cmd, folders, judged, listings=True):
     folders, moved, lines = list(folders), False, pipelines(cmd.replace('\\\n', ''))
     astray = [None] if SETS_WHERE_CD_GOES.search(cmd) or os.environ.get('CDPATH') else []
     for _ in range(2 if RUNS_AGAIN.search(cmd) else 1):
@@ -1684,11 +1685,11 @@ def leak_after_a_move(cmd, folders, judged):
                     judged.add((bare, folder, stages[-1]))
                     if len(judged) > JUDGED_LIMIT or len(folders) > FOLDER_LIMIT:
                         return TOO_LONG if SEARCHES.search(cmd) else None
-                    found = stage_leak(bare, folder) if folder else unknown_folder_leak(bare)
+                    found = stage_leak(bare, folder, listings) if folder else unknown_folder_leak(bare)
                     if found and not (len(stages) > 1 and safe_sink(stages[-1], folder or '/')):
                         return found
     inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(cmd)] + [m.group(2) for m in SHELL_C.finditer(cmd)]
-    return next(filter(None, (leak_after_a_move(body, folders, judged) for body in dict.fromkeys(inner) if body != cmd)), None)
+    return next(filter(None, (leak_after_a_move(body, folders, judged, listings) for body in dict.fromkeys(inner) if body != cmd)), None)
 
 
 def unknown_folder_leak(stage):
@@ -1799,8 +1800,10 @@ def notes_apart(cmd):
     if [(at, m.end()) for at, m in zip(starts, found)] != [(start, closed) for _, start, _, closed in shellread.read_shell(cmd)[1]]:
         return None
     halves = lambda m: m.group(0).split('\n', 1)
-    return (shellread.HEREDOC.sub(lambda m: halves(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', halves(m)[1]), cmd),
-            shellread.HEREDOC.sub(lambda m: halves(m)[0], cmd))
+    with_notes = shellread.HEREDOC.sub(lambda m: halves(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', halves(m)[1]), cmd)
+    without = shellread.HEREDOC.sub(lambda m: halves(m)[0], cmd)
+    # beside each reading, whether a listing of the environment counts in it
+    return (with_notes, False), (without, True)
 
 
 def secret_what(tool, given, cwd):
@@ -1817,8 +1820,10 @@ def secret_what(tool, given, cwd):
         one_text = tool.lower() == 'bash' and not given.get('code') and not given.get('commands')
         misread = (said for text in shell_texts(tool, given) for said in shellread.as_shells_read(text, stages=True))
         # lazily, so that an error in a later reading never drops the answer of the first
-        readings = (data_bodies_muted(half) for text in itertools.chain([cmd], misread) for half in (one_text and notes_apart(text) or [text]))
-        return next(filter(None, (shell_leak(c, cwd) or (leak_after_a_move(c, [cwd], set()) if MOVE.search(c) else None) for c in readings)), None)
+        readings = ((data_bodies_muted(half), listings) for text in itertools.chain([cmd], misread)
+                    for half, listings in (one_text and notes_apart(text) or [(text, True)]))
+        return next(filter(None, (shell_leak(c, cwd, listings) or (leak_after_a_move(c, [cwd], set(), listings) if MOVE.search(c) else None)
+                                  for c, listings in readings)), None)
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
     if low in ('read', 'ctx_execute_file') and path and secret_path(path):
@@ -1842,7 +1847,8 @@ def secret_why(data, cwd):
         return mode == 'block'
     ws = common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
-    note = "; a text that only mentions such a file is written with the runtime's file tool" if what == SECRET_READ else ''
+    mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
+    note = f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
             f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
