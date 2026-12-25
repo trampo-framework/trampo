@@ -1,6 +1,6 @@
 ---
 name: mode-adhoc
-version: 0.18.0
+version: 0.18.1
 depends:
   - core
 kind: adhoc

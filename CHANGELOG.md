@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-26
+
 ### Fixed
 
 - Some refusals, questions, exceptions and quoted texts could be read as a typed yes. A yes must now open its sentence, and
