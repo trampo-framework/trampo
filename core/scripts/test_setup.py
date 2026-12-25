@@ -200,7 +200,7 @@ class RepositoryFacts(Case):
         written = 'in that repository' if 'facts: repository' in line else 'in this workspace'
         self.assertIn(f'Lasting facts about a code repository are kept {written}: setup writes this into a new AGENTS.md', text)
         for words in ('  - in this workspace: ', '  - in that repository: ', 'everyone who can read the repository can read them',
-                      'An AGENTS.md that is already in this folder or in the shared repository keeps its own text on this, and that text decides instead',
+                      'An AGENTS.md that is already in this folder, or that setup takes over from the shared repository, keeps its own text on this, and that text decides instead. Where both have one, the one in this folder stays',
                       "on an approver's yes naming AGENTS.md"):
             self.assertIn(words, text)
 

@@ -153,8 +153,8 @@ for an approver"). Write down the person's words.
     approver's yes naming AGENTS.md, replace that paragraph with the text of
     `${CLAUDE_PLUGIN_ROOT}/core/templates/memory-in-repository.md`, or with the one in `${CLAUDE_PLUGIN_ROOT}/core/seeds/AGENTS.md`
     for the way back. The answer decides only the
-    text of an `AGENTS.md` that setup writes new. One that is already in the folder or in the shared repository keeps its
-    own text on this, and that text decides instead: setup doesn't compare the two, and the summary says so.
+    text of an `AGENTS.md` that setup writes new. One that is already in the folder, or that setup takes over from the
+    shared repository, keeps its own text on this, and that text decides instead: setup doesn't compare the two, and the summary says so.
     Facts already written stay where they are until a person says to move them.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine

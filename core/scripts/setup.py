@@ -291,7 +291,8 @@ def facts_lines(a):
             '(the default)',
             '  - in that repository: they go in its own memory file, so everyone who can read the repository can read them. Facts about the '
             'team, its process and its systems stay in this workspace',
-            '  An AGENTS.md that is already in this folder or in the shared repository keeps its own text on this, and that text decides instead',
+            '  An AGENTS.md that is already in this folder, or that setup takes over from the shared repository, keeps its own text on this, and '
+            'that text decides instead. Where both have one, the one in this folder stays',
             "  It can be changed later, on an approver's yes naming AGENTS.md"]
 
 
