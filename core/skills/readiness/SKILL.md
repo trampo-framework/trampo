@@ -16,8 +16,9 @@ who, what starts it, what they receive, what the work does meanwhile). "To confi
 ## 1. Look up, then prove
 
 Facts are looked up, never asked: the items and their done conditions, earlier decisions on the same subject, the
-standing grants in `memory/shared/grants.md` (a grant is an answer already), the runbooks, and each repository's
-pipeline definition (which branch deploys where, and whether a manual step gates it).
+answers kept in `memory/shared/decisions.md`, the standing grants in `memory/shared/grants.md` (a grant is an answer
+already), the runbooks, and each repository's pipeline definition (which branch deploys where, and whether a manual step
+gates it).
 
 Then prove each capability the work needs with a check that reads and never writes. Keep the command and its result.
 
@@ -53,8 +54,10 @@ a proposed default, so no worker or controller asks it on the way.
 
 First match wins.
 
-1. **Already settled** (a decision on the same subject, a standing grant, a house rule): cite it. Never ask it again,
-   not even as a confirmation.
+1. **Already settled** (a decision on the same subject, one kept in `memory/shared/decisions.md` with no `Replaced` line,
+   a standing grant, a house rule): cite it. Never ask it again, not even as a confirmation. A kept decision never opens
+   a gate: only a grant or the typed yes does. When the facts behind a kept answer have changed since, it is a new
+   question: ask it, and quote the kept answer in it.
 2. **An approval to create or publish** is not a readiness point: it rides with the draft the owner approves.
 3. **Always a question, never a default the agent takes:** a boundary move (which component owns, serves or reads a
    piece of data or behaviour), anything irreversible, money, production data, and an outside party's cost (their
@@ -74,6 +77,14 @@ done, ask an approver for the yes or a standing grant now, so no worker stops ha
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.
 
+Then keep the person's own answers in `memory/shared/decisions.md`, in the form its head shows, for the next run.
+
+- **Kept:** each answer the person gave themselves, unless they limited it to this work.
+- **Not kept:** a default they let pass, an answer an agent gave, and a yes to an approval, a merge, a release or
+  production data. Nor anything secret or personal: everyone with the workspace reads the file.
+- **A different answer to the same question** replaces the kept one: the old entry stays and gets the line
+  `Replaced <date>`, and the new answer is a new entry.
+
 ## 5. A run's record and its verdict
 
 Write `sessions/<run>/readiness.md` from `${CLAUDE_PLUGIN_ROOT}/core/templates/readiness.md`, with `Verdict: READY`,
@@ -90,6 +101,9 @@ memory/shared/grants.md, or `after done` for a step that comes after the item is
 merge, whose yes names a change request that does not exist yet. Anything else is open: a bare name says who can say yes,
 not that they did. The line opens nothing: every gate still checks for itself, and an action that needs its typed yes
 still waits for it.
+Under `## Kept decisions`, one line names each kept decision the run used instead of asking (`- <the entry's heading>`, or
+`- none`), and nothing else stands there: `event.py report` counts the lines. Dispatch does not read them, so a domain
+value a kept decision settles still goes on its item's line.
 A question is `<number>. <item>, <item>: <question>`, or `<number>. <question>` when it holds every item, and a line
 `<number>. <answer>` under `## Answers` or `## Accepted defaults` settles it. Indent the lines that carry one on.
 An answer that is itself open as above settles nothing. Only ids of the run before the first colon, with commas between,
@@ -109,7 +123,7 @@ checks and a walk of its own steps to done, with its remaining questions in one 
 - **A card:** the checks and the verdict go in the Readiness block of its own record (`sessions/<item>/session.md`),
   the questions, its open domain values among them, in the intake's open questions. Write `Verdict: READY` there once nothing is open: at once when
   nothing is needed from the owner, otherwise when the person has answered. Under a run, or from an approved draft,
-  cite those rows and ask nothing they answer. Run the card check first (`python3 core/scripts/card_check.py <card>`):
+  cite those rows and ask nothing they answer. Cite there each kept decision the card used too. Run the card check first (`python3 core/scripts/card_check.py <card>`):
   each gap's question joins the questions here, with who must answer, so the owner is asked once. A gap the check names
   that would stop the build is a question, never a default.
 - **A draft:** the checks and the questions go in the Readiness block of the draft, so approving the draft answers

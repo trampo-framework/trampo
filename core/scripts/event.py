@@ -1508,20 +1508,51 @@ def read_back(r, name, text):
     return ledger or moves or rows, whole
 
 
+def run_text(ws, r, name):
+    text, problem = held_text(ws, ('sessions', r.name, f'{name}.md'))
+    if problem in ('not there', 'behind a link'):
+        problem = f'is {problem}'
+    elif not problem and not text.strip():
+        problem = 'is empty'
+    elif not problem and '\ufffd' in text:
+        problem = 'holds bytes that are not text'
+    return text, problem
+
+
 def run_files(ws, r):
     got, why = {}, {}
     for f in r.files:
-        text, problem = held_text(ws, ('sessions', r.name, f'{f}.md'))
-        if problem in ('not there', 'behind a link'):
-            problem = f'is {problem}'
-        elif not problem and not text.strip():
-            problem = 'is empty'
-        elif not problem and '\ufffd' in text:
-            problem = 'holds bytes that are not text'
+        text, problem = run_text(ws, r, f)
         got[f], whole = ([], True) if problem else read_back(r, f, text)
         if problem or not whole:
             why[f] = f"{f}.md {problem or 'holds a line run.py did not write'}"
     return got, why
+
+
+KEPT = '## Kept decisions'
+
+
+def kept_decisions(ws, r):
+    import run
+    text, problem = run_text(ws, r, 'readiness')
+    if problem:
+        return not_recorded(f'readiness.md {problem}')
+    sections = re.findall(rf'(?ms)^{KEPT}[ \t]*$(.*?)(?=^## |\Z)', '\n'.join(text.splitlines()))
+    if not sections:
+        return not_recorded(f'readiness.md has no heading "{KEPT}"')
+    cited, odd = [], False
+    for line in filter(str.strip, ''.join(sections).splitlines()):
+        bullet = re.fullmatch(r'[-*]\s+(.*\w.*)', line)
+        if bullet:
+            cited.append(bullet[1].strip())
+        elif cited and re.match(r'\s+[^\s*-]', line):
+            cited[-1] += ' ' + line.strip()
+        else:
+            odd = True
+    none = [run.says_none(c) for c in cited]
+    if odd or not cited or any(none) and len(cited) > 1:
+        return not_recorded(f'what stands under "{KEPT}" in readiness.md cannot be counted')
+    return 0 if any(none) else len(set(cited))
 
 
 def waits_for_owner(moves):
@@ -1583,7 +1614,7 @@ def run_needs(ws, name, sids_of, by_sid, bad, trusted):
     silent = sum(all(e.get('ev') != 'touch' for e in by_sid[s]) for s in sids)
     unfiled = len(merged - {subject for _, subject in sids_of})
     out = ['', f'    stops for a person after the start: {not_recorded(unknown) if unknown else len(stops)}',
-           f"    questions already answered in the decisions file: {not_recorded('no decisions file is read yet')}",
+           f"    questions already answered in the decisions file: {kept_decisions(ws, r)}",
            f'    messages typed by a person: {not_recorded(unsaid) if unsaid else typed}; '
            f'merged items: {not_recorded(unmerged) if unmerged else len(merged)}; messages per merged item: {each}'
            + (f'; sessions with no prompt on record: {silent}' if silent and not unsaid else '')

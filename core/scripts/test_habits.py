@@ -400,6 +400,21 @@ class Seeds(Case):
         for word in ('.trampo/state/', '*.pdf', '*.zip', '*.png'):
             self.assertIn(word, ignored)
 
+    def test_the_seeds_carry_an_empty_file_of_kept_decisions_with_its_row_and_an_entry_in_its_form_is_healthy(self):
+        ws = self.seeded()
+        f = ws / 'memory/shared/decisions.md'
+        text = f.read_text()
+        self.assertEqual(doctor.entries(text), [])
+        rows = [l for l in (ws / 'memory/shared/shared.md').read_text().splitlines() if '`memory/shared/decisions.md`' in l]
+        self.assertEqual(len(rows), 1)
+        self.assertIn('before asking', rows[0].split('|')[3])
+        form = [l[4:] for l in text.splitlines() if l.startswith('    ')]
+        self.assertEqual([l.split()[0] for l in form], ['##', 'Question:', 'Answer:', 'By:'])
+        entry = '## Export format (2026-01-05)\nQuestion: Is the monthly file enabled for every region?\nAnswer: yes\nBy: Robin Vale, session run-1\n'
+        f.write_text(f'{text}\n{entry}Replaced 2026-01-06\n\n{entry.replace("01-05", "01-06")}')
+        self.assertEqual(len(doctor.entries(f.read_text())), 2)
+        self.assertEqual(doctor.check(ws), ([], []))
+
     def test_an_urgent_out_of_scope_finding_goes_to_a_person_now_and_is_still_not_fixed_in_the_work(self):
         core = HERE.parent
         for rel in ('constitution.md', 'protocols/write.md', 'seeds/AGENTS.md', 'seeds/memory/shared/known-issues.md',

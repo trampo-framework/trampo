@@ -24,6 +24,9 @@ Where things are written, in what shape, and what is checked.
    `memory/archive/<file>.md`. `scripts/memory_review.py` reviews a category for contradictions and buried rules.
 7. **Promotion at close is per tagged prompt:** each one yields a new entry, a corrected entry, an instruction or
    runbook update, or "no durable lesson" with the reason.
+8. **A person's own answer to a readiness question goes in `memory/shared/decisions.md`**, in the form that file's head
+   shows, unless they limited it to that work. A default they let pass and an answer an agent gave are not kept. Here a new
+   answer does not edit the old entry: that one stays, marked `Replaced <date>`. A kept decision opens no gate.
 
 ## Records
 
@@ -71,7 +74,9 @@ it by file and line until a person removes it.
   `prompt_origin: human` or the touches a close tagged, whichever are more, divided by the items that reached `Merged` or
   later. A number the records cannot give reads `not recorded` with the reason, never 0: a file counts only when every
   line in it is one `run.py` writes. A run with no `run-ledger.md`, or whose folder is also named as an item, is not read
-  at all. How many questions a decisions file had already answered always reads so: no such file is read yet.
+  at all. How many questions the decisions file had already answered is the number of different entries the run's
+  `readiness.md` cites under `## Kept decisions`, and 0 for `- none`. It reads `not recorded` when the record can't be read,
+  has no such heading, or holds there nothing or a line that is no such citation.
 - A review agent writes one `finding` line per finding it posted and per person's accept, accept risk or reject, per later head that fixed one and per miss, and one per change
   it could not review (verdict posted, accepted, accepted-risk, fixed, rejected, ignored, missed or not-reviewed; only the review agent writes it).
 

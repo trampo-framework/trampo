@@ -8,7 +8,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Added
 
-- `event.py report` shows for each run what it needed of its owner: how many times an item waited for a person after the start, how many messages a person typed for each merged item, and each stop with its item, its kind and what it asked (issue #328) (new). A number the records cannot give reads "not recorded" with the reason. How many questions had already been answered always reads so for now. **Upgrade:** nothing to set. A run from a version that did not record who typed a prompt has no count of messages.
+- `event.py report` shows for each run what it needed of its owner: how many times an item waited for a person after the start, how many messages a person typed for each merged item, and each stop with its item, its kind and what it asked (issue #328) (new). A number the records cannot give reads "not recorded" with the reason. **Upgrade:** nothing to set. A run from a version that did not record who typed a prompt has no count of messages.
+- An answer a person gave to a readiness question is kept in `memory/shared/decisions.md`, and no later run asks it again (issue #322) (new). An entry holds the question, the answer, who gave it, the date and where. A different answer replaces it, and the old one stays, marked with the date. A default the person let pass and an answer limited to one run are not kept, and a kept decision never opens a gate. The run's `readiness.md` names what it used under `## Kept decisions`, and `event.py report` counts those lines as the questions already answered. **Upgrade:** copy `core/seeds/memory/shared/decisions.md` to `memory/shared/decisions.md`, and take over its row from `core/seeds/memory/shared/shared.md` into your `memory/shared/shared.md`. A run whose record has no such heading reads "not recorded" in the report.
 
 ### Changed
 

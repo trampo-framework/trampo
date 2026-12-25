@@ -33,6 +33,7 @@ Setting it up:
 2. Create the items in the tracker with their `needs:` links.
 3. Run the readiness skill. It looks facts up, proves capabilities with read-only checks, asks every remaining
    question once with a default, and writes `sessions/<run>/readiness.md` with `Verdict: READY` on its first line.
+   An answer a person gave is kept in `memory/shared/decisions.md`, so no later run asks it again. It opens no gate.
    A worker cannot start without that verdict, nor without its item's line under `## Hosts`: the hosts its work
    dials, each taken from `run: allowed_domains`, and the only ones its sandbox allows. Nor does it start
    without the item's line under `## Domain values`: each value its acceptance criteria leave open with its answer or
