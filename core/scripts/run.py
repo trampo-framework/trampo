@@ -72,6 +72,7 @@ import re
 import contextlib
 import functools
 import io
+import itertools
 import shlex
 import shutil
 import stat
@@ -336,17 +337,76 @@ class Run:
             finally:
                 WRITING.discard(me)
 
+    def steps(self, ledger, log, register):
+        # what holds an item goes first and what frees one last, so a call that dies between two starts no item early
+        rows = [holding(*pair) for pair in itertools.zip_longest(self.blockers(), register, fillvalue={})]
+        early = self.render({i: still_held(r, ledger[i]) for i, r in self.ledger().items() if i in ledger}, log, rows)
+        last = self.render(ledger, log, register)
+        first = [(n, early[n]) for n in ('blockers', 'run-ledger') if early[n] == last[n] or early[n] != self.text(n)]
+        return [*first, ('phase-log', last['phase-log']), *((n, last[n]) for n in ('run-ledger', 'blockers') if early[n] != last[n])]
+
+    def put(self, steps):
+        drafts, done = [], {}
+        with contextlib.ExitStack() as stack:
+            try:
+                for name, text in steps:
+                    self.dir.mkdir(parents=True, exist_ok=True)
+                    drafts.append(draft(stack, Path(os.path.realpath(self.files[name])), text))
+                for n, (name, _) in enumerate(steps):
+                    os.replace(*drafts[n])
+                    done[name] = f'sessions/{self.name}/{name}.md is written' + (' in part' if name in dict(steps[n + 1:]) else '')
+            except OSError as e:
+                raise Refused(f'sessions/{self.name}/{name}.md cannot be written ({e.strerror or e}): '
+                              + (f"{', '.join(done.values())}, the rest is not: read them with run.py state and write again what is missing"
+                                 if done else 'nothing was written to the records of the run')) from None
+
     def save(self, ledger, log, register, message):
         with self.writing():
             self.readable()
-            self.dir.mkdir(parents=True, exist_ok=True)
-            for name, text in self.render(ledger, log, register).items():
-                self.files[name].write_text(text, encoding='utf-8')
+            self.put(self.steps(ledger, log, register))
             if common.storage_of(self.ws) == 'git':
                 paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
                 return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
                                                                         or common.git(self.ws, 'commit', '-q', '-m', message, '--', *paths)[0])
             return True
+
+
+def holding(was, now):
+    if not was.get('status', '').startswith('open'):
+        return now
+    if not now.get('status', '').startswith('open'):
+        return was
+    return now if now['items'] == was['items'] else {**now, 'items': f"{was['items']}, {now['items']}"}
+
+
+def still_held(was, now):
+    return {**now, 'needs': ' '.join(dict.fromkeys(f"{now['needs']} {was['needs']}".split())),
+            'worker': was['worker'] if GONE.fullmatch(now['worker']) else now['worker']}
+
+
+DRAFT_SECONDS = 3600
+
+
+def draft(stack, target, text):
+    # beside the file, as a rename needs one file system, and in a folder git ignores, as a dead call leaves it there
+    for old in target.parent.glob(f'.{target.name}.*.saving'):
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > DRAFT_SECONDS:
+                shutil.rmtree(old)
+    there = target.exists()
+    if there:
+        target.open('r+b').close()
+    folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=f'.{target.name}.', suffix='.saving', dir=target.parent,
+                                                                  ignore_cleanup_errors=True)))
+    (folder / '.gitignore').write_text('*\n', encoding='utf-8')
+    new = folder / 'draft'
+    with new.open('w', encoding='utf-8') as out:
+        if there:
+            shutil.copystat(target, new)
+            with contextlib.suppress(OSError):
+                os.chown(new, -1, target.stat().st_gid)
+        out.write(text)
+    return new, target
 
 
 WRITER_SECONDS = 10

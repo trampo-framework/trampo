@@ -12,9 +12,12 @@ import random
 import re
 import resource
 import shlex
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import date, datetime, timezone
@@ -655,6 +658,297 @@ class OneWriter(RunMessages):
             said = self.write(self.moved('W-2'), status=1)
         self.assertNotIn('the files were written', said)
         self.assertIn('another call', said)
+
+
+DIES = """
+import contextlib, io, json, os, resource, signal, sys
+import run
+how, name, ws, batch = sys.argv[1:]
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+saving, seen = [], []
+
+
+def watch(event, args):
+    if not saving or event not in ('open', 'os.rename', 'os.mkdir', 'os.rmdir', 'os.remove', 'subprocess.Popen'):
+        return
+    if how == 'inside' and event == 'open' and name in str(args[0]) and args[2] & os.O_CREAT:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (40, resource.RLIM_INFINITY))
+    if how == 'before':
+        seen.append(event)
+        if len(seen) == int(name):
+            os.kill(os.getpid(), signal.SIGKILL)
+
+
+sys.addaudithook(watch)
+real = run.Run.save
+run.Run.save = lambda *a: saving.append(1) or real(*a)
+run.write(run.Run(ws, 'export'), json.loads(batch))
+"""
+
+
+class WholeFiles(RunMessages):
+    BATCH = ({'op': 'item', 'item': 'W-1', 'set': {'next': 'a longer step than the one before it'}},
+             {'op': 'block', 'missing': 'a key', 'items': 'W-1', 'owner': 'controller', 'resume': 'the key is there'},
+             {'op': 'move', 'item': 'W-1', 'to': 'parked', 'why': 'made up'})
+
+    def setUp(self):
+        super().setUp()
+        self.run = run.Run(self.ws, 'export')
+        self.write({'op': 'move', 'item': 'W-3', 'to': 'Coding', 'why': 'made up'},
+                   {'op': 'block', 'missing': 'a page', 'items': 'W-2', 'owner': 'controller', 'resume': 'the page is there'})
+        self.old = self.texts()
+
+    def texts(self):
+        return {n: f.read_text() for n, f in self.run.files.items()}
+
+    def dies(self, how, name):
+        done = subprocess.run([sys.executable, '-B', '-c', DIES, how, str(name), str(self.ws),
+                               json.dumps({'message': 'made up', 'records': list(self.BATCH)})], cwd=HERE, capture_output=True, text=True)
+        self.assertIn(done.returncode, (0, -signal.SIGKILL, -signal.SIGXFSZ), done.stderr)
+        return done.returncode
+
+    def back(self):
+        for name, text in self.old.items():
+            self.run.files[name].write_text(text)
+        testenv.sh(self.ws, 'git', 'reset', '-q', 'HEAD', '--', 'sessions/export')
+
+    def whole(self):
+        now, lines = self.texts(), {'run-ledger': 'a longer step', 'phase-log': 'W-1 Open -> parked', 'blockers': '| a key |'}
+        changed = {n for n in now if now[n] != self.old[n]}
+        for name in changed:
+            self.assertIn(lines[name], now[name])
+            self.assertTrue(now[name].endswith('\n'))
+            self.assertGreater(len(now[name]), len(self.old[name]))
+        return changed
+
+    def test_a_call_killed_inside_a_file_leaves_all_three_as_they_were(self):
+        for name in self.run.files:
+            with self.subTest(name):
+                self.assertEqual(self.dies('inside', f'{name}.md'), -signal.SIGXFSZ)
+                self.assertEqual(self.texts(), self.old)
+
+    def test_a_call_killed_at_any_step_of_the_save_leaves_whole_files_and_the_next_call_goes_on(self):
+        found = []
+        for step in itertools.count(1):
+            died = self.dies('before', step)
+            if not died:
+                break
+            with self.subTest(step):
+                changed = self.whole()
+                found.append(frozenset(changed))
+                if self.run.phases().get('W-1') == 'parked':
+                    self.assertTrue(self.run.waiting_on('W-1'))
+                left = self.texts()
+                self.write({'op': 'item', 'item': 'W-3', 'set': {'next': 'look'}})
+                self.assertEqual({**self.texts(), 'run-ledger': ''}, {**left, 'run-ledger': ''})
+                self.assertEqual({**self.run.ledger(), 'W-3': ''}, {**run.ledger_of(left['run-ledger']), 'W-3': ''})
+                self.assertEqual(testenv.sh(self.ws, 'git', 'status', '--porcelain', '--', 'sessions'), '')
+            self.back()
+        order = ('blockers', 'run-ledger', 'phase-log')
+        self.assertEqual(list(dict.fromkeys(found)), [frozenset(order[:n]) for n in range(4)])
+
+    def test_what_a_dead_call_leaves_is_in_no_commit_and_no_failure_of_the_health_check_and_goes_later(self):
+        before = doctor.check(self.ws)[0]
+        self.assertEqual(self.dies('inside', 'phase-log.md'), -signal.SIGXFSZ)
+        folder = self.ws / 'sessions/export'
+        left = [f for f in folder.iterdir() if f.is_dir()]
+        self.assertTrue(left)
+        testenv.sh(self.ws, 'git', 'add', '-A', '.')
+        testenv.sh(self.ws, 'git', 'add', 'sessions/export')
+        self.assertNotIn('sessions/', testenv.sh(self.ws, 'git', 'diff', '--cached', '--name-only'))
+        self.assertEqual(doctor.check(self.ws)[0], before)
+        self.move('W-2', to='Coding')
+        self.assertTrue(all(f.is_dir() for f in left))
+        for f in left:
+            os.utime(f, (0, 0))
+        self.move('W-2', to='Local checks')
+        self.assertEqual({f.name for f in folder.iterdir()}, {f.name for f in self.run.files.values()})
+
+    def test_a_reader_beside_a_writer_sees_whole_files(self):
+        ledger, log, register = self.run.ledger(), self.run.text('phase-log').splitlines()[2:] * 300, self.run.blockers()
+        self.run.save(ledger, log, register, 'made up')
+        want, seen, done = self.texts(), 0, threading.Event()
+
+        def writer():
+            try:
+                with mock.patch.object(common, 'git', return_value=(True, '')):
+                    for _ in range(300):
+                        self.run.save(ledger, log, register, 'made up')
+            finally:
+                done.set()
+        thread = threading.Thread(target=writer)
+        thread.start()
+        try:
+            while not done.is_set():
+                self.assertEqual({n: self.run.text(n) for n in self.run.files}, want)
+                seen += 1
+        finally:
+            thread.join()
+        self.assertGreater(seen, 20)
+
+    def test_a_file_keeps_its_rights_and_a_new_one_gets_those_of_any_new_file(self):
+        modes = {'run-ledger': 0o640, 'phase-log': 0o666, 'blockers': 0o600}
+        for name, mode in modes.items():
+            self.run.files[name].chmod(mode)
+        self.write(*self.BATCH)
+        self.assertEqual({n: stat.S_IMODE(f.stat().st_mode) for n, f in self.run.files.items()}, modes)
+        for f in self.run.files.values():
+            f.unlink()
+        was = os.umask(0o027)
+        try:
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'next': 'look'}})
+        finally:
+            os.umask(was)
+        self.assertEqual({stat.S_IMODE(f.stat().st_mode) for f in self.run.files.values()}, {0o640})
+
+    def test_the_time_of_a_file_is_the_time_of_the_save(self):
+        for f in self.run.files.values():
+            os.utime(f, (0, 0))
+        self.write(*self.BATCH)
+        for f in self.run.files.values():
+            self.assertGreater(f.stat().st_mtime, time.time() - 60)
+
+    def test_a_link_in_place_of_a_file_stays_and_the_file_it_names_is_written(self):
+        away = Path(self.tmp.name) / 'away'
+        away.mkdir()
+        log = self.run.files['phase-log']
+        there = away / 'kept.md'
+        there.write_text(log.read_text())
+        there.chmod(0o640)
+        log.unlink()
+        log.symlink_to(there)
+        self.write(*self.BATCH)
+        self.assertEqual(os.readlink(log), str(there))
+        self.assertIn('W-1 Open -> parked', there.read_text())
+        self.assertEqual((stat.S_IMODE(there.stat().st_mode), os.listdir(away)), (0o640, ['kept.md']))
+
+    def refused(self, why, *said):
+        text = self.write(*self.BATCH, status=1)
+        self.assertIn(why, text)
+        for part in said:
+            self.assertIn(part, text)
+        self.assertEqual({f.name for f in (self.ws / 'sessions/export').iterdir()}, {f.name for f in self.run.files.values()})
+        return text
+
+    @unittest.skipIf(os.geteuid() == 0, 'root writes every file')
+    def test_a_file_that_cannot_be_written_is_named_and_none_of_the_three_is_written(self):
+        for name, f in self.run.files.items():
+            with self.subTest(name):
+                f.chmod(0o400)
+                try:
+                    self.refused(f'sessions/export/{name}.md cannot be written (Permission denied)', 'nothing was written')
+                finally:
+                    f.chmod(0o600)
+                self.assertEqual(self.texts(), self.old)
+
+    def test_a_full_disk_leaves_the_three_as_they_were(self):
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (40, hard))
+        try:
+            self.refused('blockers.md cannot be written (File too large)', 'nothing was written')
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        self.assertEqual(self.texts(), self.old)
+
+    def free(self):
+        phases = self.run.phases()
+        return {i for i in self.run.ledger() if phases.get(i, 'Open') in ('Open', 'parked') and not self.run.waiting_on(i)}
+
+    def between(self, *batch):
+        before, real, seen = self.free(), os.replace, []
+
+        def replace(src, dst):
+            real(src, dst)
+            if str(dst).endswith('.md'):
+                seen.append((Path(dst).stem, self.free()))
+        with mock.patch.object(os, 'replace', replace):
+            self.write(*batch)
+        after = self.free()
+        self.assertEqual({n for n, _ in seen}, set(self.run.files))
+        moved = [n for n, _ in seen].index('phase-log')
+        for n, (name, free) in enumerate(seen):
+            self.assertLessEqual(free, before if n < moved else after, (name, batch))
+        return [name for name, _ in seen]
+
+    def held(self, item, phase='parked'):
+        self.write({'op': 'block', 'missing': 'a word', 'items': item, 'owner': 'controller', 'resume': 'it is there'},
+                   {'op': 'move', 'item': item, 'to': phase, 'why': f'made up {len(self.run.moves())}'})
+        return {'op': 'edit', 'id': self.run.blockers()[-1]['id'], 'status': 'cleared'}
+
+    def test_no_item_can_start_between_two_files_that_a_batch_which_clears_a_blocker_keeps_held(self):
+        for more in ({'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'}, {'op': 'item', 'item': 'W-1', 'set': {'needs': 'W-3'}},
+                     {'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'made up'}):
+            with self.subTest(more):
+                self.assertEqual(self.between(self.held('W-1'), more)[-1], 'blockers')
+                self.write({'op': 'item', 'item': 'W-1', 'set': {'needs': ''}})
+
+    def test_no_item_can_start_between_two_files_when_a_batch_clears_and_sets_blockers_at_once(self):
+        block = {'op': 'block', 'missing': 'a sign', 'items': 'W-3', 'owner': 'controller', 'resume': 'it is there'}
+        self.assertEqual(self.between(self.held('W-1'), block, {'op': 'move', 'item': 'W-3', 'to': 'parked', 'why': 'made up'},
+                                      {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'}),
+                         ['blockers', 'run-ledger', 'phase-log', 'blockers'])
+
+    def test_no_item_can_start_between_two_files_when_what_it_needs_or_its_row_changes_with_its_phase(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'needs': 'W-3'}})
+        self.between({'op': 'item', 'item': 'W-1', 'set': {'needs': ''}}, {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'})
+        self.between({'op': 'item', 'item': 'W-9', 'set': {'title': 'made up'}}, {'op': 'move', 'item': 'W-9', 'to': 'Coding', 'why': 'made up'})
+        self.between({'op': 'item', 'item': 'W-3', 'set': {'needs': 'W-2'}}, {'op': 'move', 'item': 'W-3', 'to': 'parked', 'why': 'made up'})
+        self.held('W-3')
+        self.between({'op': 'edit', 'id': self.run.blockers()[-1]['id'], 'items': 'W-2'}, {'op': 'move', 'item': 'W-3', 'to': 'Abandoned', 'why': 'made up'})
+
+    def test_a_worker_is_said_to_be_gone_only_after_the_move_in_the_same_batch(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'made-up'}})
+        real, seen = os.replace, []
+
+        def replace(src, dst):
+            real(src, dst)
+            seen.append((self.run.ledger()['W-1']['worker'][:4], self.run.phases().get('W-1')))
+        with mock.patch.object(runtime, 'listing', return_value=([], '')), mock.patch.object(os, 'replace', replace):
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'gone'}}, {'op': 'move', 'item': 'W-1', 'to': 'Abandoned', 'why': 'made up'})
+        self.assertEqual(seen[-1], ('gone', 'Abandoned'))
+        self.assertNotIn(('gone', None), seen)
+
+    def test_no_item_can_start_between_two_files_in_batches_made_at_random(self):
+        rng = random.Random(410)
+        with mock.patch.object(common, 'git', return_value=(True, '')):
+            for n in range(150):
+                batch = []
+                for _ in range(rng.randint(1, 5)):
+                    item, op = f'W-{rng.randint(1, 5)}', rng.choice(('move', 'block', 'edit', 'item'))
+                    rows = self.run.blockers()
+                    batch.append({'op': op, 'item': item, 'to': rng.choice(('Open', 'parked', 'Coding', 'Merged', 'Abandoned')), 'why': f'reopen: {n}'} if op == 'move' else
+                                 {'op': op, 'missing': 'a key', 'items': item, 'owner': 'controller', 'resume': 'made up'} if op == 'block' else
+                                 {'op': op, 'item': item, 'set': {'needs': rng.choice(('', 'W-2', 'W-3 W-4'))}} if op == 'item' else
+                                 {'op': op, 'id': rng.choice(rows)['id'], **rng.choice(({'status': 'cleared'}, {'status': 'open'}, {'items': item}))})
+                self.between(*batch)
+
+    def test_a_save_that_fails_between_the_two_writes_of_one_file_says_it_is_written_in_part(self):
+        batch, real = (self.held('W-1'), {'op': 'block', 'missing': 'a sign', 'items': 'W-3', 'owner': 'controller', 'resume': 'it is there'}), os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith('run-ledger.md'):
+                raise OSError(errno.EIO, 'made up')
+            return real(src, dst)
+        with mock.patch.object(os, 'replace', replace):
+            said = self.write(*batch, status=1)
+        self.assertIn('sessions/export/blockers.md is written in part, the rest is not', said)
+        self.assertIn('a word', str(self.run.waiting_on('W-1')))
+        self.assertIn('a sign', str(self.run.waiting_on('W-3')))
+
+    def test_a_save_that_fails_between_two_files_says_which_are_written(self):
+        real, done = os.replace, []
+
+        def replace(src, dst):
+            if str(dst).endswith('.md'):
+                done.append(dst)
+                if len(done) == 2:
+                    raise OSError(errno.EIO, 'made up')
+            return real(src, dst)
+        with mock.patch.object(os, 'replace', replace):
+            said = self.refused('run-ledger.md cannot be written (made up)', 'sessions/export/blockers.md is written')
+        self.assertNotIn('nothing was written', said)
+        self.assertEqual(self.whole(), {'blockers'})
 
 
 class StallMessage(RunMessages):
