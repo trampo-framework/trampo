@@ -390,10 +390,15 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
   In a call of a listed form a read or a listing beside the note is refused, and so is a variable named as a secret that
-  a line of the note prints. A listing is left out only when the whole call has such a form, never for a script inside it
-  that has one. Some texts that are only written stay refused, for example one that leaves a quote open (`it isn't`)
-  with a line after the note, or one that holds a heredoc itself. Any other call is judged as before, names and listings in its notes included, so a text written through
-  `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the runtime's file tool.
+  a line of the note prints. A name or a listing is left out only when the whole call has such a form, never for a script
+  inside it that has one. So a note that names such a file is refused beside a comment that holds a quote
+  (`echo hi # it's`), and so is a script with such a comment and note that is handed to a shell, also when nothing runs
+  the note. Some texts with a listing that are only written stay refused too, for example one that leaves a quote open
+  (`it isn't`) with a line after the note, or one that holds a heredoc itself. Any other call is judged as before, names
+  and listings in its notes included, so a text written through `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is
+  refused: write it with the runtime's file tool. Known way past: a script that one part of a call writes and that writes
+  a second script, both run later in the same call, when a comment in the first holds a quote (`cat <<'X' > y.sh`, then
+  `bash y.sh` and `bash x.sh`).
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
   brackets, a substitution, a pipeline or a `&` ends with it, one in curly brackets, an `if` or a loop stays. Where the

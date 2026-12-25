@@ -337,9 +337,11 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   Outside the note stand only plain or quoted words of letters, digits and `_ . / @ % + , : = -`, spaces in quotes, and
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
   A call of a listed form is judged once more as if the note were not there, so a read or a listing before, after or beside
-  it is refused. A variable named as a secret that a line of the note prints counts as anywhere else. A listing is
-  left out only when the whole call has such a form, never for a script inside it that has one. Some texts that are only
-  written stay refused, for example one that leaves a quote open (`it isn't`) with a line after the note, or one that
+  it is refused. A variable named as a secret that a line of the note prints counts as anywhere else. A name or a
+  listing is left out only when the whole call has such a form, never for a script inside it that has one. So a note that
+  names such a file is refused beside a comment that holds a quote (`echo hi # it's`), and so is a script with such a
+  comment and note that is handed to a shell, also when nothing runs the note. Some texts with a listing that are only
+  written stay refused too, for example one that leaves a quote open (`it isn't`) with a line after the note, or one that
   holds a heredoc itself. Any other call is
   judged as before, names and listings in its notes included, so these are refused: a text written through
   `python3 - <<'E'`, a message inside `-m "$(cat <<'E' ...)"`, a note beside another program such as `git add` or
