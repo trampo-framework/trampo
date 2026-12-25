@@ -391,8 +391,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   `>` or `>>` with a blank before it. No word there ends in the name of a program the form runs (`bin/ls`).
   In a call of a listed form a read or a listing beside the note is refused, and so is a variable named as a secret that
   a line of the note prints. A listing is left out only when the whole call has such a form, never for a script inside it
-  that has one, and one in a text that leaves a quote open (`it isn't`) stays refused when a command follows on a line
-  after the note. Any other call is judged as before, names and listings in its notes included, so a text written through
+  that has one. Some texts that are only written stay refused, for example one that leaves a quote open (`it isn't`)
+  with a line after the note, or one that holds a heredoc itself. Any other call is judged as before, names and listings in its notes included, so a text written through
   `python3 - <<'E'` or given as `-m "$(cat <<'E' ...)"` is refused: write it with the runtime's file tool.
 - A command in a `{ }` or `( )` group, a loop, an `if`, a `case`, a function (also one that is only defined), a
   substitution, or after `!`, `time` or `coproc` is read as if it stood alone in the folder it runs in: a `cd` in round
