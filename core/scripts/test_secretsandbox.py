@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""A worker and a read worker cannot read the workspace's secret files, however a command spells them: the sandbox
-denies the open, and a Read rule denies Claude's own file tools."""
 import re
 import sys
 import tempfile
@@ -20,13 +18,10 @@ DIRS = ('', 'a/', 'a/b/', '.claude/', 'x/.claude/', '.claude/agents/', '.pi/', '
 NAMES = ('.env', '.env.local', '.env.production', '.env.test.local', '.env.example', '.env.sample', '.env-x', '.envrc', 'env',
          'a.env', '.env.', 'settings.json', 'settings.local.json', 'worker.settings.json', 'x.settings.json', 'settings.jsonc',
          'settings.json.bak', 'README.md', '.ENV', '.Env.local', 'Settings.json')
-# `.env.*` also takes an empty suffix, a name no tool writes
 OVER = ('.env.',)
 
 
 def glob_re(g):
-    """A deny glob as the sandbox and the Read rule read it: `**/` is any number of folders, `*` and `?` stay inside one,
-    and a backslash takes the next character as it is."""
     out, i = '', 0
     while i < len(g):
         if g.startswith('**/', i):
@@ -39,7 +34,6 @@ def glob_re(g):
 
 
 def denied(path, globs, allows=()):
-    """Whether the sandbox denies reading `path`: an `allowRead` entry re-opens a path inside a `denyRead` glob."""
     return any(glob_re(g).fullmatch(path) for g in globs) and not any(glob_re(a).fullmatch(path) for a in allows)
 
 

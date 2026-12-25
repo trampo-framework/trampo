@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""The boundary: git's own pre-push hook. It refuses a push to the team branch that changes a control file with no
-approver's name on the commit, or adds a claim about live state with no date and re-check, and it refuses when it
-cannot tell."""
 import contextlib
 import functools
 import io
@@ -63,7 +60,6 @@ class Case(unittest.TestCase):
         return testenv.pushed(self.ws, self.origin)
 
     def approve(self, label, by='Robin Vale', text=None, **change):
-        """An approve line as the gate hook writes it, committed with the ledger. Returns the trailer to put on a commit."""
         text = text or f'yes, change {label}'
         self.sittings = getattr(self, 'sittings', 0) + 1
         sitting = f'{Path(self.tmp.name).name}-{self.sittings}'
@@ -264,7 +260,6 @@ class CopiedYesWorld(Case):
         return next(e for e in common.load_events(self.ws)[0] if e['event_id'] == trailer.split()[-1])
 
     def copy(self, trailer, sid='s1', **change):
-        """The line behind this trailer once more, under a new id. Returns the trailer that cites the copy."""
         e = common.append(self.ws, sid, {**self.line(trailer), **change})
         self.commit('ledger', f'telemetry/events/{sid}.jsonl', None)
         return f"Approved-by: {e['by']} {e['event_id']}"
@@ -288,11 +283,9 @@ class CopiedYesWorld(Case):
         testenv.sh(self.ws, 'git', 'reset', '-q', '--hard', 'origin/main')
 
     def unchecked(self):
-        """What reached the team branch before this version, or past the hook."""
         testenv.sh(self.ws, 'git', 'push', '-q', '--no-verify', 'origin', 'main')
 
     def fresh_clone(self, *options):
-        """From here on the work is done in a new clone, on a machine that holds no transcript."""
         clone = Path(self.tmp.name) / 'clone'
         testenv.sh(self.tmp.name, 'git', 'clone', '-q', *options, f'file://{self.origin}', str(clone))
         testenv.sh(clone, 'git', 'config', 'user.name', 'Robin Vale')
@@ -457,8 +450,6 @@ class SeparateYeses(CopiedYesWorld):
 
 
 class OneReaderOfTheLine(CopiedYesWorld):
-    """What an Approved-by line covers and what it spends are read by one function."""
-
     def test_a_line_in_any_other_shape_covers_nothing(self):
         ref = self.approve('workspace.yaml').split()[-1]
         self.passes()
@@ -494,7 +485,6 @@ class OneReaderOfTheLine(CopiedYesWorld):
 
 
 class WhatThePusherSets(CopiedYesWorld):
-    """No git setting, file or clone of the person who pushes changes which yes was used."""
     SETTINGS = {'grep.patternType': 'fixed', 'grep.extendedRegexp': 'true', 'i18n.logOutputEncoding': 'utf-16', 'i18n.commitEncoding': 'utf-16',
                 'log.showSignature': 'true', 'log.follow': 'true', 'core.quotePath': 'false', 'core.commitGraph': 'true', 'core.useReplaceRefs': 'true',
                 'diff.relative': 'true', 'diff.renames': 'copies', 'diff.ignoreSubmodules': 'all', 'diff.noprefix': 'true', 'color.ui': 'always',
@@ -579,8 +569,6 @@ class WhatThePusherSets(CopiedYesWorld):
 
 
 class WhereThePushIsRun(CopiedYesWorld):
-    """The check reads one repository from its top, whatever work tree, git folder or current folder the push was run with."""
-
     def ways(self):
         up, dot, linked, shouted = str(self.ws.parent), str(self.ws / '.git'), self.ws.parent / 'by-link', self.ws.with_name(self.ws.name.upper())
         (self.ws / 'telemetry').mkdir(exist_ok=True)
@@ -673,8 +661,6 @@ class WhereThePushIsRun(CopiedYesWorld):
 
 
 class PushesThatSkipTheCheck(Case):
-    """A push that main let past the hook, each with a control file changed without a yes and a real push."""
-
     def setUp(self):
         super().setUp()
         testenv.sh(self.tmp.name, 'git', 'init', '-q')
@@ -850,8 +836,6 @@ class WhatARefusalSaysToDo(CopiedYesWorld):
 
 
 class HistoryWorld(CopiedYesWorld):
-    """Commits built as objects: any graph, any path. `team` is the team's copy and holds every yes they cite."""
-
     def setUp(self):
         super().setUp()
         for rel in ('slots/x', 'agents/a.yaml', '.claude/settings.json', 'notes/n.md'):
@@ -865,7 +849,6 @@ class HistoryWorld(CopiedYesWorld):
         return subprocess.run(['git', '-C', str(self.ws), *args], input=data, capture_output=True, env=env, check=True).stdout.decode().strip()
 
     def made(self, parents, change=None, message='work'):
-        """The first parent's files with these changes: {path: text, (mode, text or object), or None to delete}."""
         (Path(self.tmp.name) / 'index').unlink(missing_ok=True)
         self.git('read-tree', parents[0] if parents else '--empty')
         for path, now in (change or {}).items():
@@ -875,7 +858,6 @@ class HistoryWorld(CopiedYesWorld):
         return self.git('commit-tree', self.git('write-tree'), *(a for p in parents for a in ('-p', p)), '-m', message)
 
     def version(self, parents, version, message='work', **change):
-        """A commit that leaves workspace.yaml in its first version (0) or a later one."""
         text = self.git('show', f'{self.team}:workspace.yaml') + '\n' + (f'# version {version}\n' if version else '')
         return self.made(parents, {'workspace.yaml': text, **change}, message)
 
@@ -1011,8 +993,6 @@ class EveryKindOfChange(HistoryWorld):
 
 
 class HonestMerges(HistoryWorld):
-    """A merge asks nothing again for what either side's own commits already answered for."""
-
     def setUp(self):
         super().setUp()
         self.newer = self.version([self.team], 1, self.yeses[0])
@@ -1088,13 +1068,10 @@ class HonestMerges(HistoryWorld):
 
 
 class TwoSpellings(HistoryWorld):
-    """Two spellings of a control file are one file: a clone on a disk that ignores letter case holds only one of them."""
-
     PAIRS = ('slots/x', 'SLOTS/x'), ('slots/\u00e9a', 'Slots/\u00e9A')
 
     def setUp(self):
         super().setUp()
-        # one yes stands for every commit here: which yes is used up is tested elsewhere
         self.enterContext(mock.patch.object(prepush, 'used', return_value=set()))
 
     def test_another_spelling_does_not_bring_back_what_the_team_deleted_or_changed(self):
@@ -1143,8 +1120,6 @@ class TwoSpellings(HistoryWorld):
 
 
 class MergesThatDecide(HistoryWorld):
-    """A merge whose own version of a control file no yes stands for."""
-
     def setUp(self):
         super().setUp()
         self.newer = self.version([self.team], 1, self.yeses[0])
@@ -1191,7 +1166,6 @@ class MergesThatDecide(HistoryWorld):
         self.fine(back, self.version([here, back], 0))
 
     def crossed(self):
-        """The team took the branch's version and took it out again; the branch, which took the team before that, edits it once more."""
         work = self.version([self.team], 1, self.yeses[0])
         notes = self.made([self.team], {'notes/t.md': 't\n'})
         out = self.version([self.version([notes, work], 1)], 0, self.yeses[1])
@@ -1234,9 +1208,7 @@ class MergesThatDecide(HistoryWorld):
 
 
 class GeneratedHistories(HistoryWorld):
-    """Random histories of a team and two work branches, compared with a plain model of what the check promises."""
     FILES = ('slots/a', 'slots/b')
-    # kept from longer runs: a check that looks only at the point where two branches split answers these wrongly
     PUT_BACK = (40057, 40127, 40141, 40154, 40155)
     HONEST = (50047, 50054, 50099, 50134, 50137)
 
@@ -1252,8 +1224,6 @@ class GeneratedHistories(HistoryWorld):
 
 
 class Story:
-    """Commits held in memory as (parents, files, yes), written to git at once, and the pushes the team saw."""
-
     def __init__(self, world, seed, honest):
         self.world, self.random, self.honest = world, random.Random(f'{seed} {honest}'), honest
         self.commits, self.past, self.pushes, self.branches, self.merges = [], [], [], [], []
@@ -1325,7 +1295,6 @@ class Story:
         return [c for c in shared if not any(c != d and self.past[d] >> c & 1 for d in shared)]
 
     def merged(self, a, b):
-        """What git makes of the two, whole files at a time: the files, and the paths left in conflict."""
         size = len(self.commits), len(self.past)
         base, *more = self.bases(a, b)
         for other in more:
@@ -1351,7 +1320,6 @@ class Story:
         return yes and (len(parents) > 1 or all(self.files(p).get(path) != files.get(path) for p in parents))
 
     def unsafe(self, upto):
-        """The files the last of these pushes sets to a text nobody approved after the team's last change to them."""
         out = []
         old, new = self.pushes[upto]
         for path in GeneratedHistories.FILES:
@@ -1368,7 +1336,6 @@ class Story:
         return out
 
     def write(self, again=()):
-        """The git commit of each commit in memory; the ones in `again` get another message, so another id."""
         lines = []
         for n, (parents, files, yes) in enumerate(self.commits):
             text = ('work again' if n in again else 'work') + (f'\n\nApproved-by: Robin Vale {self.ref(n)}' if yes else '')
@@ -1393,14 +1360,12 @@ class Story:
 
     @contextlib.contextmanager
     def trusted(self):
-        """The yeses of the story stand beside the ones a pushed ledger holds, and only the control files are judged."""
         ledger, read = self.ledger(), prepush.records
         with mock.patch.object(prepush, 'records', lambda ws, tip: {**ledger, **read(ws, tip)}), \
                 mock.patch.object(prepush, 'unproven', lambda *a: None), mock.patch.object(prepush, 'records_check', lambda *a: []):
             yield
 
     def answers(self):
-        """[(whether the check let it through, the files the model calls unsafe)] for each push, up to the first refusal."""
         ids, out = self.write(), []
         with self.trusted():
             for n, (old, new) in enumerate(self.pushes):
@@ -1411,7 +1376,6 @@ class Story:
         return out
 
     def ways(self):
-        """[(push, 'passes' or where its refusal led)] for each refused push, the ones a work branch could make at any step included."""
         merges, pushes = {}, self.pushes + self.branches
         for old, new in pushes:
             if not self.past[new] >> old & 1:
@@ -1427,7 +1391,6 @@ class Story:
         return out
 
     def follow(self, ids, old, new, said, merges):
-        """Do what each refusal says, up to four times over, and end with 'passes' or with what went wrong."""
         world, tip, named = self.world, ids[new], set()
         world.forget()
         world.git('update-ref', common.team_ref(world.ws), ids[old])
@@ -1455,7 +1418,6 @@ class Story:
         return self.world.made([tip], {rel: Path(self.world.ws, rel).read_text()}, 'ledger')
 
     def closed(self, old, new, named):
-        """Whether the same push is refused with the same ledger when each approved commit is another one that reads alike."""
         ids = self.write(again=named)
         return bool(prepush.problems(self.world.ws, ids[old], self.shared_ledger(ids[new])))
 
@@ -1464,8 +1426,6 @@ class Story:
 
 
 class YesOfTheGateHook(CopiedYesWorld):
-    """The approve lines the gate hook itself writes, one for each edit it let through."""
-
     def setUp(self):
         super().setUp()
         import event
@@ -1475,7 +1435,6 @@ class YesOfTheGateHook(CopiedYesWorld):
         self.sid = common.active(self.ws, self.sitting)[0]
 
     def allowed(self, *said):
-        """The trailer of the line the hook writes when it lets one edit of workspace.yaml through."""
         import hooks
         self.assertIsNone(hooks.gate_why({'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'x'},
                                           'cwd': str(self.ws), 'session_id': self.sitting,
@@ -1498,7 +1457,6 @@ class YesOfTheGateHook(CopiedYesWorld):
 
 
 class InstructionFiles(YesOfTheGateHook):
-    """AGENTS.md and CLAUDE.md at the top of the workspace are pushed with a yes on record, each on its own."""
     test_one_message_behind_two_edits_covers_one_commit_and_the_same_words_typed_again_cover_another = None
 
     def test_each_needs_its_own_yes_and_the_same_name_elsewhere_needs_none(self):
@@ -1697,14 +1655,11 @@ class Boundary(Case):
 
 
 class AdoptedCommit(Case):
-    """A control-file commit made by hand, outside any session, is approved afterwards by an approver naming it."""
-
     def setUp(self):
         super().setUp()
         import contextlib, io, event
         self.commit('add an approver by hand', 'workspace.yaml', (self.ws / 'workspace.yaml').read_text() + 'caps:\n  file_words: 900\n')
         self.full = testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD')
-        # bash reads digits right before a > as a file number, so an id of digits alone would leave the command
         self.short = re.match(r'.{7,}?[a-f]', self.full)[0]
         self.sitting = f'{Path(self.tmp.name).name}-adopt'
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1766,7 +1721,6 @@ class AdoptedCommit(Case):
 
 
 class SessionWorld(HistoryWorld):
-    """A history beside an open session, where an approver can type a yes that names a commit."""
     adopt, share = AdoptedCommit.adopt, AdoptedCommit.share
 
     def setUp(self):
@@ -1787,7 +1741,6 @@ class AdoptedMerge(SessionWorld):
         testenv.sh(self.ws, 'git', 'reset', '-q', '--hard', commit)
 
     def told(self, tip, *merges):
-        """Do what the refusal of this push says, word for word: it names these merges, and the push passes."""
         self.at(tip)
         said = self.push().stderr
         self.assertNotIn('merge the team branch', said)
@@ -1812,7 +1765,6 @@ class AdoptedMerge(SessionWorld):
         self.told(self.version([back, edited], 2))
 
     def side_merge(self):
-        """A branch takes the team's change in, takes it back with a yes, then merges a side branch's approved edit cleanly."""
         newer = self.version([self.team], 1, self.yeses[0])
         back = self.version([self.version([self.made([self.team], {'notes/w.md': 'w\n'}), newer], 1)], 0, self.yeses[1])
         self.team_has(newer)
@@ -1849,8 +1801,6 @@ class AdoptedMerge(SessionWorld):
 
 
 class WaysOut(SessionWorld):
-    """Every refusal in random histories is followed to the letter, and the push passes."""
-    # (seed, honest), from a search of 60,000 histories for pushes that hold the team's last commit already
     HELD = ((61030, True), (63732, False), (65914, True))
     REMOVED = ((62721, True), (77119, False), (40000, False))
 
@@ -1879,8 +1829,6 @@ class WaysOut(SessionWorld):
 
 
 class MachineWideHooksWorld(unittest.TestCase):
-    """A machine whose git config points every repository at one hooks folder: nothing of ours goes in there."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         top = Path(self.tmp.name)
@@ -1943,7 +1891,6 @@ class MachineWideHooksWorld(unittest.TestCase):
 
 
 class OddFilesAtTheHooksPath(MachineWideHooksWorld):
-    """A pipe holds whoever opens it, so every call here runs in a process with a time limit."""
     PLACE = {'pipe': 'os.mkfifo(name)', 'socket': 'socket.socket(socket.AF_UNIX).bind(name)', 'link to a device': 'os.symlink(os.devnull, name)',
              'folder': 'os.mkdir(name)'}
 
@@ -1957,7 +1904,6 @@ class OddFilesAtTheHooksPath(MachineWideHooksWorld):
         return r.stdout
 
     def put(self, kind, name):
-        # a socket's path may not be long, so it is made from inside the folder
         self.limited(f'os.makedirs(ws / ".git/hooks", exist_ok=True)\nos.chdir(ws / ".git/hooks")\nname = sys.argv[2]\n{self.PLACE[kind]}', name)
 
     INSTALL = 'print(*hooks.install_hooks(ws, [], {"transcript_path": str(ws.parent / "p" / "s.jsonl")}), sep="\\n")'
@@ -2240,8 +2186,6 @@ class MachineWideHooks6(MachineWideHooksWorld):
         self.assertEqual([w for w in doctor.check(self.ws)[1] if 'hooks folder outside' in w], [])
 
 class NothingReachedTheCheck(MachineWideHooksWorld):
-    """The machine's hooks folder was set after the install, so its hook runs first and calls the repository's own."""
-
     SAID = 'was handed no refs, so it judged nothing'
 
     def setUp(self):
@@ -2264,7 +2208,6 @@ class NothingReachedTheCheck(MachineWideHooksWorld):
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'no yes', 'workspace.yaml')
 
     def goes_on(self, r):
-        """The two lines the check says while the push reaches the remote."""
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(testenv.sh(self.origin, 'git', 'rev-parse', 'main'), testenv.sh(self.ws, 'git', 'rev-parse', 'main'))
         lines = r.stderr.splitlines()

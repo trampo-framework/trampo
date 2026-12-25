@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""The secret-read check: a call whose text would print a credential is refused before it runs. It reads the text of the
-call, never what it prints, so it narrows the commonest leaks and is no sandbox."""
 import json
 import subprocess
 import sys
@@ -77,7 +75,6 @@ PASSED = (
     ('Grep', {'pattern': 'x', 'path': 'WS', 'glob': '*.py', 'output_mode': 'content'}),
     ('Grep', {'pattern': 'x', 'path': 'WS', 'glob': '!.env*', 'output_mode': 'content'}),
 )
-# what an automated review found getting past the first version, each refused now
 BYPASSES = (
     ('Bash', {'command': 'cat .env | grep -e -c'}),
     ('Bash', {'command': 'cat .env | grep x -- -c'}),
@@ -173,7 +170,6 @@ SEVERAL_PASSED = (
 )
 
 
-# an indexed jq key path reads one named key, as a plain key path does (issue #92)
 INDEXED_KEY_NOT_READ = (
     "jq -r '.a[0]' w1.settings.json",
     "jq -rc .a.b w1.settings.json",
@@ -183,7 +179,6 @@ INDEXED_KEY_NOT_READ = (
     "jq '.a[0][1]' w1.settings.json",
     "jq '.a.b[2].c' w1.settings.json",
 )
-# still refused: a secret key, or a filter that is not a key path
 INDEXED_KEY_READ = (
     "jq -L .a[0] . w1.settings.json",
     "jq --arg .a[0] v . w1.settings.json",
@@ -209,7 +204,6 @@ INDEXED_KEY_READ = (
     "jq '.a[\"token\"]' w1.settings.json",
     "jq '.a[0] | .token' w1.settings.json",
 )
-# a grep or rg that reads a secret file its text does not name, or that rg -L made look quiet
 SEARCH_REACHES_SECRET = (
     "grep -R PORT .",
     "grep --dereference-recursive PORT .",
@@ -236,7 +230,6 @@ SEARCH_REACHES_SECRET = (
     "rg -. PORT cfg",
     "grep -r -e PORT .",
 )
-# searches that reach no secret file and name none: let through, as on main
 SEARCH_REACHES_NONE = (
     "grep -r PORT ldir",
     "grep -d skip PORT docs",
@@ -418,7 +411,6 @@ class SecretRead(unittest.TestCase):
 
 MASKED = f'python3 -B {HERE / "mask.py"}'
 TS = "--include='*.ts'"
-# (folder the shell starts in, command): the search runs in, or may run in, a folder with a secret file
 FOLDER_REACHES = (
     ('clean', 'cd DIRTY && grep -rn x .'),
     ('clean', 'cd ../dirty && grep -rn x .'),
@@ -498,7 +490,6 @@ FOLDER_CLEAR = (
     ('clean', 'git commit -m "cd ../dirty"; grep -rn x .'),
     ('clean', 'echo cd ../dirty; grep -rn x .'),
 )
-# close to the shape a refusal is lifted for, and not it: judged as before, in the start folder too
 FOLDER_NOT_CLEAR = (
     'cd sub; grep -rn x .', 'cd sub <gone; grep -rn x .', 'cd sub <gone && grep -rn x .', 'cd -e sub && grep -rn x .', 'cd -P sub && grep -rn x .',
     'cd sub || grep -rn x .', 'cd gone && grep -rn x .', 'cd "$X" && grep -rn x .', 'cd sub && grep -rn x . ; grep -rn x .',
@@ -547,7 +538,6 @@ INCLUDE_REACHES = (
     'grep -rn x --include=dirty* .',
     'GREP_OPTIONS=--include=* grep -rn x --include=*.ts .',
 )
-# after `;` or a new line the search may run in the start folder too: (folder the shell starts in, command)
 APART_CLEAR = (
     ('dirty', 'cd ../clean; grep -r --include=*.ts x .'),
     ('dirty', 'cd ../clean ; grep -rn x --include=*.ts --include=*.py . 2>/dev/null | head -5'),
@@ -579,7 +569,6 @@ APART_REACHES = (
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.odd .)'),
     ('dirty', '(cd ../clean\ngrep -rn x --include=*.ts .\ngrep -rn x .)'),
 )
-# a bracket behind the last word, after a cd that leads nowhere: (folder the shell starts in, command)
 BRACKET_REACHES = (
     ('dirty', '(cd gone; grep -r x .)'),
     ('dirty', '(cd gone\ngrep -r x .)'),
@@ -714,7 +703,6 @@ class FolderOfTheRead(unittest.TestCase):
 
 
 AT_TOP = 'cd "$(git rev-parse --show-toplevel)" && '
-# (folder the shell starts in, command)
 TOP_CLEAR = (
     ('clean/src', AT_TOP + 'grep -rn x src'),
     ('clean/src', AT_TOP + 'grep -rn x .'),
@@ -740,7 +728,6 @@ TOP_REACHES = (
     ('clean/.git', AT_TOP + 'grep -rn x .'),
     ('dirty/src', f'({AT_TOP}grep -rn x .)'),
 )
-# close to the shape, and not it: refused as before, though the top folder holds no secret file
 TOP_NOT_THE_SHAPE = (
     'cd $(git rev-parse --show-toplevel) && grep -rn x src',
     'cd "`git rev-parse --show-toplevel`" && grep -rn x src',
