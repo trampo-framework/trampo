@@ -215,8 +215,8 @@ class RunMessages(Case):
         super().setUp()
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
 
-    def move(self, *items, to='Merged', why='made up'):
-        return self.write(*({'op': 'move', 'item': i, 'to': to, 'why': why} for i in items))
+    def move(self, *items, to='Merged', why='made up', status=0):
+        return self.write(*({'op': 'move', 'item': i, 'to': to, 'why': why} for i in items), status=status)
 
     def sent(self):
         return [n['text'].strip() for n in run.slot_rows(self.ws, 'ask', 'sim-notes')]
@@ -547,6 +547,17 @@ class StallMessage(RunMessages):
         run.told_file(run.Run(self.ws, 'export')).parent.write_text('in the way')
         self.assertIn('no worker turn ended', self.wait())
         self.assertIn('W-1 could start', self.cmd('state'))
+
+    def test_a_record_that_cannot_be_read_is_no_stall_and_no_merge(self):
+        self.later(600)
+        register, log = (self.ws / f'sessions/export/{n}.md' for n in ('blockers', 'phase-log'))
+        kept = register.read_bytes()
+        register.write_bytes(kept + b'\xff\xfe')
+        self.assertIn('no worker turn ended', self.wait())
+        register.write_bytes(kept)
+        log.write_bytes(log.read_bytes() + b'\xff\xfe')
+        self.assertIn('cannot be read', self.move('W-1', status=1))
+        self.assertEqual(self.sent(), [])
 
     def test_a_damaged_mark_is_read_as_none(self):
         f = run.told_file(run.Run(self.ws, 'export'))
