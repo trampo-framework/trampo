@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import agent  # noqa: E402
+import colours  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import run  # noqa: E402
@@ -344,6 +346,45 @@ class Stopped(Base):
         self.tick(now + then + 1800)
         self.assertEqual(len(self.told(first)), 1)
         self.assertFalse(self.stopped.exists())
+
+    def test_an_ended_worker_with_unshared_commits_never_keeps_its_item_from_others(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 2)
+        self.tick(now + then)
+        self.assertIsNone(run.collides(self.bot, first, run='r'))
+        shutil.rmtree(tree)
+        self.tick(now + then + 60)
+        self.assertIsNone(run.collides(self.bot, first, run='r'))
+        self.assertIsNone(run.collides(self.bot, first, agent='other'))
+
+    def test_a_worker_whose_handover_was_held_is_stopped_when_its_item_is_reassigned(self):
+        now = time.time()
+        self.tick(now)
+        first = self.sent()[0]
+        self.tree(first, 2)
+        colours.write(self.bot, first, 'in', 'amber', 'person', 'r1')
+        agent.handover(self.bot, 'card-agent', first)
+        self.tick(now + 60)
+        self.assertFalse(self.stopped.exists())
+        run.slot_rows(self.lead, 'tracker', 'assign', first, 'Robin Vale')
+        self.tick(now + 120)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+        self.assertIsNone(run.collides(self.bot, first, run='r'))
+
+    def test_a_stop_that_hangs_leaves_the_item_free(self):
+        now = time.time()
+        first, then = self.end(now)
+        real = agent.program
+
+        def hang(ws, cfg, field, item, env=None):
+            if field == 'stop':
+                self.assertIsNotNone(run.collides(self.bot, item, agent='other'))
+                raise subprocess.TimeoutExpired('stop', 120)
+            return real(ws, cfg, field, item, env)
+        with unittest.mock.patch.object(agent, 'program', hang), self.assertRaises(subprocess.TimeoutExpired):
+            self.tick(now + then)
+        self.assertIsNone(run.collides(self.bot, first, agent='other'))
 
     def test_a_worker_whose_binding_cannot_be_read_is_not_stopped(self):
         now = time.time()

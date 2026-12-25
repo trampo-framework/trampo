@@ -571,8 +571,7 @@ ITEM_ID = re.compile(r'[\w#][\w.#:-]*')
 TICK_RECORDS = ('agents', 'release-monitor')
 
 
-def collides(ws, item, agent=None, run=None, stopping=False):
-    # the one check for every place an item enters a pool or gets a worker: one folder belongs to one launcher at a time
+def never_an_item(ws, item):
     item = str(item)
     if not ITEM_ID.fullmatch(item):
         return f'{shown(item, 60)!r} could read as an option or a path, so it is never passed to a program'
@@ -580,6 +579,14 @@ def collides(ws, item, agent=None, run=None, stopping=False):
         return f'sessions/{item}/ holds what the agents keep for themselves'
     if (Path(ws) / 'agents' / f'{item}.yaml').is_file():
         return f'sessions/{item}/ is named after the agent {item}'
+    return None
+
+
+def collides(ws, item, agent=None, run=None, stopping=False):
+    # the one check for every place an item enters a pool or gets a worker: one folder belongs to one launcher at a time
+    item, why = str(item), never_an_item(ws, item)
+    if why:
+        return why
     if item != run and (Path.is_file if stopping else os.path.lexists)(Path(ws) / 'sessions' / item / 'run-ledger.md'):
         return f'sessions/{item}/ holds the records of a run'
     recorded = recorded_names(ws)
