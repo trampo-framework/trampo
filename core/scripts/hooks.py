@@ -1344,7 +1344,6 @@ SHORTENS = r'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[n
 TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
 ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
                         rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
-IN_BRACKETS = re.compile(r'\( *(cd .*?) *\)', re.S)
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
@@ -1723,10 +1722,16 @@ def top_folder(cwd):
     return os.fsdecode(said.stdout.rstrip(b'\n')) or None if said.returncode == 0 else None
 
 
+def in_brackets(cmd):
+    line = cmd.strip(' \n')
+    inner = line[1:-1].lstrip(' ')
+    return 'cd ' + inner[3:].rstrip(' ') if line[:1] == '(' and line[-1:] == ')' and inner.startswith('cd ') else None
+
+
 def unbracketed(cmd, cwd):
-    m = IN_BRACKETS.fullmatch(cmd.strip(' \n'))
-    one = m and ONE_SEARCH.fullmatch(m[1])
-    return m[1] if one and (not one['apart'] or one_clean_search(m[1], cwd)) else cmd
+    inner = in_brackets(cmd)
+    one = inner and ONE_SEARCH.fullmatch(inner)
+    return inner if one and (not one['apart'] or one_clean_search(inner, cwd)) else cmd
 
 
 def one_clean_search(cmd, cwd):
