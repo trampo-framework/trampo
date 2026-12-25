@@ -291,6 +291,9 @@ class IdleRun(Case):
         its.dir.mkdir(parents=True, exist_ok=True)
         for name, text in its.render(ledger, log, rows).items():
             its.files[name].write_text(text)
+        lines = ''.join(f'- {i}: none\n' for i in items)
+        (its.dir / 'readiness.md').write_text('# Readiness: epic   2026-01-05   Verdict: READY\n\n' + '\n'.join(
+            f'## {part}\n{lines}' for part in ('Hosts', 'Domain values', 'Gates')))
         return its
 
     def mode(self, value):
@@ -352,14 +355,14 @@ class IdleRun(Case):
         self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'cleared 2026-01-06')])
         self.assertIn('W-1', self.stop(self.NOTHING)['block'])
 
-    def test_three_items_are_named_and_the_rest_counted(self):
+    def test_three_items_are_named_and_the_rest_only_mentioned(self):
         self.records({f'W-{n}': '' for n in range(1, 4)})
         said = self.stop(self.NOTHING)['block']
         self.assertIn('W-1, W-2, W-3 could start', said)
-        self.assertNotIn('more', said)
+        self.assertNotIn('and more', said)
         self.records({f'W-{n}': '' for n in range(1, 6)})
         said = self.stop(self.NOTHING)['block']
-        self.assertIn('W-1, W-2, W-3 and 2 more could start', said)
+        self.assertIn('W-1, W-2, W-3 and more could start', said)
         self.assertNotIn('W-4', said)
 
     def test_a_worker_at_work_passes(self):

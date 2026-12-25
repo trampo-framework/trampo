@@ -858,8 +858,13 @@ def idle(run):
     # a line the readers skip could be the one that says an item waits or is worked on
     whole = all(run.text(name) == text for name, text in run.render(ledger, log, run.blockers()).items())
     if not whole or any(at_work(run, i) for i in {**ledger, **phases}):
-        return []
-    return [i for i in ledger if phases.get(i, 'Open') in ('Open', 'parked') and not run.waiting_on(i)]
+        return
+    for item in ledger:
+        if phases.get(item, 'Open') in ('Open', 'parked') and not run.waiting_on(item):
+            with contextlib.suppress(Refused):
+                on_record(run, item)
+                carded(run, item, keep=False)
+                yield item
 
 
 # a session a limit stopped is listed as blocked, or as done and then for up to an hour with its process
@@ -1787,7 +1792,7 @@ AFTER_REFUSAL = ("Only a refusal by one of Trampo's hooks or scripts names an al
                  "about a control file or is refused too: park with the exact command. Never reach its effect another way.")
 
 
-def dispatch(run, item, brief, worktree):
+def on_record(run, item):
     apart(run, item)
     why = linked(run.ws.resolve() / 'sessions' / item)
     if why:
@@ -1799,6 +1804,17 @@ def dispatch(run, item, brief, worktree):
     why = unready(run, item) or unsettled(run, item)
     if why:
         raise Refused(why)
+
+
+def carded(run, item, keep=True):
+    if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
+        why = card_check.refusal(run.ws, item, keep)
+        if why:
+            raise Refused(f'{item} cannot start: {why}')
+
+
+def dispatch(run, item, brief, worktree):
+    on_record(run, item)
     sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
     record = run.ws.resolve() / 'sessions' / item
     starts = next(p for p in (record, *record.parents) if p.is_dir())
@@ -1806,10 +1822,7 @@ def dispatch(run, item, brief, worktree):
     if old:
         raise Refused(f'{item} is not dispatched: {old}')
     card_check.snapshot(run.ws, item)
-    if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
-        why = card_check.refusal(run.ws, item)
-        if why:
-            raise Refused(f'{item} cannot start: {why}')
+    carded(run, item)
     hosts = worker_hosts(run, item)
     phase = run.phases().get(item, 'Open')
     if phase not in ('Open', 'parked', *WORKED):

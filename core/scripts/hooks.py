@@ -2695,7 +2695,8 @@ def idle_items(ws, data):
     import run
     if parts.off(ws, 'mode-run'):
         return []
-    return run.idle(run.Run(ws, subject_of(ws, here[0])))
+    # each item named costs git calls, and one more than the text names is enough to say that there are more
+    return list(itertools.islice(run.idle(run.Run(ws, subject_of(ws, here[0]))), IDLE_NAMED + 1))
 
 
 def last_text(data):
@@ -2722,6 +2723,7 @@ def last_text(data):
 
 LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
 MISSING_FIX = 'A controller\'s turn ends with a "Needs you" block: the decisions it waits on, or "Needs you: nothing".'
+IDLE_NAMED = 3
 IDLE_FIX = ('{} could start and no worker of this run is at work, so "Needs you: nothing" leaves the run standing still. '
             'Dispatch one, or say in "Needs you" what holds it.')
 LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
@@ -2765,8 +2767,8 @@ def needs_you_in(ws, data):
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
     said = [LATE_FIX] if late else [MISSING_FIX] if missing else []
     said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
-    more = f' and {len(idle) - 3} more' if idle[3:] else ''
-    said += [IDLE_FIX.format(', '.join(shown(i, 60) for i in idle[:3]) + more)] if idle else []
+    more = ' and more' if idle[IDLE_NAMED:] else ''
+    said += [IDLE_FIX.format(', '.join(shown(i, 60) for i in idle[:IDLE_NAMED]) + more)] if idle else []
     return {'block': '\n\n'.join(said)}
 
 

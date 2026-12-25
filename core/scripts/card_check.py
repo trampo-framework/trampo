@@ -346,8 +346,9 @@ def _check(ws, card):
         return Result(2, reason=str(e))
 
 
-def refusal(ws, card):
-    r = check(ws, card)
+def refusal(ws, card, keep=True):
+    # a caller that only looks keeps nothing: what `check` keeps of a draft record never goes down again
+    r = check(ws, card) if keep else _check(ws, card)
     if r.code == 0:
         return None
     if r.code == 2:
