@@ -95,6 +95,13 @@ item, and the agents read these rows with nobody watching. The contract check re
 carries `body`, `comments`, `attachments` or `payload`. In a clone that acts as an agent, `slot.py` refuses a notice of more
 than one line, a question out of its shape (one answer or four, no `Recommended:` line, a recommendation naming a letter not offered, a missing `Risk:` or `Flagged:` line, a line over 200 characters) and either holding a file path, a hash or the agent's own state key.
 
+**What a run sends by itself.** `run.py` prints one line when a merge of the run is recorded and calls `ask notify` with it: ids, the
+item's title and a count. It reads the exit status and nothing the slot prints, and stops the slot after 60 seconds. A
+slot that fails or hangs costs one printed line, changes neither the record nor the exit status, and isn't called again
+for that merge. A slot that isn't there, or answers `3`, costs nothing. What was told is marked in
+`.trampo/state/proof/told/`, on this machine only. A merge is told by the call that records it, so another machine tells it a
+second time only when it records the same merge before the two have synced.
+
 **The records.** The slot, and nothing else, appends JSON lines to `.trampo/state/ask/<profile>.jsonl` in the
 workspace. Sessions read them and the gate hook refuses a session's write to them. An agent reads the replies it waits for from these records after it calls `poll`, never from `poll`'s rows alone: a poll prints only what the records lack, so a reply another agent's poll fetched first is in the records and not in its rows.
 

@@ -3009,7 +3009,7 @@ class Foundation(World):
         self.assertTrue(agent.tell(self.bot, 'card-agent', ['k1'], 'a day later', now + agent.DAY + 1))
         self.assertEqual(len(notes()), 2)
 
-    def test_every_notice_is_one_line_that_names_its_sender_and_no_other_code_sends_one(self):
+    def test_every_notice_of_an_agent_is_one_line_that_names_its_sender_and_beside_it_only_a_run_sends_one(self):
         import re
         agent.notify(self.bot, 'card-agent', 'W-1 FAIL\nthe whole item body\n' + 'x' * 2000)
         told = run.slot_rows(self.lead, 'ask', 'sim-notes')[-1]['text'].strip()
@@ -3017,8 +3017,9 @@ class Foundation(World):
         self.assertNotIn('\n', told)
         self.assertLessEqual(len(told), agent.NOTICE_CHARS)
         scripts = [f for f in [*HERE.glob('*.py'), *HERE.parents[1].glob('modules/*/scripts/*.py')] if not f.name.startswith('test_')]
-        senders = {f.name: len(re.findall(r"'ask',\s*'notify'", f.read_text())) for f in scripts}
-        self.assertEqual({k: v for k, v in senders.items() if v}, {'agent.py': 1})
+        senders = {f.name: len(re.findall(r"'ask',\s*\[?'notify'", f.read_text())) for f in scripts}
+        self.assertEqual({k: v for k, v in senders.items() if v}, {'agent.py': 1, 'run.py': 1})
+        self.assertIn("'ask', ['notify'", inspect.getsource(run.notify))
         self.assertIn("'ask', 'notify'", inspect.getsource(agent.post))
         users = {(f.name, getattr(top, 'name', 'top level')) for f in scripts for top in ast.parse(f.read_text()).body for n in ast.walk(top)
                  if (isinstance(n, ast.Name) and n.id == 'post' and f.name == 'agent.py') or (isinstance(n, ast.Attribute) and n.attr == 'post')

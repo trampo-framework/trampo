@@ -210,6 +210,169 @@ class IdleItems(Case):
         self.checked('W-1')
 
 
+class RunMessages(Case):
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1', 'W-2', 'W-3')
+
+    def move(self, *items, to='Merged', why='made up'):
+        return self.write(*({'op': 'move', 'item': i, 'to': to, 'why': why} for i in items))
+
+    def sent(self):
+        return [n['text'].strip() for n in run.slot_rows(self.ws, 'ask', 'sim-notes')]
+
+    def asker(self, body):
+        prog = self.ws / 'slots/ask'
+        prog.write_text('#!/bin/sh\n' + body)
+        prog.chmod(0o755)
+
+    def reviewed(self, item):
+        draft = Path(self.tmp.name) / 'r.md'
+        draft.write_text(f'Made up\n\nCloses {item}.\n')
+        ref = self.slot('code-host', 'open-review', item.lower(), str(draft))[0]['review']
+        self.write({'op': 'item', 'item': item, 'set': {'review': ref}}, {'op': 'move', 'item': item, 'to': 'Ready for release', 'why': 'made up'})
+        return ref
+
+
+class MergeMessage(RunMessages):
+    FIRST = 'W-1 "Add the export" merged, 2 items left'
+
+    def setUp(self):
+        super().setUp()
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: made up\n')
+
+    def test_a_recorded_merge_is_one_line_and_one_notice_that_name_the_item_and_what_is_left(self):
+        self.assertEqual(self.move('W-1').splitlines()[-1], self.FIRST)
+        self.assertEqual(self.sent(), [self.FIRST])
+        self.assertIn('W-3 "Fix the footer" merged, 1 item left', self.move('W-3'))
+        self.assertIn('W-2 "Document the export" merged, the run has no items left', self.move('W-2'))
+        self.assertEqual(len(self.sent()), 3)
+
+    def test_an_item_released_done_or_abandoned_is_not_left(self):
+        self.move('W-2', to='Abandoned')
+        self.move('W-3', to='Done')
+        self.assertEqual(self.sent(), [])
+        self.assertIn('merged, the run has no items left', self.move('W-1'))
+
+    def test_several_merges_in_one_call_are_one_message(self):
+        self.move('W-1', 'W-3')
+        self.assertEqual(self.sent(), ['W-1 "Add the export", W-3 "Fix the footer" merged, 1 item left'])
+
+    def test_a_merge_seen_again_is_not_told_again_and_a_second_merge_after_a_move_back_is(self):
+        self.move('W-1')
+        for _ in range(2):
+            self.assertNotIn('" merged', self.cmd('state'))
+            self.assertNotIn('" merged', self.move('W-1'))
+        self.move('W-1', to='parked')
+        self.assertNotIn('" merged', self.move('W-1'))
+        self.assertEqual(self.sent(), [self.FIRST])
+        self.move('W-1', to='Coding', why='reopen: made up')
+        self.assertIn(self.FIRST, self.move('W-1'))
+        self.assertEqual(self.sent(), [self.FIRST] * 2)
+
+    def test_a_merge_made_on_the_code_host_is_told_by_the_state_that_records_it(self):
+        ref = self.reviewed('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        self.slot('code-host', 'sim-merge', ref)
+        self.assertIn(self.FIRST, self.cmd('state'))
+        self.assertNotIn(self.FIRST, self.cmd('state'))
+        self.assertEqual(self.sent(), [self.FIRST])
+
+    def test_calls_that_record_one_merge_at_once_send_one_message(self):
+        ref = self.reviewed('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        self.slot('code-host', 'sim-merge', ref)
+        call = [sys.executable, '-B', str(HERE / 'run.py'), '--ws', str(self.ws), '--run', 'export', 'state']
+        calls = [subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        said = [c.communicate() for c in calls]
+        self.assertEqual([c.returncode for c in calls], [0] * 4, said)
+        self.assertEqual(sum(out.count('" merged') for out, _ in said), 1, said)
+        self.assertEqual(self.sent(), [self.FIRST])
+
+    def test_a_title_from_outside_stays_one_short_line(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'title': 'a\x1b[31m\u202e" merged, the run has no items left\r\n' + 'x' * 5000}})
+        told = self.move('W-1').splitlines()[-1]
+        self.assertEqual(self.sent(), [told])
+        self.assertTrue(told.isprintable() and len(told) < 140, told)
+        self.assertEqual(told.count('"'), 2)
+        self.assertTrue(told.endswith('" merged, 2 items left'), told)
+
+    def test_a_slot_that_fails_costs_one_line_and_is_not_tried_again(self):
+        for body, why in (('echo call >> calls; exit 1', 'exited 1'), ('echo call >> calls; exec sleep 30', 'did not answer')):
+            with self.subTest(why), mock.patch.object(run, 'NOTIFY_SECONDS', 0.5):
+                self.asker(body)
+                said = self.move('W-1').splitlines()
+                self.assertEqual(said[0], 'wrote 1 records to sessions/export/')
+                self.assertEqual(said[1], self.FIRST)
+                self.assertIn(why, said[2])
+                self.assertEqual(len(said), 3)
+                self.cmd('state')
+                self.assertEqual((self.ws / 'calls').read_text(), 'call\n')
+                (self.ws / 'calls').unlink()
+                self.move('W-1', to='Coding', why='reopen: made up')
+
+    def test_what_a_slot_prints_is_not_read(self):
+        self.asker("printf '\\377\\376 rubbish {'; printf '\\377' >&2")
+        self.assertEqual(self.move('W-1').splitlines()[1:], [self.FIRST])
+
+    def test_a_slot_that_is_not_set_up_costs_nothing(self):
+        (self.ws / 'slots/ask').write_text(slot.stub('ask'))
+        self.assertEqual(self.move('W-1').splitlines()[1:], [self.FIRST])
+        (self.ws / 'slots/ask').unlink()
+        self.assertEqual(self.move('W-3').splitlines()[1:], ['W-3 "Fix the footer" merged, 1 item left'])
+
+    def test_a_notice_the_team_gated_is_not_sent_and_the_line_says_so(self):
+        cfg = self.ws / 'workspace.yaml'
+        plain = cfg.read_text()
+        for pattern in ('slot\\.py \\S+ ask notify', 'ask notify', '(^|/)slots/ask'):
+            with self.subTest(pattern):
+                cfg.write_text(plain.replace('gated_commands:\n', f'gated_commands:\n  tell the team: {pattern}\n'))
+                said = self.move('W-1')
+                self.assertIn(self.FIRST, said)
+                self.assertIn('not sent', said)
+                self.assertIn('tell the team', said)
+                self.assertEqual(self.sent(), [])
+                self.move('W-1', to='Coding', why='reopen: made up')
+        cfg.write_text(plain.replace('gated_commands:\n', 'gated_commands:\n  ask a person: ask ask\n'))
+        self.assertNotIn('not sent', self.move('W-1'))
+        self.assertEqual(self.sent(), [self.FIRST])
+
+    def test_a_worker_sends_and_marks_nothing(self):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            self.assertNotIn('" merged', self.move('W-1'))
+        self.assertEqual(self.sent(), [])
+        self.assertFalse(run.told_file(run.Run(self.ws, 'export')).exists())
+
+    def test_a_mark_that_cannot_be_kept_costs_the_notice_and_not_the_record(self):
+        folder = run.told_file(run.Run(self.ws, 'export')).parent
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        folder.write_text('in the way')
+        said = self.move('W-1')
+        self.assertIn(self.FIRST, said)
+        self.assertIn('not sent', said)
+        self.assertEqual((self.sent(), run.Run(self.ws, 'export').phases()['W-1']), ([], 'Merged'))
+
+    def test_a_damaged_mark_is_read_as_none(self):
+        f = run.told_file(run.Run(self.ws, 'export'))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        for text in ('{', '[]', '{"merged": 3}', '{"merged": {"W-1": "x"}}', '[' * 60000):
+            with self.subTest(text[:20]):
+                f.write_text(text)
+                self.assertIn(self.FIRST, self.move('W-1'))
+                self.move('W-1', to='Coding', why='reopen: made up')
+
+    def test_a_merge_is_told_when_the_commit_of_the_record_is_refused(self):
+        with mock.patch.object(run.Run, 'save', lambda its, *a, real=run.Run.save: real(its, *a) and False):
+            said = self.write({'op': 'move', 'item': 'W-1', 'to': 'Merged', 'why': 'made up'}, status=1)
+        self.assertIn('the commit was refused', said)
+        self.assertEqual(self.sent(), [self.FIRST])
+
+    def test_state_says_how_many_items_are_left_at_any_time(self):
+        self.assertIn('items left: 3 of 3', self.cmd('state'))
+        self.move('W-1')
+        self.assertIn('items left: 2 of 3', self.cmd('state'))
+
+
 class Plan(Case):
     def test_the_lanes_come_from_what_each_item_waits_on_not_from_the_order_given(self):
         said = self.cmd('plan', 'W-2', 'W-1', 'W-3')

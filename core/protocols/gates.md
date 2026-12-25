@@ -7,7 +7,10 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
 ## What is gated
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the words
-  of a shell command (`send to a client: slot\.py \S+ ask notify`). A matching command waits for a yes.
+  of a shell command (`send to a client: slot\.py \S+ ask notify`). A matching command waits for a yes. `run.py` sends its
+  own message on a merge without such a command, so it looks at the patterns itself: while one matches the
+  call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
+  question that `run.py publish` puts through `ask ask` is not compared with the patterns.
 - **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`, `findings/`,
   `.claude/hooks/`, `.claude/agents/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do,

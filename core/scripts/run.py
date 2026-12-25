@@ -6,6 +6,8 @@
                                                 worker has ended, runs without the gate hook or waits for its work
                                                 area to be claimed, or was stopped by a usage limit, with what to do
                                                 about it, and the finished worktrees
+                                                (state, write and merge end with one line for the merges they recorded,
+                                                and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start and that its hooks would find
@@ -69,6 +71,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from datetime import datetime, timezone
@@ -279,7 +282,10 @@ class Run:
     def save(self, ledger, log, register, message):
         self.dir.mkdir(parents=True, exist_ok=True)
         for name, text in self.render(ledger, log, register).items():
-            self.files[name].write_text(text, encoding='utf-8')
+            # whole or not at all: another call that reads a half-written ledger would count the items left wrong
+            new = self.files[name].with_name(f'.{name}.{os.getpid()}.tmp')
+            new.write_text(text, encoding='utf-8')
+            os.replace(new, self.files[name])
         if common.storage_of(self.ws) == 'git':
             paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
             return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
@@ -573,7 +579,7 @@ def state(run, item=None):
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
-    lines.append(f'open blockers: {len(opened)}')
+    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', f'open blockers: {len(opened)}']
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
     for i, row in ledger.items():
         phase = phases.get(i, 'Open')
@@ -2040,6 +2046,147 @@ def record_merges(run):
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
 
 
+def items_left(run):
+    phases = run.phases()
+    return [i for i in run.ledger() if phases.get(i) not in (*PERSONS, 'Abandoned')]
+
+
+def merges(run):
+    # an item parked after its merge and moved back was merged once
+    count, merged = collections.Counter(), set()
+    for _, item, _, to, _ in run.moves():
+        if to == 'Merged' and item not in merged:
+            count[item] += 1
+        if to in PERSONS:
+            merged.add(item)
+        elif to in LADDER or to == 'Open':
+            merged.discard(item)
+    return count
+
+
+def titled(run, item):
+    title = shown(run.ledger().get(item, {}).get('title') or '', 80).replace('"', "'")
+    return shown(item, 60) + (f' "{title}"' if title else '')
+
+
+def told_file(run):
+    # kept from workers, and never shared through git
+    return common.proof_dir(run.ws) / 'told' / f'{run.name}.json'
+
+
+TOLD_LOCK_SECONDS = 5
+
+
+def keep_told(run, change):
+    f = told_file(run)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.with_name(f'{run.name}.lock').open('a') as lock:
+        until = time.monotonic() + TOLD_LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(0.05)
+        try:
+            told = json.loads(common.read_record(f) or '{}')
+        except (ValueError, RecursionError):
+            told = {}
+        told = told if isinstance(told, dict) else {}
+        before = json.dumps(told)
+        out = change(told)
+        if json.dumps(told) != before and not common.write_record(f, json.dumps(told)):
+            raise OSError(f'{f} could not be written')
+        return out
+
+
+NOTIFY_SECONDS = 60
+
+
+def notice_gate(ws, note):
+    # by the pattern alone: a yes or a grant is for a command a person saw, and nobody sees this one
+    import hooks
+    calls = [f'{start} {note}' for start in (f'python3 -B {hooks.SLOT_RUNNER} {ws} ask notify', 'slot.py . ask notify', 'slots/ask notify')]
+    return next((gate for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws) if any(map(pattern.search, calls))), None)
+
+
+def notify(run, line):
+    # returns why the line did not go out, and nothing when it did or no slot is set up
+    import slot
+    prog = Path(run.ws) / 'slots' / 'ask'
+    if not prog.is_file():
+        return None
+    folder = told_file(run).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=folder, prefix='notice-', suffix='.txt') as note:
+        note.write(line + '\n')
+        note.flush()
+        gate = notice_gate(run.ws, note.name)
+        why = (gate and f'"{shown(gate, 80)}" is a gated action, and a script has no yes for it') or common.path_problem(
+            run.ws, 'slots/ask') or slot.not_agents(run.ws, 'ask', ['notify', note.name])
+        if why:
+            return why
+        try:
+            code = subprocess.run([str(prog), 'notify', note.name], cwd=run.ws, timeout=NOTIFY_SECONDS, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except subprocess.TimeoutExpired:
+            return f'the ask slot did not answer in {NOTIFY_SECONDS} seconds'
+    return None if code in (0, slot.NOT_FILLED) else f'the ask slot exited {code}'
+
+
+def send(run, line):
+    # never raises: what the caller did must not fail on it
+    try:
+        why = notify(run, line)
+    except (Exception, SystemExit) as e:
+        why = shown(str(e) or type(e).__name__, 160)
+    if why:
+        print(f'that line was not sent through the ask slot, or may not have been: {why}. It is not tried again', flush=True)
+
+
+def tell_merges(run, before):
+    # never raises: the move is recorded already
+    try:
+        now = merges(run)
+        new = [i for i in now if now[i] > before[i]]
+        if not new or os.environ.get(WORKER_ENV):
+            return
+
+        def fresh(told):
+            seen = told['merged'] if isinstance(told.get('merged'), dict) else {}
+            out = [i for i in new if not (isinstance(seen.get(i), int) and seen[i] >= now[i])]
+            told['merged'] = {**seen, **{i: now[i] for i in out}}
+            return out
+        try:
+            new, unkept = keep_told(run, fresh), ''
+        except OSError as e:
+            unkept = f'that line was not sent through the ask slot, since it could then be sent twice: no mark of it can be kept ({shown(e, 160)})'
+        if not new:
+            return
+        left = len(items_left(run))
+        line = (f"{', '.join(titled(run, i) for i in new)} merged, "
+                + (f"{left} item{'' if left == 1 else 's'} left" if left else 'the run has no items left'))
+        print(line, flush=True)
+        if unkept:
+            print(unkept, flush=True)
+        else:
+            send(run, line)
+    except Exception as e:
+        print(f'whether an item merged could not be told ({shown(str(e) or type(e).__name__, 160)}): run.py state says where each one is')
+
+
+@contextlib.contextmanager
+def merges_told(run):
+    before = merges(run)
+    try:
+        yield
+    finally:
+        # last, so that a slot that hangs holds up nothing else
+        tell_merges(run, before)
+
+
 def record_spawns(run, items, closing=False):
     # never raises: what the caller does must not fail on it
     out = []
@@ -2420,34 +2567,37 @@ def main(argv=None):
                 print(f"step {n}: {', '.join(lane)}")
             print('Show the person these lanes, the shared surfaces and the first dispatch, and wait for their word.')
         elif a.cmd == 'state':
-            merged = record_merges(run)
-            print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
+            with merges_told(run):
+                merged = record_merges(run)
+                print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]), flush=True)
         elif a.cmd == 'write':
             raw = sys.stdin.read() if a.file == '-' else Path(a.file).read_text(encoding='utf-8')
             try:
                 batch = json.loads(raw)
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
-            skipped, before = [], run.moves()
-            if not run.save(*apply(run, batch, skipped), str(batch['message'])):
-                raise Refused('the files were written but the commit was refused: commit them by path')
-            for r in batch['records']:
-                if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
-                    write_sheet(run, str(r['item']))
-                if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
-                    outward.release(run.ws, item=str(r['item']))
-            for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
-                if run.phases().get(item) in CLOSED:
-                    left, unread = unbind(run.ws, run.name, item)
-                    for f in left:
-                        print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
-                    for f in unread:
-                        print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
-            print('\n'.join([*skipped, *batched(before, run.moves()), f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
+            with merges_told(run):
+                skipped, before = [], run.moves()
+                if not run.save(*apply(run, batch, skipped), str(batch['message'])):
+                    raise Refused('the files were written but the commit was refused: commit them by path')
+                for r in batch['records']:
+                    if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
+                        write_sheet(run, str(r['item']))
+                    if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
+                        outward.release(run.ws, item=str(r['item']))
+                for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
+                    if run.phases().get(item) in CLOSED:
+                        left, unread = unbind(run.ws, run.name, item)
+                        for f in left:
+                            print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
+                        for f in unread:
+                            print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
+                print('\n'.join([*skipped, *batched(before, run.moves()), f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':
-            print('\n'.join(merge(run, a.item)))
+            with merges_told(run):
+                print('\n'.join(merge(run, a.item)), flush=True)
         elif a.cmd == 'dispatch':
             print(dispatch(run, a.item, a.brief, a.worktree))
             for warning in filter(None, [*low_space(a.worktree), env_warning(worker_config(run.ws))]):

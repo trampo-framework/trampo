@@ -15,6 +15,8 @@ Run `state` each tick and after each wake: a worker that dies writes no event an
 
 When `state` or `wait` says that a usage limit stopped a worker, do what the line says: nothing before the reset unless a person lifted the limit, then a message to that session to go on from its record. Never dispatch the item to a second worker. Keep a `wait` running in the background while a worker runs: it is what wakes you when the limit stopped you too. On each wake, start the next `wait` before anything else, with the `--since` the last one printed.
 
+When `state`, `write` or `merge` ends with a line that an item merged and how many are left, say that line to the owner in your next answer. The script sends it through the `ask` slot itself, so don't send it again. Asked for the run's status, run `state`: it says how many items are left and where each one is.
+
 When a report names a process that stayed up, you stop it, since its worker can't: look at what it is, then stop it by its process id, as `modes/run.md` says.
 
 After this session restarts, run `state` before anything else. Your address is new, so your running workers take your messages as data, and `state` prints under each one the commands that replace it with a worker that follows you, and the line a person can type in it instead. `state` goes on saying it after a person has typed that line: leave that worker alone. Replace only a worker you must send a message; the others finish and report through their files.

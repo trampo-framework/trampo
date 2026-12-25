@@ -65,6 +65,10 @@ also for a parked item. Find the worker's session and write its id in the item's
 that none runs, type the printed command that says it is gone: the ledger keeps who said so and when. When you do not know, ask the person. At its end `state` lists the worktrees of finished items with what each holds and the command that removes it: show the person the list when space is low, and remove none unasked. Read the phase log. Read each worker's report, and `run.py publish` each one that handed something
 over. Read the items from the tracker. Sweep the open review requests in a helper that returns a digest. Update the register and dispatch what is now free. When nothing is free and nothing changed, the tick is over: do not poll by hand, the background wait wakes you.
 
+## What the owner hears
+
+When a merge is recorded, `run.py state`, `write` or `merge` ends with one line: `<item> "<title>" merged, <n> items left`. Say that line to the owner in your next answer: in this session that is the message. The script also sends it with `ask notify` when the team has set up the `ask` slot, once for each merge, so never send it yourself. When a line under it says that it was not sent, tell the owner so and leave it. `state` says at any time how many items are left.
+
 ## A process a worker left running
 
 A worker's sandbox can't stop a process that an earlier command started, so its report names one that stays up, with its process id, port and folder. Take a look at what it is first (`ps -p <id> -o pid,lstart,command`, and `lsof -a -p <id> -d cwd` for its folder): when it is the process the report names, stop it by its process id, never by pattern. When it isn't, or you can't tell, leave it and ask the person: the id may belong to another program by now.
