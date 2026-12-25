@@ -43,6 +43,13 @@ Where things are written, in what shape, and what is checked.
   nothing; no slot is called and nothing is fetched or shared under it, and `wait`, `follow`, the hooks and `event.py report`
   don't take it. Its limits: two copies of the workspace, on two machines or one, are merged by git; a sync and an edit by hand don't wait for it;
   and where no lock can be made (a file system without locks, a state folder that can't be written) a call goes on without it and says so.
+  With a state folder that can't be written, `plan` and a `write` with an item record still exit 1 and write nothing, since the run's name can't be noted there.
+  Each of the three files is written in full beside the old one and then takes its place, so a call that is killed leaves it as it was or
+  as it should be, and a reader sees a whole file. It keeps its rights, and a link stays a link. All three are ready before the first is
+  replaced: a file or folder that can't be written is refused by name, and the refusal says which files, if any, are written. They are replaced in
+  the order `blockers.md`, `run-ledger.md`, `phase-log.md`. After a call that died between two, read `run.py state` and write again what is
+  missing: a blocker can be there for an item that is not parked yet, and the next saved change commits it. What a dead call leaves is a folder
+  `.<file>.<letters>.saving` that git ignores; a save more than an hour later removes it.
   Another git process in the workspace can still make git refuse the commit: the change is then in the files, `write` says
   so and exits 1, the others say nothing, and the run's next saved change commits it too.
 - A record is written as things happen. Anything sent or run on a yes is kept word for word under Approved text.

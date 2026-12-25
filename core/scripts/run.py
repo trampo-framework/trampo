@@ -336,17 +336,57 @@ class Run:
             finally:
                 WRITING.discard(me)
 
+    def put(self, texts):
+        drafts, done = {}, []
+        with contextlib.ExitStack() as stack:
+            try:
+                for name in SAVE_ORDER:
+                    self.dir.mkdir(parents=True, exist_ok=True)
+                    drafts[name] = draft(stack, Path(os.path.realpath(self.files[name])), texts[name])
+                for name in SAVE_ORDER:
+                    os.replace(*drafts[name])
+                    done.append(f'sessions/{self.name}/{name}.md')
+            except OSError as e:
+                raise Refused(f'sessions/{self.name}/{name}.md cannot be written ({e.strerror or e}): '
+                              + (f"{' and '.join(done)} {'is' if len(done) == 1 else 'are'} written, the rest is not: read them with run.py state "
+                                 'and write again what is missing' if done else 'nothing was written to the records of the run')) from None
+
     def save(self, ledger, log, register, message):
         with self.writing():
             self.readable()
-            self.dir.mkdir(parents=True, exist_ok=True)
-            for name, text in self.render(ledger, log, register).items():
-                self.files[name].write_text(text, encoding='utf-8')
+            self.put(self.render(ledger, log, register))
             if common.storage_of(self.ws) == 'git':
                 paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
                 return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
                                                                         or common.git(self.ws, 'commit', '-q', '-m', message, '--', *paths)[0])
             return True
+
+
+# a call that dies between two leaves a blocker for an item not yet parked, never a parked item that nothing holds
+SAVE_ORDER = ('blockers', 'run-ledger', 'phase-log')
+DRAFT_SECONDS = 3600
+
+
+def draft(stack, target, text):
+    # beside the file, as a rename needs one file system, and in a folder git ignores, as a dead call leaves it there
+    for old in target.parent.glob(f'.{target.name}.*.saving'):
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > DRAFT_SECONDS:
+                shutil.rmtree(old)
+    there = target.exists()
+    if there:
+        target.open('r+b').close()
+    folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=f'.{target.name}.', suffix='.saving', dir=target.parent,
+                                                                  ignore_cleanup_errors=True)))
+    (folder / '.gitignore').write_text('*\n', encoding='utf-8')
+    new = folder / 'draft'
+    with new.open('w', encoding='utf-8') as out:
+        if there:
+            shutil.copystat(target, new)
+            with contextlib.suppress(OSError):
+                os.chown(new, -1, target.stat().st_gid)
+        out.write(text)
+    return new, target
 
 
 WRITER_SECONDS = 10
