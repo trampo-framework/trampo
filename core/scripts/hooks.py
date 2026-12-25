@@ -2677,6 +2677,28 @@ def bare_asks(text):
     return [(n, it) for n, it in enumerate(needs_you_items(block), 1) if ASK.search(it) and not REASONED.search(it)] if block else []
 
 
+NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?nothing\b', re.I)
+HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|nothing (but|except|beyond|other than))\b|\?', re.I)
+
+
+def says_nothing(block):
+    answer, *rest = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n').split('\n')
+    listed = list(itertools.takewhile(str.strip, rest)) if rest and re.match(LIST_ITEM, rest[0]) else []
+    return bool(NOTHING.match(answer)) and not any(HOLDS.search(line) or ASK.search(line) for line in (answer, *listed))
+
+
+def idle_items(ws, data):
+    here = common.active(ws, data.get('session_id'))
+    if not here or here[1] != 'run':
+        return []
+    import parts
+    import run
+    if parts.off(ws, 'mode-run'):
+        return []
+    # each item named costs git calls, and one more than the text names is enough to say that there are more
+    return list(itertools.islice(run.idle(run.Run(ws, subject_of(ws, here[0]))), IDLE_NAMED + 1))
+
+
 def last_text(data):
     # the event's own copy first: the transcript can trail it by a turn
     if str(data.get('last_assistant_message') or '').strip():
@@ -2701,6 +2723,9 @@ def last_text(data):
 
 LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
 MISSING_FIX = 'A controller\'s turn ends with a "Needs you" block: the decisions it waits on, or "Needs you: nothing".'
+IDLE_NAMED = 3
+IDLE_FIX = ('{} could start and no worker of this run is at work, so "Needs you: nothing" leaves the run standing still. '
+            'Dispatch one, or say in "Needs you" what holds it.')
 LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
             'then the "Needs you" block second carrying each decision (or "Needs you: nothing"), then the detail below.')
 
@@ -2726,16 +2751,24 @@ def needs_you_in(ws, data):
     missing = not block and not late and bool(text.strip()) and (common.active(ws, data.get('session_id')) or (0, None))[1] == 'run'
     if not block and not late and not missing:
         return None
+    idle = []
+    if block and says_nothing(block):
+        try:
+            idle = limited(MARK_SECONDS, lambda: idle_items(ws, data))
+        except (Exception, OutOfTime) as e:
+            common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'idle', 'error': type(e).__name__})
     bad, retry = bare_asks(text), bool(data.get('stop_hook_active'))
-    blocked = bool(bad or late or missing) and not retry and mode == 'block'
+    blocked = bool(bad or late or missing or idle) and not retry and mode == 'block'
     common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry,
                          'items': len(needs_you_items(block)) if block else 0,
-                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'pass', 'blocked': blocked})
+                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'idle' if idle else 'pass', 'blocked': blocked})
     if not blocked:
         return None
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
     said = [LATE_FIX] if late else [MISSING_FIX] if missing else []
     said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
+    more = ' and more' if idle[IDLE_NAMED:] else ''
+    said += [IDLE_FIX.format(', '.join(shown(i, 60) for i in idle[:IDLE_NAMED]) + more)] if idle else []
     return {'block': '\n\n'.join(said)}
 
 
