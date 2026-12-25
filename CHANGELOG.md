@@ -26,6 +26,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   It also says no where the gate refuses every typed yes: a skill with a name the gate rejects, and a control file on a
   shared folder.
   **Upgrade:** nothing to set.
+- `run.py state` no longer offers an item for dispatch while a worker of it runs or that cannot be told, which `dispatch`
+  refuses (issue #429). It prints the command that records the worker's id with the move to Coding. It doesn't fill in the
+  id: the command holds `SESSION_ID`, which `run.py write` now refuses as a worker. An item whose worker ended or is gone
+  is offered as before. An item just dispatched is not offered again before its worker is seen or said to be gone. The
+  line that names an item that could start leaves out one whose worker may still run. **Upgrade:** nothing to set.
 
 ## [0.18.0] - 2026-12-25
 
