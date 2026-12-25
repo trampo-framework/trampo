@@ -5,7 +5,10 @@
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
                                                 worker has ended, runs without the gate hook or waits for its work
                                                 area to be claimed, or was stopped by a usage limit, with what to do
-                                                about it, and the finished worktrees
+                                                about it, the finished worktrees, how many items are left, and an item
+                                                that could start while no worker is at work, with since when
+                                                (state, write and merge end with one line for the merges they recorded,
+                                                and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
   run.py --ws W --run R dispatch ITEM --brief F --worktree DIR
                                                 check the item may start and that its hooks would find
@@ -25,7 +28,9 @@
                                                 block until a worker's turn ends, until about two minutes after the reset
                                                 of a usage limit that stopped one, or for N minutes (50), which do not end
                                                 it while a worker waits for such a reset; while a limit stops the session
-                                                that runs it, until about two minutes after that reset. Run it in the
+                                                that runs it, until about two minutes after that reset. It also ends, once
+                                                for each stall, when an item could start, no worker is at work and no record
+                                                of the run has changed for run: stall_minutes (30, 0 for never). Run it in the
                                                 background: its end wakes that session. T is the time the last wait printed,
                                                 and one in the future is refused
 
@@ -59,6 +64,7 @@ import collections
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import contextlib
@@ -69,6 +75,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from datetime import datetime, timezone
@@ -608,7 +615,7 @@ def state(run, item=None):
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
-    lines.append(f'open blockers: {len(opened)}')
+    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run), f'open blockers: {len(opened)}']
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
     for i, row in ledger.items():
         phase = phases.get(i, 'Open')
@@ -2075,6 +2082,245 @@ def record_merges(run):
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
 
 
+STALL_MINUTES = 30
+
+
+def stall_minutes(cfg):
+    said = cfg.get('stall_minutes', STALL_MINUTES)
+    if re.fullmatch(r'[0-9]{1,6}', str(said)):
+        return int(said), None
+    return STALL_MINUTES, (f'run: stall_minutes is "{shown(said, 40)}", and it takes whole minutes, or 0 for no word of a stall: '
+                           f'{STALL_MINUTES} counts until a person fixes it')
+
+
+def record_files(run):
+    return [f for f in (*run.files.values(), run.dir / 'readiness.md') if f.is_file()]
+
+
+def record_digest(run):
+    return hashlib.sha256(json.dumps([(f.name, f.read_text(encoding='utf-8', errors='replace')) for f in record_files(run)]).encode()).hexdigest()
+
+
+def unchanged(run):
+    # the time is kept with the digest: a sync or a write of the same text gives a file a new time and changes nothing
+    now, digest = time.time(), record_digest(run)
+    newest = min([now, max((f.stat().st_mtime for f in record_files(run)), default=now)])
+
+    def look(told):
+        was = told.get('still')
+        same = (isinstance(was, dict) and was.get('digest') == digest and type(was.get('since')) in (int, float)
+                and math.isfinite(was['since']))
+        # never ahead of the clock, which may have been set back since
+        told['still'] = {'digest': digest, 'since': min(was['since'], now) if same else newest, 'told': same and was.get('told') is True}
+        return told['still']
+    if os.environ.get(WORKER_ENV):
+        return {'digest': digest, 'since': newest, 'told': True}
+    return keep_told(run, look)
+
+
+def could_start(run):
+    # for `state`, which says the rest also when this cannot be told
+    try:
+        item = next(idle(run), None)
+        if not item:
+            return []
+        try:
+            since = unchanged(run)['since']
+        except OSError:
+            since = max(f.stat().st_mtime for f in record_files(run))
+    except Exception:
+        return []
+    return [f'{shown(item, 60)} could start and no worker is at work: no record of the run has changed since {at_second(since)}']
+
+
+def at_second(moment):
+    return datetime.fromtimestamp(moment, timezone.utc).strftime(common.TS)
+
+
+def stalled(run, minutes):
+    # returns the line for the one call that marks the stall as told
+    if not minutes or os.environ.get(WORKER_ENV):
+        return None
+
+    def claim(told):
+        now = told.get('still')
+        if not isinstance(now, dict) or now.get('digest') != still['digest'] or now.get('told'):
+            return False
+        now['told'] = True
+        return True
+    try:
+        fresh = Run(run.ws, run.name)
+        still = unchanged(fresh)
+        if still['told'] or time.time() - still['since'] < minutes * 60:
+            return None
+        item = next(idle(fresh), None)
+        if not item or record_digest(fresh) != still['digest'] or not keep_told(fresh, claim):
+            return None
+        return (f'{titled(fresh, item)} could start, no worker is at work and no record of the run has changed since '
+                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say in "Needs you" what holds it')
+    except Exception:
+        # the wait still ends for a worker's turn or its minutes, and `state` says the same facts
+        return None
+
+
+def items_left(run):
+    phases = run.phases()
+    return [i for i in run.ledger() if phases.get(i) not in (*PERSONS, 'Abandoned')]
+
+
+def merges(run):
+    # an item parked after its merge and moved back was merged once
+    count, merged = collections.Counter(), set()
+    for _, item, _, to, _ in run.moves():
+        if to == 'Merged' and item not in merged:
+            count[item] += 1
+        if to in PERSONS:
+            merged.add(item)
+        elif to in LADDER or to == 'Open':
+            merged.discard(item)
+    return count
+
+
+def titled(run, item):
+    # a title comes from outside, and in a chat these three call people or make a link
+    title = shown(re.sub('[@<>]', ' ', run.ledger().get(item, {}).get('title') or ''), 80).replace('"', "'")
+    return shown(item, 60) + (f' "{title}"' if title else '')
+
+
+def told_file(run):
+    # kept from workers, and never shared through git
+    return common.proof_dir(run.ws) / 'told' / f'{run.name}.json'
+
+
+TOLD_LOCK_SECONDS = 5
+
+
+def keep_told(run, change):
+    f = told_file(run)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.with_name(f'{run.name}.lock').open('a') as lock:
+        until = time.monotonic() + TOLD_LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(0.05)
+        try:
+            told = json.loads(common.read_record(f) or '{}')
+        except (ValueError, RecursionError):
+            told = {}
+        told = told if isinstance(told, dict) else {}
+        before = json.dumps(told)
+        out = change(told)
+        if json.dumps(told) != before and not common.write_record(f, json.dumps(told)):
+            raise OSError(f'{f} could not be written')
+        return out
+
+
+NOTIFY_SECONDS = 60
+
+
+def notice_gate(ws, note):
+    # by the pattern alone: a yes or a grant is for a command a person saw, and nobody sees this one
+    import hooks
+    runner = f'{hooks.SLOT_RUNNER} {ws} ask notify'
+    calls = [f'{start} {note}' for start in (f'python3 -B {runner}', f'python3 {runner}', 'slot.py . ask notify', 'slots/ask notify')]
+    return next((gate for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws) if any(map(pattern.search, calls))), None)
+
+
+def notify(run, line):
+    # returns why the line did not go out, and nothing when it did or no slot is set up
+    import slot
+    prog = Path(run.ws) / 'slots' / 'ask'
+    if not prog.is_file():
+        return None
+    folder = told_file(run).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=folder, prefix='notice-', suffix='.txt') as note:
+        note.write(line + '\n')
+        note.flush()
+        gate = notice_gate(run.ws, note.name)
+        why = (gate and f'"{shown(gate, 80)}" is a gated action, and a script has no yes for it') or common.path_problem(
+            run.ws, 'slots/ask') or slot.not_agents(run.ws, 'ask', ['notify', note.name])
+        if why:
+            return why
+        try:
+            code = subprocess.run([str(prog), 'notify', note.name], cwd=run.ws, timeout=NOTIFY_SECONDS, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except subprocess.TimeoutExpired:
+            return f'the ask slot did not answer in {NOTIFY_SECONDS} seconds'
+    return None if code in (0, slot.NOT_FILLED) else f'the ask slot exited {code}'
+
+
+def say(line=''):
+    # with no line it only flushes; a reader that is gone costs neither the notice nor the exit status
+    try:
+        print(line, end='\n' if line else '', flush=True)
+    except OSError:
+        with contextlib.suppress(Exception):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except ValueError:
+        pass
+
+
+def send(run, line):
+    # never raises: what the caller did must not fail on it
+    try:
+        why = notify(run, line)
+    except (Exception, SystemExit) as e:
+        why = shown(str(e) or type(e).__name__, 160)
+    if why:
+        say(f'that line was not sent through the ask slot, or may not have been: {why}. It is not tried again')
+
+
+def tell_merges(run, before):
+    # never raises: the move is recorded already
+    try:
+        now = merges(run)
+        new = [i for i in now if now[i] > before[i]]
+        if not new or os.environ.get(WORKER_ENV):
+            return
+        # read first: once marked, nothing may keep the line from going out
+        names, left = {i: titled(run, i) for i in new}, len(items_left(run))
+
+        def fresh(told):
+            seen = told['merged'] if isinstance(told.get('merged'), dict) else {}
+            out = [i for i in new if not (isinstance(seen.get(i), int) and seen[i] >= now[i])]
+            told['merged'] = {**seen, **{i: now[i] for i in out}}
+            return out
+        try:
+            new, unkept = keep_told(run, fresh), ''
+        except OSError as e:
+            unkept = f'that line was not sent through the ask slot, since it could then be sent twice: no mark of it can be kept ({shown(e, 160)})'
+        if not new:
+            return
+        line = (f"{', '.join(names[i] for i in new)} merged, "
+                + (f"{left} item{'' if left == 1 else 's'} left" if left else 'the run has no items left'))
+        say(line)
+        if unkept:
+            say(unkept)
+        else:
+            send(run, line)
+    except Exception as e:
+        say(f'whether an item merged could not be told ({shown(str(e) or type(e).__name__, 160)}): run.py state says where each one is')
+
+
+@contextlib.contextmanager
+def merges_told(run):
+    before = merges(run)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(Exception):
+            # a record changed and changed back between two looks of `wait` ends a stall too
+            unchanged(run)
+        # last, so that a slot that hangs holds up nothing else
+        tell_merges(run, before)
+
+
 def record_spawns(run, items, closing=False):
     # never raises: what the caller does must not fail on it
     out = []
@@ -2387,12 +2633,12 @@ def limit_ends(run, since, read, ends):
     return due, coming
 
 
-def wait(run, since, minutes):
+def wait(run, since, minutes, news):
     # its exit wakes the controller, so it does not exit while a usage limit would keep the controller asleep
     look, read, me = time.monotonic(), limit_reader(), common.runtime_session_id()
     # a background notice reaches a stopped controller as a user line, and its turn then fails on the limit again
     own = limit_reader(reply_only=True)
-    deadline = look + minutes * 60
+    deadline, limit = look + minutes * 60, stall_minutes(worker_config(run.ws))[0]
     while True:
         mine = limit_over(own(me)) if me else ''
         if mine <= now_stamp():
@@ -2404,7 +2650,8 @@ def wait(run, since, minutes):
                 resets, coming = limit_ends(run, since, read, bool(stops or woken or late))
                 # one limit covers the whole account, so the controller this would wake could not reply either
                 over = late and not coming
-                if stops or woken or resets or over:
+                stall = None if stops or woken or resets or coming else stalled(run, limit)
+                if stops or woken or resets or over or stall:
                     break
         time.sleep(WAIT_POLL_SECONDS)
     phases, seen, said = run.phases(), claims_once(run), []
@@ -2416,6 +2663,9 @@ def wait(run, since, minutes):
         area = area_note(run, item, phases.get(item, 'Open'), seen)
         said += [f'{item}: {area}'] if area else []
     said += [f'{item}: {what} Then wait again with --since {last}' for item, _, what in resets]
+    if stall:
+        said.append(f'{stall}. Then wait again with --since {last}')
+        news += [stall]
     if over and not said:
         said.append(f'no worker turn ended in {minutes} minutes: run.py state, then wait again with --since {last}')
     if woken:
@@ -2457,34 +2707,37 @@ def main(argv=None):
                 print(f"step {n}: {', '.join(lane)}")
             print('Show the person these lanes, the shared surfaces and the first dispatch, and wait for their word.')
         elif a.cmd == 'state':
-            merged = record_merges(run)
-            print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
+            with merges_told(run):
+                merged = record_merges(run)
+                print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
         elif a.cmd == 'write':
             raw = sys.stdin.read() if a.file == '-' else Path(a.file).read_text(encoding='utf-8')
             try:
                 batch = json.loads(raw)
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
-            skipped, before = [], run.moves()
-            if not run.save(*apply(run, batch, skipped), str(batch['message'])):
-                raise Refused('the files were written but the commit was refused: commit them by path')
-            for r in batch['records']:
-                if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
-                    write_sheet(run, str(r['item']))
-                if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
-                    outward.release(run.ws, item=str(r['item']))
-            for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
-                if run.phases().get(item) in CLOSED:
-                    left, unread = unbind(run.ws, run.name, item)
-                    for f in left:
-                        print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
-                    for f in unread:
-                        print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
-            print('\n'.join([*skipped, *batched(before, run.moves()), f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
+            with merges_told(run):
+                skipped, before = [], run.moves()
+                if not run.save(*apply(run, batch, skipped), str(batch['message'])):
+                    raise Refused('the files were written but the commit was refused: commit them by path')
+                for r in batch['records']:
+                    if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
+                        write_sheet(run, str(r['item']))
+                    if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
+                        outward.release(run.ws, item=str(r['item']))
+                for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
+                    if run.phases().get(item) in CLOSED:
+                        left, unread = unbind(run.ws, run.name, item)
+                        for f in left:
+                            print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
+                        for f in unread:
+                            print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
+                print('\n'.join([*skipped, *batched(before, run.moves()), f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':
-            print('\n'.join(merge(run, a.item)))
+            with merges_told(run):
+                print('\n'.join(merge(run, a.item)))
         elif a.cmd == 'dispatch':
             print(dispatch(run, a.item, a.brief, a.worktree))
             for warning in filter(None, [*low_space(a.worktree), env_warning(worker_config(run.ws))]):
@@ -2512,7 +2765,11 @@ def main(argv=None):
                               'missed: pass the time the last wait printed, or leave --since out when there was none. When the last wait '
                               f'printed it, the clock was set back: wait once with --since {stamp_of(0)}, which names the last ended '
                               'turn of each worker again')
-            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes)))
+            news = []
+            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes, news)))
+            for line in news:
+                say()
+                send(run, line)
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
     except Refused as e:
