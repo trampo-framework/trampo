@@ -1,0 +1,6 @@
+[
+  {"kind": "copy", "file": "memory/shared/grants.md", "from": "core/seeds/memory/shared/grants.md", "new": ["**A grant for merging** (`Gate: merge a review request`)"], "say": "Take over the part on a grant for merging. It opens nothing by itself: an approver fills in an entry when they want one."},
+  {"kind": "copy", "file": "modes/run.md", "from": "modules/mode-run/seeds/modes/run.md", "new": ["## Merging"], "say": "Take over the section \"Merging\"."},
+  {"kind": "person", "when": "always", "say": "A typed yes to a merge now names the commit right after the review request, on one line and in the sentence with the yes: \"Yes, merge <review> at <head>\". A yes in another form is refused with the words to type."},
+  {"kind": "person", "when": "run", "say": "Only to merge under a grant: the `code-host` adapter gives `base`, a commit of the main branch, in its `status` row, the items are graded with a colour, and a clone of the repository, fetched since main last moved, is on the controller's machine. With `owner_validation: on` the approver types \"Yes, validate <review> at <head>\" for each item, and that replaces the yes to the merge."}
+]

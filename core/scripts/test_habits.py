@@ -653,7 +653,7 @@ class Release(unittest.TestCase):
     ROOT = HERE.parent.parent
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
-        self.assertEqual(testenv.VERSION, '0.17.0')
+        self.assertEqual(testenv.VERSION, '0.18.0')
         self.assertEqual(json.loads((self.ROOT / '.claude-plugin' / 'plugin.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())
