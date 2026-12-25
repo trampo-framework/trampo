@@ -266,7 +266,7 @@ TAIL_LINES = 20
 
 
 def program(ws, cfg, field, item, env=None):
-    why = collides(ws, item, agent=cfg['name'])
+    why = collides(ws, item, agent=cfg['name'], stopping=field == 'stop')
     if why:
         return False, why
     prog = Path(ws) / str(cfg.get(field) or '')
