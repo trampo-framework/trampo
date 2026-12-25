@@ -345,6 +345,33 @@ class Stopped(Base):
         self.assertEqual(len(self.told(first)), 1)
         self.assertFalse(self.stopped.exists())
 
+    def test_a_held_worker_stays_held_when_its_item_is_reassigned_and_is_stopped_once_its_commits_are_shared(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 2)
+        self.tick(now + then)
+        run.slot_rows(self.lead, 'tracker', 'assign', first, 'Robin Vale')
+        self.tick(now + then + 60)
+        self.assertFalse(self.stopped.exists())
+        self.assertIn('belongs to the agent card-agent', run.collides(self.bot, first, run='r') or '')
+        testenv.sh(tree, 'git', 'push', '-q')
+        self.tick(now + then + 120)
+        self.tick(now + then + 180)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+        self.assertIsNone(run.collides(self.bot, first, run='r'))
+
+    def test_a_held_worker_a_person_lets_go_is_stopped_once_and_no_longer_holds_its_item(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 2)
+        self.tick(now + then)
+        testenv.sh(tree, 'git', 'push', '-q')
+        self.assertEqual(agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', first]), 0)
+        self.assertIsNone(run.collides(self.bot, first, run='r'))
+        run.slot_rows(self.lead, 'tracker', 'assign', first, 'Robin Vale')
+        self.tick(now + then + 60)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+
     def test_a_worker_whose_binding_cannot_be_read_is_not_stopped(self):
         now = time.time()
         first, then = self.end(now)

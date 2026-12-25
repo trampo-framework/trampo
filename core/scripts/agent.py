@@ -31,7 +31,7 @@ import prepush
 import records
 import runtime
 import severity
-from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, old_python, ported, slot_rows, worker_config
+from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, never_an_item, old_python, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -266,7 +266,8 @@ TAIL_LINES = 20
 
 
 def program(ws, cfg, field, item, env=None):
-    why = collides(ws, item, agent=cfg['name'], stopping=field == 'stop')
+    # a worker can write what `collides` reads, and that must not keep it running
+    why = never_an_item(ws, item) if field == 'stop' else collides(ws, item, agent=cfg['name'])
     if why:
         return False, why
     prog = Path(ws) / str(cfg.get(field) or '')
@@ -603,15 +604,25 @@ def unshared(tree):
     return int(out) if ok and out.isdigit() else None
 
 
+def held_rows(blockers):
+    return {k.partition(':')[2] for k, b in blockers.items() if k.startswith(('unshared:', 'unread:')) and not b['cleared']}
+
+
+def unstopped(ws, name, cfg):
+    # each stays in the launched mark, which keeps every other launcher off the item until the stop is done
+    stops = {u for u, act in load(ws, name, 'retry').items() if act == 'stop'}
+    return (stops | held_rows(load(ws, name, 'blockers'))) if cfg.get('stop') else set()
+
+
 def let_go(ws, name, cfg, units, now, skip=(), released=()):
     # commits its upstream lacks are never removed, and a binding that went away proves nothing about them
     held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
     before = json.dumps(held, sort_keys=True)
     log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
     # a held unit is seen again only through its open row: an ended unit reaches here once
-    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith(('unshared:', 'unread:')) and not b['cleared']}
+    open_rows = held_rows(held)
     unread = [f for f in common.unread_bindings() if common.BINDING_NAME.fullmatch(f.name)]
-    retry, pool = load(ws, name, 'retry'), load(ws, name, 'pool')
+    retry, pool, launched = (load(ws, name, suffix) for suffix in ('retry', 'pool', 'launched'))
     again = {u for u, act in retry.items() if act == 'stop' and u not in pool}
     for unit in sorted((set(units) | open_rows | again | set(released)) - set(skip)):
         tree = bound_tree(ws, unit)
@@ -647,12 +658,13 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
         retry.pop(unit, None)
         if not cfg.get('stop'):
             continue
-        why = held_back(ws, name, unit, 'stopped', now)
+        ours = unit in launched
+        why = held_back(ws, name, unit, 'stopped', now) if ours else None
         if why:
             notes.append(why)
             retry[unit] = 'stop'
             continue
-        ok, said = program(ws, cfg, 'stop', unit)
+        ok, said = program(ws, cfg, 'stop', unit) if ours else (False, 'no record says that this agent launched it')
         if ok:
             notes.append(f'{unit}: its worker ended and was stopped')
         else:
@@ -690,6 +702,8 @@ def let_go_held(ws, name, item, now):
             mark(ws, name, suffix, json.dumps({u: v for u, v in load(ws, name, suffix).items() if u != item}))
         claims.release(ws, item=item, kinds=('worker',))
         notes.append(f'{item}: its earlier worker is let go and was not stopped: if it still runs, stop it by hand')
+    elif item not in load(ws, name, 'pool') and item not in unstopped(ws, name, cfg):
+        mark(ws, name, 'launched', json.dumps({u: at for u, at in load(ws, name, 'launched').items() if u != item}))
     return None, notes
 
 
@@ -1406,8 +1420,9 @@ def tick(ws, name, now=None):
                     wrote += [f for f in [Path(ws) / 'sessions' / i / outward.REPLY] if f.is_file()]
         else:
             waits = {i: k for i, k in waits.items() if i not in held}
-    by_id, ran = {r['id']: r for r in mine}, load(ws, name, 'launched')
-    reassigned = [i for i in ran if i not in by_id]
+    by_id, launched = {r['id']: r for r in mine}, load(ws, name, 'launched')
+    ran, held_over = launched, unstopped(ws, name, cfg) - set(pool) - set(waits)
+    reassigned = [i for i in ran if i not in by_id and i not in held_over]
     for item in reassigned:
         why = held_back(ws, name, item, 'stopped after its item was reassigned', now) if cfg.get('stop') else None
         if why:
@@ -1486,10 +1501,12 @@ def tick(ws, name, now=None):
             notes.append(f'{item}: the worker did not start ({said})')
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
-    mark(ws, name, 'launched', json.dumps(ran))
+    mark(ws, name, 'launched', json.dumps({**launched, **ran}))
     gone = set(load(ws, name, 'sessions')) - set(pool)
     wrote += settle(ws, name, cfg, pool, now)
     let, said = let_go(ws, name, cfg, gone, now, skip=reassigned)
+    left_over = unstopped(ws, name, cfg)
+    mark(ws, name, 'launched', json.dumps({**{i: at for i, at in launched.items() if i in left_over}, **ran}))
     busy = set(ran) | set(load(ws, name, 'retry'))
     prune(ws, name, lambda i: i not in busy and (by_id[i]['state'] == 'done' if i in by_id else closed(ws, i)))
     notes += said

@@ -443,7 +443,8 @@ class PersonsSession(RecoveryWorld):
 
     def opened(self, item, n=1):
         claims.update(self.bot, 'worker', f'item:{item}', item, session=full(n))
-        for suffix, value in (('sessions', {item: {'session': full(n)}}), ('pool', {item: agent.stamp(time.time())})):
+        for suffix, value in (('sessions', {item: {'session': full(n)}}), ('pool', {item: agent.stamp(time.time())}),
+                              ('launched', {item: agent.stamp(time.time())})):
             agent.mark(self.bot, 'card-agent', suffix, json.dumps(value))
 
     def told(self):
@@ -511,6 +512,22 @@ class PersonsSession(RecoveryWorld):
         self.raw(worker(1, 'done'), person(9))
         agent.let_go(self.bot, 'card-agent', cfg, [], time.time())
         self.assertEqual((self.top / 'ended').read_text().split(), [item])
+
+    def test_an_item_stays_its_launchers_until_the_stop_that_was_held_back_is_done(self):
+        self.stopper()
+        item = self.start_one()
+        for move in (('move', item, 'ready', 'for', 'release'), ('assign', item, 'Robin Vale')):
+            run.slot_rows(self.lead, 'tracker', *move)
+            self.raw(person(1))
+            for _ in range(2):
+                agent.tick(self.bot, 'card-agent')
+                self.assertIn('belongs to the agent card-agent', run.collides(self.bot, item, agent='other') or '')
+        self.assertFalse((self.top / 'ended').exists())
+        self.raw(worker(1, 'done'))
+        agent.tick(self.bot, 'card-agent')
+        agent.tick(self.bot, 'card-agent')
+        self.assertEqual((self.top / 'ended').read_text().split(), [item])
+        self.assertIsNone(run.collides(self.bot, item, agent='other'))
 
     def test_no_new_worker_starts_on_an_item_whose_last_session_a_person_has_open(self):
         item = self.start_one()
@@ -889,7 +906,8 @@ class AnyList(StandIn):
                      for n, (i, s) in enumerate(self.recorded.items())]
         for f in agent.kept(self.bot).glob('agent-*'):
             f.unlink()
-        for suffix, value in (('pool', dict.fromkeys(self.recorded, agent.stamp(now))), ('opened', self.recorded),
+        for suffix, value in (('pool', dict.fromkeys(self.recorded, agent.stamp(now))),
+                              ('launched', dict.fromkeys(self.recorded, agent.stamp(now))), ('opened', self.recorded),
                               ('sessions', {i: {'session': s} for i, s in self.recorded.items()})):
             agent.mark(self.bot, 'card-agent', suffix, json.dumps(value))
         cfg, part = agent.spec(self.bot, 'card-agent'), self.rnd.randrange(5)

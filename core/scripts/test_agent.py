@@ -283,6 +283,100 @@ class CardAgent(CardAgentWorld):
         self.assertEqual(self.tick(), 'launched')
 
 
+class StopsItsOwn(CardAgentWorld):
+    def setUp(self):
+        super().setUp()
+        self.ended = Path(self.tmp.name) / 'ended'
+        (self.bot / 'agents/stop.sh').write_text(f'#!/bin/sh\necho "$2" >> {self.ended}\necho stopped\n')
+        (self.bot / 'agents/stop.sh').chmod(0o755)
+        yaml = self.bot / 'agents/card-agent.yaml'
+        yaml.write_text(yaml.read_text() + 'stop: agents/stop.sh\n')
+        (self.bot / 'agents/other.yaml').write_text('kind: card\nassignee: Other Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n')
+
+    def stops(self):
+        return self.ended.read_text().split() if self.ended.exists() else []
+
+    def told(self, item):
+        return [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if item in n['text']]
+
+    def ledger(self, folder, item):
+        d = self.bot / 'sessions' / folder
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'run-ledger.md').write_text(f'| {item} | a title | | | | | |\n')
+        (d / 'phase-log.md').write_text(f'2026-01-05T10:00Z {item} Open -> Coding  started\n')
+
+    def claims_to_hold(self, item):
+        return {
+            'holds the records of a run': lambda: self.ledger(item, 'X-9'),
+            'belongs to the run old': lambda: self.ledger('old', item),
+            'belongs to the agent other': lambda: agent.mark(self.bot, 'other', 'pool', json.dumps({item: agent.stamp(time.time())})),
+            'whose state cannot be read': lambda: agent.mark(self.bot, 'other', 'pool', '{'),
+            'the name of a run that plan recorded': lambda: run.record_run(self.bot, item),
+        }
+
+    def test_no_record_of_a_run_or_of_another_agent_refuses_a_stop_and_each_still_refuses_a_launch(self):
+        cfg = agent.spec(self.bot, 'card-agent')
+        for n, why in enumerate(self.claims_to_hold('')):
+            item = f'W-{n + 70}'
+            with self.subTest(why):
+                self.claims_to_hold(item)[why]()
+                self.assertEqual(agent.program(self.bot, cfg, 'stop', item), (True, 'stopped'))
+                ok, said = agent.program(self.bot, cfg, 'launch', item)
+                self.assertFalse(ok)
+                self.assertIn(why, said)
+                shutil.rmtree(self.bot / 'sessions' / 'old', ignore_errors=True)
+                agent.mark(self.bot, 'other', 'pool', '{}')
+        self.assertEqual(self.sent(), [])
+
+    def test_a_stop_is_refused_for_an_option_a_path_and_the_agents_own_folders(self):
+        cfg = agent.spec(self.bot, 'card-agent')
+        for bad in ('--all', 'a/b', '../W-1', 'W 1', '', 'agents', 'Release-Monitor', 'other'):
+            self.assertFalse(agent.program(self.bot, cfg, 'stop', bad)[0], bad)
+        self.assertEqual(self.stops(), [])
+
+    def test_a_tick_stops_its_reassigned_worker_whatever_others_claim_to_hold(self):
+        for why in self.claims_to_hold(''):
+            with self.subTest(why):
+                self.ended.unlink(missing_ok=True)
+                self.tick()
+                item = next(iter(agent.load(self.bot, 'card-agent', 'launched')))
+                self.claims_to_hold(item)[why]()
+                run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')
+                self.tick()
+                self.assertEqual(self.stops(), [item])
+                run.slot_rows(self.lead, 'tracker', 'assign', item, 'Tin Agent')
+                self.tearDown()
+                self.setUp()
+
+    def test_a_worker_the_launched_mark_does_not_name_is_never_stopped_and_a_person_is_told_once(self):
+        item, now = self.items[0], agent.stamp(time.time())
+        run.slot_rows(self.lead, 'tracker', 'assign', item, 'Other Agent')
+        agent.mark(self.bot, 'other', 'launched', json.dumps({item: now}))
+        for suffix, value in (('retry', {item: 'stop'}), ('sessions', {item: {'session': None, 'at': now}})):
+            with self.subTest(suffix):
+                agent.mark(self.bot, 'card-agent', suffix, json.dumps(value))
+                self.tick()
+                self.tick()
+                self.assertEqual(self.stops(), [])
+                self.assertEqual(len(self.told(item)), 1)
+                self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'retry'))
+
+    def test_a_missing_mark_stops_nothing_and_a_damaged_one_stops_the_agent(self):
+        self.tick()
+        first, second = self.items[:2]
+        kept = agent.launched_file(self.bot, 'card-agent').read_text()
+        for item in (first, second):
+            run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')
+        agent.launched_file(self.bot, 'card-agent').write_text('{')
+        self.assertEqual(self.tick(), 'damaged')
+        self.assertEqual(self.stops(), [])
+        agent.launched_file(self.bot, 'card-agent').write_text(json.dumps({first: json.loads(kept)[first]}))
+        self.tick()
+        self.assertEqual(self.stops(), [first])
+        self.assertEqual(len(self.told(second)), 1)
+        self.assertIn('was not stopped', self.told(second)[0])
+
+
 class CardAgent2(CardAgentWorld):
     def test_at_ready_for_release_the_tick_promotes_the_staged_system_facts_and_tells_a_refusal_once(self):
         item = self.items[0]
@@ -3081,14 +3175,6 @@ class Foundation(World):
                 ledger.unlink(missing_ok=True)
         self.assertEqual(self.sent(), [])
         self.assertTrue(agent.program(self.bot, cfg, 'launch', 'W-1')[0])
-
-    def test_a_stop_is_still_refused_for_an_item_a_run_works_on_or_a_folder_with_a_run_ledger(self):
-        cfg, folder = agent.spec(self.bot, 'card-agent'), self.bot / 'sessions/old'
-        folder.mkdir(parents=True)
-        (folder / 'run-ledger.md').write_text('| W-1 | a title | | | | | |\n')
-        (folder / 'phase-log.md').write_text('2026-01-05T10:00Z W-1 Open -> Coding  started\n')
-        self.assertIn('belongs to the run old', agent.program(self.bot, cfg, 'stop', 'W-1')[1])
-        self.assertIn('holds the records of a run', agent.program(self.bot, cfg, 'stop', 'old')[1])
 
     def test_a_paused_agent_of_every_kind_does_nothing_on_its_tick(self):
         world = Path(self.tmp.name) / 'world'
