@@ -2446,7 +2446,7 @@ class Report(Case):
 
 
 class RunNeeds(Case):
-    NOT_YET = '    questions already answered in the decisions file: not recorded (no decisions file is read yet)'
+    NO_RECORD = '    questions already answered in the decisions file: not recorded (readiness.md is not there)'
 
     def session(self, sid, subject, kind='card', prompts=(), tagged=0, day='2026-01-05'):
         common.append(self.ws, sid, {'ev': 'start', 'kind': kind, 'subject': subject}, ts=f'{day}T09:00:00Z')
@@ -2494,7 +2494,7 @@ class RunNeeds(Case):
         self.assertEqual(self.needs(), [
             '  run billing needed of its owner:',
             '    stops for a person after the start: 5',
-            self.NOT_YET,
+            self.NO_RECORD,
             '    messages typed by a person: 5; merged items: 2; messages per merged item: 2.50',
             f'    each stop ({untrusted.DATA}):',
             '      W-1, access: the test account',
@@ -2507,7 +2507,7 @@ class RunNeeds(Case):
         self.session('r1', 'billing', 'run', ('notification',))
         self.records(rows=(('a green build', 'W-1', 'controller', 'the build is green', 'open 2026-01-05'),))
         self.assertEqual(self.needs()[1:], [
-            '    stops for a person after the start: 0', self.NOT_YET,
+            '    stops for a person after the start: 0', self.NO_RECORD,
             '    messages typed by a person: 0; merged items: 0; messages per merged item: no merged item yet'])
 
     def test_a_file_that_is_missing_or_cannot_be_read_gives_no_count_of_stops(self):
@@ -2731,6 +2731,75 @@ class RunNeeds(Case):
                     self.assertIn(move if name == 'phase-log' else row, f.read_text())
                     f.write_text(spoil(f.read_text()))
                     self.assertIn(f'not recorded ({name}.md holds a line run.py did not write)', self.line(start))
+
+    def kept(self, text):
+        self.session('r1', 'billing', 'run', ('human',))
+        f = self.records().dir / 'readiness.md'
+        f.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return self.line('questions already answered').partition('decisions file: ')[2]
+
+    def test_the_kept_decisions_a_run_cites_are_counted(self):
+        head = '# Readiness: billing   2026-01-05   Verdict: READY\n\n## Kept decisions\n'
+        for lines, count in (('- none\n', '0'), ('- None.\n', '0'), ('- Export format (2026-01-05)\n', '1'),
+                             ('- Export format (2026-01-05)\n\n* Regions covered (2026-01-06)\n', '2'),
+                             ('- Export format (2026-01-05)\n- Export format (2026-01-05)\n', '1'),
+                             ('- Export format of the\n  monthly file (2026-01-05)\n- Regions covered (2026-01-06)\n', '2'),
+                             ('- Regions with none left out (2026-01-05)\n', '1'), ('- Fee <5% (2026-01-05)\n', '1'),
+                             ('- Export format (2026-01-05)\n\n## Questions\n1. none\n- W-1\n', '1'),
+                             ('- Export format (2026-01-05)\n\n## Hosts\n- W-1: none\n\n## Kept decisions\n- Regions covered (2026-01-06)\n', '2')):
+            for ends in ('\n', '\r\n'):
+                with self.subTest(lines=lines, ends=ends):
+                    self.assertEqual(self.kept((head + lines).replace('\n', ends)), count)
+
+    def test_a_record_that_does_not_say_which_decisions_it_used_is_never_a_zero(self):
+        head = '# Readiness: billing   2026-01-05   Verdict: READY\n\n'
+        no_heading = 'not recorded (readiness.md has no heading "## Kept decisions")'
+        odd = 'not recorded (what stands under "## Kept decisions" in readiness.md cannot be counted)'
+        for text, want in (('', 'not recorded (readiness.md is empty)'), (b'\xff\xfe\x00', 'not recorded (readiness.md holds bytes that are not text)'),
+                           (head + '## Questions\n1. none\n', no_heading), (head + '## Kept decisions 2\n- a (2026-01-05)\n', no_heading),
+                           (head + '### Kept decisions\n- a (2026-01-05)\n', no_heading),
+                           (head + '## Kept decisions\n', odd), (head + '## Kept decisions\n\n## Questions\n1. none\n', odd),
+                           (head + '## Kept decisions\nsee the chat\n', odd), (head + '## Kept decisions\n- a (2026-01-05)\nsee the chat\n', odd),
+                           (head + '## Kept decisions\n- none\n- a (2026-01-05)\n', odd), (head + '## Kept decisions\n- ?\n', odd),
+                           (head + '## Kept decisions\n- none: nothing kept yet\n', odd), (head + '## Kept decisions\n- **None** used\n', odd),
+                           (head + "## Kept decisions\n- <the entry's heading>\n", odd), (head + '## Kept decisions\n- `<subject> (<date>)`\n', odd),
+                           (head + '## Kept decisions\n- a (2026-01-05)\n  - b (2026-01-06)\n', odd),
+                           ((Path(event.__file__).resolve().parents[1] / 'templates/readiness.md').read_text(), odd)):
+            with self.subTest(text):
+                self.assertEqual(self.kept(text), want)
+
+    def test_a_readiness_record_behind_a_link_is_not_read(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        (self.records().dir / 'readiness.md').symlink_to(Path(self.ws) / 'workspace.yaml')
+        self.assertEqual(self.line('questions'), 'questions already answered in the decisions file: not recorded (readiness.md is a link)')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+
+    def test_a_readiness_record_that_cannot_be_opened_spoils_only_its_own_number(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        f = self.records(moves=(('W-1', 'Ready', 'Merged', 'merged'),)).dir / 'readiness.md'
+        f.mkdir()
+        self.assertRegex(self.line('questions'), r'decisions file: not recorded \(readiness\.md .+\)$')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+        self.assertIn('merged items: 1;', self.line('messages'))
+        f.rmdir()
+        for error in (PermissionError(13, 'Permission denied'), OSError(5, 'Input/output error')):
+            real = event.held_text
+            broken = lambda ws, parts, *a: (_ for _ in ()).throw(error) if parts[-1] == 'readiness.md' else real(ws, parts, *a)
+            with self.subTest(error), mock.patch.object(event, 'held_text', broken):
+                self.assertIn(f'not recorded (readiness.md could not be read ({error.strerror}))', self.line('questions'))
+                self.assertEqual(self.line('stops'), 'stops for a person after the start: 0')
+
+    def test_a_long_record_is_counted_in_linear_time(self):
+        head, entry = '## Kept decisions\n', '- Export format (2026-01-05)\n'
+        r = self.records()
+        for name, text, count in (('spaces', f"{head}-{' ' * 200_000}!\n", None), ('carried on', head + entry + '  more words here\n' * 200_000, 1),
+                                  ('opening marks', f"{head}- {'<' * 200_000}\n", None), ('spaces before a word', f"{head}{entry}{' ' * 200_000}*\n", None)):
+            with self.subTest(name):
+                (r.dir / 'readiness.md').write_text(text)
+                start = time.process_time()
+                got = event.kept_decisions(self.ws, r)
+                self.assertLess(time.process_time() - start, 2)
+                self.assertEqual(got if count else 'not recorded' in got, count or True)
 
     def test_blank_lines_in_a_record_do_no_harm(self):
         self.session('r1', 'billing', 'run', ('human',))
