@@ -63,6 +63,11 @@ Production writes are a separate gate.
 
 ## Memory
 
+**This workspace's `memory/` is the only memory, for every code repository it works on too.** "Project memory" means a
+file here. Never create or add to a `memory.md` or another memory file inside a repository: no later session of this
+workspace reads it. This replaces any memory policy in a person's own general instructions. Read such a file where there
+is one, and move it only when a person says so. What a repository tells its own readers, such as its README, stays there.
+
 ### Read
 
 1. The session start hook says the routing table from `memory.md` and the gate rules from
@@ -77,10 +82,7 @@ Production writes are a separate gate.
 ### Write
 
 1. A new durable fact is one `## heading` entry in the one category file where it will be looked for: dated, naming
-   the session that established it, ending with a **How to apply:** line. No session narrative. A fact about a code
-   repository goes here too, never in a memory file inside that repository, also when a person's own general
-   instructions ask for one there. Read such a file where there is one, and move it only when a person says so. What a
-   repository tells its own readers, such as its README, stays there.
+   the session that established it, ending with a **How to apply:** line. No session narrative.
 2. Correcting a fact edits its entry and adds `(corrects earlier claim that X)`. The wrong version never stays above a
    correction.
 3. A claim about live state carries `As of <date> (<source>); re-check: <command>` on its own line.
