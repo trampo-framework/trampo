@@ -1849,6 +1849,28 @@ class CheckCommand(unittest.TestCase):
         self.assertTrue(approval.check('slots/code-host', 'Approved slots/')[1].startswith('yes:'))
         self.assertTrue(approval.check('docs/grants.md', both)[1].startswith('none:'))
 
+    def test_a_path_with_dots_reads_as_the_file_it_leads_to(self):
+        self.assertTrue(approval.check('slots/../workspace.yaml', 'Approved slots/')[1].startswith('none:'))
+        self.assertTrue(approval.check('slots/../workspace.yaml', 'Approved workspace.yaml')[1].startswith('yes:'))
+
+    def test_a_skill_name_the_gate_rejects_never_reads_as_a_yes(self):
+        for key, text in (('.claude/skills/my_skill/SKILL.md', 'Approved skills/my_skill'), ('skills/ab', 'yes, change skills/ab and AGENTS.md')):
+            with self.subTest(key):
+                code, said = approval.check(key, text)
+                self.assertEqual(code, 1)
+                self.assertIn('is not a name a skill can have', said)
+        self.assertEqual(approval.check('.claude/skills/my-skill/SKILL.md', 'Approved skills/my-skill')[0], 0)
+
+    def test_on_a_shared_folder_no_typed_yes_opens_a_control_file(self):
+        with mock.patch.object(approval, 'storage_of', return_value='files'):
+            for key, text in (('memory/shared/grants.md', 'Approved grants.md'), ('grants.md', 'Approved grants.md'), ('slots/', 'Approved slots/'),
+                              ('.claude/skills/my-skill/SKILL.md', 'Approved skills/my-skill')):
+                with self.subTest(key):
+                    code, said = approval.check(key, text)
+                    self.assertEqual(code, 1)
+                    self.assertIn('event.py journal --approval', said)
+            self.assertEqual(approval.check('R1', 'Yes, merge R1')[0], 0)
+
     def test_a_yes_that_names_nothing_reads_as_none(self):
         for text in ('Approved', '1. Approved 2. Approved'):
             with self.subTest(text):
