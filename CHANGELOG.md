@@ -15,6 +15,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 
+- The plugin has an icon and a clearer description, for the plugin lists that show them. **Upgrade:** nothing to set.
 - The check on prose in this repository's own code covers the test files: a comment or docstring there is refused, whatever its length, unless it is a marker a tool reads (issue #368) (new). The list of old long comments and the check's `--update` are gone. **Upgrade:** nothing to set.
 
 ### Fixed
