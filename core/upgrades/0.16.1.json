@@ -1,0 +1,6 @@
+[
+  {"kind": "copy", "file": "modes/run.md", "from": "modules/mode-run/seeds/modes/run.md", "new": ["(one in the future is refused)", "waiting for you, its record left open"], "say": "Under \"Dispatch\", take over the words on a `--since` in the future and on a worker that waits for you."},
+  {"kind": "person", "when": "always", "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the sentence \"Your record stays open for it.\""},
+  {"kind": "person", "when": "always", "say": "If a command of yours takes a commit message from a file named like a secret file, rename that file: the `secret-read` check refuses the commit now."},
+  {"kind": "person", "when": "always", "say": "Look in each clone of the workspace for `.git/trampo-sync-carry/` and `.git/trampo-sync-keep/`. An earlier version could leave lines there after a sync that failed, without saying so. A copy also stays after a sync that worked, so compare each with the file in place before you put a line back."}
+]
