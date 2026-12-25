@@ -1869,6 +1869,9 @@ class CommitNamed(unittest.TestCase):
             self.check(text, want)
         self.check(f'Yes, merge code#7 at {A}', A, 'code#7')
         self.check(f'Yes, merge w-1-merge at {A}', A, 'w-1-merge')
+        for key in ('merge#7', 'validate#7'):
+            self.check(f'Yes, merge {key} at {A}, R2 at {B}', A, key)
+            self.check(f'Yes, merge {key} at {A}, R2 at {B}', B, 'R2')
         self.check(f'Yes, I validate R1 at {A[:12]}', A[:12], gate='validate an item as its owner')
 
     def test_each_review_of_one_message_has_its_own_commit(self):

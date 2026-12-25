@@ -245,7 +245,7 @@ def commit_named(text, key, gate):
     text = SHOWN.sub('|', checks.FENCE.sub('|', checks.COMMENT.sub('|', text)))
     text = re.sub(r'`[^`\n]*`', lambda m: '|' if ' ' in m[0] else m[0], text).lower()
     for s in (s for line in text.split('\n') for s in SENTENCE.split(line) if YES.search(s) and '?' not in s):
-        words = re.split(r'(?<![\w#.:-])(merge|validate)(?![\w-])', s)
+        words = re.split(r'(?<![\w#.:-])(merge|validate)(?![\w#-])', s)
         for said, rest in zip(words[1::2], words[2::2]):
             if said == act:
                 found |= set(re.findall(rf'(?<![\w#.:/-]){re.escape(key.lower())}[ \t`,]+at[ \t`,]+([0-9a-f]{{12,64}})(?![\w-])', rest))
