@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- `event.py report` shows for each run what it needed of its owner: how many times an item waited for a person after the start, how many messages a person typed for each merged item, and each stop with its item, its kind and what it asked (issue #328) (new). A number the records cannot give reads "not recorded" with the reason. How many questions had already been answered always reads so for now. **Upgrade:** nothing to set. A run from a version that did not record who typed a prompt has no count of messages.
+
 ### Changed
 
 - The check on prose in this repository's own code covers the test files: a comment or docstring there is refused, whatever its length, unless it is a marker a tool reads (issue #368) (new). The list of old long comments and the check's `--update` are gone. **Upgrade:** nothing to set.
