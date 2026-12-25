@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import io
 import json
+import marshal
 import os
 import shutil
 import subprocess
@@ -91,6 +93,26 @@ class Kept(Case):
             self.assertEqual(self.gate('ls')[0], 7)
         self.assertNotEqual(self.kept().read_bytes(), before)
 
+    def code_names(self, scripts):
+        return marshal.loads((scripts / '__pycache__' / self.kept().name).read_bytes()[8:]).co_filename
+
+    def test_a_copied_folder_names_its_own_sources(self):
+        self.gate('ls')
+        self.assertEqual(self.code_names(self.scripts), str(self.scripts / 'common.py'))
+        self.plugin = self.top / 'copy'
+        shutil.copytree(self.top / 'plugin', self.plugin)
+        self.scripts = self.plugin / 'core/scripts'
+        self.gate('ls')
+        self.assertEqual(self.code_names(self.scripts), str(self.scripts / 'common.py'))
+
+    def test_a_folder_reached_through_a_link_uses_the_same_files(self):
+        self.gate('ls')
+        before = self.kept().stat().st_mtime_ns
+        (self.top / 'link').symlink_to(self.plugin)
+        self.scripts = self.top / 'link/core/scripts'
+        self.gate('ls')
+        self.assertEqual(self.kept().stat().st_mtime_ns, before)
+
     def test_another_level_of_optimisation_does_not_run_the_same_file(self):
         self.gate('ls')
         before = self.kept().read_bytes()
@@ -117,7 +139,10 @@ class Broken(Case):
         self.assertIn('send to client', self.want[0][2])
 
     def test_a_broken_file_changes_no_answer_and_is_replaced(self):
-        good = self.kept().read_bytes()
+        def code_and_rest():
+            f = io.BytesIO(self.kept().read_bytes()[8:])
+            return marshal.load(f), f.read()
+        good, want = self.kept().read_bytes(), code_and_rest()
         flipped = bytearray(good)
         flipped[len(good) // 2] ^= 1
         for name, data in {'empty': b'', 'a few bytes': good[:5], 'only the check': good[:8], 'half': good[:len(good) // 2], 'one byte short': good[:-1],
@@ -125,7 +150,18 @@ class Broken(Case):
             with self.subTest(name):
                 self.kept().write_bytes(data)
                 self.assertEqual(self.answers(), self.want)
+                self.assertFalse(self.kept().read_bytes() == data, 'the broken file is still there')
+                self.assertEqual(code_and_rest(), want)
                 self.assertNotIn(str(self.scripts / 'common.py'), self.compiled_in_a_call())
+
+    def test_a_loader_that_is_missing_or_broken_changes_no_answer(self):
+        loader = self.scripts / 'compiled.py'
+        text = loader.read_text()
+        for name, broken in {'missing': None, 'empty': '', 'half': text[:len(text) // 2], 'fails at its load': text + '\n1 / 0\n',
+                             'fails in use': text + '\n\ndef use(folder):\n    raise OSError(folder)\n'}.items():
+            with self.subTest(name):
+                loader.write_text(broken) if broken is not None else loader.unlink()
+                self.assertEqual(self.answers(), self.want)
 
     def test_files_that_cannot_be_written_or_read_change_no_answer(self):
         def a_folder():

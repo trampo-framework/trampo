@@ -25,7 +25,9 @@ class Loader(SourceFileLoader):
         folder, name = os.path.split(self.path)
         # Python itself never opens this name, so a broken file can't stop another script
         path = os.path.join(folder, '__pycache__', '%s.%s.hooks.pyc' % (name[:-len('.py')], sys.implementation.cache_tag))
-        made_from = b'%s %d ' % (MAGIC_NUMBER, sys.flags.optimize) + source
+        # the real path, so that a session through a link and one without it share the file
+        real = os.path.realpath(self.path)
+        made_from = b'%s %d %s ' % (MAGIC_NUMBER, sys.flags.optimize, os.fsencode(real)) + source
         try:
             with open(path, 'rb') as f:
                 check, body = f.read(CHECK_BYTES), f.read()
@@ -33,7 +35,7 @@ class Loader(SourceFileLoader):
                 return marshal.loads(body)
         except (OSError, EOFError, ValueError, TypeError):
             pass
-        code = self.source_to_code(source, self.path)
+        code = self.source_to_code(source, real)
         body = marshal.dumps(code)
         keep(path, source_hash(made_from + body) + body)
         return code

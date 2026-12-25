@@ -551,8 +551,9 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   long text.
 - The session hooks keep their modules compiled, one file per module and Python version, in `core/scripts/__pycache__/` of the
   installed plugin (`<module>.<python>.hooks.pyc`). The first hook that needs a module writes its file. Each file starts with a
-  check over the module's source and the compiled code, so a changed source or a damaged file is compiled again. A file that
-  can't be written or read costs time and changes no answer. Who can write in that folder can change what the hooks do, as they
+  check over the module's source, its path and the compiled code, so a changed source, a copied folder or a damaged file is
+  compiled again. A file that can't be written or read costs time and changes no answer, and neither does a fault in loading
+  `core/scripts/compiled.py`, which does this work. Who can write in that folder can change what the hooks do, as they
   can by editing the scripts beside it, and no gate asks about either.
 - The `needs-you` check sends a controller's turn back once when its "Needs you" block says "nothing" while an item of
   the run could start and no worker is at work, by the run's records. The answer is the header's own line, or the first
