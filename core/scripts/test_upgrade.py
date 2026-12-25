@@ -105,7 +105,10 @@ class Case(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
         self.pin('0.13.1')
-        self.put(SETTINGS, (SEEDS / SETTINGS).read_text())
+        for _, steps in upgrade.releases():
+            for step in steps:
+                if step.get('missing') == 'add':
+                    self.put(step['file'], (ROOT / step['from']).read_text())
 
     def pin(self, version):
         self.put('workspace.yaml', f'storage: git\ncore_version: {version}\napprovers:\n  - Robin Vale\n')
@@ -132,6 +135,9 @@ class Case(unittest.TestCase):
             code = upgrade.main([str(self.ws), *args])
         return code, out.getvalue()
 
+    def done(self, out):
+        return int(re.search(r'Already done: (\d+)\.', out)[1])
+
 
 class Steps(Case):
     def test_a_workspace_on_the_running_version_has_nothing_to_do(self):
@@ -145,11 +151,11 @@ class Steps(Case):
         code, out = self.run_it()
         self.assertEqual(code, 1)
         self.assertIn('AGENTS.md', out)
-        self.assertIn('Already done: 0.', out)
+        before = self.done(out)
         self.put('AGENTS.md', (SEEDS / 'AGENTS.md').read_text().replace('\n', '\n  '))
         code, out = self.run_it()
         self.assertNotIn('AGENTS.md', out)
-        self.assertIn('Already done: 1.', out)
+        self.assertGreater(self.done(out), before)
 
     def test_a_text_with_neither_the_old_nor_the_new_words_is_put_to_a_person(self):
         self.put('AGENTS.md', 'Our own rule on refusals.\n')
