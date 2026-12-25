@@ -21,7 +21,7 @@ import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -58,7 +58,7 @@ def collected(files):
     for f in files:
         try:
             stack = [unittest.defaultTestLoader.loadTestsFromName(f.stem)]
-        except Exception:
+        except (Exception, SystemExit):
             # its own process fails and says why, and the other classes still run
             classes[f.stem] = {f.stem}
             continue
@@ -141,8 +141,9 @@ def bytecode(folder):
     finally:
         for target in made:
             target.unlink(missing_ok=True)
-        if made and not was_there and made[0].parent.is_dir() and not any(made[0].parent.iterdir()):
-            made[0].parent.rmdir()
+        if made and not was_there:
+            with suppress(OSError):
+                made[0].parent.rmdir()
 
 
 def run_one(unit):

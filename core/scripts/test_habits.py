@@ -679,7 +679,7 @@ class Release(unittest.TestCase):
         checks = jobs.pop('checks')
         self.assertLessEqual({'tests', 'seeds', 'leaks'}, set(jobs))
         self.assertEqual(sorted(re.search(r'needs: \[(.*)\]', checks)[1].split(', ')), sorted(jobs))
-        self.assertIn('    if: always()\n', checks)
+        self.assertEqual(re.findall(r'.*\b(?:if|continue-on-error):.*', checks), ['    if: always()'])
         self.assertIn('NEEDS: ${{ toJSON(needs) }}\n', checks)
         for name, job in jobs.items():
             self.assertNotRegex(job, r'\bif:|continue-on-error|needs:', name)
@@ -701,8 +701,12 @@ class Release(unittest.TestCase):
         self.assertIn("on:\n  push: { branches: [main], tags: ['**'] }\n  pull_request:\n", flows['ci.yml'])
         self.assertIn('on:\n  push: { branches-ignore: [main] }\n  workflow_call:\n', flows['leaks.yml'])
         self.assertIn('uses: ./.github/workflows/leaks.yml\n', self.jobs()['leaks'])
-        self.assertIn('gitleaks:v', flows['leaks.yml'])
-        self.assertIn('run: scripts/deny-scan.sh\n', flows['leaks.yml'])
+        self.assertTrue(self.jobs()['leaks'].startswith('    uses: ./.github/workflows/leaks.yml\n    secrets:\n      DENY_TERMS: ${{ secrets.DENY_TERMS }}\n'))
+        scan = flows['leaks.yml']
+        self.assertIn('gitleaks:v', scan)
+        self.assertRegex(scan, r'- uses: actions/checkout@.*\n        with: \{ fetch-depth: 0 \}\n')
+        self.assertIn("        env: { DENY_TERMS: '${{ secrets.DENY_TERMS }}' }\n        run: scripts/deny-scan.sh\n", scan)
+        self.assertNotRegex(scan, r'\bif:|continue-on-error')
         for name, text in flows.items():
             self.assertEqual(len(re.findall(r'(?m)^  checks:|name: *.?checks\b', text)), name == 'ci.yml', name)
 

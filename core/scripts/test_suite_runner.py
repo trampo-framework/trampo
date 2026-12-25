@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import contextlib
 import importlib.util
 import io
@@ -54,6 +55,60 @@ class Files(unittest.TestCase):
         self.assertEqual({u.names for u in found}, {(label,) for label in counts})
         counts = [len(u.ids) for u in runner.units(runner.collected(runner.suite_files(['test_shellread'])), {})]
         self.assertEqual(counts, sorted(counts, reverse=True))
+
+
+def not_the_same_everywhere(source):
+    found, tree = [], ast.parse(source)
+
+    def look(body, held):
+        for n in body:
+            if isinstance(n, ast.ClassDef):
+                found.extend([f'class {n.name}'] if held else [])
+                look(n.body, held)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.extend([n.name] if held and n.name.startswith('test') else [])
+            elif isinstance(n, (ast.If, ast.Try, ast.TryStar, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Match)):
+                parts = [n, *getattr(n, 'handlers', ()), *getattr(n, 'cases', ())]
+                look([x for p in parts for name in ('body', 'orelse', 'finalbody') for x in getattr(p, name, ())], True)
+
+    look(tree.body, False)
+    for n in ast.walk(tree):
+        names = [getattr(n, 'name', None), getattr(n, 'asname', None), n.id if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) else None]
+        found.extend(['load_tests'] if 'load_tests' in names else [])
+        if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'setattr' and len(n.args) > 1:
+            name = n.args[1].values[0] if isinstance(n.args[1], ast.JoinedStr) and n.args[1].values else n.args[1]
+            text = name.left if isinstance(name, ast.BinOp) else name
+            found.extend(['setattr'] if str(getattr(text, 'value', '')).startswith('test') else [])
+    return found
+
+
+class SameListEverywhere(unittest.TestCase):
+    TEST = 'def test_x(self):\n    pass\n'
+
+    def test_no_suite_defines_a_test_that_only_some_machines_find(self):
+        for f in runner.suite_files():
+            with self.subTest(f.name):
+                self.assertEqual(not_the_same_everywhere(f.read_text(encoding='utf-8')), [])
+
+    def test_a_test_defined_on_a_condition_or_by_a_call_is_found(self):
+        indented = lambda text: ''.join(f'    {line}\n' for line in text.splitlines())
+        one = 'class A(Case):\n' + indented(self.TEST)
+        for head, tail in (('if x:', ''), ('if y:\n    pass\nelse:', ''), ('try:', 'except E:\n    pass\n'), ('try:\n    pass\nexcept E:', ''),
+                           ('try:\n    pass\nfinally:', ''), ('for x in y:', ''), ('while x:', ''), ('with x:', '')):
+            for body in (one, self.TEST):
+                placed = f'{head}\n{indented(body)}{tail}'
+                with self.subTest(placed):
+                    self.assertTrue(not_the_same_everywhere('class B(Case):\n' + indented(placed)))
+            self.assertTrue(not_the_same_everywhere(f'{head}\n{indented(one)}{tail}'))
+        for text in ('def load_tests(a, b, c):\n    pass\n', 'load_tests = f\n', 'from x import load_tests\n', 'from x import y as load_tests\n',
+                     'setattr(A, "test_x", f)\n', 'for n in x:\n    setattr(A, f"test_{n}", f)\n', 'setattr(A, "test_" + n, f)\n'):
+            with self.subTest(text):
+                self.assertTrue(not_the_same_everywhere(text))
+
+    def test_a_plain_suite_and_a_condition_inside_a_test_are_fine(self):
+        text = ('class A(Case):\n    def test_x(self):\n        with x:\n            class B:\n                pass\n            setattr(a, "name", 1)\n'
+                'if __name__ == "__main__":\n    unittest.main()\n')
+        self.assertEqual(not_the_same_everywhere(text), [])
 
 
 class Shares(unittest.TestCase):
@@ -128,6 +183,20 @@ class Run(unittest.TestCase):
                 (self.suites / 'test_zz_bad.py').unlink()
                 sys.modules.pop('test_zz_bad', None)
 
+    def test_a_suite_that_ends_the_process_at_its_import_fails_the_run_and_the_part_that_holds_it(self):
+        self.suite('test_zz_ends', 'import sys\nsys.exit(0)\n')
+        self.suite('test_zz_good', TWO.format('pass'))
+        self.assertEqual(self.ended(), (1, True, True))
+        self.assertEqual(sorted(self.ended('--part', f'{n}/2') for n in (1, 2)), [(0, False, True), (1, True, False)])
+
+    def ended(self, *args):
+        sys.modules.pop('test_zz_good', None)
+        try:
+            code, said = self.said(*args)
+        except SystemExit as e:
+            self.fail(f'the run ended with {e.code}')
+        return code, 'FAIL test_zz_ends: 0 tests' in said, 'ok   test_zz_good.One: 2 tests' in said
+
     def test_a_class_that_runs_another_number_of_tests_than_it_was_given_fails_the_run(self):
         self.suite('test_zz_less', TWO.format('pass') + f'\n\nimport os\nif os.getpid() != {os.getpid()}:\n    del One.test_b\n')
         code, said = self.said()
@@ -168,6 +237,19 @@ class Bytecode(unittest.TestCase):
                 if stop:
                     raise stop
             self.assertEqual([f.name for f in self.top.iterdir()], ['held.py'])
+
+    def test_another_run_that_removes_the_folder_first_is_no_fault(self):
+        def after_the_other(real):
+            def call(path, *args):
+                with contextlib.suppress(OSError):
+                    os.rmdir(self.top / '__pycache__')
+                return real(path, *args)
+            return call
+        for name in ('iterdir', 'rmdir'):
+            with self.subTest(name), mock.patch.object(Path, name, after_the_other(getattr(Path, name))):
+                with runner.bytecode(self.top):
+                    pass
+        self.assertFalse((self.top / '__pycache__').exists())
 
     def test_bytecode_that_was_there_stays(self):
         kept = self.top / '__pycache__' / 'other.pyc'
