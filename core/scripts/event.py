@@ -1495,11 +1495,6 @@ def not_recorded(why):
     return f'not recorded ({why})'
 
 
-def row_items(row):
-    items = [i for i in dict.fromkeys(re.split(r'[\s,;]+', row.get('items', ''))) if i]
-    return items if ROW_STATUS.match(row.get('status', '')) and row['owner'] else []
-
-
 def damaged_line(name, text):
     import run
     lines = text.splitlines()
@@ -1508,7 +1503,8 @@ def damaged_line(name, text):
     if name == 'run-ledger':
         return len(run.ledger_of(text)) != sum(l.startswith('|') and not LEDGER_HEAD.match(l) for l in lines)
     rows = run.register_of(text)
-    return len(rows) != sum(bool(re.match(r'\|\s*\d', l)) for l in lines) or not all(map(row_items, rows))
+    return len(rows) != sum(bool(re.match(r'\|\s*\d', l)) for l in lines) or not all(
+        ROW_STATUS.match(r.get('status', '')) and r['items'] and r['owner'] for r in rows)
 
 
 def run_files(ws, r):
@@ -1529,12 +1525,29 @@ def run_files(ws, r):
     return text, why
 
 
-def run_stops(r, text, why):
+def waits_for_owner(moves):
     import run
-    stops = [(item, ROW_STATUS.match(row['status'])[1] or 'not asked', row['missing'])
-             for row in run.register_of(text['blockers']) if 'run-ledger' not in why
-             for item in row_items(row) if run.of_a_person(r, row['owner'])]
-    return stops + [(item, 'owner review', reason) for _, item, _, to, reason in run.moves_of(text['phase-log']) if to == 'Owner review']
+    waits, since = [], {}
+    for at, item, _, to, why in moves:
+        if to == 'Owner review':
+            since.setdefault(item, (at, why))
+        elif item in since:
+            came, asked = since.pop(item)
+            start, end = run.seconds(came), run.seconds(at)
+            if not (start and end and 0 <= end - start <= 60):
+                waits.append((item, 'owner review', asked))
+    return waits + [(item, 'owner review', asked) for item, (_, asked) in since.items()]
+
+
+def run_stops(r, text, why, items):
+    import run
+    stops = []
+    for row in run.register_of(text['blockers']) if 'run-ledger' not in why else ():
+        status = ROW_STATUS.match(row.get('status', ''))
+        if status and run.of_a_person(r, row['owner']):
+            named = dict.fromkeys(i for i in (w.rstrip('.:') for w in run.ITEM_ID.findall(row['items'])) if i in items)
+            stops += [(i, status[1] or 'not asked', row['missing']) for i in named or [row['items']]]
+    return stops + waits_for_owner(run.moves_of(text['phase-log']))
 
 
 def messages_typed(by_sid, sids, subjects, bad):
@@ -1545,11 +1558,10 @@ def messages_typed(by_sid, sids, subjects, bad):
     for sid in sids:
         touches = [e for e in by_sid[sid] if e.get('ev') == 'touch']
         origins = [e.get('prompt_origin') for e in touches if (e.get('cause') or 'untagged') == 'untagged']
+        tagged = sum((e.get('cause') or 'untagged') != 'untagged' and e.get('prompt_origin') not in NOT_A_PERSON for e in touches)
         if any(o not in ('human', *NOT_A_PERSON) for o in origins):
             return None, 'a prompt on record does not say who typed it'
-        if len(touches) - len(origins) > origins.count('human'):
-            return None, 'a close tagged a message the prompt hook did not record'
-        typed, prompts = typed + origins.count('human'), prompts + len(origins)
+        typed, prompts = typed + max(origins.count('human'), tagged), prompts + len(origins) + tagged
     return (typed, None) if prompts else (None, 'no prompt is on record')
 
 
@@ -1559,9 +1571,9 @@ def run_needs(ws, name, sids_of, by_sid, bad, trusted):
     text, why = run_files(ws, r)
     if 'run-ledger' not in why and name not in trusted:
         return [not_recorded('its folder is also named as an item, so a worker may have written it')]
-    stops, unknown = run_stops(r, text, why), next(iter(why.values()), None)
     moves = run.moves_of(text['phase-log'])
     items = {*run.ledger_of(text['run-ledger']), *(m[1] for m in moves)}
+    stops, unknown = run_stops(r, text, why, items), next(iter(why.values()), None)
     merged = {m[1] for m in moves if m[3] in run.PERSONS}
     sids = [s for (kind, subject), got in sids_of.items() if subject in items or (kind, subject) == ('run', name) for s in got]
     typed, unsaid = (None, why['run-ledger']) if 'run-ledger' in why else messages_typed(by_sid, sids, {name, *items}, bad)

@@ -2460,7 +2460,7 @@ class RunNeeds(Case):
         r.dir.mkdir(parents=True, exist_ok=True)
         ledger = {i: {'worker': 'ab12cd34'} for i in items}
         register = [dict(zip(('id', *run.CELLS, 'status'), (str(n), *row))) for n, row in enumerate(rows, 1)]
-        log = [f'2026-01-05T10:0{n}Z {item} {was} -> {to}  {why}' for n, (item, was, to, why) in enumerate(moves)]
+        log = [f'{at[0] if at else f"2026-01-05T10:{n * 2:02d}Z"} {item} {was} -> {to}  {why}' for n, (item, was, to, why, *at) in enumerate(moves)]
         for f, text in r.render(ledger, log, register).items():
             r.files[f].write_text(text)
         return r
@@ -2480,12 +2480,14 @@ class RunNeeds(Case):
         self.session('r1', 'billing', 'run', ('human', 'human', 'notification'), tagged=1)
         self.session('r2', 'billing', 'run', ('human', 'loop'))
         self.session('c1', 'W-1', prompts=('peer', 'human'), tagged=1)
-        self.session('c2', 'W-2', prompts=('peer',))
+        self.session('c2', 'W-2', prompts=('peer',), tagged=1)
         self.session('other', 'W-9', prompts=('human',))
         self.records(moves=(('W-1', 'Ready', 'Owner review', 'owner validation gate on'), ('W-1', 'Owner review', 'Coding', 'po: a wrong label'),
                             ('W-1', 'Ready', 'Owner review', 'the label is right now'), ('W-1', 'Ready for release', 'Merged', 'merged'),
+                            ('W-2', 'Ready', 'Owner review', 'a standing yes', '2026-01-05T11:00Z'),
+                            ('W-2', 'Owner review', 'Ready for release', 'a standing yes', '2026-01-05T11:00Z'),
                             ('W-2', 'Ready for release', 'Merged', 'merged'), ('W-2', 'Merged', 'Released', 'released')),
-                     rows=(('the test account', 'W-1, W-2', 'Robin Vale', 'the login works', 'cleared 2026-01-05 ask=access: given'),
+                     rows=(('the test account', 'W-1 and W-2', 'Robin Vale', 'the login works', 'cleared 2026-01-05 ask=access: given'),
                            ('the spare host', 'W-2', 'Robin Vale', 'the host answers', 'open 2026-01-05 no_ask: Robin is away until Monday'),
                            ('a green build', 'W-1', 'builder', 'the build is green', 'open 2026-01-05'),
                            ('a rebase', 'W-2', 'ab12cd34', 'the branch is rebased', 'cleared 2026-01-05')))
@@ -2493,7 +2495,7 @@ class RunNeeds(Case):
             '  run billing needed of its owner:',
             '    stops for a person after the start: 5',
             self.NOT_YET,
-            '    messages typed by a person: 4; merged items: 2; messages per merged item: 2.00',
+            '    messages typed by a person: 5; merged items: 2; messages per merged item: 2.50',
             f'    each stop ({untrusted.DATA}):',
             '      W-1, access: the test account',
             '      W-2, access: the test account',
@@ -2582,10 +2584,47 @@ class RunNeeds(Case):
                 self.assertEqual(self.line('messages'), f'messages typed by a person: not recorded ({why}); merged items: 1; '
                                                         'messages per merged item: not recorded')
 
-    def test_a_close_that_tagged_more_prompts_than_the_hook_saw_gives_no_count(self):
-        self.session('r1', 'billing', 'run', ('notification',), tagged=1)
+    def test_a_session_counts_its_human_prompts_or_its_tagged_ones_whichever_are_more(self):
         self.records()
-        self.assertIn('not recorded (a close tagged a message the prompt hook did not record)', self.line('messages'))
+        for origins, tagged, want in ((('notification',), 1, 1), ((), 1, 1), (('human', 'human'), 1, 2), (('human',), 3, 3), (('loop',), 0, 0)):
+            with self.subTest(origins=origins, tagged=tagged):
+                (Path(self.ws) / 'telemetry' / 'events' / 'r1.jsonl').unlink(missing_ok=True)
+                self.session('r1', 'billing', 'run', origins, tagged)
+                self.assertIn(f'typed by a person: {want};', self.line('messages'))
+
+    def test_a_tagged_prompt_that_is_not_a_persons_is_left_out(self):
+        self.session('r1', 'billing', 'run', ('loop',))
+        self.records()
+        common.append(self.ws, 'r1', {'ev': 'touch', 'kind': 'run', 'cause': 'direction', 'prompt_origin': 'peer'}, ts='2026-01-05T11:00:00Z')
+        self.assertIn('typed by a person: 0;', self.line('messages'))
+
+    def test_a_move_to_owner_review_is_a_stop_only_when_the_item_waited_there(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        to = lambda at, why='look': ('W-1', 'Ready', 'Owner review', why, at)
+        out = lambda at: ('W-1', 'Owner review', 'Ready for release', 'yes', at)
+        again = ('W-1', 'Owner review', 'Owner review', 'asked again', '2026-01-05T10:01Z')
+        other = ('W-2', 'Ready', 'Merged', 'merged', '2026-01-05T12:00Z')
+        ten = '2026-01-05T10:00Z'
+        for state, moves, want in (
+                ('left in the same minute', (to(ten), out(ten)), 0), ('left one minute later', (to(ten), out('2026-01-05T10:01Z')), 0),
+                ('left two minutes later', (to(ten), out('2026-01-05T10:02Z')), 1), ('left the next day', (to(ten), out('2026-01-06T10:00Z')), 1),
+                ('still there', (to(ten),), 1), ('still there while another moved', (to(ten), other), 1),
+                ('another moved in between', (to(ten), other, out(ten)), 0),
+                ('asked again and left late', (to(ten), again, out('2026-01-05T10:02Z')), 1), ('asked again and still there', (to(ten), again), 1),
+                ('a stamp in that cannot be read', (to('soon'), out(ten)), 1), ('a stamp out that cannot be read', (to(ten), out('later')), 1),
+                ('neither stamp can be read', (to('soon'), out('later')), 1),
+                ('twice there, waited once', (to(ten), out(ten), to('2026-01-05T11:00Z', 'back'), out('2026-01-05T11:30Z')), 1)):
+            with self.subTest(state):
+                self.records(moves=moves)
+                self.assertEqual(self.line('stops'), f'stops for a person after the start: {want}')
+
+    def test_a_word_in_the_items_cell_that_is_no_item_of_the_run_is_not_counted(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        for cell, want in (('W-1 and W-2', ['W-1', 'W-2']), ('W-1, W-1', ['W-1']), ('W-3 (moved only)', ['W-3']), ('(W-1): W-2.', ['W-1', 'W-2']), ('all of them', ['all of them'])):
+            with self.subTest(cell):
+                self.records(moves=(('W-3', 'Open', 'Coding', 'started'),), rows=(('a key', cell, 'Robin Vale', 'given', 'open 2026-01-05 ask=grant'),))
+                self.assertEqual(self.line('stops'), f'stops for a person after the start: {len(want)}')
+                self.assertEqual(self.needs()[5:], [f'      {item}, grant: a key' for item in want])
 
     def test_a_session_ledger_that_cannot_be_read_gives_no_count_of_messages(self):
         self.session('r1', 'billing', 'run', ('human',))
@@ -2619,7 +2658,8 @@ class RunNeeds(Case):
 
     def test_the_text_of_a_stop_is_one_short_line_and_a_long_list_is_cut_and_said(self):
         self.session('r1', 'billing', 'run', ('human',))
-        self.records(rows=[('a key \x1b[31m' + 'x y ' * 80, f'W-{n}', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant') for n in range(23)])
+        self.records(rows=[('a key \x1b[31m' + 'x y ' * 80, f'W-{n}', 'Robin Vale', 'given', 'open 2026-01-05 ask=grant') for n in range(23)],
+                     items=[f'W-{n}' for n in range(23)])
         lines = self.needs()
         self.assertIn('23', lines[1])
         self.assertEqual((len(lines), lines[-1]), (5 + 20 + 1, '      and 3 more'))

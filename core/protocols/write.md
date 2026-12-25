@@ -63,11 +63,14 @@ it by file and line until a person removes it.
   repeated classes;
   `event.py waiting` lists every block nobody has cleared.
 - What a run needed of its owner is of the whole run. A window only picks the runs with a session in it. A stop is each
-  item named in a row of `blockers.md` that a person owns, open or cleared, and each move of an item to `Owner review`.
+  item of the run named in a row of `blockers.md` that a person owns, open or cleared (a row that names none is one stop),
+  and each time an item waited at `Owner review`: it is still there, or left more than 1 minute later by the phase log.
+  A wait that was recorded only after the yes is not seen.
   The first 20 are listed with the item, the kind (the ask class, `not asked` or `owner review`) and what was asked.
-  Messages are the prompts with `prompt_origin: human` in the run's own sessions and in those of its items, divided by
-  the items that reached `Merged` or later. A number the records cannot give reads `not recorded` with the reason,
-  never 0. How many questions a decisions file had already answered always reads so: no such file is read yet.
+  Messages are counted in the run's own sessions and in those of its items: per session the prompts with
+  `prompt_origin: human` or the touches a close tagged, whichever are more, divided by the items that reached `Merged` or
+  later. A number the records cannot give reads `not recorded` with the reason, never 0. How many questions a decisions
+  file had already answered always reads so: no such file is read yet.
 - A review agent writes one `finding` line per finding it posted and per person's accept, accept risk or reject, per later head that fixed one and per miss, and one per change
   it could not review (verdict posted, accepted, accepted-risk, fixed, rejected, ignored, missed or not-reviewed; only the review agent writes it).
 
