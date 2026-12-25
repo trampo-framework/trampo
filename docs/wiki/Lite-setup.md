@@ -39,8 +39,8 @@ questions, one at a time:
    first. The default is no, and no leaves `telemetry: off` ([TELEMETRY.md](../../TELEMETRY.md)).
 
 Setup sets the rest: storage `git`, the card mode, a change outside the workspace waits for your yes, your
-repository folders go into your own `areas` file so edits there go ahead, no gated commands, slots stay stubs, and
-the review and size defaults. These match the full interview's recommended answers for one person. To change any of
+repository folders go into your own `areas` file so edits there go ahead, no gated commands, slots stay stubs, lasting
+facts about your code repository go in the workspace's `memory/`, and the review and size defaults. These match the full interview's recommended answers for one person. To change any of
 it, choose full instead.
 
 Read the one summary and type your agreement, for example "Yes, go ahead with the setup." Setup builds the

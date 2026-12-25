@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-Trampo is before 1.0. Security fixes go into the latest release only, as a patch release (today 0.9.x). Older
-releases get no fixes: update to the latest.
+Trampo is before 1.0. Security fixes go into the
+[latest release](https://github.com/trampo-framework/trampo/releases/latest) only, as a patch release. Older releases
+get no fixes: update to the latest.
 
 ## Reporting a vulnerability
 

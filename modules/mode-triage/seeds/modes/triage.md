@@ -114,7 +114,7 @@ its traps: the column that makes the obvious query hang, the limit that silently
 
 Promote a fact to `memory/support/` when it holds beyond this incident: one fact per entry, a bolded one-sentence
 claim, the date and the incident that established it, the evidence with exact numbers, then **How to apply:**. A
-one-off answer stays on the report. An entry this triage disproved is fixed in the same commit. A defect seen on the
+fact about a code repository goes where "Memory" in `AGENTS.md` says. A one-off answer stays on the report. An entry this triage disproved is fixed in the same commit. A defect seen on the
 way, outside this incident, goes to `memory/shared/known-issues.md` under its fingerprint.
 
 **Name the check before closing.** An incident record closes only when its README names, in a `check:` line, the one thing
