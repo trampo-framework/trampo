@@ -7,7 +7,10 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
 ## What is gated
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the words
-  of a shell command (`send to a client: slot\.py \S+ ask notify`). A matching command waits for a yes.
+  of a shell command (`send to a client: slot\.py \S+ ask notify`). A matching command waits for a yes. `run.py` sends its
+  own message on a merge or a stall without such a command, so it looks at the patterns itself: while one matches the
+  call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
+  question that `run.py publish` puts through `ask ask` is not compared with the patterns.
 - **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`, `findings/`,
   `.claude/hooks/`, `.claude/agents/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do,
@@ -471,7 +474,9 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   dispatch's own checks of the records let it start. One parked while its old worker may still run is named too, and
   dispatch first asks about that worker. The turn passes when a record is missing or holds a line `run.py` did not
   write, when those checks take over a second (many items that are each refused), and when a worker died with its item
-  still in a working phase: `run.py state` tells that.
+  still in a working phase: `run.py state` tells that. An item is also named when `dispatch` would refuse every item because
+  of a setting in `workspace.yaml` (`run: ports`, or `credential_env` without probes): these are not looked at. All this on which item
+  is named holds for the stall line of `run.py wait` and the line in `run.py state` too.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
   turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`. It reads each
