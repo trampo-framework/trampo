@@ -236,6 +236,7 @@ def who(ws, a):
 def not_new(ws, a):
     # never told only from a file in the folder, which a session could empty
     ws = Path(ws)
+    a['brought'] = None
     local = ws / 'workspace.yaml'
     if local.is_file() and common.listed(common.config(ws), 'approvers'):
         return 'this folder already holds a workspace that names its approvers'
@@ -258,6 +259,19 @@ def not_new(ws, a):
     return None
 
 
+def agents_fetched(repo):
+    entry = git(repo, 'ls-tree', 'FETCH_HEAD', 'AGENTS.md')[1]
+    if not entry:
+        return None
+    try:
+        ok, text = git(repo, 'cat-file', 'blob', 'FETCH_HEAD:AGENTS.md') if entry.startswith('100') else (False, '')
+    except UnicodeError:
+        ok = False
+    if not ok:
+        raise Refused('the AGENTS.md in the shared repository cannot be read as text, or is a link: a person mends it there first')
+    return text
+
+
 def remote_state(ws, a):
     probe = ws if Path(ws).is_dir() else Path.cwd()
     ok, refs = git(probe, 'ls-remote', str(a['remote']), f"refs/heads/{a['branch']}")
@@ -271,7 +285,10 @@ def remote_state(ws, a):
     try:
         if not git(tmp.parent, 'init', '-q', '--bare', str(tmp))[0] or not git(tmp, 'fetch', '-q', '--depth', '1', str(a['remote']), a['branch'])[0]:
             return 'unreachable'
-        return 'workspace' if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0] else 'branch'
+        if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
+            return 'workspace'
+        a['brought'] = None if (Path(ws) / '.git').exists() else agents_fetched(tmp)
+        return 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -290,16 +307,20 @@ def facts_choices(text):
     return [name for name, words in (('workspace', FACTS_IN_WORKSPACE), ('repository', repository)) if words in flat]
 
 
+def agents_place(ws, a):
+    return 'in the shared repository' if a.get('brought') is not None and not (Path(ws) / 'AGENTS.md').exists() else 'already in this folder'
+
+
 def facts_lines(ws, a):
     wanted, stated = a['repository_facts'], facts_choices(agents_text(ws, a))
     if stated not in ([wanted], []) or (not stated and wanted == 'repository'):
         says = ' and '.join(FACTS_KEPT[s] for s in stated) or "nothing on it in setup's words"
-        raise Refused(f'by the answers, lasting facts about a code repository are kept {FACTS_KEPT[wanted]}, and the AGENTS.md already in '
-                      f'this folder says: {says}. Setup changes neither. Ask the person which one holds. Then the full interview\'s answers '
+        raise Refused(f'by the answers, lasting facts about a code repository are kept {FACTS_KEPT[wanted]}, and the AGENTS.md {agents_place(ws, a)} '
+                      f'says: {says}. Setup changes neither. Ask the person which one holds. Then the full interview\'s answers '
                       f'say it as `repository_facts:`, or a person edits the file (the two texts are {FACTS_IN_REPOSITORY} and the first '
                       f"paragraph under Memory in {CORE / 'seeds' / 'AGENTS.md'}) or moves it away. Then show the summary again")
     taken = {'workspace': 'in this workspace', 'repository': 'in that repository'}[wanted] if stated else (
-        "the AGENTS.md already in this folder doesn't say it in setup's words, and it stays as it is")
+        f"the AGENTS.md {agents_place(ws, a)} doesn't say it in setup's words, and it stays as it is")
     return [f'Lasting facts about a code repository are kept: {taken}. What each choice means:',
             '  - in this workspace: they go in its `memory/`, for the people who can read the workspace, and every later session here finds them '
             '(the default)',
@@ -312,12 +333,14 @@ def agents_text(ws, a):
     seed = (CORE / 'seeds' / 'AGENTS.md').read_text(encoding='utf-8')
     own = Path(ws) / 'AGENTS.md'
     try:
-        text = own.read_text(encoding='utf-8') if own.exists() else seed
+        text = own.read_text(encoding='utf-8') if own.exists() else a.get('brought')
     except (OSError, UnicodeError):
         raise Refused('the AGENTS.md already in this folder cannot be read as text: a person mends it or moves it away')
-    if not own.exists() and a.get('repository_facts') == 'repository':
-        paragraph = next(p for p in seed.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
-        text = seed.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
+    if text is None:
+        text = seed
+        if a.get('repository_facts') == 'repository':
+            paragraph = next(p for p in seed.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
+            text = seed.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
     return text.replace('<team name>', str(a['team'])).replace('<core>', str(CORE))
 
 
@@ -524,14 +547,21 @@ def build(ws, a, sitting):
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
-        if a.get('remote') and remote_state(ws, a) == 'branch':
+        a['brought'] = None
+        try:
+            on_branch = a.get('remote') and remote_state(ws, a) == 'branch'
+            if on_branch and git(ws, 'fetch', '-q', str(a['remote']), a['branch'])[0]:
+                a['brought'] = agents_fetched(ws)
+            if facts_lines(ws, a) != facts:
+                raise Refused('the AGENTS.md in the shared repository changed since the summary was shown, on facts about a code repository. '
+                              'Nothing is built: show the summary again and wait for the person\'s answer')
+        except Refused:
+            shutil.rmtree(ws / '.git')
+            raise
+        if on_branch:
             # the shared repository was made with a first file in it: build on that commit, keeping its files
-            git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
             git(ws, 'checkout-index', '-a')
-    if facts_lines(ws, a) != facts:
-        raise Refused('the shared repository brought an AGENTS.md that changes what the summary said on facts about a code repository. '
-                      'Nothing is built yet: show the summary again and wait for the person\'s answer')
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)

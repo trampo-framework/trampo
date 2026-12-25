@@ -279,27 +279,88 @@ class RepositoryFacts(Case):
 
     def first_file_on_the_remote(self, name, text):
         first = Path(self.tmp.name) / 'first'
-        first.mkdir()
-        testenv.sh(first, 'git', 'init', '-q', '-b', 'main')
-        (first / name).write_text(text)
+        if not first.is_dir():
+            first.mkdir()
+            testenv.sh(first, 'git', 'init', '-q', '-b', 'main')
+        (first / name).unlink(missing_ok=True)
+        if isinstance(text, Path):
+            (first / name).symlink_to(text)
+        else:
+            (first / name).write_text(text)
         testenv.sh(first, 'git', 'add', name)
-        testenv.sh(first, 'git', 'commit', '-q', '-m', 'first')
+        testenv.sh(first, 'git', 'commit', '-q', '-m', 'a file')
         testenv.sh(first, 'git', 'push', '-q', str(self.remote), 'main')
 
-    def test_a_silent_file_that_the_shared_repository_brings_is_shown_before_it_is_built_on(self):
+    def in_the_folder(self):
+        return {str(p.relative_to(self.ws)): p.read_bytes() if p.is_file() else None for p in self.ws.rglob('*')}
+
+    def test_the_summary_says_when_the_shared_repositorys_file_is_silent_and_one_agreement_builds_on_it(self):
         self.first_file_on_the_remote('AGENTS.md', 'Ours.\n')
-        self.show()
-        self.says(('human', 'Yes, go ahead with the setup.'))
-        self.assertIn('show the summary again', self.run_setup('build', status=1))
-        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertIn("are kept: the AGENTS.md in the shared repository doesn't say it", self.show())
         self.built()
         self.assertEqual(self.on_team_copy('AGENTS.md'), 'Ours.')
 
-    def test_the_other_choice_that_the_shared_repository_brings_is_refused(self):
+    def test_the_folders_own_file_stands_before_the_shared_repositorys(self):
         self.first_file_on_the_remote('AGENTS.md', self.chosen())
+        self.own(self.seed())
+        self.assertIn('are kept: in this workspace', self.show())
+
+    def test_the_other_choice_in_the_shared_repository_is_refused_before_anything_is_fetched(self):
+        self.first_file_on_the_remote('AGENTS.md', self.chosen())
+        self.refused_naming_both()
+        self.assertEqual([rel for rel in self.in_the_folder() if not rel.startswith('.trampo')], [])
+        self.choose('repository_facts: repository\n')
+        self.built()
+        self.assertIn(self.REPOSITORY, self.on_team_copy('AGENTS.md'))
+
+    def test_a_link_or_unreadable_file_in_the_shared_repository_is_refused(self):
+        self.first_file_on_the_remote('AGENTS.md', Path('README.md'))
+        self.assertIn('cannot be read as text', self.run_setup('show', status=1))
+        with mock.patch.object(setup, 'git', side_effect=[(True, '100644 blob x\tAGENTS.md'), UnicodeDecodeError('utf-8', b'x', 0, 1, 'no')]):
+            with self.assertRaises(setup.Refused):
+                setup.agents_fetched(self.ws)
+
+    def test_a_shared_repository_that_cannot_be_reached_is_no_new_refusal(self):
+        self.put_answers(remote=Path(self.tmp.name) / 'nowhere.git')
+        self.assertIn('are kept: in this workspace', self.show())
+
+    def test_a_refused_build_leaves_the_folder_as_it_was_whenever_the_shared_repository_changed(self):
+        real = setup.git
+        for when in ('before the build', 'between the look and the fetch'):
+            for n, text in enumerate(('Ours.\n', self.chosen())):
+                self.first_file_on_the_remote('AGENTS.md', self.seed())
+                (self.ws / 'README.md').write_text('mine\n')
+                self.show()
+                self.says(('human', 'Yes, go ahead with the setup.'))
+                before = self.in_the_folder()
+                change = mock.Mock(side_effect=lambda t=text: self.first_file_on_the_remote('AGENTS.md', t))
+
+                def moved(ws, *args, **kw):
+                    if args[0] == 'fetch' and Path(ws) == self.ws.resolve():
+                        change()
+                    return real(ws, *args, **kw)
+                if when == 'before the build':
+                    change()
+                    self.run_setup('build', status=1)
+                else:
+                    with mock.patch.object(setup, 'git', moved):
+                        self.run_setup('build', status=1)
+                change.assert_called_once()
+                self.assertEqual(self.in_the_folder(), before, (when, n))
+
+    def test_after_a_refused_build_another_shared_repository_gets_nothing_of_the_first(self):
+        self.first_file_on_the_remote('AGENTS.md', self.seed())
+        self.first_file_on_the_remote('secret.txt', 'x\n')
         self.show()
         self.says(('human', 'Yes, go ahead with the setup.'))
-        self.refused_naming_both('build')
+        self.first_file_on_the_remote('AGENTS.md', 'Ours.\n')
+        self.run_setup('build', status=1)
+        self.remote = Path(self.tmp.name) / 'second.git'
+        testenv.sh(self.ws.parent, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.remote))
+        self.put_answers()
+        self.built()
+        self.assertNotIn('secret.txt', testenv.sh(self.remote, 'git', 'log', '--all', '--name-only', '--format='))
+        self.assertIn(self.WORKSPACE, self.on_team_copy('AGENTS.md'))
 
     def test_another_file_from_the_shared_repository_needs_no_second_summary(self):
         self.first_file_on_the_remote('README.md', 'Ours.\n')
