@@ -30,7 +30,7 @@ Write the answers file with only `setup: lite`, `team`, `approvers` and `reposit
 then go to section 2. Everything else is set by the build, and the summary shows it: storage git, branch main, the
 card mode, people hours and agent hours the working week (Monday to Friday, 09:00 to 17:00 in the team's zone, agents following it), a change outside the workspace waits for the approver, the repositories' folders go into the person's own
 `areas` file so edits there go ahead, no gated commands (as in the full interview's recommended answers), the slots
-stay stubs, only the seeded team rules (writing, delegation, brevity), and the seed's review and size numbers. A control-file change still asks. Copying the card mode's and the runbooks part's seeds is done by the build. To change any default, run the
+stay stubs, only the seeded team rules (writing, delegation, brevity), lasting facts about a code repository in the workspace's `memory/`, and the seed's review and size numbers. A control-file change still asks. Copying the card mode's and the runbooks part's seeds is done by the build. To change any default, run the
 full interview instead. Once built, the runbooks part's first load (`/trampo:first-load`) is the next step.
 
 ## 1. Interview
@@ -144,6 +144,18 @@ for an approver"). Write down the person's words.
     default is every hour, so nothing is limited. A signature given outside them is warned of on the item and in the
     notice, and the release waits for a signature inside them. Recommend the default; a team that forbids Friday releases says so,
     and the answers carry `release_days:` with `days`, `start`, `end` and optionally `timezone`.
+19. **Facts about a code repository:** one question, only when the team has code repositories. Where are lasting facts
+    about one kept? In the workspace's `memory/` (the default): every later session of the workspace finds them, and
+    only people who can read the workspace do. Or in that repository's own memory file: everyone who can read the repository can read
+    them, and facts about the team, its process and its systems still go in the workspace. Recommend the default; a team that already
+    keeps memory inside each repository can go on, and the answers carry `repository_facts: repository`. The choice
+    stands in one place, the first paragraph under "Memory" in the workspace's `AGENTS.md`. To change it later, on an
+    approver's yes naming AGENTS.md, replace that paragraph with the text of
+    `${CLAUDE_PLUGIN_ROOT}/core/templates/memory-in-repository.md`, or with the one in `${CLAUDE_PLUGIN_ROOT}/core/seeds/AGENTS.md`
+    for the way back. The answer decides only the
+    text of an `AGENTS.md` that setup writes new. One that is already in the folder, or that setup takes over from the
+    shared repository, keeps its own text on this, and that text decides instead: setup doesn't compare the two, and the summary says so.
+    Facts already written stay where they are until a person says to move them.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
 does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.
@@ -157,11 +169,19 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `parts`, `repositories`, `gated_commands`, `backstops`,
-   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, and `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
+   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, and `repository_facts`, `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
 2. For each chosen part, copy its `seeds/` into the folder (`modes/<mode>.md`, and for triage the
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not
    shorten it and do not answer for them. If they want a change, change the answers file and show it again.
+   With it, in lite too, compare the choice on facts about a code repository (where an `AGENTS.md` is there already, what that file
+   says) with the person's own general instructions: the `CLAUDE.md` in the runtime's config folder (`~/.claude` unless it was moved) and the files it
+   imports. Where they contradict it, quote the line and name the exception the person adds there: "In a session
+   started in <the workspace's folder>, lasting facts about a code repository go in that workspace's `memory/`, not in
+   the repository", or, when the team chose the repository, "... go in that repository's memory file, and every other
+   lasting fact in the workspace's `memory/`". Never change that file yourself. If you cannot read them, say so and what
+   to look for: a line on memory for all projects that names another place than the team's choice. Where nothing
+   contradicts, say nothing.
 4. When the person has typed that they agree to the setup, run `SETUP . build setup-answers.yaml`. It checks that
    they are one of the approvers the answers name, writes the control files, records their agreement in the ledger
    as the founding approval, and on git makes the first commit and the first share to the shared repository.

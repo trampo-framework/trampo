@@ -6,6 +6,19 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A team can choose where lasting facts about a code repository are kept: in the workspace's `memory/`, as now and by default,
+  or in that repository's own memory file, which everyone who can read the repository can read (issue #401) (new). Facts about
+  the team, its process and its systems stay in the workspace either way. Setup shows the choice with what each means, and tells a
+  person when their own general instructions contradict it. The first paragraph under "Memory" in `AGENTS.md` holds the choice.
+  Setup writes it only into a new `AGENTS.md`: one that is already in the folder, or that setup takes over from the shared repository, keeps its own text, and
+  that text decides.
+  **Upgrade:** nothing to set, and a workspace keeps what its `AGENTS.md` says. A team that keeps such facts in its repositories,
+  one that left that paragraph out included, can state it: on an approver's yes naming AGENTS.md, put the text of
+  `core/templates/memory-in-repository.md` there. `upgrade.py` may go on listing the default paragraph as missing: leave it out.
+  Such a team also takes over the sentence on a code repository in part 7 of `modes/triage.md`.
+
 ### Fixed
 
 - `approval.py check` reads a control file given by its path (`memory/shared/grants.md`) under the short name the gate uses

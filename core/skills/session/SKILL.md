@@ -73,7 +73,8 @@ The record is the memory; the conversation is not. Write as things happen, not a
 - **Decisions:** a row the moment the person decides something, with their words where they matter.
 - **Log:** one dated line per finding, with its evidence (command, path and line, query).
 - **Open:** a question or loose end when it appears; strike it when it closes.
-- A fact that outlives the subject goes to its memory category file, and the log line points to it. A defect outside
+- A fact that outlives the subject goes to its memory category file, and the log line points to it. One about a code
+  repository goes where "Memory" in `AGENTS.md` says. A defect outside
   the scope goes to `memory/shared/known-issues.md` and the work stays on its goal. A live exposure, data at risk, or
   what the approval rules call urgent is told to a person now and the entry marked escalated, still not fixed here.
 - After a compaction, bring the record up to date first: every message since its last row gets its row before any
