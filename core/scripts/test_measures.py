@@ -377,11 +377,11 @@ class Stopped(Base):
         first, then = self.end(now)
         real = agent.program
 
-        def refused(ws, cfg, field, item, env=None):
+        def refused(ws, cfg, field, item, env=None, now=None):
             if field == 'stop':
                 self.assertIsNotNone(run.collides(self.bot, item, agent='other'))
                 raise PermissionError('stop')
-            return real(ws, cfg, field, item, env)
+            return real(ws, cfg, field, item, env, now)
         with unittest.mock.patch.object(agent, 'program', refused), self.assertRaises(PermissionError):
             self.tick(now + then)
         self.assertIsNone(run.collides(self.bot, first, agent='other'))

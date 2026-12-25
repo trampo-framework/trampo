@@ -266,7 +266,7 @@ TAIL_LINES = 20
 PROGRAM_SECONDS = 120
 
 
-def program(ws, cfg, field, item, env=None):
+def program(ws, cfg, field, item, env=None, now=None):
     # a worker can write what `collides` reads, and that must not keep it running
     why = never_an_item(ws, item) if field == 'stop' else collides(ws, item, agent=cfg['name'])
     if why:
@@ -283,7 +283,7 @@ def program(ws, cfg, field, item, env=None):
         overran = f'{field} program ran past its limit of {PROGRAM_SECONDS} seconds'
         if field == 'launch':
             tell(ws, cfg['name'], [f'hung-launch:{item}'], f'{item}: its {overran}. It may have opened a session, and the agent '
-                 f'can start another worker on {item}: look for that session and end it.', time.time(), every=float('inf'))
+                 f'can start another worker on {item}: end a session on it that is not its current worker.', now or time.time())
         return False, f'the {overran}'
     if r.returncode == 0:
         tail = [l[:4096] for l in r.stdout.strip().splitlines()[-TAIL_LINES:]] or ['']
@@ -299,12 +299,13 @@ def launch_env(ws, name, read=False):
     return {**({k: v for k, v in os.environ.items() if k not in scoped} if read else {**os.environ, **scoped}), AGENT_ENV: name}
 
 
-def launch(ws, cfg, item, ports=(), brief=None, extra=None):
+def launch(ws, cfg, item, ports=(), brief=None, extra=None, now=None):
     if brief is None:
-        return program(ws, cfg, 'launch', item, env={**launch_env(ws, cfg['name']), **ported(ports), **(extra or {})})
+        return program(ws, cfg, 'launch', item, env={**launch_env(ws, cfg['name']), **ported(ports), **(extra or {})}, now=now)
     import reader
     env = launch_env(ws, cfg['name'], read=True)
-    ok, said = program(ws, cfg, 'launch', item, env={**env, 'TRAMPO_START': reader.start(ws, item, brief, kept(ws) / 'workers')})
+    env['TRAMPO_START'] = reader.start(ws, item, brief, kept(ws) / 'workers')
+    ok, said = program(ws, cfg, 'launch', item, env=env, now=now)
     return ok, said if ok else reader.refusal(said)
 
 
@@ -446,7 +447,7 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     why = restart_held(ws, cfg, unit, now)
     if why:
         return False, why
-    ok, said = launch(ws, cfg, unit, ports, brief)
+    ok, said = launch(ws, cfg, unit, ports, brief, now=now)
     if ok:
         pool[unit] = stamp(now)
         spawned(ws, cfg, unit, said, now)
@@ -1641,7 +1642,7 @@ def resumed(ws, name, cfg, unit, old, pool, now):
     why = not_resumed(ws, name, unit, old, now)
     if why:
         return why
-    ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said})
+    ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said}, now=now)
     how = 'resumed'
     if ok:
         spawned(ws, cfg, unit, out, now)
