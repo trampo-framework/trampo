@@ -52,6 +52,9 @@ flowchart TD
    - whether direct pushes to the team branch are refused on the code host
    - the slots the chosen parts use: setup copies a stub into each. Fill one later, or choose the mock for a trial
    - the periodic review, the size prompts, the team's own rules, and the shared repository's address
+   - where lasting facts about a code repository are kept: the workspace's `memory/` (the default), or that repository's
+     own memory file, which everyone who can read the repository can read. The first paragraph under "Memory" in
+     `AGENTS.md` holds the choice, and it changes later on an approver's yes naming that file
 
 5. **Read the summary.** Setup shows one summary of what the control files will say.
 
@@ -115,10 +118,13 @@ a workspace already exists).
    workspace waits for an approver unless it is in one of your folders. Write each folder where your copies of the
    team's code live, one full path per line, in `~/.config/trampo/areas` (or `$XDG_CONFIG_HOME/trampo/areas`). You
    write it by hand; a session's write to it is refused.
-4. **Open it.** Start Claude Code in the workspace folder. The first session start installs git's hooks in the
+4. **Check your own instructions.** If your general instructions for all projects say where memory goes, compare them
+   with the first paragraph under "Memory" in the workspace's `AGENTS.md`. Where they differ, add an exception there for
+   sessions started in this workspace.
+5. **Open it.** Start Claude Code in the workspace folder. The first session start installs git's hooks in the
    workspace repository's own `.git/hooks` folder and nowhere else. Run `/trampo:doctor`: it reports
    `0 failures`.
-5. **Start work.** `/trampo:card` for a piece of work, or `/trampo:adhoc` when that mode is
+6. **Start work.** `/trampo:card` for a piece of work, or `/trampo:adhoc` when that mode is
    installed. Every session reads the memory and the playbooks the team already wrote, and adds to them when it
    closes.
 

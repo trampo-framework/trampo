@@ -81,7 +81,7 @@ flowchart TD
 - `core/constitution.md`: the core rules, each with what checks it.
 - `core/seeds/`: the workspace a team starts from, including the `AGENTS.md` an assistant reads at every turn.
 - `core/protocols/`: `read.md`, `write.md`, `gates.md`, `slots.md`.
-- `core/skills/`: `setup`, `session`, `readiness`, `retro`, `doctor`, `report-issue`, `propose`; `core/templates/readiness.md` is the readiness record.
+- `core/skills/`: `setup`, `session`, `readiness`, `retro`, `doctor`, `report-issue`, `propose`; `core/templates/readiness.md` is the readiness record, and `core/templates/memory-in-repository.md` the paragraph for a team that keeps facts about a code repository in that repository.
 - `core/hooks/hooks.json` and `core/scripts/hooks.py`: the gate, the prompt counter, the start steps, the two stop
   checks.
 - `core/scripts/`: `event.py` (the ledger and, on shared folders, the journal), `approval.py` (how a yes is read),

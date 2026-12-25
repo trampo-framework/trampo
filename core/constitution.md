@@ -7,7 +7,9 @@ and the health check warns when nothing brings it into a session. Each rule says
 nothing but the text (prose).
 
 1. **The workspace is the memory.** Durable facts live in `memory/`, one file per category, routed by `memory.md` and
-   the category indexes with their read triggers. Nothing durable lives in an assistant's per-machine store. Size is a
+   the category indexes with their read triggers. Nothing durable lives in an assistant's per-machine store. A
+   team can choose to keep facts about a code repository in that repository's memory file instead; the first paragraph
+   under "Memory" in the workspace's `AGENTS.md` says which. Size is a
    prompt, not a limit. *Checked by:* the start hook says the routes and the gate rules; the health check warns on
    size and on a file no index routes to, and fails a live-state claim with no `As of` line.
 2. **Work has a record and a ledger.** A mode opens a session before it works and closes or parks it before it stops.

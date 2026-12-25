@@ -157,6 +157,19 @@ class Steps(Case):
         self.assertNotIn('AGENTS.md', out)
         self.assertGreater(self.done(out), before)
 
+    def test_a_workspace_that_keeps_repository_facts_in_the_repository_is_told_to_leave_the_other_text_out(self):
+        seed = (SEEDS / 'AGENTS.md').read_text()
+        ours = next(p for p in seed.split('\n\n') if p.startswith("**This workspace's `memory/` is the only memory"))
+        chosen = (ROOT / 'core/templates/memory-in-repository.md').read_text().rstrip('\n')
+        for text in (seed.replace(ours + '\n\n', ''), seed.replace(ours, chosen)):
+            self.pin('0.16.1')
+            self.put('AGENTS.md', text)
+            self.assertIn('unless your team keeps facts about a code repository in that repository', self.run_it()[1])
+            self.pin(testenv.VERSION)
+            code, out = self.run_it()
+            self.assertEqual(code, 0, out)
+            self.assertIn('Leave out what your team decided otherwise', out)
+
     def test_a_text_with_neither_the_old_nor_the_new_words_is_put_to_a_person(self):
         self.put('AGENTS.md', 'Our own rule on refusals.\n')
         self.assertIn('neither the old nor the new words', self.run_it()[1])

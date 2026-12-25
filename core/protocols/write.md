@@ -6,7 +6,10 @@ Where things are written, in what shape, and what is checked.
 
 1. **One fact, one entry, one file.** A new durable fact is a `## heading` entry in the one category file where it
    will be looked for (not the one it is about): dated, naming the session or incident that established it, ending
-   with a **How to apply:** line. No session narrative. A new file gets its row in its category's index.
+   with a **How to apply:** line. No session narrative. A new file gets its row in its category's index. A fact about a
+   code repository goes in `memory/` too, unless the first paragraph under "Memory" in `AGENTS.md` says that the team keeps
+   it in that repository's memory file. That paragraph is the one place for the choice. An approver's yes naming
+   AGENTS.md changes it: to `core/templates/memory-in-repository.md`, or back to the one in `core/seeds/AGENTS.md`.
 2. **A correction edits the entry** and adds `(corrects earlier claim that X)`. The wrong version never stays above it.
 3. **A claim about live state** (on or off, a version, a grant, a schedule) carries `As of <date> (<source>);
    re-check: <command>` on its own line. When the state changes, the old value stays as a dated past line. The health

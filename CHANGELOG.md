@@ -13,6 +13,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   It also says no where the gate refuses every typed yes: a skill with a name the gate rejects, and a control file on a
   shared folder.
   **Upgrade:** nothing to set.
+- A team can choose where lasting facts about a code repository are kept: in the workspace's `memory/`, as now and by default,
+  or in that repository's own memory file, which everyone who can read the repository can read (issue #401) (new). Facts about
+  the team, its process and its systems stay in the workspace either way. Setup shows the choice with what each means, and tells a
+  person when their own general instructions contradict it. The first paragraph under "Memory" in `AGENTS.md` holds the choice.
+  **Upgrade:** nothing to set, and a workspace keeps what its `AGENTS.md` says. A team that keeps such facts in its repositories,
+  one that left that paragraph out included, can state it: on an approver's yes naming AGENTS.md, put the text of
+  `core/templates/memory-in-repository.md` there. `upgrade.py` may go on listing the default paragraph as missing: leave it out.
 
 ## [0.18.0] - 2026-12-25
 

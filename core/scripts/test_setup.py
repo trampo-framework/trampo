@@ -166,6 +166,65 @@ class FromNothing(Case):
         self.assertEqual(common.listed(common.config(self.ws), 'approvers'), ['Robin Vale'])
 
 
+class RepositoryFacts(Case):
+    WORKSPACE = "**This workspace's `memory/` is the only memory"
+    REPOSITORY = "**A lasting fact about a code repository goes in that repository's memory file"
+
+    def choose(self, line):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n') + line)
+
+    def test_no_choice_leaves_the_seeds_text_as_it_is(self):
+        self.built()
+        seed = (setup.CORE / 'seeds/AGENTS.md').read_text().replace('<team name>', 'Harbour Books').replace('<core>', str(setup.CORE))
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), seed)
+        self.assertIn(self.WORKSPACE, seed)
+
+    def test_the_workspace_choice_said_out_loud_is_the_default(self):
+        self.choose('repository_facts: workspace\n')
+        self.built()
+        self.assertIn(self.WORKSPACE, self.on_team_copy('AGENTS.md'))
+
+    def test_the_repository_choice_replaces_that_one_paragraph_and_nothing_else(self):
+        self.choose('repository_facts: repository\n')
+        self.built()
+        seed = (setup.CORE / 'seeds/AGENTS.md').read_text().replace('<team name>', 'Harbour Books').replace('<core>', str(setup.CORE))
+        was, now = seed.split('\n\n'), (self.ws / 'AGENTS.md').read_text().split('\n\n')
+        self.assertEqual(len(was), len(now))
+        self.assertEqual([(a[:20], b[:20]) for a, b in zip(was, now) if a != b], [(self.WORKSPACE[:20], self.REPOSITORY[:20])])
+        text = ' '.join(self.on_team_copy('AGENTS.md').split())
+        self.assertIn('the team, its process and its systems', text)
+        self.assertIn('Everyone who can read the repository can read that file', text)
+        self.assertEqual(doctor.check(self.ws)[0], [])
+
+    def test_the_summary_shows_both_choices_and_which_one_is_taken(self):
+        for line, taken in (('', 'in this workspace'), ('repository_facts: repository\n', 'in that repository')):
+            self.choose(line)
+            text = self.show()
+            self.assertIn(f'Lasting facts about a code repository are kept: {taken}', text)
+            self.assertIn('  - in this workspace: ', text)
+            self.assertIn('  - in that repository: ', text)
+            self.assertIn('everyone who can read the repository can read them', text)
+            self.assertIn("on an approver's yes naming AGENTS.md", text)
+
+    def test_another_word_is_refused(self):
+        self.choose('repository_facts: both\n')
+        self.assertIn('repository_facts is workspace or repository', self.run_setup('show', status=1))
+
+    def test_the_repository_choice_is_refused_where_the_folders_own_text_has_no_place_for_it(self):
+        (self.ws / 'AGENTS.md').write_text('Our own instructions.\n')
+        self.choose('repository_facts: repository\n')
+        self.assertIn('AGENTS.md', self.run_setup('show', status=1))
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Our own instructions.\n')
+        self.choose('')
+        self.run_setup('show')
+
+    def test_the_skill_compares_the_persons_own_instructions_and_never_changes_them(self):
+        text = ' '.join((HERE.parent / 'skills/setup/SKILL.md').read_text().split())
+        for words in ('`repository_facts: repository`', 'everyone who can read the repository can read',
+                      "the person's own general instructions", 'Never change that file', 'If you cannot read them'):
+            self.assertIn(words, text)
+
+
 class Lite(Case):
     def setUp(self):
         super().setUp()
@@ -254,6 +313,11 @@ class Lite(Case):
 
     def test_lite_takes_no_hours_and_uses_the_defaults(self):
         self.put_answers(f'setup: lite\nteam: Harbour Books\napprovers:\n  - Robin Vale\nrepositories:\n  - {self.repo}\npeople_hours: always\n')
+        self.assertIn('lite takes only', self.run_setup('show', status=1))
+
+    def test_lite_shows_where_repository_facts_are_kept_and_asks_nothing_about_it(self):
+        self.assertIn('Lasting facts about a code repository are kept: in this workspace', self.show_text())
+        self.put_answers(self.answers.read_text() + 'repository_facts: repository\n')
         self.assertIn('lite takes only', self.run_setup('show', status=1))
 
     def test_lite_takes_only_its_own_answers(self):

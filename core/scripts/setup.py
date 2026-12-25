@@ -19,6 +19,8 @@ ANSWERS is a file in the workspace.yaml subset:
   gated_commands: (name: pattern)                           backstops: (name: what stops it outside the assistant)
   outside: ask-first           slots: mock | stub           mock_home: <shared folder of the mock>
   rules: (list, the team's own rules, in their words)
+  repository_facts: workspace | repository, where lasting facts about a code repository are kept (workspace when left out);
+                               it decides the first paragraph under "Memory" in AGENTS.md, the one place that holds the choice
   findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen parts use the findings slot>
   telemetry: <the address of the team's own collector, only on the person's yes; anything else leaves it off>
   people_hours: / agent_hours: / release_days:  see core/seeds/workspace.yaml; the working week, 09:00 to 17:00, and agents following it, when left out
@@ -51,6 +53,8 @@ from untrusted import shown
 
 CORE = Path(__file__).resolve().parent.parent
 READY = CORE / 'findings'
+FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory"
+FACTS_IN_REPOSITORY = CORE / 'templates' / 'memory-in-repository.md'
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer
@@ -191,6 +195,9 @@ def answers_of(path):
     empty = [g for g, pattern in a['gated_commands'].items() if not str(pattern or '').strip()]
     if empty:
         raise Refused(f"the gated action {shown(empty[0], 60)!r} has no pattern over a command, so it would gate nothing")
+    a['repository_facts'] = str(a.get('repository_facts') or 'workspace').strip()
+    if a['repository_facts'] not in ('workspace', 'repository'):
+        raise Refused(f"repository_facts is workspace or repository, not {shown(a['repository_facts'], 30)!r}")
     a['timezone'] = str(a.get('timezone') or '').strip() or common.machine_zone()
     if not a['timezone']:
         raise Refused('this machine does not say its time zone: ask the person for theirs as an IANA name, such as Europe/Paris, '
@@ -276,6 +283,30 @@ def slots_line(a):
             + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
 
 
+def facts_lines(a):
+    taken = 'in that repository' if a['repository_facts'] == 'repository' else 'in this workspace'
+    return [f'Lasting facts about a code repository are kept: {taken}. What each choice means:',
+            '  - in this workspace: they go in its `memory/`, for the people who can read the workspace, and every later session here finds them '
+            '(the default)',
+            '  - in that repository: they go in its own memory file, so everyone who can read the repository can read them. Facts about the '
+            'team, its process and its systems stay in this workspace',
+            "  It can be changed later, on an approver's yes naming AGENTS.md"]
+
+
+def agents_text(ws, a):
+    seed = (CORE / 'seeds' / 'AGENTS.md').read_text(encoding='utf-8')
+    own = Path(ws) / 'AGENTS.md'
+    text = own.read_text(encoding='utf-8') if own.exists() else seed
+    if a.get('repository_facts') == 'repository':
+        paragraph = next(p for p in seed.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
+        if paragraph not in text:
+            raise Refused('this folder already has an AGENTS.md, and it lacks the paragraph that says where facts about a code repository '
+                          f"go. A person copies that paragraph into it from {CORE / 'seeds' / 'AGENTS.md'} (the first under Memory), or "
+                          'moves the file away, and then setup can write the choice')
+        text = text.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
+    return text.replace('<team name>', str(a['team'])).replace('<core>', str(CORE))
+
+
 def summary(ws, a):
     me = who(ws, a)
     kept = (f"in git, shared at {a['remote']} (branch {a['branch']})" if a.get('remote') else
@@ -292,6 +323,7 @@ def summary(ws, a):
     lines += [f"A file change outside the workspace waits for an approver: {'yes' if a.get('outside') == 'ask-first' else 'no'}",
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
+              *facts_lines(a),
               slots_line(a),
               *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
                  + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
@@ -315,6 +347,7 @@ def show(ws, a, now=None):
     why = not_new(ws, a)
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet')
+    agents_text(ws, a)
     text = summary(ws, a)
     f = shown_file(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -358,6 +391,7 @@ def agreed(ws, a, sitting):
 
 
 def write_control_files(ws, a):
+    agents = agents_text(ws, a)
     for src in sorted(p for p in (CORE / 'seeds').rglob('*') if p.is_file()):
         dst = ws / src.relative_to(CORE / 'seeds')
         if not dst.exists():
@@ -392,9 +426,7 @@ def write_control_files(ws, a):
     rules = ''.join(f'- {r}\n' for r in a['rules'])
     const = (CORE / 'seeds' / 'constitution.md').read_text(encoding='utf-8').replace('<team name>', str(a['team']))
     (ws / 'constitution.md').write_text(const + rules, encoding='utf-8')
-    agents = ws / 'AGENTS.md'
-    agents.write_text(agents.read_text(encoding='utf-8').replace('<team name>', str(a['team'])).replace('<core>', str(CORE)),
-                      encoding='utf-8')
+    (ws / 'AGENTS.md').write_text(agents, encoding='utf-8')
     gates = (CORE / 'seeds' / 'memory' / 'shared' / 'approval-gates.md').read_text(encoding='utf-8').rstrip('\n') + '\n'
     for g in a['gated_commands']:
         stop = a['backstops'].get(g) or 'nothing yet; the health check warns until one is named'
