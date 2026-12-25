@@ -218,6 +218,105 @@ class RepositoryFacts(Case):
         self.choose('')
         self.run_setup('show')
 
+    def seed(self):
+        return (setup.CORE / 'seeds/AGENTS.md').read_text()
+
+    def chosen(self):
+        paragraph = next(p for p in self.seed().split('\n\n') if p.startswith(self.WORKSPACE))
+        return self.seed().replace(paragraph, setup.FACTS_IN_REPOSITORY.read_text().rstrip('\n'))
+
+    def own(self, text):
+        (self.ws / 'AGENTS.md').write_text(text)
+
+    def refused_naming_both(self, verb='show'):
+        said = self.run_setup(verb, status=1)
+        for words in ("in this workspace's `memory/`", "in that repository's memory file", 'AGENTS.md'):
+            self.assertIn(words, said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+
+    def test_a_file_that_states_the_other_choice_is_refused_with_both_named(self):
+        for line, text in (('', self.chosen()), ('repository_facts: workspace\n', self.chosen()),
+                           ('repository_facts: repository\n', self.seed())):
+            self.choose(line)
+            self.own(text)
+            self.refused_naming_both()
+            self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
+
+    def test_a_file_that_states_both_choices_is_refused(self):
+        self.own(self.seed() + '\n' + setup.FACTS_IN_REPOSITORY.read_text())
+        for line in ('', 'repository_facts: repository\n'):
+            self.choose(line)
+            self.refused_naming_both()
+
+    def test_a_file_that_states_the_same_choice_is_accepted_and_kept(self):
+        for line, text, taken in (('repository_facts: repository\n', self.chosen(), 'in that repository'), ('', self.seed(), 'in this workspace')):
+            self.choose(line)
+            self.own(text)
+            self.assertIn(f'are kept: {taken}', self.show())
+        text = self.chosen().replace('<team name>', 'Ours').replace('<core>', 'core')
+        self.choose('repository_facts: repository\n')
+        self.own(text)
+        self.built()
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), text)
+
+    def test_the_summary_says_when_the_folders_own_file_is_silent(self):
+        self.own('Our own instructions.\n')
+        text = self.show()
+        self.assertIn("are kept: the AGENTS.md already in this folder doesn't say it in setup's words", text)
+        self.assertNotIn('are kept: in this workspace', text)
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        self.run_setup('build')
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Our own instructions.\n')
+
+    def test_a_file_that_appears_after_the_summary_is_not_built_on(self):
+        for text, words in (('Our own instructions.\n', 'has not been shown'), (self.chosen(), "in that repository's memory file")):
+            (self.ws / 'AGENTS.md').unlink(missing_ok=True)
+            self.show()
+            self.says(('human', 'Yes, go ahead with the setup.'))
+            self.own(text)
+            self.assertIn(words, self.run_setup('build', status=1))
+            self.assertFalse((self.ws / 'workspace.yaml').exists())
+
+    def first_file_on_the_remote(self, name, text):
+        first = Path(self.tmp.name) / 'first'
+        first.mkdir()
+        testenv.sh(first, 'git', 'init', '-q', '-b', 'main')
+        (first / name).write_text(text)
+        testenv.sh(first, 'git', 'add', name)
+        testenv.sh(first, 'git', 'commit', '-q', '-m', 'first')
+        testenv.sh(first, 'git', 'push', '-q', str(self.remote), 'main')
+
+    def test_a_silent_file_that_the_shared_repository_brings_is_shown_before_it_is_built_on(self):
+        self.first_file_on_the_remote('AGENTS.md', 'Ours.\n')
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        self.assertIn('show the summary again', self.run_setup('build', status=1))
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.built()
+        self.assertEqual(self.on_team_copy('AGENTS.md'), 'Ours.')
+
+    def test_the_other_choice_that_the_shared_repository_brings_is_refused(self):
+        self.first_file_on_the_remote('AGENTS.md', self.chosen())
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        self.refused_naming_both('build')
+
+    def test_another_file_from_the_shared_repository_needs_no_second_summary(self):
+        self.first_file_on_the_remote('README.md', 'Ours.\n')
+        self.built()
+        self.assertEqual(self.on_team_copy('README.md'), 'Ours.')
+
+    def test_no_text_reads_a_missing_paragraph_as_a_choice(self):
+        for rel in ('constitution.md', 'protocols/write.md'):
+            text = ' '.join((setup.CORE / rel).read_text().split())
+            self.assertIn('Without such a paragraph the team goes on as it does now', text, rel)
+            self.assertNotIn('unless the first paragraph', text, rel)
+
+    def test_the_texts_a_session_works_from_follow_the_choice(self):
+        for rel in ('core/skills/session/SKILL.md', 'modules/mode-triage/seeds/modes/triage.md'):
+            self.assertIn('about a code repository goes where "Memory" in `AGENTS.md` says',
+                          ' '.join((setup.CORE.parent / rel).read_text().split()), rel)
+
     def test_the_skill_compares_the_persons_own_instructions_and_never_changes_them(self):
         text = ' '.join((HERE.parent / 'skills/setup/SKILL.md').read_text().split())
         for words in ('`repository_facts: repository`', 'everyone who can read the repository can read',

@@ -170,6 +170,11 @@ class Steps(Case):
             self.assertEqual(code, 0, out)
             self.assertIn('Leave out what your team decided otherwise', out)
 
+    def test_the_exception_for_a_persons_own_instructions_is_asked_only_where_the_workspace_keeps_repository_facts(self):
+        self.pin('0.16.1')
+        line = next(l for l in self.run_it()[1].splitlines() if 'your own instructions for all projects' in l)
+        self.assertIn("Only if your team keeps facts about a code repository in the workspace's `memory/`", line)
+
     def test_a_text_with_neither_the_old_nor_the_new_words_is_put_to_a_person(self):
         self.put('AGENTS.md', 'Our own rule on refusals.\n')
         self.assertIn('neither the old nor the new words', self.run_it()[1])

@@ -152,7 +152,8 @@ for an approver"). Write down the person's words.
     stands in one place, the first paragraph under "Memory" in the workspace's `AGENTS.md`. To change it later, on an
     approver's yes naming AGENTS.md, replace that paragraph with the text of
     `${CLAUDE_PLUGIN_ROOT}/core/templates/memory-in-repository.md`, or with the one in `${CLAUDE_PLUGIN_ROOT}/core/seeds/AGENTS.md`
-    for the way back. Facts already written stay where they are until a person says to move them.
+    for the way back. A folder that already has an `AGENTS.md` keeps it: where it states the other choice than the
+    answers, setup refuses and names both, and where it says nothing on this, the summary says that. Facts already written stay where they are until a person says to move them.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
 does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.

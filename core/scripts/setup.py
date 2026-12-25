@@ -53,8 +53,9 @@ from untrusted import shown
 
 CORE = Path(__file__).resolve().parent.parent
 READY = CORE / 'findings'
-FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory"
+FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory, for every code repository it works on too.**"
 FACTS_IN_REPOSITORY = CORE / 'templates' / 'memory-in-repository.md'
+FACTS_KEPT = {'workspace': "in this workspace's `memory/`", 'repository': "in that repository's memory file"}
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer
@@ -283,8 +284,22 @@ def slots_line(a):
             + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
 
 
-def facts_lines(a):
-    taken = 'in that repository' if a['repository_facts'] == 'repository' else 'in this workspace'
+def facts_choices(text):
+    flat = ' '.join(text.split())
+    repository = ' '.join(FACTS_IN_REPOSITORY.read_text(encoding='utf-8').split()).split('.**')[0] + '.**'
+    return [name for name, words in (('workspace', FACTS_IN_WORKSPACE), ('repository', repository)) if words in flat]
+
+
+def facts_lines(ws, a):
+    wanted, stated = a['repository_facts'], facts_choices(agents_text(ws, a))
+    if stated not in ([wanted], []) or (not stated and wanted == 'repository'):
+        says = ' and '.join(FACTS_KEPT[s] for s in stated) or "nothing on it in setup's words"
+        raise Refused(f'by the answers, lasting facts about a code repository are kept {FACTS_KEPT[wanted]}, and the AGENTS.md already in '
+                      f'this folder says: {says}. Setup changes neither. Ask the person which one holds. Then the full interview\'s answers '
+                      f'say it as `repository_facts:`, or a person edits the file (the two texts are {FACTS_IN_REPOSITORY} and the first '
+                      f"paragraph under Memory in {CORE / 'seeds' / 'AGENTS.md'}) or moves it away. Then show the summary again")
+    taken = {'workspace': 'in this workspace', 'repository': 'in that repository'}[wanted] if stated else (
+        "the AGENTS.md already in this folder doesn't say it in setup's words, and it stays as it is")
     return [f'Lasting facts about a code repository are kept: {taken}. What each choice means:',
             '  - in this workspace: they go in its `memory/`, for the people who can read the workspace, and every later session here finds them '
             '(the default)',
@@ -296,14 +311,13 @@ def facts_lines(a):
 def agents_text(ws, a):
     seed = (CORE / 'seeds' / 'AGENTS.md').read_text(encoding='utf-8')
     own = Path(ws) / 'AGENTS.md'
-    text = own.read_text(encoding='utf-8') if own.exists() else seed
-    if a.get('repository_facts') == 'repository':
+    try:
+        text = own.read_text(encoding='utf-8') if own.exists() else seed
+    except (OSError, UnicodeError):
+        raise Refused('the AGENTS.md already in this folder cannot be read as text: a person mends it or moves it away')
+    if not own.exists() and a.get('repository_facts') == 'repository':
         paragraph = next(p for p in seed.split('\n\n') if p.startswith(FACTS_IN_WORKSPACE))
-        if paragraph not in text:
-            raise Refused('this folder already has an AGENTS.md, and it lacks the paragraph that says where facts about a code repository '
-                          f"go. A person copies that paragraph into it from {CORE / 'seeds' / 'AGENTS.md'} (the first under Memory), or "
-                          'moves the file away, and then setup can write the choice')
-        text = text.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
+        text = seed.replace(paragraph, FACTS_IN_REPOSITORY.read_text(encoding='utf-8').rstrip('\n'))
     return text.replace('<team name>', str(a['team'])).replace('<core>', str(CORE))
 
 
@@ -323,7 +337,7 @@ def summary(ws, a):
     lines += [f"A file change outside the workspace waits for an approver: {'yes' if a.get('outside') == 'ask-first' else 'no'}",
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
-              *facts_lines(a),
+              *facts_lines(ws, a),
               slots_line(a),
               *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
                  + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
@@ -347,7 +361,6 @@ def show(ws, a, now=None):
     why = not_new(ws, a)
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet')
-    agents_text(ws, a)
     text = summary(ws, a)
     f = shown_file(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -507,7 +520,7 @@ def build(ws, a, sitting):
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet; from here a control file changes on an '
                       'approver\'s approval, as for any other change')
     me, said = agreed(ws, a, sitting)
-    text_sha = approval.sha(summary(ws, a))
+    text_sha, facts = approval.sha(summary(ws, a)), facts_lines(ws, a)
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
@@ -516,6 +529,9 @@ def build(ws, a, sitting):
             git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
             git(ws, 'checkout-index', '-a')
+    if facts_lines(ws, a) != facts:
+        raise Refused('the shared repository brought an AGENTS.md that changes what the summary said on facts about a code repository. '
+                      'Nothing is built yet: show the summary again and wait for the person\'s answer')
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)
