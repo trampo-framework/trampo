@@ -146,8 +146,8 @@ what each part needs.
 ## Status and upgrading
 
 Status: 0.17.0. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval
-colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot. Not yet
-published. Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
+colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
+Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
 To upgrade, update the marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
 
