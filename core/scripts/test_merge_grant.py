@@ -53,7 +53,11 @@ class World(test_run.Case):
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'run', '--subject', 'export', '--session', 'c1'])
         self.lead = common.active(self.ws, 'c1')[0]
-        self.base = testenv.sh(self.code, 'git', 'rev-parse', 'HEAD')
+        self.code_origin = Path(self.tmp.name) / 'code.git'
+        testenv.sh(self.origin.parent, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.code_origin))
+        testenv.sh(self.code, 'git', 'remote', 'add', 'origin', str(self.code_origin))
+        self.base = self.commit({'db/migrations/1.sql': 'create\n'})
+        self.land()
         self.ref = self.finished('W-1', {'src/export.py': 'rows = []\n'})
 
     def again(self):
@@ -84,6 +88,9 @@ class World(test_run.Case):
         testenv.sh(self.tree, 'git', 'commit', '-q', '--allow-empty', '-m', 'change')
         return self.at()
 
+    def land(self):
+        testenv.sh(self.tree, 'git', 'push', '-q', 'origin', '+HEAD:refs/heads/main')
+
     def at(self):
         return testenv.sh(self.tree, 'git', 'rev-parse', 'HEAD')
 
@@ -93,10 +100,7 @@ class World(test_run.Case):
         draft.write_text(f'Add it\n\nCloses {item}.\n')
         ref = self.slot('code-host', 'open-review', f'{item}-branch'.lower(), str(draft))[0]['review']
         self.write({'op': 'item', 'item': item, 'set': {'review': ref}})
-        (self.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
-        worker = {'kind': 'card', 'sitting': f'{item}-sitting', 'bound': item}
-        common.append(self.ws, f'{item}-1', {**worker, 'ev': 'start', 'subject': item})
-        common.append(self.ws, f'{item}-1', {**worker, 'ev': 'end', 'outcome': 'done', 'goal_met': 'it works'})
+        self.proof(item, head)
         self.stand(item, ref, head)
         colours.save(self.ws, item, self.graded('green', 'green'))
         self.write({'op': 'move', 'item': item, 'to': 'Ready', 'why': 'checked'})
@@ -106,10 +110,20 @@ class World(test_run.Case):
     def stand(self, item, ref, head, review=True):
         self.slot('code-host', 'sim-head', ref, head, self.base)
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
-        (self.ws / 'sessions' / item / 'report.md').write_text(f'Committed {head}. Acceptance 1: PROVEN, it works.\n')
-        (self.ws / 'sessions' / item / 'qa-report.md').write_text(f'## Pass 1, head {head}\n\nVerdict: PASS\n')
+        self.papers(item, head)
         if review:
             self.review(ref, head)
+
+    def papers(self, item, head):
+        (self.ws / 'sessions' / item / 'report.md').write_text(f'Committed {head}. Acceptance 1: PROVEN, it works.\n')
+        (self.ws / 'sessions' / item / 'qa-report.md').write_text(f'## Pass 1, head {head}\n\nVerdict: PASS\n')
+
+    def proof(self, item, head):
+        (self.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
+        worker = {'kind': 'card', 'sitting': f'{item}-sitting', 'bound': item}
+        common.append(self.ws, f'{item}-1', {**worker, 'ev': 'start', 'subject': item})
+        common.append(self.ws, f'{item}-1', {**worker, 'ev': 'end', 'outcome': 'done', 'goal_met': 'it works'})
+        self.papers(item, head)
 
     def review(self, ref, head, **over):
         common.append(self.ws, self.lead, {'kind': 'review', 'ev': 'spawn', 'worker': 'reviewer', 'outcome': 'done', 'refs': [ref, head],
@@ -261,6 +275,7 @@ class Entry(World):
                 self.grant(entry(**over))
                 grant, = approval.grants(self.ws)
                 self.assertEqual((grant['problems'], merge_grant.ended(grant)), ([], None))
+        self.grant(entry(Data_paths='db/migrations/, *.sql'))
         self.merges()
 
     def test_the_health_check_names_what_an_older_entry_lacks(self):
@@ -280,10 +295,33 @@ class Entry(World):
         self.refused('same heading')
 
     def test_an_entry_inside_a_comment_or_an_example_opens_nothing(self):
-        for before, after in (('<!--\n', '\n-->'), ('```\n', '\n```'), ('<!--\n', '')):
+        for before, after in (('<!--\n', '\n-->'), ('```\n', '\n```'), ('<!--\n', ''), ('<pre>\n', '\n</pre>\n'), ('<PRE class="x">\n', ''), ('> ```\n', '')):
             with self.subTest(before + after):
                 self.grant(before + entry() + after)
                 self.refused('comment or an example')
+        self.grant('> ```\n> an example\n> ```\n\n<pre>\nanother\n</pre>\n\n' + entry())
+        self.merges()
+
+    def test_a_branch_line_only_in_this_copy_changes_nothing(self):
+        cfg = self.ws / 'workspace.yaml'
+        text = cfg.read_text()
+        testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'HEAD:side')
+        testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
+        self.grant()
+        cfg.write_text(text + 'branch: side\n')
+        self.as_today()
+        cfg.write_text(text)
+        self.grant(entry())
+        cfg.write_text(text + 'branch: side\n')
+        self.merges()
+
+    def test_a_branch_the_team_agreed_is_the_one_that_is_read(self):
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text() + 'branch: team\n')
+        self.share()
+        self.refused("team's branch could not be fetched")
+        testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'HEAD:team')
+        self.merges()
 
     def test_the_example_in_the_seed_is_no_entry_and_is_whole_once_copied(self):
         text = (HERE.parent / 'seeds' / GRANTS).read_text()
@@ -308,14 +346,22 @@ class Entry(World):
         self.grant(entry(), share=False)
         self.as_today()
 
-    def test_an_entry_removed_on_the_teams_branch_by_another_copy_ends_at_once(self):
+    def removed_elsewhere(self):
         other = Path(self.tmp.name) / 'other'
         testenv.sh(self.ws, 'git', 'clone', '-q', str(self.origin), str(other))
         (other / GRANTS).write_text('# Standing grants\n')
         testenv.sh(other, 'git', '-c', 'user.name=Robin Vale', '-c', 'user.email=t@example.invalid', 'commit', '-qam', 'remove')
         testenv.sh(other, 'git', 'push', '-q', 'origin', 'HEAD:main')
         testenv.sh(self.ws, 'git', 'config', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*')
-        self.stopped('no longer stands')
+
+    def test_an_entry_removed_on_the_teams_branch_by_another_copy_ends_at_once(self):
+        self.removed_elsewhere()
+        self.as_today()
+
+    def test_an_entry_removed_while_the_proof_is_read_ends_at_once(self):
+        real = merge_grant.Use.start
+        with mock.patch.object(merge_grant.Use, 'start', lambda use: (self.removed_elsewhere(), real(use))[1]):
+            self.stopped('no longer stands')
 
     def test_a_team_branch_that_cannot_be_read_merges_nothing(self):
         self.origin.rename(self.origin.with_name('gone.git'))
@@ -450,12 +496,64 @@ class Evidence(World):
         self.write({'op': 'item', 'item': 'W-3', 'set': {'review': self.ref}})
         self.refused('W-3 is not graded')
 
+    def finish(self, item, **row):
+        self.write({'op': 'item', 'item': item, 'set': row})
+        self.proof(item, self.at())
+        colours.save(self.ws, item, self.graded('green', 'green'))
+        for to in ('Ready', 'Ready for release'):
+            self.write({'op': 'move', 'item': item, 'to': to, 'why': 'checked'})
+
+    def test_each_item_behind_the_request_passes_all_the_merged_one_must(self):
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'review': self.ref}})
+        colours.save(self.ws, 'W-3', self.graded('green', 'green'))
+        self.refused('W-3 is at', 'sessions/W-3/report.md is missing')
+        self.finish('W-3', review=self.ref)
+        self.merges()
+
+    def test_the_worker_of_another_item_behind_the_request_is_no_reviewer(self):
+        self.stand('W-1', self.ref, self.commit({'src/three.py': 'x = 1\n'}), review=False)
+        self.finish('W-3', review=self.ref)
+        self.review(self.ref, self.at(), sitting='W-3-sitting', bound='W-3', worker='helper')
+        self.refused('no review by another session')
+        self.review(self.ref, self.at())
+        self.merges()
+
+    def test_two_spellings_of_one_review_id_are_one_review(self):
+        for spelled in (self.ref.lower(), f'code#{self.ref[1:]}'):
+            with self.subTest(spelled):
+                self.assertEqual(merge_grant.one_review(approval.approved_config(self.ws), self.ref, spelled), spelled == self.ref.lower())
+        two = {'repositories': ['/x/code', '/x/docs']}
+        for cfg, a, b, one in ((two, 'code#7', 'CODE#07', True), (two, 'code#7', 'docs#7', False), (two, 'code#7', '7', True), (two, 'code#7', 'code#8', False),
+                               ({'repositories': ['/x/code']}, '7', 'code#7', True)):
+            with self.subTest((a, b)):
+                self.assertEqual(merge_grant.one_review(cfg, a, b), one)
+        self.finish('W-3', review=self.ref.lower())
+        colours.save(self.ws, 'W-3', self.graded('red', 'red'))
+        self.refused('W-3 is graded Red')
+        colours.save(self.ws, 'W-3', self.graded('green', 'green'))
+        self.merges()
+
+    def test_an_item_of_another_run_behind_the_request_is_looked_at_too(self):
+        other = self.ws / 'sessions/billing'
+        other.mkdir(parents=True)
+        (other / 'run-ledger.md').write_text('| ' + ' | '.join(['W-9', *(self.ref if c == 'review' else '-' for c in run.LEDGER_CELLS)]) + ' |\n')
+        self.refused('W-9')
+        (other / 'run-ledger.md').write_text('| ' + ' | '.join(['W-9', *('R77' if c == 'review' else '-' for c in run.LEDGER_CELLS)]) + ' |\n')
+        self.merges()
+
     def test_an_item_that_waits_for_its_owner_holds_the_merge(self):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text().replace('owner_validation: off', 'owner_validation: on'))
         self.share()
         self.refused("owner's validation")
-        common.append(self.ws, self.lead, {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': self.ref})
+        yes = {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': self.ref}
+        common.append(self.ws, self.lead, yes)
+        self.refused("owner's validation", 'names no commit')
+        common.append(self.ws, self.lead, {**yes, 'head': 'a' * 40})
+        self.refused("owner's validation", 'aaaaaaa')
+        common.append(self.ws, self.lead, {**yes, 'by': 'Sam Okoro', 'head': self.at()})
+        self.refused("owner's validation")
+        common.append(self.ws, self.lead, {**yes, 'head': self.at()})
         self.merges()
 
     def test_a_skipped_ledger_file_or_a_line_nobody_can_read_holds_the_merge(self):
@@ -467,6 +565,38 @@ class Evidence(World):
         broken.write_text('{"ev": "spend", "gra\n')
         self.refused('w1.jsonl:1')
         broken.unlink()
+        self.merges()
+
+    def test_all_proof_is_of_one_commit_whenever_the_request_moves(self):
+        reviewed, late = self.at(), self.commit({'src/late.py': 'x = 1\n'})
+        real = run.slot_rows
+        for turn in range(1, 7):
+            seen = []
+
+            def rows(ws, name, *args):
+                if args[:1] == ('status',):
+                    seen.append(args)
+                    if len(seen) == turn and real(ws, name, *args)[0]['state'] == 'open':
+                        real(ws, name, 'sim-head', self.ref, late, self.base)
+                return real(ws, name, *args)
+            self.slot('code-host', 'sim-head', self.ref, reviewed, self.base)
+            with self.subTest(turn=turn), mock.patch.object(run, 'slot_rows', rows):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+                    run.main(['--ws', str(self.ws), '--run', 'export', 'merge', 'W-1'])
+            if self.state_of() == 'merged':
+                break
+        self.assertEqual((self.state_of(), self.slot('code-host', 'status', self.ref)[0]['head']), ('merged', reviewed))
+        self.assertGreater(turn, 2)
+        self.assertEqual({u['head'] for u in self.uses()}, {reviewed})
+
+    def test_a_report_or_a_qa_pass_of_another_commit_holds_the_merge(self):
+        for name, text in (('report.md', 'Committed {}. Acceptance 1: PROVEN, it works.\n'), ('qa-report.md', '## Pass 1, head {}\n\nVerdict: PASS\n')):
+            with self.subTest(name):
+                f, good = self.ws / 'sessions/W-1' / name, (self.ws / 'sessions/W-1' / name).read_text()
+                f.write_text(text.format(self.base))
+                self.refused(name, self.at()[:12])
+                f.write_text(good)
         self.merges()
 
     def just_before(self, late):
@@ -502,6 +632,7 @@ class Files(World):
     def changed(self, files, before=None):
         if before:
             self.base = self.commit(before)
+            self.land()
         self.stand('W-1', self.ref, self.commit(files))
 
     def test_what_steers_agents_and_what_holds_data_steps_is_told_by_its_path(self):
@@ -543,6 +674,7 @@ class Files(World):
 
     def test_a_control_file_made_executable_holds_the_merge(self):
         self.base = self.commit({'AGENTS.md': 'x\n'})
+        self.land()
         (self.tree / 'AGENTS.md').chmod(0o755)
         self.changed({})
         self.refused('AGENTS.md')
@@ -563,7 +695,78 @@ class Files(World):
             with self.subTest(head=head[:7], base=base[:7]):
                 self.assertIn('no clone', merge_grant.changed(self.ws, 'W-1', base, head)[1])
         was = self.at()
+        self.land()
         self.assertIn('no changed file', merge_grant.changed(self.ws, 'W-1', was, self.commit({}))[1])
+
+    def test_a_base_that_main_does_not_hold_hides_nothing(self):
+        between = self.commit({'AGENTS.md': 'x\n'})
+        head = self.commit({'src/z.py': 'z\n'})
+        self.stand('W-1', self.ref, head)
+        self.refused('AGENTS.md')
+        self.slot('code-host', 'sim-head', self.ref, head, between)
+        self.refused('no commit of the main branch')
+        testenv.sh(self.code, 'git', 'update-ref', 'refs/remotes/origin/main', between)
+        self.refused('no commit of the main branch')
+
+    def test_what_main_took_back_counts_as_changed(self):
+        start = self.base
+        took = self.commit({'AGENTS.md': 'v2\n'})
+        self.commit({'AGENTS.md': None})
+        self.land()
+        testenv.sh(self.tree, 'git', 'reset', '-q', '--hard', start)
+        self.base = took
+        self.changed({'AGENTS.md': 'v2\n', 'src/z.py': 'z\n'})
+        self.refused('AGENTS.md')
+        self.changed({'AGENTS.md': None})
+        self.base = start
+        self.changed({'src/z.py': 'y\n'})
+        self.merges()
+
+    def test_a_main_branch_that_cannot_be_read_or_is_not_fetched_holds_the_merge(self):
+        away = self.code_origin.with_name('away.git')
+        self.code_origin.rename(away)
+        self.refused('main branch of code')
+        away.rename(self.code_origin)
+        other = Path(self.tmp.name) / 'other-code'
+        testenv.sh(self.ws, 'git', 'clone', '-q', str(self.code_origin), str(other))
+        testenv.sh(other, 'git', '-c', 'user.name=Robin Vale', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'on')
+        testenv.sh(other, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        self.refused('fetch')
+        testenv.sh(self.code, 'git', 'fetch', '-q', 'origin')
+        self.merges()
+
+    def test_a_data_path_that_matches_no_file_opens_nothing_and_is_named(self):
+        self.changed({'db/migrations/2.sql': 'drop\n'})
+        for paths, wrong in (('db/migrations/ *.sql', 'db/migrations/ *.sql'), ('.sql', '.sql'), ('unknown.', 'unknown.'), ('code/db/migrations/', 'code/db/migrations/'),
+                             ('db/migrations/ and jobs/', 'db/migrations/ and jobs/'), ('*.sql, jobs/backfill.py', 'jobs/backfill.py')):
+            with self.subTest(paths):
+                self.grant(entry(Data_paths=paths))
+                self.refused('Data-paths', f'{wrong} matches no file')
+        self.grant(entry(Data_paths='db/migrations/, *.SQL'))
+        self.refused('db/migrations/2.sql')
+        self.changed({'db/migrations/2.sql': None, 'src/z.py': 'z\n'})
+        self.merges()
+
+    def test_a_data_path_may_match_in_any_repository_in_scope_and_each_is_read(self):
+        docs, origin = Path(self.tmp.name) / 'docs', Path(self.tmp.name) / 'docs.git'
+        self.repo(docs, Path(self.tmp.name) / 'docs-w1')
+        (docs / 'seed').mkdir()
+        (docs / 'seed/people.csv').write_text('a\n')
+        testenv.sh(docs, 'git', 'add', '-A')
+        testenv.sh(docs, 'git', 'commit', '-q', '-m', 'seed')
+        testenv.sh(docs.parent, 'git', 'clone', '-q', '--bare', str(docs), str(origin))
+        testenv.sh(docs, 'git', 'remote', 'add', 'origin', str(origin))
+        self.team(f'  - {docs.resolve()}\n')
+        cfg = self.ws / 'workspace.yaml'
+        text = cfg.read_text().replace(f'  - {docs.resolve()}\n', '')
+        cfg.write_text(text.replace('repositories:\n', f'repositories:\n  - {docs.resolve()}\n'))
+        self.share()
+        g = {'scope': ['code', 'docs'], 'data': ['db/migrations/', 'seed/']}
+        self.assertEqual(merge_grant.unmatched(self.ws, 'W-1', 'code', g), [])
+        self.assertIn('seed/ matches no file', ' '.join(merge_grant.unmatched(self.ws, 'W-1', 'code', {**g, 'scope': ['code']})))
+        origin.rename(origin.with_name('gone.git'))
+        self.assertIn('main branch of docs', ' '.join(merge_grant.unmatched(self.ws, 'W-1', 'code', g)))
+        self.assertEqual(merge_grant.unmatched(self.ws, 'W-1', 'code', {**g, 'data': ['db/migrations/']}), [])
 
     def test_the_repositorys_own_settings_hide_nothing(self):
         for name, value in (('diff.relative', 'true'), ('diff.ignoreSubmodules', 'all'), ('diff.noprefix', 'true'), ('diff.renames', 'copies')):
@@ -575,6 +778,7 @@ class Files(World):
 class Ceiling(World):
     def second(self):
         self.base = self.at()
+        self.land()
         return self.finished('W-3', {'src/footer.py': 'x = 1\n'})
 
     def test_the_last_merge_it_covers_passes_and_the_next_one_does_not(self):
@@ -586,6 +790,24 @@ class Ceiling(World):
         self.grant(entry(Ceiling='2'))
         self.cmd('merge', 'W-3')
         self.assertEqual(self.state_of(ref), 'merged')
+
+    def test_a_line_on_the_teams_branch_cut_anywhere_makes_the_count_unknown(self):
+        f = self.ws / 'telemetry/events/other.jsonl'
+        for cut in ('{"ev": "spend", "kind": "run", "gate": "merge a review requ', '{"ev": "spend", "grant_id": "x', '{}\n'):
+            with self.subTest(cut):
+                f.write_text(cut)
+                self.share()
+                f.unlink()
+                self.refused('how many merges')
+        f.symlink_to('W-1-1.jsonl')
+        self.share()
+        f.unlink()
+        self.refused('how many merges')
+        self.share()
+        common.append(self.ws, 'other', {'ev': 'note', 'kind': 'run'})
+        self.share()
+        f.unlink()
+        self.merges()
 
     def test_a_use_that_only_the_teams_branch_holds_counts(self):
         self.grant(entry(Ceiling='1'))

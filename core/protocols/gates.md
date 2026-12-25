@@ -187,25 +187,41 @@ the gate hook never use such an entry. The code is `scripts/merge_grant.py` (new
 `Gate:`, `Scope:` (short names of repositories), `Holder: run`, `Target:` (the run), `Expires:` (one date, at most 14 days
 after the one date in the heading), `Ceiling:` (a whole number, the most merges), `Data-paths:` (where migrations and steps
 on production data are, or `none`), `Merge-releases: no` and `Approved-by:`. Only the entry on the team's branch counts, or on
-storage: files the one written on an approver's yes. One in a comment or an example is no entry, and two with one heading
-open nothing.
+storage: files the one written on an approver's yes. Which branch is the team's is what `workspace.yaml` on the main branch of origin
+says, never this copy's own file; a main branch without that file opens nothing. One in a comment, a code fence (also one a quote opened and
+nobody closed) or `<pre>` is no entry, and two with one heading open nothing. Other HTML that hides text is not known.
 
-**For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read:
+**`Data-paths:`** is `none` in two cases: the repositories hold no migrations and no steps on production data, or the product holds no
+production data yet, so that a migration can harm none. Once there is production data, the approver writes the paths, and a migration
+needs the typed yes again. An entry lasts at most 14 days, so the answer is given anew each time. No script checks whether it is true.
+Each named path has to match a file on the main branch of a repository in `Scope:`, as its origin has it now. One that matches
+none (a missing comma, a typing mistake, words) protects nothing, so the entry opens nothing and the refusal names that part. With several repositories
+one match in any of them is enough, since one line names the paths of all: a folder that only one repository has is no mistake. So
+the match does not show that each repository's paths are named.
+
+**For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
+every part is about the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
 
 - the call comes from the controller: a session that holds the run's ledger open under its own id, opened outside a
   worker's folder, that worked on no item of the run, in a copy that acts as no agent;
 - `run.py confirm` finds nothing missing. The review by another session at the newest commit is required, also where
-  `review_required` is off, and what `confirm` otherwise only says, that two commits could not be compared, counts as missing;
+  `review_required` is off, and what `confirm` otherwise only says, that two commits could not be compared, counts as missing.
+  The worker's `report.md` and the last QA pass name that same commit;
 - the row of `code-host status` names the review request, open, with its full `head` and `base`, at least one check, each
   `passed`, and `open_findings` 0;
-- each item behind the review request is graded on both sides and none is Red, and where the owner validates, an approver did;
+- each item behind the review request, also one of another run, is at Ready for release, passes `confirm` in the same way (so the worker of none of them
+  is the reviewer), is graded on both sides and is not Red. `R1` and `r1`, or `7` and `code#7` with one repository, are one request;
+- where the owner validates, an approver did at that commit. The line that `run.py validate` leads to names no commit today, so for such
+  a team each merge still takes the typed yes;
 - no changed file needs a typed yes.
 
-**The changed files** are read by git from a clone of the team's on this machine, between the `base` and the `head` the
-code host names. The slot's `diff` is not used: it does not say which commit it belongs to, and a cut-off one looks whole. Both
-sides of a move count, and so do a removal, a mode change and a binary file. When no clone holds both commits, nothing merges until someone
-fetches. When `base` is the tip of the main branch, what main took since the item's branch left it counts as changed too:
-merge main into the branch.
+**The changed files** are read by git from a clone of the team's on this machine: what differs between the `base` and the `head` the
+code host names, and between the `head` and the commit where it left the main branch. So a change that main took back counts when the merge
+would bring it again. The main branch is the one the repository's origin names, read from origin at each merge, and `base` has to be a commit of it.
+The slot's `diff` is not used: it does not say which commit it belongs to, and a cut-off one looks whole. Both
+sides of a move count, and so do a removal, a mode change and a binary file. When no clone holds the two commits and the newest one of main,
+nothing merges until someone fetches, also after each merge of the run. When `base` is the tip of the main branch, what main took since the
+item's branch left it counts as changed too: merge main into the branch.
 
 **A typed yes stays needed** for a change to a control file (the list above, at the top of the repository) and for these at any depth:
 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `SKILL.md`, `workspace.yaml`, `constitution.md`, `grants.md`, `approval-gates.md`,
@@ -216,14 +232,16 @@ need one too. A build definition or instruction file with another name is not kn
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
 killed, or a merge the code host refuses, has used one. A second line marks a merge that went through. The count is by the entry's
-heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read makes it unknown, and nothing merges.
+heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read in either, such as one cut in the middle,
+makes it unknown, and nothing merges.
 A gate the team wrote for the call itself stays closed.
 
 **What this does not show.** The ledger and the runtime's session id prove which session holds the run open, not that it dispatched
 the workers: any session of a person that opens the run counts as its controller, and so does a helper inside the controller's own session,
 which shares its id. A process that sets another session's id in its environment, or a hand-written ledger line, passes, as for any approval.
 Two copies of the workspace that have not shared their ledgers can each merge up to the ceiling. A colour does not prove that a person
-gave it. Nothing asks a person whether the answers in the entry are right.
+gave it. Nothing asks a person whether the answers in the entry are right. The code host's row does not say into which branch the request
+merges, and the address of origin is the one in the clone's own settings. When main renamed a file that the item changes, only the name the item uses is looked at.
 
 ## Changing a control file
 

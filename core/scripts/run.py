@@ -2524,12 +2524,13 @@ def merge(run, item):
     if old:
         raise Refused(f'{item} is not merged: {old}')
     why = slot.merge_refusal(run.ws, [review])
-    use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
-    if why and not use:
-        raise Refused(why + lacks)
     err, out = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-        code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
+    with merge_grant.settled(run.ws):
+        use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
+        if why and not use:
+            raise Refused(why + lacks)
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
     if code != 0:
         raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split())
                       + ('. It counts as one merge of the grant' if use and use.line else ''))
@@ -2616,8 +2617,8 @@ def qa_outdated(run, item, review, seen, head):
             f'what is new and appends its pass at the new head to sessions/{item}/qa-report.md (read against {main} as last fetched here)'), None
 
 
-def confirm(run, item, proven=False):
-    # with `proven` what is otherwise only said counts as missing too
+def confirm(run, item, at=None):
+    # `at` is the one status row a grant's merge is proved on, and what is otherwise only said then counts as missing
     lacks, row = [], run.ledger().get(item, {})
     try:
         unplanted(run.ws, item)
@@ -2650,6 +2651,10 @@ def confirm(run, item, proven=False):
         lacks.append(f'sessions/{item}/report.md is missing: the worker\'s last step writes its report there')
     elif not re.search(r'\b[0-9a-f]{7,64}\b', said):
         lacks.append('the report names no commit id')
+    elif at and not any(at['head'].startswith(c) for c in re.findall(r'\b[0-9a-f]{7,64}\b', said)):
+        lacks.append(f"sessions/{item}/report.md does not name the head {at['head'][:12]}")
+    if at and verdict == 'PASS' and qa_saw and not at['head'].startswith(qa_saw.lower()):
+        lacks.append(f"the last QA pass in sessions/{item}/qa-report.md saw {qa_saw[:12]}, not the head {at['head'][:12]}")
     if re.search(r'\bNOT PROVEN\b', said):
         lacks.append('the report holds an acceptance point marked NOT PROVEN')
     old = unproven(run, item)
@@ -2675,7 +2680,8 @@ def confirm(run, item, proven=False):
         lacks.append(f"{row['review']} does not name its repository: {unnamed}")
     elif row.get('review'):
         import release_gate
-        rows = slot_rows(run.ws, 'code-host', 'status', row['review'])
+        rows = [at] if at else slot_rows(run.ws, 'code-host', 'status', row['review'])
+        review = at['review'] if at else row['review']
         if rows is None:
             lacks.append(f"the code-host slot could not read {row['review']}: ask a person for its build and review state")
         elif rows:
@@ -2687,19 +2693,19 @@ def confirm(run, item, proven=False):
             head = rows[0].get('head')
             keeps, odd = release_gate.review_agents(run.ws)
             lacks += [f"{', '.join(odd)} cannot be read or names no kind, so whether a review agent must review the head is unknown"] if odd else []
-            lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, row['review'], head) else []
+            lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, review, head) else []
         if rows is not None and verdict == 'PASS' and qa_saw:
             unseen, untold = qa_outdated(run, item, row['review'], qa_saw, str(rows and rows[0].get('head') or '').lower())
             lacks += [unseen] if unseen else []
-            if untold and proven:
+            if untold and at:
                 lacks.append(untold)
             elif untold:
                 print(untold)
         if rows is not None and not release_gate.review_agents(run.ws)[0]:
             head = rows[0].get('head') if rows else None
-            shown_to, why = release_gate.other_review(run.ws, item, row['review'], head)
+            shown_to, why = release_gate.other_review(run.ws, item, review, head)
             said = f"{row['review']}: no review by another session on record at {(head or 'unknown')[:7]}{why and ': ' + why}"
-            if not shown_to and (proven or str(worker_config(run.ws).get('review_required', 'off')).lower() not in ('off', 'false', 'no')):
+            if not shown_to and (at or str(worker_config(run.ws).get('review_required', 'off')).lower() not in ('off', 'false', 'no')):
                 lacks.append(said)
             elif not shown_to:
                 print(said)
