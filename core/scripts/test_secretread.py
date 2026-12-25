@@ -1061,12 +1061,18 @@ class NotesThatNameASecretFile(unittest.TestCase):
 
 
 LISTING = 'the whole environment'
-LISTINGS = ('set', 'export', 'export -p', 'printenv', 'env', 'env | sort', 'a; set', 'const f = () => {\n  set\n}', 'cd src\nenv', "it's\nset",
+LISTINGS = ('set', 'export', 'export -p', 'printenv', 'env', 'env | sort', 'a; set', 'const f = () => {\n  set\n}', 'cd src\nenv', "it's what it's\nset",
             'bash -c "env"', f'{TICK}env{TICK}', 'A=1 env')
 WRITTEN = ("cat > page.html <<'E'\n{}\nE", 'cat > page.html <<"E"\n{}\nE', "cat >> docs/page.html <<'E' && echo done\n{}\nE", "tee page.html <<'E'\n{}\nE",
            "cat <<'E' > page.html\n{}\nE\nls", "mkdir -p docs && cd docs && cat > page.html <<'E'\n{}\nE", "git commit -F - <<'E'\n{}\nE",
-           "cat > a.md <<'E'\nx\nE\ncat > b.md <<'F'\n{}\nF")
+           "cat > a.md <<'E'\nx\nE\ncat > b.md <<'F'\n{}\nF", "cat > page.html <<'E' && echo done\nit isn't\n{}\nE")
+HANDED_ON = "true # it's\ncat > x.sh <<-'E'\n{}\n# '\n\tE\n"
 LISTED_ANYWAY = (
+    *(f"{shell} <<'X'\n{HANDED_ON}X\n{run}" for shell in ('bash', 'sh', 'zsh') for run in ('bash x.sh', '. ./x.sh', 'ls\nsh x.sh')),
+    *(f'{shell} -c "{HANDED_ON}"\nbash x.sh' for shell in ('sh', 'bash', 'zsh')),
+    f"bash <<'X'\nzsh <<'Y'\n{HANDED_ON}Y\nX\nbash x.sh",
+    "cat > n.md <<'E'\nit isn't\n{}\nE\nls",
+    "eval 'true # it\"s\ncat > x.sh <<\"E\"\n{}\nE'; bash x.sh",
     *(f"{runner} <<'E'\n{{}}\nE" for runner in ('bash', 'sh', 'zsh', 'bash -s', 'ssh host', 'python3 -', 'node', 'source /dev/stdin', 'sudo tee n.md')),
     *(f"cat <<'E' {pipe}\n{{}}\nE" for pipe in ('| bash', '| tee x | sh', '> >(bash)', '| python3 -B MASK')),
     'cat > n.md <<E\n{}\nE', 'cat > n.md <<\\E\n{}\nE', 'git commit -F - <<E\n{}\nE',
@@ -1128,7 +1134,7 @@ class ListingsInTextThatIsOnlyWritten(unittest.TestCase):
 
 
 CHECK = f'python3 -B {HERE / "approval.py"} check'
-SPOKEN ='yes, change .claude/settings.json and AGENTS.md'
+SPOKEN = 'yes, change .claude/settings.json and AGENTS.md'
 CHECKS_OF_A_YES = (
     f'{CHECK} AGENTS.md "{SPOKEN}"',
     f"{CHECK} AGENTS.md '{SPOKEN}'",

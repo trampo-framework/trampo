@@ -1802,8 +1802,7 @@ def notes_apart(cmd):
     halves = lambda m: m.group(0).split('\n', 1)
     with_notes = shellread.HEREDOC.sub(lambda m: halves(m)[0] + '\n' + NAMED_IN_A_NOTE.sub('x', halves(m)[1]), cmd)
     without = shellread.HEREDOC.sub(lambda m: halves(m)[0], cmd)
-    # beside each reading, whether a listing of the environment counts in it
-    return (with_notes, False), (without, True)
+    return with_notes, without
 
 
 def secret_what(tool, given, cwd):
@@ -1820,8 +1819,11 @@ def secret_what(tool, given, cwd):
         one_text = tool.lower() == 'bash' and not given.get('code') and not given.get('commands')
         misread = (said for text in shell_texts(tool, given) for said in shellread.as_shells_read(text, stages=True))
         # lazily, so that an error in a later reading never drops the answer of the first
-        readings = ((data_bodies_muted(half), listings) for text in itertools.chain([cmd], misread)
-                    for half, listings in (one_text and notes_apart(text) or [(text, True)]))
+        note = one_text and notes_apart(cmd)
+        # a misread text may be a part of the call, and what that part writes the rest may run: there a listing always counts
+        again = ((half, True) for text in misread for half in (one_text and notes_apart(text) or [text]))
+        readings = ((data_bodies_muted(half), listings) for half, listings in
+                    itertools.chain([(note[0], False), (note[1], True)] if note else [(cmd, True)], again))
         return next(filter(None, (shell_leak(c, cwd, listings) or (leak_after_a_move(c, [cwd], set(), listings) if MOVE.search(c) else None)
                                   for c, listings in readings)), None)
     low = tool.lower().rsplit('__', 1)[-1]
