@@ -12,4 +12,27 @@ live data, delete data, release, create a tracker item) needs `Target:` naming t
 `any`. The health check warns about a grant with no ceiling and no expiry that nobody has reviewed for the number of
 days the team set.
 
+**A grant for merging** (`Gate: merge a review request`) lets the controller of one run merge finished work with
+`run.py merge` and no typed yes for each change. It needs every line of this example, which is shifted to the right so
+that it is no entry: copy it to the left edge and fill it in.
+
+    ## <date, such as 2026-01-05> merge what the run <run> finished
+
+    Gate: merge a review request
+    Scope: <repository>
+    Holder: run
+    Target: <run>
+    Expires: <at most 14 days after that date>
+    Ceiling: 10
+    Data-paths: db/migrations/, *.sql
+    Merge-releases: no
+    Approved-by: <approver>, <session>
+
+`Scope:` takes the short names of repositories under `repositories:`. `Ceiling:` is the most merges, and one that was
+started and failed counts too. `Data-paths:` names the paths there that hold database migrations or steps on production
+data, or is `none`. A name counts at any depth, and `*` stands for any part of one name. Add any other path whose change
+should always wait for you. `Merge-releases:` says whether a merge there releases to production: only `no` opens
+anything. What still needs a typed yes, and what is proved for each merge, is in `core/protocols/gates.md`, "Merging
+under a grant". To end the grant, remove its entry on the team's branch.
+
 No grants yet.

@@ -30,7 +30,7 @@ flowchart LR
 | `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |
 | `packages` | a package's published versions, read by the findings agent's tick for a worker that reaches no host; the security setup needs it | `versions` |
 
-Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request and its head commit ("Yes, merge <review> at <head>"); a person merging on the code host stays allowed, and the run records either.
+Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request and its head commit ("Yes, merge <review> at <head>"), or through `run.py merge` under a grant for one run (see [Security model](Security-model.md)); a person merging on the code host stays allowed, and the run records either.
 
 With more than one repository under `repositories:`, an adapter receives `<repository>#<number>` on every code-host
 verb that takes a review, the repository a declared one's short name (the last part of its folder or address, without

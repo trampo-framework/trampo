@@ -141,11 +141,11 @@ distinct name.
 | `code-host describe <review> <file>` | replaces the review request's description | nothing |
 | `code-host comment <review> <file>` | posts findings, one per paragraph, each may open with a `severity:` line | how many findings the request holds |
 | `code-host resolve <review> <finding>` | marks a finding as dealt with | nothing |
-| `code-host merge <review> <head>` | optional: merges the review request, and only at the commit `<head>`: the runner passes the head the approver saw, and an adapter refuses when the request is at another commit. The runner runs it only when an approver's yes naming that review request is on record, given at the head the request is at now (read from `status`) and not used by an earlier merge, which is counted by the message's hash or the reply's id, whatever time the record carries; the gate hook records the yes only when the approver's own words name that head, at least 12 characters of it (or the full id), as in "Yes, merge <review> at <head>", and stamps it on the yes. A person merging on the code host stays allowed, and the run reads the `state` of the `status` row to record it | the review's row, its `state` now `merged` |
+| `code-host merge <review> <head>` | optional: merges the review request, and only at the commit `<head>`: the runner passes the head the approver saw, and an adapter refuses when the request is at another commit. The runner runs it only when an approver's yes naming that review request is on record, given at the head the request is at now (read from `status`) and not used by an earlier merge, which is counted by the message's hash or the reply's id, whatever time the record carries; the gate hook records the yes only when the approver's own words name that head, at least 12 characters of it (or the full id), as in "Yes, merge <review> at <head>", and stamps it on the yes. `run.py merge` may pass a head without that yes, only under a standing grant for merging and on the proof `core/protocols/gates.md` lists; `status` then has to give `base` too. A person merging on the code host stays allowed, and the run reads the `state` of the `status` row to record it | the review's row, its `state` now `merged` |
 | `code-host deploys <item>` | optional: the production deploys of the tracker item's change, as the team's own flow links an item to its change and its builds | a row per deploy: `deploy` (its id), `at` (when it reached production, ISO 8601 with its offset, such as `2026-11-30T01:02:03Z`), `build` (the build it put live), `last_good` (the build production ran before it), and optionally `commits` (the change's merge commits, each 7 to 64 hexadecimal characters, as the host names them; a failed watch drafts the revert of them); nothing for an item not live yet, an unknown one included |
 | `code-host diff <review>` | optional: the review request's unified diff against its base, as it stands now | the diff as `git diff` prints it, nothing for a request with no change; an answer over 8388608 characters is not read |
 
-Merging and approving are not verbs: a person does them.
+Approving is not a verb: a person does it. `merge` waits for an approver's typed yes, or for the grant an approver wrote for one run.
 
 **What the release monitor does with `deploys`.** It opens an item's window at the latest deploy reported, and a FAIL
 names the last good build: the `last_good` of each deploy that is not itself one of the item's builds, so a redeploy
@@ -343,7 +343,8 @@ iteration, outside the contract like every `sim-` verb below. Who is acting is t
 
 Its verbs that start with `sim-` are outside the contract. They are the hands of the people and systems a
 simulation stands in for: `ask sim-answer <key> <words>` (a person answers in the chat; the record's `by` is that
-clone's git user name), `ask sim-open`, `ask sim-notes`, `code-host sim-check`, `sim-behind`, `sim-push` (a new head commit), `sim-rule`,
+clone's git user name), `ask sim-open`, `ask sim-notes`, `code-host sim-check`, `sim-behind`, `sim-push` (a new head commit),
+`sim-head <review> <head> <base>` (the request stands at real commits), `sim-rule`,
 `sim-approve` and `sim-merge` (a build finishes, a reviewer approves, a person merges, under a branch rule that
 counts approvals, wants every check passed and no open blocker, and refuses the names listed as agents),
 `code-host sim-deploy <build> <item>...` (a build carrying those items reaches production; the mock answers `deploys`

@@ -43,6 +43,7 @@ CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents'
 SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
+MERGE_GATE = 'merge a review request'
 
 
 def control_label(rel):
@@ -102,7 +103,7 @@ STRONG_CLASSES = {
     'release': r'releas(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|ship(?:s|ped|ping)?',
     'create a tracker item': r'creat(?:e|es|ed|ing|ion)|rais(?:e|es|ed|ing)',
 }
-FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by):[ \t]*(.*)$')
+FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by|Data-paths|Merge-releases):[ \t]*(.*)$')
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 REVIEW_DAYS = 90
 TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
@@ -462,6 +463,9 @@ def grants(ws, cfg=None, text=None):
                 g['problems'].append(f'a strong action ({cls}) needs a "Target:" line naming the exact target')
             if 'any' in g['holder']:
                 g['problems'].append(f'a strong action ({cls}) names its exact holder, never "any"')
+        if same(g['gate'], MERGE_GATE):
+            import merge_grant
+            merge_grant.complete(g, body, text, cfg)
         out.append(g)
     return out
 
@@ -485,6 +489,9 @@ def standing(ws, cfg=None):
 
 
 def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
+    if same(gate, MERGE_GATE):
+        # only `run.py merge` has the proof such an entry asks for
+        return [None for _ in commands]
     holders = ('any', str(kind).casefold(), str(sid).casefold(), common.identity(ws).casefold())
     held = [g for g in standing(ws, cfg) if same(g['gate'], gate) and any(h in holders for h in g['holder'])]
 

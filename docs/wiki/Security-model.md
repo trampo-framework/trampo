@@ -180,6 +180,19 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - The health check asks for a review of any grant with no ceiling and no expiry after `grants.review_days`
   (90 in the seed).
 
+**A grant for merging** (new). An approver can let the controller of one run merge its finished work without a typed yes each time.
+The entry names the run, its repositories, an end at most 14 days after its own date and the most merges. Each merge still
+needs proof: nothing missing at `run.py confirm`, every check passed and another session's review at the newest commit, no open finding,
+a grade that is not Red. A typed yes stays needed for a change to control files, hooks, gates, slots or grants, for a
+migration or a step on production data, for an item that waits for its owner, and where a merge releases to production. What cannot be read counts
+as missing. The team's branch is fetched and the entry read again right before the merge, so a removed entry ends at once.
+Each use is written to the ledger first, so a killed call counts.
+
+What it does not prove: that the calling session is the one that dispatched the workers (any session of a person that opens the run counts, and so
+does a helper inside the controller's session), that a person gave the item its colour, or that the entry's answers are right. Two copies of the
+workspace that have not shared their ledgers can together go over the ceiling. The branch rule on the code host stands behind all of it. The
+whole list is in `core/protocols/gates.md`, "Merging under a grant".
+
 ## Where the hooks live
 
 - The session hooks (the gate, the prompt counter, the start steps, the stop checks) come with the trampo plugin.

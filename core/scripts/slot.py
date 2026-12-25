@@ -359,7 +359,7 @@ def head_of(ws, review):
     return head if isinstance(head, str) and FINDING_ID.fullmatch(head) else None
 
 
-def merge_check(ws, args):
+def merge_check(ws, args, use=None):
     # a commit pushed after the approval was never approved
     import event
     if len(args) != 1 or not FINDING_ID.fullmatch(args[0]):
@@ -368,6 +368,8 @@ def merge_check(ws, args):
     unnamed = common.review_unnamed(approval.approved_config(ws), review)
     if unnamed:
         return f'merge of {review}: {unnamed}. Nothing was merged', None, None
+    if use:
+        return (None, None, use.head) if review == use.review else (f'merge of {review}: its proof is for {use.review}', None, None)
     given = event.merge_yes(ws, review)
     if given is None:
         skipped = common.skipped_files(common.load_events(ws)[1])
@@ -461,7 +463,7 @@ def not_agents(ws, name, call):
     return why and f'This clone acts as the agent {who}, and the {call[0]} is refused: {why}'
 
 
-def unapproved(ws, name, call):
+def unapproved(ws, name, call, opened=()):
     # the gate hook reads the line as typed; these are the arguments the shell made of it, variables included
     import hooks
     import prepush
@@ -470,12 +472,13 @@ def unapproved(ws, name, call):
     said = ' '.join(call)
     here = common.active(ws, os.environ.get('CLAUDE_CODE_SESSION_ID'))
     done = {e.get('gate') for e in (common.session_events(ws, here[0]) if here else [])
-            if e.get('ev') == 'approve' and approval.names(said, str(e.get('key') or e.get('subject') or ''))}
+            if e.get('ev') == 'approve' and approval.names(said, str(e.get('key') or e.get('subject') or ''))} | {*opened}
     return next((gate for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws)
                  if gate not in done and (pattern.search(f'slot.py WS {name} {said}') or pattern.search(f'slots/{name} {said}'))), None)
 
 
-def main(argv=None):
+def main(argv=None, use=None):
+    # `use` is a merge that merge_grant.py proved, and no command line can give one
     argv = list(sys.argv[1:] if argv is None else argv)
     timeout = TIMEOUT
     if '--timeout' in argv[3:]:
@@ -498,7 +501,7 @@ def main(argv=None):
         why = versions_refusal(call[1:])
     spending = None
     if name == 'code-host' and call[0] == 'merge':
-        why, given, head = merge_check(ws, call[1:])
+        why, given, head = merge_check(ws, call[1:], use)
         spending = (given, head)
     fetching, to_run = name == 'tracker' and call[0] == 'fetch', list(call)
     if spending and not why:
@@ -520,7 +523,7 @@ def main(argv=None):
         print(f'the {name} slot is not filled in: the team writes {rel} (contract: protocols/slots.md). Until then, ask the '
               'person to do this step and tell you the result', file=sys.stderr)
         return NOT_FILLED
-    gate = unapproved(ws, name, call)
+    gate = unapproved(ws, name, call, (approval.MERGE_GATE,) if use else ())
     if gate:
         print(f'"{gate}" is a gated action and this session holds no recorded yes for it that names what this call names. '
               'Type the command plainly so the gate can ask an approver, and run it again after their yes', file=sys.stderr)
@@ -533,6 +536,10 @@ def main(argv=None):
         landing = Path(ws) / ATTACH_DIR / call[1] / call[2]
         landing.parent.mkdir(parents=True, exist_ok=True)
         to_run.append(str(landing))
+    why = use and use.start()
+    if why:
+        print(why, file=sys.stderr)
+        return 2
     try:
         r = subprocess.run([str(Path(ws) / rel), *to_run], cwd=ws, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -544,7 +551,7 @@ def main(argv=None):
         return 2
     if spending and r.returncode == 0:
         import event
-        event.spend_merge_yes(ws, *spending)
+        use.done() if use else event.spend_merge_yes(ws, *spending)
     said, unranked = r.stdout, set()
     if fetching:
         row, why = fetched_row(ws, call[1:]) if r.returncode == 0 else (None, None)

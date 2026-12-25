@@ -71,7 +71,7 @@ What a person still does in an epic run:
 - gives the word to go after seeing the plan
 - types each printed start command
 - says yes to every gated action
-- merges and approves on the code host. These are not slot verbs: a person does them
+- approves on the code host, and says yes to each merge or writes one grant for the run's merges
 
 ## Unattended agents
 

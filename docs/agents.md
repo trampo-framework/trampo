@@ -356,7 +356,7 @@ A file under `.claude/skills/` is a control file. A write there waits for an app
 
 ## Standing grants: who writes one
 
-An approver decides a grant; the assistant drafts it and writes it only on that approver's typed yes naming `memory/shared/grants.md`, as for any control file. The entry is a second-level heading with a date, then `Gate:`, `Scope:`, `Holder:` and `Approved-by:`, and where they apply `Target:`, `Ceiling:`, `Expires:` and `Reviewed:`. `Holder:` is a way of working (a kind of session such as `triage`), one session id, or `any`. It cannot name a person: who may act under the grant is whoever runs a session of that kind inside the scope. It stands once it is on the team's branch.
+An approver decides a grant; the assistant drafts it and writes it only on that approver's typed yes naming `memory/shared/grants.md`, as for any control file. The entry is a second-level heading with a date, then `Gate:`, `Scope:`, `Holder:` and `Approved-by:`, and where they apply `Target:`, `Ceiling:`, `Expires:` and `Reviewed:`. A grant for merging one run's finished work needs more lines: `memory/shared/grants.md` has an example to copy. `Holder:` is a way of working (a kind of session such as `triage`), one session id, or `any`. It cannot name a person: who may act under the grant is whoever runs a session of that kind inside the scope. It stands once it is on the team's branch.
 
 ## Other files people ask about
 

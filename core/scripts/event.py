@@ -34,6 +34,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import approval
 import card_check
 import checks
 import common
@@ -46,7 +47,7 @@ KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong')
 # Written only by the code that checks them: the gate hook records a person's yes, the journal its own writes
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
-              'spend': 'slot.py, when a merge uses an approver\'s yes',
+              'spend': 'slot.py and merge_grant.py, when a merge uses an approver\'s yes or a grant',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)',
               'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)',
               'comments': "the review agent, from the code host's diff of a change it reviewed (review_agent.py)",
@@ -370,7 +371,7 @@ VERDICTS = ('PASS', 'FAIL', 'CANNOT-VERIFY')
 SKIPPED = re.compile(r'SKIPPED: *(\S.*)')
 SKIP_GATE = 'close a card with QA skipped'
 OWNER_GATE = 'validate an item as its owner'
-MERGE_GATE = 'merge a review request'
+MERGE_GATE = approval.MERGE_GATE
 
 
 def qa_verdict(ws, subject):
@@ -622,7 +623,7 @@ def merge_yes(ws, review):
     if common.skipped_files(bad):
         return None
     events = [e for e in events if common.same(e.get('key'), review)]
-    ids = {e.get('approval') for e in events if e.get('ev') == 'spend'}
+    ids = {e.get('approval') for e in events if e.get('ev') == 'spend' and not e.get('grant_id')}
     spent = {mark for e in events if e.get('ev') == 'approve' and e.get('gate') == MERGE_GATE and e.get('event_id') in ids
              for mark in approval.marks_of(e)}
     # a use is recorded by the line's id, so a line with none could be used again and again
