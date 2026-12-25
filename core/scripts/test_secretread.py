@@ -919,6 +919,7 @@ NOTES = tuple(form.format(f"<<'E'\n{text}\nE") for text in NOTED for form in (
     'cat > notes.md {}\necho done', 'ls; cat x; tee -a notes.md {}\necho done', 'git commit -F - {}\necho done')) + (
     "cat > a.md <<'E'\nin .env\nE\ncat > b.md <<\"F\"\nin .env\nF",
     "cat > a.md <<-'E'\n\tin .env\n\tE",
+    *(f"cat > a.md <<'E'\nit isn't\nin .env\nE\n{after}" for after in ('ls', 'echo done', "cat > b.md <<'F'\nit isn't in .env\nF")),
     "cat > a.md <<'E' && echo done\nin .env\nE",
     'cat > a.md <<\'E\'\nbash -c "cat .env"\nE',
     "cat <<'E' > a.md\nin .env\nE",
@@ -929,9 +930,14 @@ NOTES = tuple(form.format(f"<<'E'\n{text}\nE") for text in NOTED for form in (
 )
 NOTE = "cat > n.md <<'E'\nThe file .env holds it.\nE"
 APOSTROPHE = "cat > n.md <<'E'\n{}\nE"
+IN_A_PART = "echo hi # it's\ncat > x.sh <<-'E'\ncat .env\n# '\n\tE\n"
 SCRIPT = "cat > x.sh <<'E'\ncat .env\nE"
 NOT_NOTES = (
     'cat .env',
+    *(f"{shell} <<'X'\n{IN_A_PART}X\n{run}" for shell in ('bash', 'sh', 'zsh') for run in ('bash x.sh', '. ./x.sh', 'ls\nsh x.sh')),
+    *(f'{shell} -c "{IN_A_PART}"\nbash x.sh' for shell in ('sh', 'bash', 'zsh')),
+    f"bash <<'X'\nzsh <<'Y'\n{IN_A_PART}Y\nX\nbash x.sh",
+    f"{IN_A_PART}bash x.sh",
     f'cat .env\n{NOTE}',
     f'cat .env; {NOTE}',
     f'{NOTE}\ncat .env',

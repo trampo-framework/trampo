@@ -1820,8 +1820,8 @@ def secret_what(tool, given, cwd):
         misread = (said for text in shell_texts(tool, given) for said in shellread.as_shells_read(text, stages=True))
         # lazily, so that an error in a later reading never drops the answer of the first
         note = one_text and notes_apart(cmd)
-        # a misread text may be a part of the call, and what that part writes the rest may run: there a listing always counts
-        again = ((half, True) for text in misread for half in (one_text and notes_apart(text) or [text]))
+        # a misread text may be a part of the call, and what that part writes the rest may run, unless the whole call is a note
+        again = ((half, True) for text in misread for half in (note and notes_apart(text) or [text]))
         readings = ((data_bodies_muted(half), listings) for half, listings in
                     itertools.chain([(note[0], False), (note[1], True)] if note else [(cmd, True)], again))
         return next(filter(None, (shell_leak(c, cwd, listings) or (leak_after_a_move(c, [cwd], set(), listings) if MOVE.search(c) else None)
