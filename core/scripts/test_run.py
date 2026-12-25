@@ -373,6 +373,197 @@ class MergeMessage(RunMessages):
         self.assertIn('items left: 2 of 3', self.cmd('state'))
 
 
+class StallMessage(RunMessages):
+    def setUp(self):
+        super().setUp()
+        self.ready()
+        self.clock = Clock(time.time())
+
+    def wait(self, minutes=50):
+        since = run.stamp_of(self.clock.now)
+        with mock.patch.object(run, 'time', self.clock), mock.patch.object(common, 'time', self.clock):
+            return self.cmd('wait', '--since', since, '--minutes', str(minutes))
+
+    def told(self, said):
+        return 'could start, no worker is at work' in said
+
+    def later(self, minutes):
+        self.clock.now += minutes * 60
+
+    def test_a_run_that_stands_still_ends_the_wait_with_the_item_since_when_and_what_to_do(self):
+        start, at = self.clock.now, datetime.fromtimestamp((self.ws / 'sessions/export/readiness.md').stat().st_mtime, timezone.utc)
+        said = self.wait()
+        self.assertTrue(29 * 60 < self.clock.now - start < 32 * 60)
+        self.assertIn(f'W-1 "Add the export" could start, no worker is at work and no record of the run has changed since {at.strftime(common.TS)}', said)
+        self.assertIn('Dispatch it, or say in "Needs you" what holds it', said)
+        self.assertRegex(said, r'wait again with --since \S+Z')
+        self.assertNotIn('no worker turn ended', said)
+        self.assertEqual(len(said.splitlines()), 1)
+        sent = self.sent()
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(said.startswith(sent[0]), sent)
+        self.assertNotIn('--since', sent[0])
+
+    def test_one_stall_is_told_once_whatever_waits_run_and_a_change_of_a_record_ends_it(self):
+        self.assertTrue(self.told(self.wait()))
+        for _ in range(3):
+            self.assertIn('no worker turn ended', self.wait())
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'next': 'made up'}})
+        self.clock.now = time.time()
+        self.assertFalse(self.told(self.wait(20)))
+        self.assertEqual(len(self.sent()), 1)
+        self.later(31)
+        self.assertTrue(self.told(self.wait()))
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_a_record_changed_and_changed_back_is_a_new_stall_and_one_written_again_as_it_was_is_not(self):
+        self.assertTrue(self.told(self.wait()))
+        for f in (self.ws / 'sessions/export').glob('*.md'):
+            f.write_text(f.read_text())
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'next': ''}})
+        self.later(31)
+        self.assertFalse(self.told(self.wait()))
+        for text in ('made up', ''):
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'next': text}})
+        self.later(31)
+        self.assertTrue(self.told(self.wait()))
+
+    def test_waits_that_see_one_stall_at_once_tell_it_once(self):
+        old = time.time() - 3600
+        folder = self.ws / 'sessions/export'
+        run.told_file(run.Run(self.ws, 'export')).unlink(missing_ok=True)
+        for f in folder.glob('*.md'):
+            os.utime(f, (old, old))
+        call = [sys.executable, '-B', str(HERE / 'run.py'), '--ws', str(self.ws), '--run', 'export', 'wait', '--minutes', '0']
+        calls = [subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        said = [c.communicate() for c in calls]
+        self.assertEqual([c.returncode for c in calls], [0] * 4, said)
+        self.assertEqual(sum(self.told(out) for out, _ in said), 1, said)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_clock_set_back_delays_a_stall_by_no_more_than_its_time(self):
+        self.later(10)
+        self.assertFalse(self.told(self.wait(5)))
+        self.clock.now -= 7200
+        start = self.clock.now
+        self.assertTrue(self.told(self.wait()))
+        self.assertLess(self.clock.now - start, 32 * 60)
+        self.clock.now -= 7200
+        self.assertFalse(self.told(self.wait()))
+
+    def test_a_clock_set_back_within_one_wait_delays_a_stall_by_no_more_than_its_time(self):
+        self.clock.events.append((self.clock.now + 1200, lambda: setattr(self.clock, 'now', self.clock.now - 7200)))
+        with mock.patch.object(self.clock, 'monotonic', lambda: self.clock.slept * run.WAIT_POLL_SECONDS):
+            self.assertTrue(self.told(self.wait(60)))
+            self.assertLess(self.clock.slept * run.WAIT_POLL_SECONDS, 52 * 60)
+
+    def test_a_worker_at_work_or_nothing_that_could_start_is_no_stall(self):
+        self.write({'op': 'move', 'item': 'W-3', 'to': 'Coding', 'why': 'made up'})
+        self.later(600)
+        self.assertIn('no worker turn ended', self.wait())
+        self.write({'op': 'move', 'item': 'W-3', 'to': 'parked', 'why': 'made up'},
+                   {'op': 'block', 'missing': 'a key', 'items': 'W-1 W-3', 'owner': 'controller', 'resume': 'the key is there'})
+        self.later(600)
+        self.assertIn('no worker turn ended', self.wait())
+        self.assertEqual(self.sent(), [])
+
+    def test_the_records_are_looked_through_only_once_the_time_is_up_and_at_most_once_a_minute(self):
+        looks, start = [], self.clock.now
+        with mock.patch.object(run, 'idle', lambda its: looks.append(self.clock.now) or iter(())):
+            self.wait(40)
+        self.assertGreater(looks[0] - start, 29 * 60)
+        self.assertLessEqual(len(looks), 12)
+        self.assertTrue(all(b - a >= 60 for a, b in zip(looks, looks[1:-1])), looks)
+
+    def test_the_time_is_the_teams_and_0_turns_the_stall_off(self):
+        cfg = self.ws / 'workspace.yaml'
+        plain = cfg.read_text()
+        cfg.write_text(plain + 'run:\n  stall_minutes: 0\n')
+        self.later(600)
+        self.assertFalse(self.told(self.wait()))
+        cfg.write_text(plain + 'run:\n  stall_minutes: 5\n')
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'next': 'made up'}})
+        os.utime(self.ws / 'sessions/export/run-ledger.md', (self.clock.now,) * 2)
+        run.told_file(run.Run(self.ws, 'export')).unlink()
+        start = self.clock.now
+        self.assertTrue(self.told(self.wait()))
+        self.assertTrue(4 * 60 < self.clock.now - start < 7 * 60)
+
+    def test_a_time_that_is_no_number_is_read_as_30_and_the_health_check_says_so(self):
+        cfg = self.ws / 'workspace.yaml'
+        plain = cfg.read_text()
+        for said, minutes in (('soon', 30), ('-5', 30), ('1.5', 30), ('0', 0), ('45', 45)):
+            with self.subTest(said):
+                cfg.write_text(plain + f'run:\n  stall_minutes: {said}\n')
+                self.assertEqual(run.stall_minutes(common.config(self.ws)['run'])[0], minutes)
+                self.assertEqual(any('stall_minutes' in w for w in doctor.check(self.ws)[1]), minutes == 30)
+        self.assertEqual(run.stall_minutes({}), (30, None))
+
+    def test_a_slot_that_fails_or_is_gated_leaves_the_line_and_the_exit_status(self):
+        self.asker('exit 1')
+        said = self.wait()
+        self.assertTrue(self.told(said))
+        self.assertIn('exited 1', said.splitlines()[1])
+        self.assertIn('no worker turn ended', self.wait())
+
+    def test_a_worker_is_told_of_no_stall_and_marks_nothing(self):
+        mark = run.told_file(run.Run(self.ws, 'export'))
+        mark.unlink(missing_ok=True)
+        self.later(600)
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            self.assertIn('no worker turn ended', self.wait())
+            self.cmd('state')
+        self.assertFalse(mark.exists())
+
+    def test_a_mark_that_cannot_be_kept_or_a_look_that_fails_never_ends_the_wait_early(self):
+        self.later(600)
+        with mock.patch.object(run, 'idle', side_effect=RuntimeError('odd')):
+            self.assertIn('no worker turn ended', self.wait())
+        shutil.rmtree(run.told_file(run.Run(self.ws, 'export')).parent)
+        run.told_file(run.Run(self.ws, 'export')).parent.write_text('in the way')
+        self.assertIn('no worker turn ended', self.wait())
+        self.assertIn('W-1 could start', self.cmd('state'))
+
+    def test_a_damaged_mark_is_read_as_none(self):
+        f = run.told_file(run.Run(self.ws, 'export'))
+        digest = run.record_digest(run.Run(self.ws, 'export'))
+        self.later(600)
+        for still in (3, {'digest': digest, 'since': 'x', 'told': True}, {'digest': digest, 'since': float('nan'), 'told': True}, {'digest': digest}):
+            with self.subTest(still):
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps({'still': still}))
+                self.assertTrue(self.told(self.wait()))
+
+    def test_state_names_an_item_that_could_start_and_since_when_nothing_changed(self):
+        at = (self.ws / 'sessions/export/readiness.md').stat().st_mtime
+        line = f'W-1 could start and no worker is at work: no record of the run has changed since {datetime.fromtimestamp(at, timezone.utc).strftime(common.TS)}'
+        for _ in range(2):
+            self.assertIn(line, self.cmd('state'))
+        self.team('run:\n  stall_minutes: 0\n')
+        self.assertIn(line, self.cmd('state'))
+        self.assertEqual(self.sent(), [])
+        self.write({'op': 'move', 'item': 'W-3', 'to': 'Coding', 'why': 'made up'})
+        self.assertNotIn('could start', self.cmd('state'))
+
+    def test_a_stall_waits_for_the_controllers_own_limit(self):
+        start = self.clock.now
+        reset, transcript = start + 3 * 3600, Path(self.tmp.name) / 'mine.jsonl'
+        transcript.write_text('made up\n')
+        common.pin_transcript(sid(5), str(transcript))
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': sid(5)}), \
+                mock.patch.object(common, 'limit_stop', lambda session, **how: (start, reset, 1) if session == sid(5) else None):
+            self.assertIn('the usage limit that stopped this session has reset', self.wait())
+            self.assertGreaterEqual(self.clock.now, reset)
+            self.assertTrue(self.told(self.wait()))
+
+    def test_a_stall_waits_for_a_limit_that_would_stop_the_controller_too(self):
+        self.later(600)
+        with mock.patch.object(run, 'limit_ends', lambda its, since, read, ends: ([], self.clock.now < start + 3600)):
+            start = self.clock.now
+            self.assertTrue(self.told(self.wait()))
+        self.assertGreaterEqual(self.clock.now, start + 3600)
+
+
 class Plan(Case):
     def test_the_lanes_come_from_what_each_item_waits_on_not_from_the_order_given(self):
         said = self.cmd('plan', 'W-2', 'W-1', 'W-3')

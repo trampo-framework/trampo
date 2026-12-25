@@ -5,7 +5,8 @@
   run.py --ws W --run R state [ITEM]            open blockers, where every item is, what can be dispatched now, and whose
                                                 worker has ended, runs without the gate hook or waits for its work
                                                 area to be claimed, or was stopped by a usage limit, with what to do
-                                                about it, and the finished worktrees
+                                                about it, the finished worktrees, how many items are left, and an item
+                                                that could start while no worker is at work, with since when
                                                 (state, write and merge end with one line for the merges they recorded,
                                                 and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
@@ -27,7 +28,9 @@
                                                 block until a worker's turn ends, until about two minutes after the reset
                                                 of a usage limit that stopped one, or for N minutes (50), which do not end
                                                 it while a worker waits for such a reset; while a limit stops the session
-                                                that runs it, until about two minutes after that reset. Run it in the
+                                                that runs it, until about two minutes after that reset. It also ends, once
+                                                for each stall, when an item could start, no worker is at work and no record
+                                                of the run has changed for run: stall_minutes (30, 0 for never). Run it in the
                                                 background: its end wakes that session. T is the time the last wait printed,
                                                 and one in the future is refused
 
@@ -61,6 +64,7 @@ import collections
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import contextlib
@@ -579,7 +583,7 @@ def state(run, item=None):
         blind = ungated(run, item, listing, fate)
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
-    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', f'open blockers: {len(opened)}']
+    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run), f'open blockers: {len(opened)}']
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
     for i, row in ledger.items():
         phase = phases.get(i, 'Open')
@@ -2046,6 +2050,87 @@ def record_merges(run):
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
 
 
+STALL_MINUTES = 30
+
+
+def stall_minutes(cfg):
+    said = cfg.get('stall_minutes', STALL_MINUTES)
+    if re.fullmatch(r'[0-9]{1,6}', str(said)):
+        return int(said), None
+    return STALL_MINUTES, (f'run: stall_minutes is "{shown(said, 40)}", and it takes whole minutes, or 0 for no word of a stall: '
+                           f'{STALL_MINUTES} counts until a person fixes it')
+
+
+def record_files(run):
+    return [f for f in (*run.files.values(), run.dir / 'readiness.md') if f.is_file()]
+
+
+def record_digest(run):
+    return hashlib.sha256(json.dumps([(f.name, f.read_text(encoding='utf-8', errors='replace')) for f in record_files(run)]).encode()).hexdigest()
+
+
+def unchanged(run):
+    # the time is kept with the digest: a sync or a write of the same text gives a file a new time and changes nothing
+    now, digest = time.time(), record_digest(run)
+    newest = min([now, max((f.stat().st_mtime for f in record_files(run)), default=now)])
+
+    def look(told):
+        was = told.get('still')
+        same = (isinstance(was, dict) and was.get('digest') == digest and type(was.get('since')) in (int, float)
+                and math.isfinite(was['since']))
+        # never ahead of the clock, which may have been set back since
+        told['still'] = {'digest': digest, 'since': min(was['since'], now) if same else newest, 'told': same and was.get('told') is True}
+        return told['still']
+    if os.environ.get(WORKER_ENV):
+        return {'digest': digest, 'since': newest, 'told': True}
+    return keep_told(run, look)
+
+
+def could_start(run):
+    # for `state`, which says the rest also when this cannot be told
+    try:
+        item = next(idle(run), None)
+        if not item:
+            return []
+        try:
+            since = unchanged(run)['since']
+        except OSError:
+            since = max(f.stat().st_mtime for f in record_files(run))
+    except Exception:
+        return []
+    return [f'{shown(item, 60)} could start and no worker is at work: no record of the run has changed since {at_second(since)}']
+
+
+def at_second(moment):
+    return datetime.fromtimestamp(moment, timezone.utc).strftime(common.TS)
+
+
+def stalled(run, minutes):
+    # returns the line for the one call that marks the stall as told
+    if not minutes or os.environ.get(WORKER_ENV):
+        return None
+
+    def claim(told):
+        now = told.get('still')
+        if not isinstance(now, dict) or now.get('digest') != still['digest'] or now.get('told'):
+            return False
+        now['told'] = True
+        return True
+    try:
+        fresh = Run(run.ws, run.name)
+        still = unchanged(fresh)
+        if still['told'] or time.time() - still['since'] < minutes * 60:
+            return None
+        item = next(idle(fresh), None)
+        if not item or record_digest(fresh) != still['digest'] or not keep_told(fresh, claim):
+            return None
+        return (f'{titled(fresh, item)} could start, no worker is at work and no record of the run has changed since '
+                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say in "Needs you" what holds it')
+    except Exception:
+        # the wait still ends for a worker's turn or its minutes, and `state` says the same facts
+        return None
+
+
 def items_left(run):
     phases = run.phases()
     return [i for i in run.ledger() if phases.get(i) not in (*PERSONS, 'Abandoned')]
@@ -2183,6 +2268,9 @@ def merges_told(run):
     try:
         yield
     finally:
+        with contextlib.suppress(Exception):
+            # a record changed and changed back between two looks of `wait` ends a stall too
+            unchanged(run)
         # last, so that a slot that hangs holds up nothing else
         tell_merges(run, before)
 
@@ -2497,12 +2585,12 @@ def limit_ends(run, since, read, ends):
     return due, coming
 
 
-def wait(run, since, minutes):
+def wait(run, since, minutes, news):
     # its exit wakes the controller, so it does not exit while a usage limit would keep the controller asleep
     look, read, me = time.monotonic(), limit_reader(), common.runtime_session_id()
     # a background notice reaches a stopped controller as a user line, and its turn then fails on the limit again
     own = limit_reader(reply_only=True)
-    deadline = look + minutes * 60
+    deadline, limit = look + minutes * 60, stall_minutes(worker_config(run.ws))[0]
     while True:
         mine = limit_over(own(me)) if me else ''
         if mine <= now_stamp():
@@ -2514,7 +2602,8 @@ def wait(run, since, minutes):
                 resets, coming = limit_ends(run, since, read, bool(stops or woken or late))
                 # one limit covers the whole account, so the controller this would wake could not reply either
                 over = late and not coming
-                if stops or woken or resets or over:
+                stall = None if stops or woken or resets or coming else stalled(run, limit)
+                if stops or woken or resets or over or stall:
                     break
         time.sleep(WAIT_POLL_SECONDS)
     phases, seen, said = run.phases(), claims_once(run), []
@@ -2526,6 +2615,9 @@ def wait(run, since, minutes):
         area = area_note(run, item, phases.get(item, 'Open'), seen)
         said += [f'{item}: {area}'] if area else []
     said += [f'{item}: {what} Then wait again with --since {last}' for item, _, what in resets]
+    if stall:
+        said.append(f'{stall}. Then wait again with --since {last}')
+        news += [stall]
     if over and not said:
         said.append(f'no worker turn ended in {minutes} minutes: run.py state, then wait again with --since {last}')
     if woken:
@@ -2625,7 +2717,10 @@ def main(argv=None):
                               'missed: pass the time the last wait printed, or leave --since out when there was none. When the last wait '
                               f'printed it, the clock was set back: wait once with --since {stamp_of(0)}, which names the last ended '
                               'turn of each worker again')
-            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes)))
+            news = []
+            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes, news)), flush=True)
+            for line in news:
+                send(run, line)
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
     except Refused as e:

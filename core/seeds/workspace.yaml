@@ -81,6 +81,8 @@ owner_validation: on
 # engines, cloud command lines) need to verify TLS; it loosens the sandbox, so set it only for such a tool.
 # review_required: true makes `run.py confirm` refuse an item until a review by a session other than its worker's is on
 # record at the review request's head. Left out, false, off or no: confirm only says that there is none.
+# stall_minutes: after how many minutes with no change to a run's records, while an item could start and no worker is at
+# work, `run.py wait` ends and says so, once. Whole minutes, 30 when left out; 0 turns it off.
 # model, effort: what each worker of a run is started on, and the helpers of its controller and workers: fable, opus,
 # sonnet, haiku or a full model name; low, medium, high, xhigh or max. Left out: opus at medium. Dispatch refuses another
 # value. The unattended agents' workers take theirs from the agent's own launch program.
@@ -115,6 +117,7 @@ owner_validation: on
 #     - ~/.engine/build
 #   tls_trust_service: true
 #   review_required: true
+#   stall_minutes: 30
 
 # Off by default. `ask-first` makes a file change outside the workspace wait for an approver; setup turns it on when
 # the team's changes pass no review before they take effect.
