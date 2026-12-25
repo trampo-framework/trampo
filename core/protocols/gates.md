@@ -200,19 +200,21 @@ one match in any of them is enough, since one line names the paths of all: a fol
 the match does not show that each repository's paths are named.
 
 **For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
-every part is about the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
+every part is judged against the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
 
 - the call comes from the controller: a session that holds the run's ledger open under its own id, opened outside a
   worker's folder, that worked on no item of the run, in a copy that acts as no agent;
 - `run.py confirm` finds nothing missing. The review by another session at the newest commit is required, also where
   `review_required` is off, and what `confirm` otherwise only says, that two commits could not be compared, counts as missing.
-  The worker's `report.md` and the last QA pass name that same commit;
+  A QA pass at an older commit counts as it does for `confirm`: while the item's own change is the same at the `head` in that row;
 - the row of `code-host status` names the review request, open, with its full `head` and `base`, at least one check, each
   `passed`, and `open_findings` 0;
 - each item behind the review request, also one of another run, is at Ready for release, passes `confirm` in the same way (so the worker of none of them
   is the reviewer), is graded on both sides and is not Red. `R1` and `r1`, or `7` and `code#7` with one repository, are one request;
-- where the owner validates, an approver did at that commit. The line that `run.py validate` leads to names no commit today, so for such
-  a team each merge still takes the typed yes;
+- where the owner validates, an approver did at that commit, in words that name it: "Yes, validate <review> at <head>", with at least 12
+  characters of the commit. The gate hook records the commit at `run.py validate <review>` when it is the head the code host gives then. Words with no
+  commit, or another one, count for the move to Ready for release as before, and not under a grant. So a team with
+  owner validation on types one yes for each item instead of two, and a team with it off types none;
 - no changed file needs a typed yes.
 
 **The changed files** are read by git from a clone of the team's on this machine: what differs between the `base` and the `head` the

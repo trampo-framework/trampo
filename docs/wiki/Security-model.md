@@ -183,8 +183,8 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 **A grant for merging** (new). An approver can let the controller of one run merge its finished work without a typed yes each time.
 The entry names the run, its repositories, an end at most 14 days after its own date and the most merges. Each merge still
 needs proof: nothing missing at `run.py confirm`, every check passed and another session's review at the newest commit, no open finding,
-a grade that is not Red. All of it is about one commit, and holds for every item behind the review request. A typed yes stays needed for a change to control files, hooks, gates, slots or grants, for a
-migration or a step on production data, for an item its owner has not validated at that commit, and where a merge releases to production.
+a grade that is not Red. All of it is judged at one commit, and holds for every item behind the review request. A typed yes stays needed for a change to control files, hooks, gates, slots or grants, for a
+migration or a step on production data, for an item its owner has not validated at that commit ("Yes, validate <review> at <head>"), and where a merge releases to production.
 While the product holds no production data, the approver may write `Data-paths: none`, and a migration then needs no typed yes. Once it does, the
 approver writes the paths. The entry lasts at most 14 days, so the answer is given anew each time, and no script checks whether it is true. What cannot be read counts
 as missing. The team's branch is fetched and the entry read again right before the merge, so a removed entry ends at once.

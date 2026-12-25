@@ -5290,6 +5290,58 @@ class OwnerValidation(Case):
         self.assertIn('not an approver', self.yes(('human', f'Yes, I approve {self.ref}.'), who='Sam Okoro'))
         self.move('Ready for release', status=1)
 
+    def heads(self):
+        return [e.get('head') for e in common.load_events(self.ws)[0] if e.get('ev') == 'approve' and e.get('gate') == event.OWNER_GATE and e.get('key') == self.ref]
+
+    def test_a_validation_that_names_the_head_commit_is_recorded_with_it(self):
+        head = slot.head_of(self.ws, self.ref)
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {head[:12]}')))
+        self.assertEqual(self.heads(), [head])
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {head[:12]}')))
+        self.assertEqual(self.heads(), [head])
+
+    def test_a_validation_with_no_a_wrong_or_a_short_commit_is_recorded_as_before(self):
+        head = slot.head_of(self.ws, self.ref)
+        for words in ('', f' at {"a" * 40}', f' at {head[:11]}', f' at {head[:12]}{"0" if head[12] != "0" else "1"}'):
+            with self.subTest(words):
+                self.tearDown()
+                self.setUp()
+                self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}{words}')))
+                line, = [e for e in common.load_events(self.ws)[0] if e.get('ev') == 'approve']
+                self.assertNotIn('head', line)
+                self.cmd('validate', self.ref)
+
+    def test_the_code_host_is_asked_only_when_the_words_name_a_commit(self):
+        with mock.patch.object(slot, 'head_of', side_effect=AssertionError('asked')):
+            self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+            self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+        self.assertEqual(self.heads(), [None])
+
+    def test_a_code_host_that_gives_no_head_leaves_the_record_as_before(self):
+        with mock.patch.object(slot, 'head_of', return_value=None):
+            self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {"a" * 40}')))
+        self.assertEqual(self.heads(), [None])
+
+    def test_a_later_validation_adds_its_commit_and_never_refuses(self):
+        first = slot.head_of(self.ws, self.ref)
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}'), ('human', 'thanks')))
+        self.assertEqual(self.heads(), [None])
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {first}')))
+        self.slot('code-host', 'sim-push', self.ref)
+        now = slot.head_of(self.ws, self.ref)
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {first}')))
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}'), who='Sam Okoro'))
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}'), ('human', f'No, not {self.ref}')))
+        self.assertEqual(self.heads(), [None, first])
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}')))
+        self.assertEqual(self.heads(), [None, first, now])
+
+    def test_a_person_who_is_no_approver_validates_no_commit(self):
+        head = slot.head_of(self.ws, self.ref)
+        self.assertIn('not an approver', self.yes(('human', f'Yes, validate {self.ref} at {head}'), who='Sam Okoro'))
+        self.assertEqual(self.heads(), [])
+
     def test_the_owners_yes_naming_the_review_lets_the_item_move_on(self):
         self.move('Ready')
         self.assertIsNone(self.yes(('human', f'Yes, I validate {self.ref} as the owner.')))

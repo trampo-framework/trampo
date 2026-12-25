@@ -296,14 +296,14 @@ def record(ws, session, **fields):
 
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
-    accept = fields.pop('accept', None)
+    accept, seen = fields.pop('accept', None), fields.pop('seen', {})
     why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept)
     if not why and (proof.get('msg_sha') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
         record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-               **proof, **fields)
+               **proof, **fields, **seen)
     return why
 
 
@@ -887,6 +887,26 @@ def review_named(toks):
     return (event.MERGE_GATE, [w for w in words[4:] if w != '--rows']) if words[2:4] == ['code-host', 'merge'] else None
 
 
+def names_commit(said, head):
+    named = re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{%d,64}(?![0-9a-fA-F])' % HEAD_WORDS, said)
+    return any(head.lower().startswith(m.lower()) for m in named)
+
+
+def note_validation(ws, data, key, cmd):
+    # a validation counts without a commit, so words that name none, or another one, are no reason to refuse
+    import event
+    import slot
+    given, seen = event.approvals_of(ws, event.OWNER_GATE, key), {}
+
+    def accept(said):
+        head = slot.head_of(ws, key) if re.search(r'[0-9a-fA-F]{%d}' % HEAD_WORDS, said) else None
+        if head and names_commit(said, head) and head not in {e.get('head') for e in given}:
+            seen['head'] = head
+        return 'it adds nothing to the validation on record' if given and not seen else None
+    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen)
+    return None if given else why
+
+
 def review_yes_why(ws, data, cmd):
     import event
     import slot
@@ -897,10 +917,9 @@ def review_yes_why(ws, data, cmd):
         if len(operands) != 1 or not slot.FINDING_ID.fullmatch(operands[0]):
             return (f'{gate}: the command names no single review request that can be read, so no yes is asked for. Write its id '
                     'plainly, as the only word after the verb: no variable, substitution or heredoc')
-        key, fields = operands[0], {}
+        key = operands[0]
         if gate == event.OWNER_GATE:
-            if event.approver_of(ws, gate, key):
-                continue
+            why = note_validation(ws, data, key, cmd)
         else:
             head = slot.head_of(ws, key)
             if head is None:
@@ -912,13 +931,12 @@ def review_yes_why(ws, data, cmd):
             words = f'Yes, merge {key} at {head[:HEAD_WORDS]}'
 
             def accept(said, head=head, key=key, words=words):
-                named = re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{%d,64}(?![0-9a-fA-F])' % HEAD_WORDS, said)
-                if any(head.lower().startswith(m.lower()) for m in named):
+                if names_commit(said, head):
                     return None
                 return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, so that nobody '
                         f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
-        why = ask(ws, data, gate, key, cmd, **fields)
+            why = ask(ws, data, gate, key, cmd, **fields)
         if why:
             return f'{gate}: {why}'
     return None

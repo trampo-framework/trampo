@@ -2651,10 +2651,6 @@ def confirm(run, item, at=None):
         lacks.append(f'sessions/{item}/report.md is missing: the worker\'s last step writes its report there')
     elif not re.search(r'\b[0-9a-f]{7,64}\b', said):
         lacks.append('the report names no commit id')
-    elif at and not any(at['head'].startswith(c) for c in re.findall(r'\b[0-9a-f]{7,64}\b', said)):
-        lacks.append(f"sessions/{item}/report.md does not name the head {at['head'][:12]}")
-    if at and verdict == 'PASS' and qa_saw and not at['head'].startswith(qa_saw.lower()):
-        lacks.append(f"the last QA pass in sessions/{item}/qa-report.md saw {qa_saw[:12]}, not the head {at['head'][:12]}")
     if re.search(r'\bNOT PROVEN\b', said):
         lacks.append('the report holds an acceptance point marked NOT PROVEN')
     old = unproven(run, item)

@@ -412,6 +412,7 @@ def closed_out(run, item, row):
 
 def validated(run, items, review, row):
     import event
+    import hooks
     import run as runs
     if not runs.owner_gate(run.ws)[0]:
         return None, None
@@ -422,7 +423,9 @@ def validated(run, items, review, row):
         return at[-1].get('by'), None
     last = given[-1].get('head') if given else None
     why = f"the one on record is for {shown(str(last)[:12], 40)}" if last else 'the one on record names no commit' if given else 'none is on record'
-    return None, f"{review} waits for its owner's validation at its newest commit ({why}), so it needs a typed yes"
+    head = row['head'][:hooks.HEAD_WORDS] if row else '<head>'
+    return None, (f"{review} waits for its owner's validation at its newest commit ({why}): an approver types "
+                  f'"Yes, validate {review} at {head}", and `{runs.typed(run)} validate {review}` then records it')
 
 
 def evidence(run, item, review, g):

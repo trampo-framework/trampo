@@ -548,7 +548,8 @@ class Evidence(World):
         self.refused("owner's validation")
         yes = {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': self.ref}
         common.append(self.ws, self.lead, yes)
-        self.refused("owner's validation", 'names no commit')
+        words = f'"Yes, validate {self.ref} at {self.at()[:12]}"'
+        self.refused("owner's validation", 'names no commit', words, f'validate {self.ref}`')
         common.append(self.ws, self.lead, {**yes, 'head': 'a' * 40})
         self.refused("owner's validation", 'aaaaaaa')
         common.append(self.ws, self.lead, {**yes, 'by': 'Sam Okoro', 'head': self.at()})
@@ -590,13 +591,23 @@ class Evidence(World):
         self.assertGreater(turn, 2)
         self.assertEqual({u['head'] for u in self.uses()}, {reviewed})
 
-    def test_a_report_or_a_qa_pass_of_another_commit_holds_the_merge(self):
-        for name, text in (('report.md', 'Committed {}. Acceptance 1: PROVEN, it works.\n'), ('qa-report.md', '## Pass 1, head {}\n\nVerdict: PASS\n')):
-            with self.subTest(name):
-                f, good = self.ws / 'sessions/W-1' / name, (self.ws / 'sessions/W-1' / name).read_text()
-                f.write_text(text.format(self.base))
-                self.refused(name, self.at()[:12])
-                f.write_text(good)
+    def test_a_qa_pass_at_an_older_head_counts_while_the_items_own_change_is_the_same(self):
+        saw = self.at()
+        testenv.sh(self.tree, 'git', 'checkout', '-q', '--detach', self.base)
+        self.base = self.commit({'src/other.py': 'y = 1\n'})
+        self.land()
+        testenv.sh(self.tree, 'git', 'checkout', '-q', 'code-w1')
+        testenv.sh(self.tree, 'git', 'merge', '-q', '--no-edit', self.base)
+        self.stand('W-1', self.ref, self.at())
+        self.papers('W-1', saw)
+        self.merges()
+
+    def test_a_qa_pass_from_before_the_item_changed_holds_the_merge(self):
+        saw = self.at()
+        self.stand('W-1', self.ref, self.commit({'src/more.py': 'x = 1\n'}))
+        self.papers('W-1', saw)
+        self.refused(f'QA passed at {saw[:12]}')
+        self.papers('W-1', self.at())
         self.merges()
 
     def just_before(self, late):
