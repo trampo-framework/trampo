@@ -96,11 +96,13 @@ carries `body`, `comments`, `attachments` or `payload`. In a clone that acts as 
 than one line, a question out of its shape (one answer or four, no `Recommended:` line, a recommendation naming a letter not offered, a missing `Risk:` or `Flagged:` line, a line over 200 characters) and either holding a file path, a hash or the agent's own state key.
 
 **What a run sends by itself.** `run.py` prints one line when a merge of the run is recorded, or when `wait` finds that the run stands still, and calls `ask notify`
-with it: ids, the item's title, a count or a time. It reads the exit status and nothing the slot prints, and stops the slot after 60 seconds. A
+with it: ids, the item's title, a count or a time. A title can come from outside and nobody's yes stands before the send, so `@`, `<` and `>`
+in it become spaces, and an adapter posts the text as plain text, with no markup, link or mention made of it. It reads the exit status and nothing the slot prints, and stops the slot after 60 seconds. A
 slot that fails or hangs costs one printed line, changes neither the record nor the exit status, and isn't called again
 for that merge or stall. A slot that isn't there, or answers `3`, costs nothing. What was told is marked in
 `.trampo/state/proof/told/`, on this machine only. A merge is told by the call that records it, so another machine tells it a
-second time only when it records the same merge before the two have synced. A stall is told once on each machine that runs `wait`. Where no mark
+second time only when it records the same merge before the two have synced. A call that is killed between the record and its end never tells
+that merge, and no later call does. A stall is told once on each machine that runs `wait`. Where no mark
 can be kept, a merge is printed and not sent, and no stall is told.
 
 **The records.** The slot, and nothing else, appends JSON lines to `.trampo/state/ask/<profile>.jsonl` in the

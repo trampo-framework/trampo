@@ -286,10 +286,7 @@ class Run:
     def save(self, ledger, log, register, message):
         self.dir.mkdir(parents=True, exist_ok=True)
         for name, text in self.render(ledger, log, register).items():
-            # whole or not at all: another call that reads a half-written ledger would count the items left wrong
-            new = self.files[name].with_name(f'.{name}.{os.getpid()}.tmp')
-            new.write_text(text, encoding='utf-8')
-            os.replace(new, self.files[name])
+            self.files[name].write_text(text, encoding='utf-8')
         if common.storage_of(self.ws) == 'git':
             paths = [str(f.relative_to(self.ws)) for f in self.files.values()]
             return common.git(self.ws, 'add', '--', *paths)[0] and (common.git(self.ws, 'diff', '--cached', '--quiet', '--', *paths)[0]
@@ -2150,7 +2147,8 @@ def merges(run):
 
 
 def titled(run, item):
-    title = shown(run.ledger().get(item, {}).get('title') or '', 80).replace('"', "'")
+    # a title comes from outside, and in a chat these three call people or make a link
+    title = shown(re.sub('[@<>]', ' ', run.ledger().get(item, {}).get('title') or ''), 80).replace('"', "'")
     return shown(item, 60) + (f' "{title}"' if title else '')
 
 
@@ -2193,7 +2191,8 @@ NOTIFY_SECONDS = 60
 def notice_gate(ws, note):
     # by the pattern alone: a yes or a grant is for a command a person saw, and nobody sees this one
     import hooks
-    calls = [f'{start} {note}' for start in (f'python3 -B {hooks.SLOT_RUNNER} {ws} ask notify', 'slot.py . ask notify', 'slots/ask notify')]
+    runner = f'{hooks.SLOT_RUNNER} {ws} ask notify'
+    calls = [f'{start} {note}' for start in (f'python3 -B {runner}', f'python3 {runner}', 'slot.py . ask notify', 'slots/ask notify')]
     return next((gate for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws) if any(map(pattern.search, calls))), None)
 
 
@@ -2221,6 +2220,17 @@ def notify(run, line):
     return None if code in (0, slot.NOT_FILLED) else f'the ask slot exited {code}'
 
 
+def say(line=''):
+    # with no line it only flushes; a reader that is gone costs neither the notice nor the exit status
+    try:
+        print(line, end='\n' if line else '', flush=True)
+    except OSError:
+        with contextlib.suppress(Exception):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except ValueError:
+        pass
+
+
 def send(run, line):
     # never raises: what the caller did must not fail on it
     try:
@@ -2228,7 +2238,7 @@ def send(run, line):
     except (Exception, SystemExit) as e:
         why = shown(str(e) or type(e).__name__, 160)
     if why:
-        print(f'that line was not sent through the ask slot, or may not have been: {why}. It is not tried again', flush=True)
+        say(f'that line was not sent through the ask slot, or may not have been: {why}. It is not tried again')
 
 
 def tell_merges(run, before):
@@ -2238,6 +2248,8 @@ def tell_merges(run, before):
         new = [i for i in now if now[i] > before[i]]
         if not new or os.environ.get(WORKER_ENV):
             return
+        # read first: once marked, nothing may keep the line from going out
+        names, left = {i: titled(run, i) for i in new}, len(items_left(run))
 
         def fresh(told):
             seen = told['merged'] if isinstance(told.get('merged'), dict) else {}
@@ -2250,16 +2262,15 @@ def tell_merges(run, before):
             unkept = f'that line was not sent through the ask slot, since it could then be sent twice: no mark of it can be kept ({shown(e, 160)})'
         if not new:
             return
-        left = len(items_left(run))
-        line = (f"{', '.join(titled(run, i) for i in new)} merged, "
+        line = (f"{', '.join(names[i] for i in new)} merged, "
                 + (f"{left} item{'' if left == 1 else 's'} left" if left else 'the run has no items left'))
-        print(line, flush=True)
+        say(line)
         if unkept:
-            print(unkept, flush=True)
+            say(unkept)
         else:
             send(run, line)
     except Exception as e:
-        print(f'whether an item merged could not be told ({shown(str(e) or type(e).__name__, 160)}): run.py state says where each one is')
+        say(f'whether an item merged could not be told ({shown(str(e) or type(e).__name__, 160)}): run.py state says where each one is')
 
 
 @contextlib.contextmanager
@@ -2661,7 +2672,7 @@ def main(argv=None):
         elif a.cmd == 'state':
             with merges_told(run):
                 merged = record_merges(run)
-                print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]), flush=True)
+                print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
         elif a.cmd == 'write':
             raw = sys.stdin.read() if a.file == '-' else Path(a.file).read_text(encoding='utf-8')
             try:
@@ -2689,7 +2700,7 @@ def main(argv=None):
             print(validate(run, a.review))
         elif a.cmd == 'merge':
             with merges_told(run):
-                print('\n'.join(merge(run, a.item)), flush=True)
+                print('\n'.join(merge(run, a.item)))
         elif a.cmd == 'dispatch':
             print(dispatch(run, a.item, a.brief, a.worktree))
             for warning in filter(None, [*low_space(a.worktree), env_warning(worker_config(run.ws))]):
@@ -2718,8 +2729,9 @@ def main(argv=None):
                               f'printed it, the clock was set back: wait once with --since {stamp_of(0)}, which names the last ended '
                               'turn of each worker again')
             news = []
-            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes, news)), flush=True)
+            print('\n'.join(wait(run, min(a.since or stamp_of(now), stamp_of(now)), a.minutes, news)))
             for line in news:
+                say()
                 send(run, line)
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')

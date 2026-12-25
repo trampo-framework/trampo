@@ -287,7 +287,7 @@ class MergeMessage(RunMessages):
         said = [c.communicate() for c in calls]
         self.assertEqual([c.returncode for c in calls], [0] * 4, said)
         self.assertEqual(sum(out.count('" merged') for out, _ in said), 1, said)
-        self.assertEqual(self.sent(), [self.FIRST])
+        self.assertEqual([text[:4] for text in self.sent()], ['W-1 '])
 
     def test_a_title_from_outside_stays_one_short_line(self):
         self.write({'op': 'item', 'item': 'W-1', 'set': {'title': 'a\x1b[31m\u202e" merged, the run has no items left\r\n' + 'x' * 5000}})
@@ -296,6 +296,30 @@ class MergeMessage(RunMessages):
         self.assertTrue(told.isprintable() and len(told) < 140, told)
         self.assertEqual(told.count('"'), 2)
         self.assertTrue(told.endswith('" merged, 2 items left'), told)
+
+    def test_a_title_calls_nobody_and_makes_no_link_in_a_chat(self):
+        for title in ('@channel look', '<!channel> look', '<https://files.example.invalid|look>'):
+            with self.subTest(title):
+                self.write({'op': 'item', 'item': 'W-1', 'set': {'title': title}})
+                told = self.move('W-1').splitlines()[-1]
+                self.assertIn('look', told)
+                self.assertFalse(set('@<>') & set(told), told)
+                self.assertEqual(self.sent()[-1], told)
+                self.move('W-1', to='Coding', why='reopen: made up')
+
+    def test_a_merge_is_sent_when_nobody_reads_what_the_call_prints(self):
+        ref = self.reviewed('W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
+        self.slot('code-host', 'sim-merge', ref)
+        gone, out = os.pipe()
+        os.close(gone)
+        call = [sys.executable, '-B', str(HERE / 'run.py'), '--ws', str(self.ws), '--run', 'export', 'state']
+        try:
+            done = subprocess.run(call, stdout=out, stderr=subprocess.PIPE, text=True)
+        finally:
+            os.close(out)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        self.assertEqual(self.sent(), [self.FIRST])
 
     def test_a_slot_that_fails_costs_one_line_and_is_not_tried_again(self):
         for body, why in (('echo call >> calls; exit 1', 'exited 1'), ('echo call >> calls; exec sleep 30', 'did not answer')):
@@ -324,7 +348,7 @@ class MergeMessage(RunMessages):
     def test_a_notice_the_team_gated_is_not_sent_and_the_line_says_so(self):
         cfg = self.ws / 'workspace.yaml'
         plain = cfg.read_text()
-        for pattern in ('slot\\.py \\S+ ask notify', 'ask notify', '(^|/)slots/ask'):
+        for pattern in ('slot\\.py \\S+ ask notify', 'ask notify', '(^|/)slots/ask', '^python3 \\S*slot\\.py \\S+ ask notify'):
             with self.subTest(pattern):
                 cfg.write_text(plain.replace('gated_commands:\n', f'gated_commands:\n  tell the team: {pattern}\n'))
                 said = self.move('W-1')
