@@ -381,7 +381,8 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
   does not tell, such as one held in a variable (`cd "$REPO"`, `for d in a b; do (cd $d && ...); done`). The way
   around: `cd <folder> && grep -rn x .` alone on the line with the folder written out, or the folder as grep's argument.
 - `mask.py` counts only as the last stage of the pipe that prints: a `{ }` group in front of it, or a stage after it, is
-  judged as if it were not there.
+  judged as if it were not there. It guesses by shape, and `TELEMETRY.md` says what it misses, so for a file that holds
+  secrets the one named non-secret key is the safer way.
 - Another runtime that only reads `AGENTS.md` gets the rules as text and none of the hooks, and the team's own rules only
   when it opens `constitution.md`, which that file names.
 

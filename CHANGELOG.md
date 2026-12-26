@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-26
+
+### Security
+
+- `mask.py`, which masks a problem report and what a session prints of a secret file, finds more secrets (new). What it
+  masked before stays masked. It takes more ordinary text in exchange and is still a guess: `TELEMETRY.md` says what it
+  masks and what it can miss, so read a report before you post it.
+
 ### Fixed
 
 - When the push check asks `sync.py` for a yes that names a commit, the refusal names the commit in your own copy, as `git log`
