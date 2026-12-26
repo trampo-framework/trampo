@@ -9,10 +9,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Security
 
 - More files at the top of a workspace are control files, so a session can no longer write or share them without a yes (new):
-  `.claude/settings.local.json`, `.mcp.json` and everything under `.claude/commands/`, since the runtime can start programs
-  from them, and `CLAUDE.local.md`, `.claude/CLAUDE.md` and everything under `.claude/rules/` and `.claude/output-styles/`,
-  since it follows them as instructions. Upgrading: a change to one of them that is not shared yet needs an approver's yes
-  naming it, and the `Approved-by` line in its commit. Look once at the ones your team already shares.
+  `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json` and everything under `.claude/commands/` and
+  `.claude/workflows/`, since the runtime can start programs or agents from them, and `CLAUDE.local.md`, `.claude/CLAUDE.md` and everything under `.claude/rules/` and `.claude/output-styles/`,
+  since it follows them as instructions. A code repository's own ones stay ordinary files.
+  **Upgrade:** look once at the ones your team already shares. On git, share the changes you have before you upgrade. Afterwards
+  a new change needs an approver's yes naming the file and the `Approved-by` line in its commit, and a commit made before and
+  not pushed yet needs `Yes, I approve commit <commit>` and `prepush.py adopt <workspace> <commit>`. On a shared folder they
+  change only through a proposal an approver said yes to; what a session of 0.18.1 or older wrote there stays valid.
 
 ### Added
 

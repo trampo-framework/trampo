@@ -1258,6 +1258,19 @@ class ControlFiles(Case):
                     self.assertEqual(approval.unapproved_control_writes(self.ws, events) == [], sound)
         events = [{'ev': 'start', 'sid': 's7', 'core_version': '0.12.0'}, {'ev': 'write', 'sid': 's7', 'path': 'constitution.md', 'text': 'x'}]
         self.assertEqual(len(approval.unapproved_control_writes(self.ws, events)), 1)
+        with self.assertRaises(SystemExit) as cm:
+            self.journal('AGENTS.md', 'x')
+        self.assertIn('approved proposal', str(cm.exception.code))
+        self.assertIn('journal --approval', self.gate('Edit', {'file_path': str(self.ws / 'CLAUDE.md')}))
+
+    def test_an_old_start_excuses_its_own_session_only_and_a_second_start_takes_nothing_back(self):
+        old, new = ({'ev': 'start', 'sid': sid, 'core_version': version} for sid, version in (('s7', '0.12.0'), ('s8', '0.19.0')))
+        for name in ('AGENTS.md', *LATER):
+            write = {'ev': 'write', 'path': name, 'text': 'x'}
+            with self.subTest(name):
+                for events, unapproved in (([old, new, {**write, 'sid': 's7'}], 0), ([old, new, {**write, 'sid': 's8'}], 1), ([new, old, {**write, 'sid': 's9'}], 1),
+                                           ([old, {**new, 'sid': 's7'}, {**write, 'sid': 's7'}], 0), ([{**new, 'sid': 's7'}, old, {**write, 'sid': 's7'}], 0)):
+                    self.assertEqual(len(approval.unapproved_control_writes(self.ws, events)), unapproved, events)
 
     def test_a_file_added_to_the_list_later_stays_valid_when_an_older_version_journaled_it(self):
         for name in LATER:
@@ -1271,10 +1284,6 @@ class ControlFiles(Case):
         self.assertIn(entry, changes)
         self.assertTrue(entry not in changes.split('\n## [')[1] or [int(n) for n in common.core_version().split('.')] <= approval.LAST_WITHOUT['.mcp.json'],
                         'a release went out without the later control files: set their version in approval.LAST_WITHOUT, and in gates.md, to it')
-        with self.assertRaises(SystemExit) as cm:
-            self.journal('AGENTS.md', 'x')
-        self.assertIn('approved proposal', str(cm.exception.code))
-        self.assertIn('journal --approval', self.gate('Edit', {'file_path': str(self.ws / 'CLAUDE.md')}))
 
 
 class ACopyOutOfSlots(Case):
@@ -1323,7 +1332,7 @@ class ACopyOutOfSlots(Case):
         self.assertNotIn(self.HINT, why)
 
 
-LATER = ('.claude/settings.local.json', '.mcp.json', '.claude/commands/notes.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/tone.md',
+LATER = ('.claude/settings.local.json', '.mcp.json', '.claude/launch.json', '.claude/commands/notes.md', '.claude/workflows/tidy.js', 'CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/tone.md',
          '.claude/output-styles/brief.md')
 
 

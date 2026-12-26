@@ -106,7 +106,8 @@ class ControlFiles(ControlFilesWorld):
         self.assertEqual(self.push().returncode, 0)
 
     def test_a_file_the_runtime_starts_or_follows_is_pushed_only_with_the_record_of_a_yes(self):
-        for rel, key in (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/commands/notes.md', '.claude/commands/'),
+        for rel, key in (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/launch.json', '.claude/launch.json'),
+                         ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
                          ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/')):
             with self.subTest(rel):
                 self.commit('one more setting', rel, '{}\n')

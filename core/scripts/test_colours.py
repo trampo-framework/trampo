@@ -231,7 +231,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(colours.facts_for_paths(['README.md', '.claude/settings.json']), ['agent-controls'])
         self.assertEqual(colours.facts_for_paths(['README.md', 'src/app.py', 'AGENTS.md', 'CLAUDE.md']), [])
         self.assertEqual(colours.facts_for_paths(['CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/tone.md', '.claude/output-styles/brief.md']), [])
-        for path in ('.mcp.json', '.claude/settings.local.json', '.claude/commands/notes.md'):
+        for path in ('.mcp.json', '.claude/settings.local.json', '.claude/commands/notes.md', '.claude/launch.json', '.claude/workflows/tidy.js'):
             self.assertEqual(colours.facts_for_paths([path]), ['agent-controls'], path)
 
     def test_the_rules_version_follows_the_questions_and_nothing_else(self):

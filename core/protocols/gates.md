@@ -12,8 +12,8 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
   question that `run.py publish` puts through `ask ask` is not compared with the patterns.
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
-  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and everything under
-  `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/rules/`,
+  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything under
+  `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`,
   `.claude/output-styles/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do, what it is told, or
   what the runtime starts. `modes/` is not on the list: working instructions are edited directly. The list is
   `CONTROL_FILES` and the folders beside it in `scripts/approval.py`; every check reads it there.
@@ -25,6 +25,14 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   (`>`, `tee`, `cp`), the link's own name when the command puts another file in its place (`ln -sf`, `mv`, `sed -i`,
   or `rm` first), and both when the text can't tell (a script's write call, `cp -a`). A link to a file no yes names is
   asked about by its own name.
+- **`.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json` and the folders `.claude/commands/`, `.claude/workflows/`,
+  `.claude/rules/` and `.claude/output-styles/` count at the workspace's top only, too.** A code repository's own ones are
+  ordinary files. Here a shell command that leaves a doubt waits: it passes only when its text shows that each mention is
+  another folder's file. So a write in a code repository can still be asked about, such as one after `cd "$DIR"`, with
+  `git -C`, or in a script that builds its path. Write the path out, or use the file tool.
+- **Not on the list, though the runtime reads them:** `.claude/agent-memory/`, `.claude/loop.md`, `.claude/scheduled_tasks.json`,
+  instruction files in a subfolder, a file that a listed one imports, and a script that a listed one starts. They change with
+  no yes, so a reviewer reads them.
 - **Removing a control file or moving it away waits for the same yes as writing it.** The gate hook reads the paths of
   `rm`, `rmdir`, `unlink`, `git rm` and `git mv`, and what `mv` moves, in the folder each command runs in. It asks when a
   path is a control file, a folder that holds one (`rm -r slots`, `rm -r memory`, `cd slots && git rm -r .`), or a pattern
@@ -267,7 +275,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
 ## Changing a control file
 
 - **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A folder is named with its slash (`slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/rules/`, `.claude/output-styles/`) or by the path of the file in it: the folder's word alone does not count. A path in
+  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/`) or by the path of the file in it: the folder's word alone does not count. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
@@ -367,7 +375,8 @@ merges, and the address of origin is the one in the clone's own settings. When m
   approver said yes to that proposal by name; the proposal lists the file under `target:`. The health check fails a
   control file written any other way. What an earlier version's session journaled before the file was on the list stays
   valid: an `AGENTS.md` or `CLAUDE.md` of 0.12.0 or older, and of 0.18.1 or older `CLAUDE.local.md`, `.claude/CLAUDE.md`,
-  `.claude/settings.local.json`, `.mcp.json`, and files under `.claude/commands/`, `.claude/rules/` and `.claude/output-styles/`.
+  `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and files under `.claude/commands/`, `.claude/workflows/`,
+  `.claude/rules/` and `.claude/output-styles/`.
 
 ## Which workspace a call answers to
 
@@ -519,6 +528,10 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   `exit`, `echo` or `printf` another meaning first.
 - A hook that reads a command is passed by rewording it: quoting, a variable, a wrapper script, a function, command
   substitution, a tool the wiring does not list.
+- A shell write that names a control folder without its slash or a file in it passes the gate hook, such as
+  `cp a.md .claude/rules` or `mv a.md slots`, and so does one that names the file from inside its folder, such as
+  `cd .claude/rules && echo x > n.md`, or that moves a file to the workspace's top by the folder alone (`mv code/.mcp.json .`).
+  The pre-push check still refuses the commit.
 - A shell write to one of the workspace's own four instruction files passes the gate hook when the text can't tell which
   file it is: a folder in a variable the line does not set to plain text (`"$DIR/CLAUDE.md"`), after any `cd` to a
   variable, after `cd -` or a `cd` that may not have run (`cd x || ...`, `false && cd x; ...`), a name spelled by a
