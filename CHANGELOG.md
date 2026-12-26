@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A known issue that an agent writes down with a long title keeps its reserved number: the title is now cut at a whole
+  word. Half a word at its end could read as a secret, and the title was then refused.
+
 ## [0.19.1] - 2026-12-26
 
 ### Security

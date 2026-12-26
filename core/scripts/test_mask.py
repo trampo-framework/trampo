@@ -133,6 +133,9 @@ class NameAndValueApart(Shown):
         for text in (f'<entry key="DB_PASS">a {PW}</entry>', f'<entry key="DB_PASS">a "b" {PW}\n'):
             self.assertHidden(text, ['DB_PASS'])
 
+    def test_every_value_after_such_a_tag_is_masked_not_only_the_first(self):
+        self.assertHidden(f'<entry key="DB_PASS">first</entry>\n<entry key="API_TOKEN">{PW}</entry>\n<entry key="mode">fast</entry>', ['fast'])
+
     def test_a_value_of_many_lines_beside_its_name_is_masked(self):
         self.assertHidden(f'- name: DB_PASSWORD\n  value: |\n    a\n    {PW}\n- name: MODE\n  value: fast', ['DB_PASSWORD', 'fast'])
 
@@ -171,7 +174,7 @@ class Elements(Shown):
         self.assertEqual(mask.mask(f'give <token> here: <token>{PW}</token>'), 'give <token> here: <token><secret></token>')
 
     def test_a_placeholder_in_a_usage_line_stays(self):
-        for text in ('usage: login <user> <password> [file]', 'send <token> to <host>\nthen stop', 'run `<token>` or "<token>"', '"<secret>" and <secret>; <secret>tail', 'the <secret> was masked'):
+        for text in ('usage: login <user> <password> [file]', 'send <token> to <host>\nthen stop', 'usage: login <password or token>', 'run `<token>` or "<token>"', '"<secret>" and <secret>; <secret>tail', 'the <secret> was masked'):
             self.assertEqual(mask.mask(text), text)
 
 
@@ -199,7 +202,7 @@ class Options(Shown):
             self.assertHidden(f'login --password {value} -v', ['-v'])
 
     def test_an_option_in_a_sentence_and_a_placeholder_stay(self):
-        for text in ('--token flag is ignored', 'the --password option is ignored', 'login --password <password> --user <user>'):
+        for text in ('--token flag is ignored', 'it takes no --token now. Then it stops', 'is it --password or, --token?', 'without --token is. Then', 'the --password option is ignored', 'login --password <password> --user <user>'):
             self.assertEqual(mask.mask(text), text)
 
 
@@ -210,6 +213,11 @@ class MaskedAgain(unittest.TestCase):
             mark = out.index('<secret>')
             for cut in range(mark, mark + 9):
                 self.assertEqual(mask.mask(out[:cut]), out[:cut])
+
+
+    def test_a_value_that_looks_like_a_cut_mark_is_masked_inside_a_text(self):
+        for value in ('<', '<sec'):
+            self.assertEqual(mask.mask(f'set DB_PASS={value}\nuser=bob'), 'set DB_PASS=<secret>\nuser=bob')
 
 
 class NothingComesBack(unittest.TestCase):
