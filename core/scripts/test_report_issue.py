@@ -163,6 +163,10 @@ class Masks(Case):
         for variant in (str(self.ws), f'{self.ws}/reports/x.md', str(self.ws.resolve()), f'in "{self.ws}" it failed'):
             self.assertNotIn(self.ws.name, mask.mask(variant, self.ws), variant)
 
+    def test_a_person_and_the_team_are_masked_in_any_letter_case(self):
+        out = mask.mask('SAM ORTIZ and robin vale of northwind LABS', self.ws)
+        self.assertNotRegex(out, r'(?i)sam|ortiz|robin|vale|northwind')
+
     def test_an_unknown_absolute_path_is_masked_because_when_unsure_it_is_masked(self):
         self.assertEqual(mask.mask('open /srv/odd/place/file.txt now', self.ws), 'open <path> now')
         self.assertEqual(mask.mask(r'open C:\Users\x\file.txt now', self.ws), 'open <path> now')

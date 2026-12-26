@@ -26,11 +26,24 @@ sent." The file has the same headings as the project's issue template (`.github/
 - item keys (a short project code, a dash and a number)
 - email addresses, and phone numbers and street addresses by their shape
 - the approvers, the person at the keyboard and the team's name
-- anything that looks like a secret: an access key, a private key, a token, a `password=` value, a long mixed token
+- anything that looks like a secret: an access key, a token, a long mixed token, and a private key from its first line
+  to its last (to the end of the text when the last line is missing, from the start when the first is)
+- the value of a label that says it is a secret, such as `password` or `api_key`: the rest of its line, and the lines
+  indented below it when the label opens its line or its value goes on there. A label with nothing beside or below it
+  takes the next line when that is one word that doesn't end in a colon or open with a backtick, `<` or `#`
+- the content of an XML element with such a name, up to its own closing tag, and its attributes
+- a value beside such a name, as in `name: DB_PASSWORD` with `value:` right after it, and the value after an option
+  such as `--password`, unless it begins with a dash or is an ordinary word of a sentence (`--token is ignored`)
 
 What stays is a version, a date, a count, a path inside the workspace and the plain words of a message. Masking works by
 shape and by the workspace's own names, so it is a pattern guess: read the file before you post it, and take out
 anything it let through.
+
+It does not see a short secret that has no label, whose label is an ordinary word (`main:` in a list of secrets), or
+that stands in a sentence or a table ("the password is ..."). Nor does it see a value that goes on in lines that are
+not indented, a value two lines below its label, a name and a value that stand apart or in the other order, or an
+option that is short (`-p`), in quotes or in brackets. It also takes ordinary text: the lines indented below
+`if token:` go too.
 
 ## Telemetry, off unless a team turns it on
 
