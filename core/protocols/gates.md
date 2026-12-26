@@ -11,12 +11,13 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   own message on a merge or a stall without such a command, so it looks at the patterns itself: while one matches the
   call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
   question that `run.py publish` puts through `ask ask` is not compared with the patterns.
-- **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
+- **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and everything under
-  `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/skills/` and
-  `.agents/skills/`. They decide what the assistant may do, what it is told, or what the runtime starts. `modes/` is not on the list: working instructions are edited directly. The list is
+  `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/rules/`,
+  `.claude/output-styles/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do, what it is told, or
+  what the runtime starts. `modes/` is not on the list: working instructions are edited directly. The list is
   `CONTROL_FILES` and the folders beside it in `scripts/approval.py`; every check reads it there.
-- **`AGENTS.md` and `CLAUDE.md` count at the workspace's top only.** One in a code repository, a worker's checkout or a
+- **The four instruction files, `AGENTS.md` to `.claude/CLAUDE.md`, count at the workspace's top only.** One in a code repository, a worker's checkout or a
   subfolder is an ordinary file; one at the top of another checkout of the workspace's repository, a git worktree, counts.
   So the gate hook judges each command of a line in the folder it runs in, and lets it through when the text can't tell
   where its path leads. "Known ways past" below lists what that misses.
@@ -266,7 +267,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
 ## Changing a control file
 
 - **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A folder is named with its slash (`slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`) or by the path of the file in it: the folder's word alone does not count. A path in
+  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/rules/`, `.claude/output-styles/`) or by the path of the file in it: the folder's word alone does not count. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
@@ -358,14 +359,15 @@ merges, and the address of origin is the one in the clone's own settings. When m
   yes for that review, whoever types them: the approver types it in other words, such as with the full head commit. A
   record made by hand still opens a merge: one with an invented hash or none, or a copy under the id of the line that
   records the use, which hides that use.
-  **After an upgrade that adds a file to the list**, as with `AGENTS.md` and `CLAUDE.md`: commits already on the team
+  **After an upgrade that adds a file to the list**, as with `AGENTS.md`: commits already on the team
   branch need nothing. A commit made before the upgrade and not pushed yet is refused at the push, and the refusal
   spells out the way: an approver types `Yes, I approve commit <commit>` in a session, `prepush.py adopt <workspace>
   <commit>` is run, and the session ledger that holds the yes is committed and pushed with it.
 - **storage: files.** The file changes only through `event.py journal --approval proposals/<file>.md`, after an
   approver said yes to that proposal by name; the proposal lists the file under `target:`. The health check fails a
-  control file written any other way. An `AGENTS.md` or `CLAUDE.md` journaled in a session that an earlier version (0.12.0
-  or older) opened stays valid.
+  control file written any other way. What an earlier version's session journaled before the file was on the list stays
+  valid: an `AGENTS.md` or `CLAUDE.md` of 0.12.0 or older, and of 0.18.1 or older `CLAUDE.local.md`, `.claude/CLAUDE.md`,
+  `.claude/settings.local.json`, `.mcp.json`, and files under `.claude/commands/`, `.claude/rules/` and `.claude/output-styles/`.
 
 ## Which workspace a call answers to
 
@@ -517,15 +519,14 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   `exit`, `echo` or `printf` another meaning first.
 - A hook that reads a command is passed by rewording it: quoting, a variable, a wrapper script, a function, command
   substitution, a tool the wiring does not list.
-- A shell write to the workspace's own `AGENTS.md` or `CLAUDE.md` passes the gate hook when the text can't tell which
+- A shell write to one of the workspace's own four instruction files passes the gate hook when the text can't tell which
   file it is: a folder in a variable the line does not set to plain text (`"$DIR/CLAUDE.md"`), after any `cd` to a
   variable, after `cd -` or a `cd` that may not have run (`cd x || ...`, `false && cd x; ...`), a name spelled by a
   pattern (`[C]LAUDE.md`, `~+/CLAUDE.md`), a redirect after a `{ }` group that changed folder, or in another language
   that changes folder first. After a `cd` whose path has 4,096 characters or more and stays long without its `./` and
   `sub/..`, such a write is refused by the file's name. A write to another file one of them imports or links to is not
-  asked about either, except `constitution.md`, nor is one to the other files the runtime loads (`CLAUDE.local.md`,
-  `.claude/CLAUDE.md`, `.claude/rules/`). The pre-push check reads the commit, so it refuses every one of the first kind
-  and none of the second.
+  asked about either, except `constitution.md`. The pre-push check reads the commit, so it refuses every one of the first
+  kind and none of the second.
 - A control file can still be removed, or moved away, without a yes (issue #215). The pre-push check refuses the commit that
   shares it, except for the ones marked "no commit", which change nothing that git shares:
   - the workspace folder itself, or one above it, renamed or removed by its name (`mv ../ws ../old`, `rm -rf ../ws`), and

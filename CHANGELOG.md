@@ -8,10 +8,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Security
 
-- `.claude/settings.local.json`, `.mcp.json` and everything under `.claude/commands/` at the top of a workspace are now control
-  files: the runtime can start programs from them, and a session could write and share them without a yes (new). Upgrading:
-  a change to one of them that is not shared yet needs an approver's yes naming it, and the `Approved-by` line in its commit.
-  Look once at the ones your team already shares.
+- More files at the top of a workspace are control files, so a session can no longer write or share them without a yes (new):
+  `.claude/settings.local.json`, `.mcp.json` and everything under `.claude/commands/`, since the runtime can start programs
+  from them, and `CLAUDE.local.md`, `.claude/CLAUDE.md` and everything under `.claude/rules/` and `.claude/output-styles/`,
+  since it follows them as instructions. Upgrading: a change to one of them that is not shared yet needs an approver's yes
+  naming it, and the `Approved-by` line in its commit. Look once at the ones your team already shares.
 
 ### Added
 

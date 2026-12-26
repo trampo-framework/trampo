@@ -55,10 +55,11 @@ BARE_MARKS = re.compile(r'^[\s,.!]*$')
 CITE = re.compile(r'#\s*ask-yes\s+([\w.-]+)')
 REPLIES = ('answer', 'note', 'objection')
 
-INSTRUCTIONS = ('AGENTS.md', 'CLAUDE.md')
+INSTRUCTIONS = ('AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
+INSTRUCTION_DIRS = ('.claude/rules', '.claude/output-styles')
 CONTROL_FILES = (*INSTRUCTIONS, 'workspace.yaml', 'constitution.md', '.trampo/records_check.py', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
                  '.claude/settings.json', '.claude/settings.local.json', '.mcp.json')
-CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', '.claude/commands')
+CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', '.claude/commands', *INSTRUCTION_DIRS)
 SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
@@ -739,22 +740,23 @@ def control_approval(ws, sid, rel, approval):
     return {'approval': approval, 'approval_sha': sha(text)}
 
 
-# the last version whose journal took the instruction files with no proposal
-LAST_WITHOUT = [0, 12, 0]
+# the last version whose journal took a file with no proposal, for each one that joined the list later
+LAST_WITHOUT = {**dict.fromkeys(('AGENTS.md', 'CLAUDE.md'), [0, 12, 0]),
+                **dict.fromkeys(('CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/settings.local.json', '.mcp.json', '.claude/commands/', '.claude/rules/',
+                                 '.claude/output-styles/'), [0, 18, 1])}
 
 
 def unapproved_control_writes(ws, events):
     approvers = listed(approved_config(ws), 'approvers')
     said = {(e.get('proposal'), e.get('text_sha')) for e in events if e.get('ev') == 'approve' and by_approver(e, approvers)
             and proof_problem(ws, e, approvers, strict=False) is None}
-    before = {e.get('sid') for e in events if e.get('ev') == 'start'
-              and [] < [int(n) for n in re.findall(r'\d+', str(e.get('core_version') or ''))] <= LAST_WITHOUT}
+    started = {e.get('sid'): [int(n) for n in re.findall(r'\d+', str(e.get('core_version') or ''))] for e in events if e.get('ev') == 'start'}
     return [f"{shown(e.get('path'), 120)} was written at {shown(e.get('ts'), 30)} with no approved proposal behind it, or one whose "
             'approve line is not tied to a typed message. It is a control file: a person reads the change and either restores '
             'the file or approves a proposal for it'
             for e in events if e.get('ev') in ('write', 'remove') and is_control(str(e.get('path', '')))
             and (e.get('approval'), e.get('approval_sha')) not in said
-            and not (e.get('sid') in before and control_label(e.get('path')) in INSTRUCTIONS)]
+            and not [] < started.get(e.get('sid'), []) <= LAST_WITHOUT.get(control_label(e.get('path')), [])]
 
 
 def shortest_yes(key):

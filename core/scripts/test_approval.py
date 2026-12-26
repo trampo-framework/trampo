@@ -1247,17 +1247,30 @@ class ControlFiles(Case):
         changes = (ROOT / 'CHANGELOG.md').read_text()
         entry = '- `AGENTS.md` and `CLAUDE.md` at the top of the workspace are control files (issue #209'
         self.assertIn(entry, changes)
-        self.assertTrue(entry not in changes.split('\n## [')[1] or [int(n) for n in common.core_version().split('.')] <= approval.LAST_WITHOUT,
+        self.assertTrue(entry not in changes.split('\n## [')[1] or [int(n) for n in common.core_version().split('.')] <= approval.LAST_WITHOUT['AGENTS.md'],
                         'a release went out without issue #209: set approval.LAST_WITHOUT, and the version in gates.md, to it')
 
     def test_an_instruction_file_journaled_before_the_upgrade_stays_valid_and_a_later_one_needs_its_proposal(self):
         for version, sound in (('0.12.0', True), ('0.9.3', True), ('0.12.1', False), (None, False)):
-            for name in approval.INSTRUCTIONS:
+            for name in ('AGENTS.md', 'CLAUDE.md'):
                 with self.subTest(version=version, name=name):
                     events = [{'ev': 'start', 'sid': 's7', 'core_version': version}, {'ev': 'write', 'sid': 's7', 'path': name, 'text': 'x'}]
                     self.assertEqual(approval.unapproved_control_writes(self.ws, events) == [], sound)
         events = [{'ev': 'start', 'sid': 's7', 'core_version': '0.12.0'}, {'ev': 'write', 'sid': 's7', 'path': 'constitution.md', 'text': 'x'}]
         self.assertEqual(len(approval.unapproved_control_writes(self.ws, events)), 1)
+
+    def test_a_file_added_to_the_list_later_stays_valid_when_an_older_version_journaled_it(self):
+        for name in LATER:
+            for version, sound in (('0.18.1', True), ('0.12.0', True), ('0.18.2', False), ('0.19.0', False), (None, False)):
+                with self.subTest(name=name, version=version):
+                    events = [{'ev': 'start', 'sid': 's7', 'core_version': version}, {'ev': 'write', 'sid': 's7', 'path': name, 'text': 'x'}]
+                    self.assertEqual(approval.unapproved_control_writes(self.ws, events) == [], sound)
+
+    def test_the_version_before_the_later_files_moves_with_each_release_that_leaves_them_out(self):
+        changes, entry = (ROOT / 'CHANGELOG.md').read_text(), '- More files at the top of a workspace are control files'
+        self.assertIn(entry, changes)
+        self.assertTrue(entry not in changes.split('\n## [')[1] or [int(n) for n in common.core_version().split('.')] <= approval.LAST_WITHOUT['.mcp.json'],
+                        'a release went out without the later control files: set their version in approval.LAST_WITHOUT, and in gates.md, to it')
         with self.assertRaises(SystemExit) as cm:
             self.journal('AGENTS.md', 'x')
         self.assertIn('approved proposal', str(cm.exception.code))
@@ -1310,7 +1323,14 @@ class ACopyOutOfSlots(Case):
         self.assertNotIn(self.HINT, why)
 
 
+LATER = ('.claude/settings.local.json', '.mcp.json', '.claude/commands/notes.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/tone.md',
+         '.claude/output-styles/brief.md')
+
+
 class InstructionFiles(Case):
+    def test_every_file_a_session_is_told_at_its_start_is_one(self):
+        self.assertEqual(approval.INSTRUCTIONS, ('AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md'))
+
     WRITES = ('echo x > {f}', 'echo x >> {f}', 'echo x > "{f}"', 'echo x 2>{f}', 'echo x &> {f}', 'echo x >& {f}', '> {f}', "sed -i '' s/a/b/ {f}", 'mv new.md {f}',
               'cp new.md {f}', 'echo x | tee -a {f}', 'curl -o{f} https://x.invalid/a', '"curl" -o{f} https://x.invalid/a', 'f={f}; echo x > $f',
               "cat > {f} <<'EOF'\nx\nEOF", "bash -c 'echo x > {f}'", "python3 -c \"open('{f}', 'w').write('x')\"",
@@ -1330,7 +1350,7 @@ class InstructionFiles(Case):
         self.assertIn(f'It changes on an approver\'s yes naming {name}, and its commit carries "Approved-by: <approver> <reference>"', why)
 
     def test_a_file_tool_waits_for_a_yes_naming_the_file_at_the_top_only(self):
-        for name, other in (approval.INSTRUCTIONS, approval.INSTRUCTIONS[::-1]):
+        for name, other in zip(approval.INSTRUCTIONS, approval.INSTRUCTIONS[1:] + approval.INSTRUCTIONS[:1]):
             for tool in ('Write', 'Edit'):
                 for spelled in (name, name.lower(), f'code/../{name}'):
                     self.asked(name, self.gate(tool, {'file_path': f'{self.ws}/{spelled}', 'content': 'x'}), spelled)

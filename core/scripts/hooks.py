@@ -489,7 +489,7 @@ INSTRUCTION_PATH = re.compile(rf'(?i)(?<![^\s;&|<>"\'=(),])[^\s;&|<>"\'=(),]*(?<
 # what a program does to a link it writes onto: opens the file it leads to, or puts another file in its place
 OPENS, REPLACES = ('tee', 'truncate', 'dd', 'curl', 'wget', 'cp'), ('ln', 'mv', 'install', 'rsync', 'sed', 'perl')
 REDIRECT = '\1'
-UNPLACED = ('the path of the folder this command changes to is too long to tell which AGENTS.md or CLAUDE.md it writes. Give `cd` a '
+UNPLACED = ('the path of the folder this command changes to is too long to tell which instruction file (AGENTS.md, CLAUDE.md) it writes. Give `cd` a '
             'short path, or name the file by its full path, and run it again')
 
 

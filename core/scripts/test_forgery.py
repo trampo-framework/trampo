@@ -21,7 +21,8 @@ from test_approval import Case, grant  # noqa: E402
 
 CTX = 'mcp__plugin_context-mode_context-mode__ctx_execute'
 
-STARTERS = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/commands/notes.md', '.claude/commands/'))
+LOADED = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/commands/notes.md', '.claude/commands/'),
+          ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/'))
 
 
 class SelfApproval(Case):
@@ -193,8 +194,8 @@ class EveryControlPath(Case):
         for rel in ('slots/tracker.md', 'agents/review.md', '.claude/hooks/gate.py', '.claude/agents/a.md', '.claude/settings.json'):
             self.assertIn('control file', self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}) or '', rel)
 
-    def test_a_file_that_can_start_a_program_waits_for_a_yes_that_names_it(self):
-        for rel, key in STARTERS:
+    def test_a_file_the_runtime_starts_or_follows_waits_for_a_yes_that_names_it(self):
+        for rel, key in LOADED:
             write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
             with self.subTest(rel):
                 self.assertEqual(approval.control_label(rel), key)
@@ -214,7 +215,8 @@ class EveryControlPath(Case):
     def test_reading_one_or_writing_a_name_that_only_looks_like_it_needs_no_yes(self):
         for cmd in ('cat .mcp.json', 'cat .claude/commands/notes.md', 'echo x > my.mcp.json', 'echo x > .mcp.json5', 'echo x > .claude/commands-old/x.md'):
             self.assertIsNone(self.bash(cmd), cmd)
-        for rel in ('code/app/.mcp.json', 'code/app/.claude/commands/x.md', 'code/app/.claude/settings.local.json', 'docs/commands/x.md'):
+        for rel in ('code/app/.mcp.json', 'code/app/.claude/commands/x.md', 'code/app/.claude/settings.local.json', 'docs/commands/x.md',
+                    'code/app/.claude/rules/x.md', 'code/app/.claude/output-styles/x.md', 'docs/rules/x.md'):
             self.assertIsNone(self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}), rel)
 
     def test_the_labels(self):
