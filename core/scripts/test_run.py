@@ -79,6 +79,9 @@ class Case(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def first_run_is_over(self, prog, *harmless):
+        subprocess.run([str(prog), *harmless], check=True, stdout=subprocess.DEVNULL)
+
     def slot(self, name, *args):
         return run.slot_rows(self.ws, name, *args)
 
@@ -226,8 +229,9 @@ class RunMessages(Case):
 
     def asker(self, body):
         prog = self.ws / 'slots/ask'
-        prog.write_text('#!/bin/sh\n' + body)
+        prog.write_text('#!/bin/sh\n[ $# -gt 0 ] || exit 0\n' + body)
         prog.chmod(0o755)
+        self.first_run_is_over(prog)
 
     def reviewed(self, item):
         draft = Path(self.tmp.name) / 'r.md'
@@ -328,7 +332,9 @@ class MergeMessage(RunMessages):
         for body, why in (('echo call >> calls; exit 1', 'exited 1'), ('echo call >> calls; exec sleep 30', 'did not answer')):
             with self.subTest(why), mock.patch.object(run, 'NOTIFY_SECONDS', 0.5):
                 self.asker(body)
+                begun = time.monotonic()
                 said = self.move('W-1').splitlines()
+                self.assertLess(time.monotonic() - begun, 6)
                 self.assertEqual(said[0], 'wrote 1 records to sessions/export/')
                 self.assertEqual(said[1], self.FIRST)
                 self.assertIn(why, said[2])
@@ -4619,6 +4625,7 @@ class FinishedWorktrees(WorkerWorld):
         folder.mkdir()
         (folder / 'git').write_text(f'#!/bin/sh\ncase "$*" in *symbolic-ref*) echo x >> "{folder}/asked"; exec sleep 30;; esac\nexec "{real}" "$@"\n')
         (folder / 'git').chmod(0o755)
+        self.first_run_is_over(folder / 'git', '--version')
         with mock.patch.dict(os.environ, {'PATH': f"{folder}{os.pathsep}{os.environ['PATH']}"}), mock.patch.object(run, 'LOOK_SECONDS', 2):
             begun = time.monotonic()
             said = run.finished_worktrees(run.Run(self.ws, 'export'), runtime.listing)
