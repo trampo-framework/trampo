@@ -6930,5 +6930,25 @@ class LensSettings(ReviewAgentWorld):
             self.assertRegex(text, r'(?i)read[^.]{0,60}review-lens\.md|review-lens\.md[^.]{0,80}(?:read|follow)', rel)
 
 
+class IssueTitles(unittest.TestCase):
+    def title(self, failure):
+        with mock.patch.object(agent.ids, 'reserve', return_value='issue-7') as reserve:
+            self.assertEqual(agent.issue_number(Path('unused'), failure), 7)
+        return reserve.call_args.args[2]
+
+    def test_a_title_cut_at_any_place_can_still_be_reserved(self):
+        for end in ('the --token flag is ignored', 'it ran with --password hunter2 here', 'set DB_PASS=hunter2', '<password>hunter2</password> stays'):
+            for pad in range(85, 121):
+                title = self.title(('x' * 9 + ' ') * (pad // 10) + 'y' * (pad % 10) + ' ' + end)
+                self.assertLessEqual(len(title), 120)
+                agent.ids.check('issue', title, 'someone')
+
+    def test_a_long_title_ends_at_a_whole_word_and_one_long_word_is_cut(self):
+        self.assertEqual(self.title('word ' * 40), ('word ' * 24).strip())
+        self.assertEqual(self.title('ab ' + 'x' * 200), 'ab')
+        self.assertEqual(self.title('x' * 200), 'x' * 120)
+        self.assertEqual(self.title('short'), 'short')
+
+
 if __name__ == '__main__':
     unittest.main()

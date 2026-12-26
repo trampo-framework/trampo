@@ -30,8 +30,9 @@ sent." The file has the same headings as the project's issue template (`.github/
   to its last (to the end of the text when the last line is missing, from the start when the first is)
 - the value of a label that says it is a secret, such as `password` or `api_key`: the rest of its line, and the lines
   indented below it when the label opens its line or its value goes on there. A label with nothing beside or below it
-  takes the next line when that is one word that doesn't end in a colon or open with a backtick, `<` or `#`
-- the content of an XML element with such a name, up to its own closing tag, and its attributes
+  takes the next line when that is one word, unless it is a label itself (`user:`) or only closing brackets, or opens with
+  a backtick, `<` or `#`
+- the content of an XML element with such a name, up to its own closing tag, and its attributes when none of them holds `<`
 - a value beside such a name, as in `name: DB_PASSWORD` with `value:` right after it, and the value after an option
   such as `--password`, unless it begins with a dash or is an ordinary word of a sentence (`--token is ignored`)
 

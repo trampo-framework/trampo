@@ -1274,9 +1274,15 @@ def entry_of(ws, fingerprint):
     return (int(found[1]), found[2], found[3]) if found else None
 
 
+TITLE_CHARS = 120
+
+
 def issue_number(ws, failure):
     # the fallback is a number nobody reserved, which the push check refuses with its reason
-    title = mask.mask(re.sub(r'[\x00-\x1f\x7f|]+', ' ', failure)).strip()[:120] or 'known issue'
+    title = mask.mask(re.sub(r'[\x00-\x1f\x7f|]+', ' ', failure)).strip() or 'known issue'
+    if len(title) > TITLE_CHARS:
+        # half a word can read as a secret, and then the title is refused
+        title = title[:TITLE_CHARS + 1].rsplit(' ', 1)[0].rstrip()[:TITLE_CHARS]
     try:
         return int(ids.reserve(ws, 'issue', title).rsplit('-', 1)[1])
     except ids.Refused:
