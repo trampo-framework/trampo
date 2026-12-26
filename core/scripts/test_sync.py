@@ -5,6 +5,8 @@ import io
 import json
 import os
 import random
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -19,7 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
+import event  # noqa: E402
 import hooks  # noqa: E402
+import prepush  # noqa: E402
 import sync  # noqa: E402
 
 
@@ -1162,6 +1166,285 @@ class PutBack(Case):
     def test_what_was_not_set_aside_yet_names_no_copy(self):
         text = self.sync_with('restore')
         self.assertNotIn('put back', text)
+
+
+class RefusedForAYes(Case):
+    replay_folder = Accounted.replay_folder
+    CONTROL, SECOND = '.mcp.json', 'CLAUDE.md'
+    WAY = 'an approver types in a session'
+
+    def setUp(self):
+        super().setUp()
+        self.ws = self.ws.rename(self.ws.with_name("my o'ws"))
+        testenv.sh(self.ws, 'git', 'branch', 'origin/main')
+        prepush.install(self.ws)
+        self.sitting, self.typed = f'{Path(self.tmp.name).name}-adopt', []
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'adhoc', '--subject', 'tidy-up', '--session', self.sitting])
+        self.sid = common.active(self.ws, self.sitting)[0]
+
+    def refused(self, *mode):
+        code, text = self.sync(*mode)
+        self.assertEqual(code, 1, text)
+        self.assertIn('push refused, nothing was sent', text)
+        return text
+
+    def steps(self, text):
+        return re.findall(r'(?m)^\d+\. (.+)$', text)
+
+    def gate(self, command):
+        return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(self.ws), 'session_id': self.sitting,
+                               'transcript_path': testenv.sitting(self.ws, self.sitting, *self.typed)})
+
+    def follow(self, text, settle=None):
+        for step in self.steps(text):
+            if step.startswith(self.WAY):
+                self.typed.append(('human', step.removeprefix(f'{self.WAY}: ')))
+                continue
+            command = step.partition('   (')[0].replace('<sid>', self.sid)
+            self.assertIsNone(self.gate(command), command)
+            r = subprocess.run(command, shell=True, cwd=self.tmp.name, capture_output=True, text=True)
+            if r.returncode and settle and ' merge ' in command:
+                settle()
+                continue
+            self.assertEqual(r.returncode, 0, f'{command}\n{r.stdout}{r.stderr}')
+
+    def on_origin(self, rel):
+        return testenv.sh(self.origin, 'git', 'show', f'main:{rel}')
+
+    def test_the_steps_of_the_refusal_share_the_commits_when_the_team_moved_and_when_it_did_not(self):
+        for moved, several in (('', False), ('before', True), ('after', False)):
+            with self.subTest(moved=moved, several=several):
+                self.tearDown()
+                self.setUp()
+                self.commit(self.ws, 'before', **{'b.md': 'b\n'})
+                self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+                mine = [self.rev('HEAD')[:10]]
+                self.commit(self.ws, 'between', **{'c.md': 'c\n'})
+                if several:
+                    self.commit(self.ws, 'by hand too', **{self.SECOND: 'x\n'})
+                    mine.append(self.rev('HEAD')[:10])
+                self.commit(self.ws, 'last', **{'d.md': 'd\n'})
+                if moved == 'before':
+                    self.theirs('theirs', **{'t.md': 't\n'})
+                tip = self.rev('HEAD')
+                text = self.refused()
+                self.assertEqual(list(dict.fromkeys(re.findall(r'I approve commit (\w+)', text))), mine, text)
+                self.assertEqual(self.rev('HEAD'), tip)
+                if moved == 'after':
+                    self.theirs('theirs', **{'t.md': 't\n'})
+                self.follow(text)
+                self.assertEqual([self.on_origin(f) for f in ('b.md', self.CONTROL, 'c.md', 'd.md')], ['b', '{}', 'c', 'd'])
+                self.assertTrue(self.level())
+                self.assertEqual(self.sync()[0], 0)
+
+    def test_a_later_commit_whose_replay_changes_nothing_is_not_named_for_the_one_before_it(self):
+        self.theirs('theirs', **{'notes.md': 'one\ntwo\n', 't.md': 't\n'})
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        mine = self.rev('HEAD')[:10]
+        self.commit(self.ws, 'the same line', **{'notes.md': 'one\ntwo\n'})
+        text = self.refused()
+        self.assertIn('replaying it changes nothing', text)
+        self.assertEqual(set(re.findall(r'I approve commit (\w+)', text)), {mine}, text)
+
+    def test_a_commit_that_only_the_teams_move_makes_a_control_change_goes_on_to_the_push_that_names_the_merge(self):
+        self.theirs('base', **{'docs/foo.md': 'a\nb\nc\nd\n'})
+        testenv.sh(self.ws, 'git', 'pull', '-q')
+        self.commit(self.ws, 'mine', **{'docs/foo.md': 'a\nb\nc\nd\nmine\n'})
+        (self.other / '.claude/rules').mkdir(parents=True)
+        testenv.sh(self.other, 'git', 'mv', 'docs/foo.md', '.claude/rules/foo.md')
+        testenv.sh(self.other, 'git', 'commit', '-qm', 'moved')
+        testenv.sh(self.other, 'git', 'push', '-q')
+        text = self.refused()
+        yes, adopt, *steps, push = self.steps(text)
+        self.typed.append(('human', yes.removeprefix(f'{self.WAY}: ')))
+        self.assertIn('changes no control file', self.gate(adopt))
+        self.assertIn('says that the commit changes no control file, go on with the next step', text)
+        self.follow('\n'.join(f'1. {s}' for s in steps))
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        named = re.search(r'I approve commit (\w+)', r.stderr)[1]
+        self.assertEqual(named, self.rev('HEAD')[:10])
+        self.typed.append(('human', f'Yes, I approve commit {named}'))
+        self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {named}'))
+        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        testenv.sh(self.ws, *shlex.split(push))
+        self.assertIn('mine', self.on_origin('.claude/rules/foo.md'))
+
+    def test_the_sync_still_refuses_a_commit_adopted_in_this_copy_and_names_the_same_one(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        self.theirs('theirs', **{'t.md': 't\n'})
+        before, first = self.rev('refs/heads/main', self.origin), self.refused()
+        self.follow('\n'.join(l for l in first.splitlines() if ' push ' not in l and ' merge ' not in l))
+        again = self.refused()
+        self.assertEqual(self.steps(again), self.steps(first))
+        self.assertEqual(self.rev('refs/heads/main', self.origin), before)
+        self.follow('\n'.join(l for l in again.splitlines() if ' commit -m ' not in l))
+        self.assertEqual(self.on_origin(self.CONTROL), '{}')
+
+    def test_a_second_change_nobody_approved_is_still_refused_at_the_last_step(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        text = self.refused()
+        self.commit(self.ws, 'by hand later', **{self.SECOND: 'x\n'})
+        *steps, push = self.steps(text)
+        self.follow('\n'.join(f'1. {s}' for s in steps))
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.SECOND, r.stderr)
+        self.assertNotIn(self.WAY, r.stderr)
+
+    def test_a_commit_changed_after_the_yes_is_still_refused(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        *steps, push = self.steps(self.refused())
+        testenv.sh(self.ws, 'git', 'commit', '-q', '--amend', '-m', 'by hand, other words')
+        self.typed.append(('human', steps[0].removeprefix(f'{self.WAY}: ')))
+        self.assertIsNone(self.gate(steps[1]))
+        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        self.assertNotEqual(subprocess.run(shlex.split(push), capture_output=True).returncode, 0)
+
+    def test_a_refusal_for_another_reason_reads_as_before(self):
+        self.commit(self.ws, 'claim', **{'memory/shared/x.md': '## The export job is enabled\n\nIt runs.\n'})
+        text = self.refused()
+        self.assertIn('claims live state', text)
+        self.assertTrue(text.rstrip('\n').endswith('The commits of this replay were not shared. They are still on the branch. Settle what is named above, '
+                                      f'commit, then run sync.py {self.ws.resolve()} again'), text)
+        self.assertEqual(self.steps(text), [])
+
+    def test_every_commit_is_named_when_the_refusal_is_too_long_to_show_whole(self):
+        mine = []
+        for n in range(4):
+            self.commit(self.ws, f'by hand {n}', **{f'.claude/rules/r{n}.md': 'x\n'})
+            mine.append(self.rev('HEAD')[:10])
+        with unittest.mock.patch.object(sync, 'REFUSAL_MAX', 600):
+            text = self.refused()
+        self.assertNotIn('r3.md', text)
+        self.assertEqual([s.split()[-1] for s in self.steps(text) if s.startswith(self.WAY)], mine)
+
+    def test_a_branch_rewritten_during_the_sync_gets_no_steps_for_a_commit_it_no_longer_holds(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        self.commit(self.ws, 'by hand too', **{self.SECOND: 'x\n'})
+        real = sync.Sync.stop_on_refusal
+
+        def rewritten(s, *args):
+            testenv.sh(self.ws, 'git', 'commit', '-q', '--amend', '-m', 'other words')
+            real(s, *args)
+        with unittest.mock.patch.object(sync.Sync, 'stop_on_refusal', rewritten):
+            text = self.refused()
+        self.assertEqual(self.steps(text), [])
+        self.assertIn('The next refusal names', text)
+        self.follow(self.refused())
+        self.assertEqual((self.on_origin(self.CONTROL), self.on_origin(self.SECOND)), ('{}', 'x'))
+
+    def test_a_replay_finished_by_continue_after_a_kill_points_to_the_next_sync_and_its_steps_work(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        with unittest.mock.patch.object(sync.Sync, 'send', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        text = self.refused('--continue')
+        self.assertEqual(self.steps(text), [])
+        self.assertIn('The next refusal names', text)
+        self.follow(self.refused())
+        self.assertEqual(self.on_origin(self.CONTROL), '{}')
+
+    def test_a_push_the_team_overtook_goes_through_when_repeated_from_the_step_named(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        text = self.refused()
+        steps = self.steps(text)
+        with self.assertRaises(AssertionError):
+            self.follow('\n'.join(f'1. {s}' for s in steps[:-1]))
+            self.theirs('theirs', **{'t.md': 't\n'})
+            self.follow(f'1. {steps[-1]}')
+        again = int(re.search(r'repeat from step (\d+)', text)[1])
+        self.assertIn(' fetch ', steps[again - 1])
+        self.follow('\n'.join(f'1. {s}' for s in steps[again - 1:]))
+        self.assertEqual((self.on_origin(self.CONTROL), self.on_origin('t.md')), ('{}', 't'))
+
+    def test_a_merge_of_two_changes_to_one_control_file_is_refused_until_it_has_its_own_yes(self):
+        self.theirs('base', **{self.SECOND: 'a\n'})
+        testenv.sh(self.ws, 'git', 'pull', '-q')
+        self.commit(self.ws, 'by hand', **{self.SECOND: 'mine\n'})
+        text = self.refused()
+        self.assertIn('needs a yes of its own', text)
+        self.theirs('theirs', **{self.SECOND: 'theirs\n'})
+        *steps, push = self.steps(text)
+
+        def settle():
+            (self.ws / self.SECOND).write_text('both\n')
+            testenv.sh(self.ws, 'git', 'commit', '-qa', '--no-edit')
+        self.follow('\n'.join(f'1. {s}' for s in steps), settle)
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        self.assertIn(f'I approve commit {self.rev("HEAD")[:10]}', r.stderr)
+
+    def settled_with_more(self):
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+        self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        self.began = self.rev('HEAD')
+        w = self.replay_folder(self.sync()[1])
+        testenv.sh(w, 'git', 'sparse-checkout', 'disable')
+        (w / 'notes.md').write_text('both\n')
+        (w / self.SECOND).write_text('only there\n')
+        testenv.sh(w, 'git', 'add', 'notes.md', self.SECOND)
+        return w
+
+    def follow_there(self, text, w):
+        named = re.search(r'I approve commit (\w+)', text)[1]
+        self.assertEqual(named, self.rev('HEAD', w)[:10], text)
+        self.assertEqual(self.steps(text), [])
+        self.assertIn('commit the session ledger in your own copy', text)
+        self.typed.append(('human', f'Yes, I approve commit {named}'))
+        command = shlex.join(['python3', '-B', str(HERE / 'prepush.py'), 'adopt', str(self.ws), named])
+        self.assertIsNone(self.gate(command))
+        self.assertEqual(subprocess.run(command, shell=True, capture_output=True).returncode, 0)
+        ledger = f'telemetry/events/{self.sid}.jsonl'
+        self.commit(self.ws, 'ledger', **{ledger: None})
+        pick = re.search(r"'(git -C .+? cherry-pick) <commit>'", text)[1]
+        made = testenv.sh(self.ws, 'git', 'rev-list', '--reverse', f'{self.began}..HEAD', '--', ledger).split()
+        for commit in made if 'every commit of that ledger made since this replay began into the folder, oldest first and none twice' in text else made[-1:]:
+            testenv.sh(w, *shlex.split(pick), commit)
+
+    def test_every_ledger_commit_made_since_the_replay_began_goes_into_the_folder_also_when_the_ledger_was_shared_before(self):
+        for tracked in (False, True):
+            with self.subTest(tracked=tracked):
+                self.tearDown()
+                self.setUp()
+                ledger = f'telemetry/events/{self.sid}.jsonl'
+                if tracked:
+                    self.commit(self.ws, 'ledger before', **{ledger: None})
+                w = self.settled_with_more()
+                text = self.refused('--continue')
+                with (self.ws / ledger).open('a') as f:
+                    f.write('{"ev": "note"}\n')
+                self.commit(self.ws, 'ledger at the end of the turn', **{ledger: None})
+                self.follow_there(text, w)
+                text = self.sync('--continue')[1]
+                self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
+                self.assertEqual(self.on_origin(ledger), (self.ws / ledger).read_text().strip())
+
+    def test_more_put_into_a_settled_commit_is_shared_by_the_way_the_text_names_also_when_the_team_moved_again(self):
+        w = self.settled_with_more()
+        first = self.refused('--continue')
+        self.follow_there(first, w)
+        self.theirs('late', **{'late.md': 'l\n'})
+        renamed = re.search(r'I approve commit (\w+)', self.refused('--continue'))[1]
+        self.assertNotIn(renamed, first)
+        self.assertEqual(renamed, self.rev('HEAD~1', w)[:10])
+        self.typed.append(('human', f'Yes, I approve commit {renamed}'))
+        self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {renamed}'))
+        self.commit(self.ws, 'ledger again', **{f'telemetry/events/{self.sid}.jsonl': None})
+        testenv.sh(w, 'git', 'cherry-pick', self.rev('HEAD'))
+        text = self.sync('--continue')[1]
+        self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
+
+    def test_a_commit_made_only_in_the_replay_folder_is_named_as_it_is_there_and_shared_the_same_way(self):
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+        self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        self.began = self.rev('HEAD')
+        w = self.replay_folder(self.sync()[1])
+        (w / 'notes.md').write_text('both\n')
+        testenv.sh(w, 'git', 'commit', '-qam', 'mine')
+        testenv.sh(w, 'git', 'sparse-checkout', 'disable')
+        self.commit(w, 'control only there', **{self.SECOND: 'only there\n'})
+        self.follow_there(self.refused('--continue'), w)
+        text = self.sync('--continue')[1]
+        self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
 
 
 class Push(Case):

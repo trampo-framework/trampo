@@ -6,6 +6,18 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- When the push check asks `sync.py` for a yes that names a commit, the refusal names the commit in your own copy, as `git log`
+  shows it, and lists the steps that share it: the yes, `prepush.py adopt`, the commit of the ledger, the merge of the team
+  branch and a plain `git push` (issue #444). It named the id that one sync had given the commit, so each new sync was refused
+  again with another one. A replay that holds a conflict someone settled, or a commit made in its folder, is still kept and
+  named by its own ids. Its text now says how to share it: adopt the commit named, commit the ledger, take every commit
+  of that ledger made since the replay began into the folder, oldest first and none twice, then `--continue`. If the team
+  branch moved meanwhile, the commit named gets a new id and needs a new yes. What a yes covers and what the push check
+  accepts are as before.
+  **Upgrade:** nothing to do. When a sync was refused this way before, run it once more and follow what it prints.
+
 ## [0.19.0] - 2026-12-26
 
 ### Security
