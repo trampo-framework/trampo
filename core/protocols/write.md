@@ -124,8 +124,9 @@ and on a refused file type git would take. The session that sees a warning fixes
   `--continue` keeps what a person did in the folder a stopped sync named, and stops when some of it is in no commit.
   `--abort` discards it. A push that is refused while origin did not move is not tried again: the sync shows the check's
   own text once and removes the replay, so settle what it names, commit and sync again. When the check asks for a yes that
-  names a commit, follow the numbered steps the sync prints instead: they end in a plain `git push` from your own copy,
-  after a merge of the team branch, since each sync gives the commit a new id. A replay that holds a conflict
+  names a commit, the sync prints numbered steps to follow instead: they end in a plain `git push` from your own copy,
+  after a merge of the team branch, since each sync gives the commit a new id. A kept replay gets no such steps: its text
+  says how the yes goes in with `--continue` (`gates.md`). A replay that holds a conflict
   someone settled is kept until `--continue` or `--abort`: the fix goes into a commit in its folder. A session start keeps
   it too, once every file of the conflict is added there; while one is still open it drops the replay, unless an earlier
   `--continue` took a settled conflict over. Commits that land during a sync are sent

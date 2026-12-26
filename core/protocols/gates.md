@@ -375,7 +375,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
   <commit>` is run, and the session ledger that holds the yes is committed and pushed with it. Push with a plain `git push`,
   after merging the team branch if it moved. `<commit>` is the one in your own copy, as `git log` shows it. `sync.py`
   writes it again under a new hash, which the yes doesn't cover, so it is refused however often you run it. Its refusal
-  names the commit in your own copy and lists these steps as commands.
+  names the commit in your own copy and lists these steps as commands, when the replay was made in that one call and
+  nobody settled a conflict or made a commit in its folder. A replay that holds such work is kept, and the yes is for the
+  commit in its folder, which the refusal names. Commit the ledger in your own copy, take that commit into the folder with
+  `git cherry-pick`, then run `sync.py <workspace> --continue`. If the team branch moved meanwhile, the commit gets a new
+  id and needs a new yes.
 - **storage: files.** The file changes only through `event.py journal --approval proposals/<file>.md`, after an
   approver said yes to that proposal by name; the proposal lists the file under `target:`. The health check fails a
   control file written any other way. What an earlier version's session journaled before the file was on the list stays

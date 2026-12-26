@@ -1175,6 +1175,8 @@ class RefusedForAYes(Case):
 
     def setUp(self):
         super().setUp()
+        self.ws = self.ws.rename(self.ws.with_name("my o'ws"))
+        testenv.sh(self.ws, 'git', 'branch', 'origin/main')
         prepush.install(self.ws)
         self.sitting, self.typed = f'{Path(self.tmp.name).name}-adopt', []
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1283,46 +1285,117 @@ class RefusedForAYes(Case):
         text = self.refused()
         self.assertEqual([s.split()[-1] for s in self.steps(text) if s.startswith(self.WAY)], mine)
 
-    def settled_conflict(self):
-        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+    def test_a_branch_rewritten_during_the_sync_gets_no_steps_for_a_commit_it_no_longer_holds(self):
         self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
-        mine = self.rev('HEAD')[:10]
+        self.commit(self.ws, 'by hand too', **{self.SECOND: 'x\n'})
+        gone, real = self.rev('HEAD')[:10], sync.Sync.stop_on_refusal
+
+        def rewritten(s, *args):
+            testenv.sh(self.ws, 'git', 'commit', '-q', '--amend', '-m', 'other words')
+            real(s, *args)
+        with unittest.mock.patch.object(sync.Sync, 'stop_on_refusal', rewritten):
+            text = self.refused()
+        self.assertEqual(self.steps(text), [])
+        self.assertNotIn(gone, text)
+        self.assertIn('The next refusal names', text)
+        self.follow(self.refused())
+        self.assertEqual((self.on_origin(self.CONTROL), self.on_origin(self.SECOND)), ('{}', 'x'))
+
+    def test_a_replay_finished_by_continue_after_a_kill_points_to_the_next_sync_and_its_steps_work(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        with unittest.mock.patch.object(sync.Sync, 'send', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        text = self.refused('--continue')
+        self.assertEqual(self.steps(text), [])
+        self.assertIn('The next refusal names', text)
+        self.follow(self.refused())
+        self.assertEqual(self.on_origin(self.CONTROL), '{}')
+
+    def test_a_push_the_team_overtook_goes_through_when_repeated_from_the_step_named(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        text = self.refused()
+        steps = self.steps(text)
+        with self.assertRaises(AssertionError):
+            self.follow('\n'.join(f'1. {s}' for s in steps[:-1]))
+            self.theirs('theirs', **{'t.md': 't\n'})
+            self.follow(f'1. {steps[-1]}')
+        again = int(re.search(r'repeat from step (\d+)', text)[1])
+        self.assertIn(' fetch ', steps[again - 1])
+        self.follow('\n'.join(f'1. {s}' for s in steps[again - 1:]))
+        self.assertEqual((self.on_origin(self.CONTROL), self.on_origin('t.md')), ('{}', 't'))
+
+    def test_a_merge_of_two_changes_to_one_control_file_is_refused_until_it_has_its_own_yes(self):
+        self.theirs('base', **{self.SECOND: 'a\n'})
+        testenv.sh(self.ws, 'git', 'pull', '-q')
+        self.commit(self.ws, 'by hand', **{self.SECOND: 'mine\n'})
+        text = self.refused()
+        self.assertIn('needs a yes of its own', text)
+        self.theirs('theirs', **{self.SECOND: 'theirs\n'})
+        *steps, push = self.steps(text)
+
+        def settle():
+            (self.ws / self.SECOND).write_text('both\n')
+            testenv.sh(self.ws, 'git', 'commit', '-qa', '--no-edit')
+        self.follow('\n'.join(f'1. {s}' for s in steps), settle)
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        self.assertIn(f'I approve commit {self.rev("HEAD")[:10]}', r.stderr)
+
+    def settled_with_more(self):
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
         self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
         w = self.replay_folder(self.sync()[1])
+        testenv.sh(w, 'git', 'sparse-checkout', 'disable')
         (w / 'notes.md').write_text('both\n')
-        testenv.sh(w, 'git', 'add', 'notes.md')
-        return w, mine
+        (w / self.SECOND).write_text('only there\n')
+        testenv.sh(w, 'git', 'add', 'notes.md', self.SECOND)
+        return w
 
-    def test_the_steps_share_the_commits_of_a_replay_that_holds_a_settled_conflict(self):
+    def follow_there(self, text, w):
+        named = re.search(r'I approve commit (\w+)', text)[1]
+        self.assertEqual(named, self.rev('HEAD', w)[:10], text)
+        self.assertEqual(self.steps(text), [])
+        self.assertIn('commit the session ledger in your own copy', text)
+        self.typed.append(('human', f'Yes, I approve commit {named}'))
+        command = shlex.join(['python3', '-B', str(HERE / 'prepush.py'), 'adopt', str(self.ws), named])
+        self.assertIsNone(self.gate(command))
+        self.assertEqual(subprocess.run(command, shell=True, capture_output=True).returncode, 0)
+        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        pick = re.search(r"'(git -C .+? cherry-pick) <commit>'", text)[1]
+        testenv.sh(w, *shlex.split(pick), self.rev('HEAD'))
+
+    def test_more_put_into_a_settled_commit_is_named_as_it_is_there_and_shared_by_the_way_the_text_names(self):
         for late in (False, True):
             with self.subTest(late=late):
                 self.tearDown()
                 self.setUp()
-                w, mine = self.settled_conflict()
+                w = self.settled_with_more()
+                text = self.refused('--continue')
+                self.assertNotIn(self.rev('HEAD')[:10], text)
+                self.follow_there(text, w)
                 if late:
                     self.theirs('late', **{'late.md': 'l\n'})
-                text = self.refused('--continue')
-                self.assertEqual(set(re.findall(r'I approve commit (\w+)', text)), {mine}, text)
-                self.assertTrue(w.is_dir())
+                    first, text = text, self.refused('--continue')
+                    renamed = re.search(r'I approve commit (\w+)', text)[1]
+                    self.assertNotIn(renamed, first)
+                    self.assertEqual(renamed, self.rev('HEAD~1', w)[:10])
+                    self.typed.append(('human', f'Yes, I approve commit {renamed}'))
+                    self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {renamed}'))
+                    self.commit(self.ws, 'ledger again', **{f'telemetry/events/{self.sid}.jsonl': None})
+                    testenv.sh(w, 'git', 'cherry-pick', self.rev('HEAD'))
+                text = self.sync('--continue')[1]
+                self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
 
-                def settle():
-                    (self.ws / 'notes.md').write_text((w / 'notes.md').read_text())
-                    testenv.sh(self.ws, 'git', 'add', 'notes.md')
-                    testenv.sh(self.ws, 'git', 'commit', '-q', '--no-edit')
-                self.follow(text, settle)
-                self.assertEqual((self.on_origin(self.CONTROL), self.on_origin('notes.md'), w.exists()), ('{}', 'both', False))
-                self.assertEqual(self.sync()[0], 0)
-
-    def test_a_change_made_only_in_the_replay_folder_is_named_as_it_is_there(self):
-        w, _ = self.settled_conflict()
-        testenv.sh(w, 'git', 'commit', '-q', '-m', 'mine')
-        self.refused('--continue')
+    def test_a_commit_made_only_in_the_replay_folder_is_named_as_it_is_there_and_shared_the_same_way(self):
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+        self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        w = self.replay_folder(self.sync()[1])
+        (w / 'notes.md').write_text('both\n')
+        testenv.sh(w, 'git', 'commit', '-qam', 'mine')
         testenv.sh(w, 'git', 'sparse-checkout', 'disable')
-        self.commit(w, 'control only there', **{self.SECOND: 'x\n'})
-        text = self.refused('--continue')
-        self.assertIn(f'I approve commit {self.rev("HEAD", w)[:10]}', text)
-        self.assertIn('A conflict someone settled is in it', text)
-        self.assertEqual(self.steps(text), [])
+        self.commit(w, 'control only there', **{self.SECOND: 'only there\n'})
+        self.follow_there(self.refused('--continue'), w)
+        text = self.sync('--continue')[1]
+        self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
 
 
 class Push(Case):
