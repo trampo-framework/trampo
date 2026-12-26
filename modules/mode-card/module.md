@@ -1,6 +1,6 @@
 ---
 name: mode-card
-version: 0.18.1
+version: 0.19.0
 depends:
   - core
   - planning

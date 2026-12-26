@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
 ### Security
 
 - More files at the top of a workspace are control files, so a session can no longer write or share them without a yes (new):
