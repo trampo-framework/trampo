@@ -1591,6 +1591,117 @@ class TheYesARefusalSuggests(Case):
 PIECES = ('t', 'T', 'don', 'as', 'long')
 
 
+class OnlyAPlainYesOpens(Case):
+    REFUSES = ("Don't approve {}", 'Don\u2019t approve {}', 'Don\u2018t approve {}', 'Don\u02bct approve {}', 'Dont approve {}', 'I don\u2019t want {} approved',
+               '{}: don\u2019t run it', "I can't approve {}", 'I can\u2019t approve {}', 'I cannot approve {}', "I won't approve {}", 'Never approve {}',
+               'I never approved {}', "{} isn't approved", "I haven't approved {}", 'Yes, I saw it. I cannot approve {}', "Approved? No, I can't approve {}",
+               'Cancel {}, the approved text is wrong', 'I reject {}, it was approved by mistake', 'I revoke {}, it was approved too early',
+               'Go ahead without {}', 'Yes, everything except {}', 'Yes, send all of them except for {}', 'Approved, all apart from {}', 'Yes, the rest, excluding `{}`')
+    OPENS_NOTHING = ('Who approved {}?', 'Is {} approved?', 'Should I approve {}?', 'Yes, send {}?', 'Can you run it for {}?', 'The log says approved {}',
+                     'Sam approved {}', 'I approved {} last week', 'The bot wrote "approved {}" in the log', 'The bot wrote \u201capproved {}\u201d in the log',
+                     'look at this email:\n> Approved {}, go ahead', 'look at this email:\n\n    Approved {}', 'it prints this:\n```\nApproved {}\n```',
+                     '<!-- Approved {} -->', 'the text is `Approved {}` for now')
+    OPENS = ('Approved {}', 'approved {}.', 'Approve {}', 'Yes, send {}', 'yes {}', 'YES, send {}!', '{}: go ahead', '{} approved', '{} is approved', '1. Yes, send {}',
+             '2) Approved {}', '- Approved {}', '**Approved {}**', 'Ok, approved {}', 'Thanks, yes, send {}', 'I approve {}', 'Go ahead and send {}', 'Please go ahead with {}',
+             'Fine. Yes, send {}.', '"Approved {}"', '\u201cApproved {}\u201d', 'Approved `{}`', 'yes, that\u2019s right, send {}', 'Yes, close {} as done without QA.',
+             'Looks good, approved {}', 'LGTM, approve {}', 'Hi, yes, send {}', 'Right, yes, send {}', 'Yep, approved {}', 'Yes, send {} without the footer')
+
+    def test_a_refusal_in_any_common_wording_is_a_no(self):
+        for text in self.REFUSES:
+            with self.subTest(text):
+                self.assertEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'no')
+
+    def test_a_question_a_report_or_a_shown_text_opens_nothing(self):
+        for text in self.OPENS_NOTHING:
+            with self.subTest(text):
+                self.assertNotEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'yes')
+
+    def test_the_ordinary_ways_to_agree_still_open(self):
+        for text in self.OPENS:
+            with self.subTest(text):
+                self.assertEqual(approval.verdict(text.format('refund-letter'), 'refund-letter'), 'yes')
+
+    def test_none_of_them_runs_a_gated_command_or_writes_a_control_file(self):
+        new = {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'approvers:\n  - Sam Okoro\n'}
+        for text in (*self.REFUSES, *self.OPENS_NOTHING):
+            with self.subTest(text):
+                self.assertIsNotNone(self.bash(SEND, ('human', text.format('refund-letter'))))
+                self.assertIsNotNone(self.gate('Write', new, ('human', text.format('workspace.yaml'))))
+        self.assertIsNone(self.bash(SEND, ('human', 'Approved refund-letter')))
+        self.assertIsNone(self.gate('Write', new, ('human', 'Approved workspace.yaml')))
+
+    def test_a_later_refusal_with_a_curly_apostrophe_takes_back_an_earlier_yes(self):
+        self.assertIsNotNone(self.bash(SEND, ('human', 'Yes, send refund-letter'), ('human', 'I can\u2019t approve refund-letter')))
+
+    def test_a_merge_is_not_opened_by_a_refusal_that_names_its_commit(self):
+        for text in ('Don\u2019t approve: merge app#7 at {}', "I can't approve merge app#7 at {}", 'Never approved: merge app#7 at {}'):
+            with self.subTest(text):
+                self.assertNotEqual(approval.verdict(text.format('a1' * 20), 'app#7', action=('merge', 'review', 'request')), 'yes')
+
+
+class AYesIsReadWhole(Case):
+    NOT_YES = (
+        ('refund-letter', 'Yes. Is {} ready?'), ('slots/', 'Yes. Which slot reads slots/tracker.yaml?'), ('setup', 'Yes. What will the setup do?'), ('refund-letter', 'Yes. Is {} ready'),
+        ('refund-letter', 'Approved {}?!'), ('refund-letter', 'Approved {}\uff1f'), ('refund-letter', 'Approved {}?\u2026'), ('refund-letter', 'Approved {}?, asking for Sam'),
+        ('slots/', 'Yes, everything except slots/tracker.yaml'), ('grants.md', 'Yes, everything except memory/shared/grants.md'), ('workspace.yaml', 'Approved all files except AGENTS.md and {}'),
+        ('workspace.yaml', 'Yes, change them all except the file {}'), ('workspace.yaml', 'Yes, change AGENTS.md instead of {}'), ('refund-letter', 'Yes. Everything except {}'), ('refund-letter', 'Yes, send {} except the price'),
+        ('X-1', 'Approved X-9, X-1 is rejected'), ('X-1', 'Yes to X-9, cancel X-1'), ('X-1', 'Approved X-9, reject X-1'), ('X-1', 'Approved X-9 and reject X-1'), ('X-1', 'Approved: X-9. Rejected: X-1'), ('X-1', '1. Yes X-9 2. Skip X-1'),
+        ('X-1', 'Approved X-1. Scratch that.'), ('X-1', 'Approved X-1. I take it back.'), ('X-1', 'Approved X-1\nCancel it'), ('X-1', 'Yes, X-1 pending QA'), ('X-1', 'Yes, X-1 as soon as QA is done'), ('X-1', 'Approved: none of X-1'), ('X-1', 'Approved X-1, nope'),
+        ('X-1', '\u00abApproved X-1\u00bb'), ('X-1', 'look:\n\u201eApproved X-1\u201c'), ('X-1', 'look:\n"Approved X-1'), ('X-1', '~~Approved X-1~~'), ('X-1', '- [ ] Approved X-1'), ('X-1', '\u274c Approved X-1'), ('X-1', 'Do\u00adn\u2019t approve X-1'),
+        ('X-1', 'Approve or reject X-1'), ('X-1', 'Approved/rejected X-1'), ('X-1', 'X-1: approve or reject'), ('X-1', 'approved.txt lists X-1'), ('X-1', 'yes | rm X-1'), ('X-1', '\U0001f44e approved X-1'), ('X-1', '\u2610 Approved X-1'),
+        ('X-1', 'Approved X-1\u061f'), ('yes-reader', 'yes-reader is broken'), ('approve-page', 'the approve-page shows an error'))
+    YES = (
+        ('workspace.yaml', '{} approved'), ('AGENTS.md', '{} is approved'), ('refund_letter', '{} approved'), ('v1.2', '{} approved'), ('workspace.yaml', '**{}** approved'), ('workspace.yaml', '`{}` approved'),
+        ('Sam\u2019s notes.txt', 'Approved Sam\u2019s notes.txt'), ('Sam\u2019s notes.txt', "Approved Sam's notes.txt"), ("Sam's notes.txt", 'Approved Sam\u2019s notes.txt'), ('Sam\u2019s notes.txt', '{} approved'),
+        ('X-1', "Let's go ahead with {}"), ('X-1', 'Let\u2019s go ahead with {}'), ('X-1', 'You can go ahead with {}'), ('X-1', 'For {}: yes'), ('X-1', 'For {}, yes'), ('X-1', '{} yes'), ('X-1', '{} \u2014 yes'), ('X-1', '{} approved, thanks'),
+        ('X-1', 'Yes /srv/notes/{}'), ('X-1', 'Approve /srv/notes/{}'), ('X-1', '- {} approved'), ('X-1', 'a) Yes, {}'), ('X-1', 'Q1: yes, {}'), ('X-1', 'Hi Claude, yes, send {}'), ('X-1', 'Looks good to me, approved {}'), ('X-1', '`Approved {}`'), ('X-1', "'Approved {}'"),
+        ('approve-page', 'Approved `{}`'), ('yes-reader', '`{}`: yes'), ('reject-list', '{} approved'), ('reject-list', 'Approved {}'), ('X-1', 'Yes, cancel {}'), ('X-1', 'Yes, reject {}'), ('X-1', 'Go ahead and cancel {}'),
+        ('X-1', 'Approved {}. Did you also update the log?'), ('X-1', 'Yes, send {}, see https://a.example/?q=1'), ('X-1', 'Approved {}, reject X-9'), ('X-1', 'Yes, all except X-9. Approved {}'))
+    LONG = ('\n', ' \n', ' ', '\t', '<!-- ', '\u201c', '"', " '", '`', '```\n', '````\n```\n', '> ', 'a', 'a/', 'Fine. ', "'", 'stop letting other people ', "no'", ':', '*', '_', '1.', 'yes ', 'ok ', 'the ', 'without ', ', reject ', 'X-1 ', 'X-1/', 'except X-1 ', '?', '~~', '[ ] ')
+
+    def test_no_question_exception_or_taking_back_is_a_yes(self):
+        for key, text in self.NOT_YES:
+            with self.subTest(text, key=key):
+                self.assertNotEqual(approval.read_yes(self.ws, text.format(key), key), 'yes')
+
+    def test_the_forms_the_rules_promise_open_for_any_name(self):
+        for key, text in self.YES:
+            with self.subTest(text, key=key):
+                self.assertEqual(approval.read_yes(self.ws, text.format(key), key), 'yes')
+
+    def test_a_slash_after_the_yes_is_a_path_and_not_a_choice(self):
+        agents, slot = f'{self.ws}/AGENTS.md', f'{self.ws}/slots/tracker'
+        for said, key in ((agents, 'AGENTS.md'), ('./AGENTS.md', 'AGENTS.md'), (f'{self.ws}/slots/../AGENTS.md', 'AGENTS.md'), (slot, 'slots/'), (f'{self.ws}/slots/', 'slots/'), ('./slots/', 'slots/'),
+                          ('AGENTS.md / workspace.yaml', 'AGENTS.md'), ('AGENTS.md / workspace.yaml', 'workspace.yaml'), ('~/notes/X-1', 'X-1'), ('../notes/X-1', 'X-1'), ('/srv/notes/X-1', 'X-1'), ('/srv/my notes/X-1', 'X-1'), ('/srv/my notes and more/X-1', 'X-1')):
+            for yes in ('Approved', 'approve', 'Yes', 'Go ahead with'):
+                with self.subTest(said, yes=yes):
+                    self.assertEqual(approval.read_yes(self.ws, f'{yes} {said}', key), 'yes')
+        for said in ('Approve/reject X-1', 'Approve / reject X-1', 'Approve or reject X-1', 'Approved/rejected: X-1', 'yes|no X-1', 'yes | no X-1', 'X-1: approve / reject'):
+            with self.subTest(said):
+                self.assertNotEqual(approval.read_yes(self.ws, said, 'X-1'), 'yes')
+        for other in ('../AGENTS.md', '~/AGENTS.md', '/srv/AGENTS.md'):
+            with self.subTest(other):
+                self.assertNotEqual(approval.read_yes(self.ws, f'Approved {other}', 'AGENTS.md'), 'yes')
+
+    def test_the_time_to_read_grows_in_line_with_the_length(self):
+        def took(size, unit, around):
+            start = time.process_time()
+            approval.read_yes(self.ws, around.format((unit * size)[:size]), 'X-1', (), ('send', 'client'))
+            approval.commit_named(around.format((unit * size)[:size]), 'X-1', 'merge a review request')
+            return time.process_time() - start
+        for unit in self.LONG:
+            for around in ('Approved X-1{}', '{}approved X-1', 'Yes, send X-1. Do it, no {} end'):
+                with self.subTest(unit, around=around):
+                    self.assertLess(took(40000, unit, around), 2)
+
+    def test_a_long_message_does_not_stop_the_gate_from_reading_a_later_refusal(self):
+        self.assertIsNotNone(self.bash(SEND, ('human', 'Approved refund-letter' + '\n' * 40000 + 'thanks'), ('human', 'No, do not send refund-letter')))
+
+    def test_the_preview_says_why_a_text_that_names_the_subject_opens_nothing(self):
+        self.assertIn('names X-1, but', approval.check('X-1', "I've approved X-1")[1])
+        self.assertIn('nothing in this text names X-1', approval.check('X-1', 'Approved X-9')[1])
+
+
 class ANameThatHoldsARefusalWord(unittest.TestCase):
     def test_every_other_word_is_read_as_before(self):
         for said, key in (('no, stop-loss', 'stop-loss'), ('stop stop-loss', 'stop-loss'), ('Yes, go ahead with stop-loss. No, stop.', 'stop-loss'),

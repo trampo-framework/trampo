@@ -80,11 +80,28 @@ Three things open a gate, and the assistant can write none of them.
 
 1. **A typed yes.** A message a person typed in this session (a transcript line the runtime marks as a person's) that
    names the subject and agrees. The reader judges the sentence that names the subject and the sentences beside it:
-   the message is a yes when a sentence with a yes word, and no refusal or condition word, names the subject or is
-   followed on the same line by the sentence that names it. It is a no when the sentence naming the subject, or the
-   next sentence on its line, holds a refusal word (no, not, don't, wait, hold, stop) or a condition (if, unless,
-   until, once, after, when, before, only, first, but, yet), or when the message holds a refusal of fewer than four
-   other words. A subject's own whole name that holds one of these words is not read for them, so a yes to
+   the message is a yes when a sentence that opens with a yes (yes, approved, approve, I approve, do it, run it, go ahead,
+   let's go ahead, you can go ahead), and holds no refusal or condition word, names the subject or is followed on the same
+   line by the sentence that names it. A list mark, a greeting, a courtesy such as "ok", "thanks" or "looks good", or the
+   subject and a colon may stand in front. "<subject> approved", "<subject> yes" and "for <subject>: yes" are a yes too.
+   A sentence with a question mark is never one, and a bare yes takes nothing from a question after it. A yes that names the
+   subject itself stands, also when a question about the subject follows ("Approved X. Did you also update the log?"). What the message
+   only shows is never one: a quoted line, a line indented by a tab or four spaces, a code block, a comment, struck words, an unticked box, or quotation
+   marks or backticks around the yes, unless they hold the whole message. It is a no when the sentence naming the subject,
+   or the next sentence on its line, holds a refusal word (no, not, never, cannot, nope, none, neither, nobody, wait, hold,
+   stop, or a short form such as don't, can't, won't, isn't, with any apostrophe or none) or a condition (if, unless, until,
+   once, after, when, before, only, first, but, yet, pending, assuming, as soon as, subject to), when the sentence naming it
+   holds an exception ("everything except X", "without X", "Y instead of X") or takes it back (cancel, revoke, reject,
+   refuse, decline, withdraw, skip), unless that is all a bare yes agrees to ("Yes, cancel X"), when the next sentence takes
+   it back ("Cancel that"), or when the message holds a refusal of fewer than four other words. What it can still misread:
+   pasted text with no mark that it is one, or indented by two or three spaces; a sentence that opens with a yes and then
+   doubts it ("Yes, I saw that X is wrong", "Yes, undo X"); a yes that skips or cancels the subject and goes on with another
+   ("Yes, skip X and send Y"); a taking back in one word ("Approved X. Cancel."); a delay in other words ("Yes, X tomorrow");
+   a refusal spelled with look-alike letters of another alphabet; and a name that starts with another subject's name and a
+   dot ("Approved v1.2" also names `v1`). To refuse, type "No" or "Do not approve X". The time to read one message is bounded
+   by its length, but the total over many very long messages in one session is not, and a hook that runs out of time lets
+   the call through.
+   A subject's own whole name that holds one of these words is not read for them, so a yes to
    `stop-loss` can stand, unless the name is only such a word or is all the message says. A refusal about another
    point, in a sentence that does not name the subject, is not read. A message that is neither is ignored, and the
    latest message that is one or the other decides, so a later no wins. When in doubt it is a no. It counts only when

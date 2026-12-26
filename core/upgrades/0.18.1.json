@@ -1,0 +1,4 @@
+[
+  {"kind": "person", "when": "always", "say": "Share the approved changes that are not shared yet before you upgrade. A typed yes now has to open its sentence. An approval on record in a form that no longer counts is not accepted where the message is read again, so approve such a change again. On a shared folder that holds for changes already in effect too."},
+  {"kind": "person", "when": "always", "say": "Forms that open their action: \"Approved X\", \"Yes, <action> X\", \"X: go ahead\", \"X approved\". A question about X, or an exception that names it, beside a bare yes opens nothing. `core/protocols/gates.md` lists the forms and what can still be misread."}
+]
