@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Security
+
+- `.claude/settings.local.json`, `.mcp.json` and everything under `.claude/commands/` at the top of a workspace are now control
+  files: the runtime can start programs from them, and a session could write and share them without a yes (new). Upgrading:
+  a change to one of them that is not shared yet needs an approver's yes naming it, and the `Approved-by` line in its commit.
+  Look once at the ones your team already shares.
+
 ### Added
 
 - A team can choose where lasting facts about a code repository are kept: in the workspace's `memory/`, as now and by default,

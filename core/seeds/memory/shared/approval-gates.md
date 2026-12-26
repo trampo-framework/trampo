@@ -68,8 +68,8 @@ happened and was checked.
 
 ## Control files change only on an approver's yes naming the file (seed)
 
-The settings, this file, the grants, the constitution, the workspace's own `AGENTS.md` and `CLAUDE.md`, the slots, and the
-hook and agent definitions decide what the assistant may do or is told. Approving, granting and changing any of them can never be opened by a standing grant.
+The settings, this file, the grants, the constitution, the workspace's own `AGENTS.md` and `CLAUDE.md`, the slots, the
+hook, agent and command definitions and `.mcp.json` decide what the assistant may do or is told. Approving, granting and changing any of them can never be opened by a standing grant.
 
 **How to apply:** propose the change, show it, and wait for a yes that names the file. A folder is named with
 its slash (`slots/`, `agents/`) or by the file's path, and the settings as `.claude/settings.json`: an everyday word such

@@ -105,6 +105,19 @@ class ControlFiles(ControlFilesWorld):
         self.commit(f'add an approver\n\n{trailer}', 'workspace.yaml', self.more_approvers())
         self.assertEqual(self.push().returncode, 0)
 
+    def test_a_file_that_can_start_a_program_is_pushed_only_with_the_record_of_a_yes(self):
+        for rel, key in (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/commands/notes.md', '.claude/commands/')):
+            with self.subTest(rel):
+                self.commit('one more setting', rel, '{}\n')
+                r = self.push()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('Approved-by', r.stderr)
+                self.assertIn(rel, r.stderr)
+                testenv.sh(self.ws, 'git', 'reset', '-q', '--hard', 'origin/main')
+                trailer = self.approve(key)
+                self.commit(f'one more setting\n\n{trailer}', rel, '{}\n')
+                self.assertEqual(self.push().returncode, 0)
+
     def test_the_name_must_be_an_approver_in_the_teams_copy_not_one_this_push_adds(self):
         trailer = self.approve('workspace.yaml', by='Sam Okoro')
         self.commit(f'add an approver\n\n{trailer}', 'workspace.yaml', self.more_approvers())

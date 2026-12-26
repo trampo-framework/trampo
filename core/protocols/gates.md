@@ -12,9 +12,9 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
   question that `run.py publish` puts through `ask ask` is not compared with the patterns.
 - **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
-  `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`, `findings/`,
-  `.claude/hooks/`, `.claude/agents/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do,
-  or what it is told. `modes/` is not on the list: working instructions are edited directly. The list is
+  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and everything under
+  `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/skills/` and
+  `.agents/skills/`. They decide what the assistant may do, what it is told, or what the runtime starts. `modes/` is not on the list: working instructions are edited directly. The list is
   `CONTROL_FILES` and the folders beside it in `scripts/approval.py`; every check reads it there.
 - **`AGENTS.md` and `CLAUDE.md` count at the workspace's top only.** One in a code repository, a worker's checkout or a
   subfolder is an ordinary file; one at the top of another checkout of the workspace's repository, a git worktree, counts.
@@ -266,7 +266,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
 ## Changing a control file
 
 - **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A folder is named with its slash (`slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file in it: the folder's word alone does not count. A path in
+  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`) or by the path of the file in it: the folder's word alone does not count. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its

@@ -57,8 +57,8 @@ REPLIES = ('answer', 'note', 'objection')
 
 INSTRUCTIONS = ('AGENTS.md', 'CLAUDE.md')
 CONTROL_FILES = (*INSTRUCTIONS, 'workspace.yaml', 'constitution.md', '.trampo/records_check.py', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
-                 '.claude/settings.json')
-CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents')
+                 '.claude/settings.json', '.claude/settings.local.json', '.mcp.json')
+CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', '.claude/commands')
 SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'

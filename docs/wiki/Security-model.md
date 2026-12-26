@@ -69,14 +69,14 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
   words of a shell command. A matching command waits for a yes.
 - **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
-  `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/` and `.claude/skills/`. They decide what the assistant may do, or
-  what every session is told. `AGENTS.md` and `CLAUDE.md` anywhere else, such as in a code repository, are ordinary files, and a yes naming
+  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and everything
+  under `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/` and `.claude/skills/`.
+  They decide what the assistant may do, what every session is told, or what the runtime starts. `AGENTS.md` and `CLAUDE.md` anywhere else, such as in a code repository, are ordinary files, and a yes naming
   one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
-  file is named as `.claude/settings.json`. A control folder is named by its path with the slash (`slots/`,
-  `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file being changed. The folder's word alone
+  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A control folder is named by its path with the slash (`slots/`,
+  `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`) or by the path of the file being changed. The folder's word alone
   does not count. A skill is named as `skills/<name>`.
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.

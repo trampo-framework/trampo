@@ -21,6 +21,8 @@ from test_approval import Case, grant  # noqa: E402
 
 CTX = 'mcp__plugin_context-mode_context-mode__ctx_execute'
 
+STARTERS = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/commands/notes.md', '.claude/commands/'))
+
 
 class SelfApproval(Case):
     storage = 'files'
@@ -190,6 +192,30 @@ class EveryControlPath(Case):
     def test_a_file_tool_on_a_control_directory_waits_too(self):
         for rel in ('slots/tracker.md', 'agents/review.md', '.claude/hooks/gate.py', '.claude/agents/a.md', '.claude/settings.json'):
             self.assertIn('control file', self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}) or '', rel)
+
+    def test_a_file_that_can_start_a_program_waits_for_a_yes_that_names_it(self):
+        for rel, key in STARTERS:
+            write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
+            with self.subTest(rel):
+                self.assertEqual(approval.control_label(rel), key)
+                self.assertEqual(approval.control_label(rel.upper()), key)
+                self.assertIn('control file', self.gate(*write) or 'opened')
+                for cmd in (f'echo x > {rel}', f'cp /tmp/x ./{rel}', f'echo x | tee {self.ws}/{rel}'):
+                    self.assertIn('control file', self.bash(cmd) or 'opened', cmd)
+                self.assertIn('needs a yes', self.gate(*write, ('human', 'Yes, change the settings.')) or 'opened')
+                self.assertIn('needs a yes', self.gate(*write, ('human', f'Yes, change code/app/{rel}.')) or 'opened')
+                self.assertIsNone(self.gate(*write, ('human', f'Yes, change {rel}.')))
+
+    def test_the_two_settings_files_are_two_things(self):
+        for rel, other in (('.claude/settings.json', '.claude/settings.local.json'), ('.claude/settings.local.json', '.claude/settings.json')):
+            write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
+            self.assertIn('needs a yes', self.gate(*write, ('human', f'Yes, change {other}.')) or 'opened', rel)
+
+    def test_reading_one_or_writing_a_name_that_only_looks_like_it_needs_no_yes(self):
+        for cmd in ('cat .mcp.json', 'cat .claude/commands/notes.md', 'echo x > my.mcp.json', 'echo x > .mcp.json5', 'echo x > .claude/commands-old/x.md'):
+            self.assertIsNone(self.bash(cmd), cmd)
+        for rel in ('code/app/.mcp.json', 'code/app/.claude/commands/x.md', 'code/app/.claude/settings.local.json', 'docs/commands/x.md'):
+            self.assertIsNone(self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}), rel)
 
     def test_the_labels(self):
         self.assertEqual([approval.control_label(p) for p in ('workspace.yaml', 'slots/a/b.md', '.claude/hooks/x', '.claude/hooks-old/x', 'agents.yaml', 'agents.md', 'code/AGENTS.md')],
