@@ -29,7 +29,9 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   `.claude/rules/` and `.claude/output-styles/` count at the workspace's top only, too, but the shell asks everywhere.** A code
   repository's own ones are free by the file tool and by `git add`, `commit`, `checkout` and `restore`. A shell write that names
   one waits, whichever folder it is in: the hook reads the command's text, and each reading that let some through was passed.
-  The refusal says to use the file tool for a code repository's own file. A yes is only for the workspace's.
+  A refusal for one such file says to use the file tool for a code repository's own; a command that names two is told to
+  change one at a time. A yes names the workspace's file, but the shell check can't tell the two apart, so on git it lets the
+  shell write a code repository's own one too.
 - **Not on the list, though the runtime reads them:** `.claude/agent-memory/`, `.claude/loop.md`, `.claude/scheduled_tasks.json`,
   instruction files in a subfolder, a file that a listed one imports, and a script that a listed one starts. They change with
   no yes, so a reviewer reads them.
@@ -370,7 +372,9 @@ merges, and the address of origin is the one in the clone's own settings. When m
   **After an upgrade that adds a file to the list**, as with `AGENTS.md`: commits already on the team
   branch need nothing. A commit made before the upgrade and not pushed yet is refused at the push, and the refusal
   spells out the way: an approver types `Yes, I approve commit <commit>` in a session, `prepush.py adopt <workspace>
-  <commit>` is run, and the session ledger that holds the yes is committed and pushed with it.
+  <commit>` is run, and the session ledger that holds the yes is committed and pushed with it. Push with a plain `git push`,
+  after merging the team branch if it moved. `<commit>` is the one in your own copy, as `git log` shows it: `sync.py`
+  writes it again under a new hash, which the yes doesn't cover, so its refusal names another commit each time.
 - **storage: files.** The file changes only through `event.py journal --approval proposals/<file>.md`, after an
   approver said yes to that proposal by name; the proposal lists the file under `target:`. The health check fails a
   control file written any other way. What an earlier version's session journaled before the file was on the list stays
