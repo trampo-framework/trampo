@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-26
+
 ### Security
 
 - `mask.py`, which masks a problem report and what a session prints of a secret file, finds more secrets (new). What it

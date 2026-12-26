@@ -1,6 +1,6 @@
 ---
 name: runbooks
-version: 0.19.0
+version: 0.19.1
 depends:
   - core
 kind: adhoc
