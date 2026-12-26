@@ -52,7 +52,8 @@ and a grant is written only on an approver's yes. That refusal is a guard that r
 Known limits.
 
 1. **A typed yes.** A message a person typed in this session that names the subject and agrees. A message with a
-   refusal or a condition is a no, and the subject's own name is not read as either. When in doubt it is a no. It counts only when the person at the keyboard is an
+   refusal or a condition is a no, and the subject's own name is not read as either. The agreeing sentence opens with its yes,
+   and a question or a quoted text never agrees. Pasted text with no mark that it is one is still read as typed. When in doubt it is a no. It counts only when the person at the keyboard is an
    approver.
    A message typed while the assistant is working counts once it is delivered, placed by when it was typed.
    A yes typed that way must name the subject.

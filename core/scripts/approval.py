@@ -26,7 +26,26 @@ from common import git, listed, parse_yaml, same, state_dir, storage_of
 from untrusted import shown
 
 YES = re.compile(r'\b(yes|go ahead|approved?|do it|run it)\b', re.I)
-NO = re.compile(r"\b(no|not|don'?t|wait|hold|stop)\b", re.I)
+REFUSAL = (r"(?:no|not|never|cannot|nope|nah|none|neither|nor|nobody|(?:do|does|did|ca|wo|is|was|are|were|has|have|had|should|could|would|must|need|ai|sha)n'?t"
+           r'|wait|hold|stop)')
+NO = re.compile(rf'\b{REFUSAL}\b', re.I)
+SOFT = dict.fromkeys([0xad, *range(0x200b, 0x2010), 0x2060, 0xfeff])
+LEVEL = str.maketrans({**dict.fromkeys('\u2018\u2019\u201b\u02bb\u02bc\u02b9\u2032\ua78c\uff07\u00b4`', "'"), **SOFT})
+# what may stand in front of a yes: a list mark, a greeting, a courtesy
+LEAD = (r'[\W_]*(?:(?:\d+|[a-z]|q\d+)[.):]\W*)?(?:(?:hi|hello|hey)\s+\w+\s*,\s*)?'
+        r'(?:(?:ok|okay|fine|sure|great|good|looks good(?: to me)?|all good|lgtm|perfect|right|yep|yeah|hi|hello|hey|thanks|thank you|please|and|so)\W+)*')
+SAYS_YES = r"(?:i\s+approve|yes|(?:(?:let'?s|you can)\s+)?(?:go ahead|do it|run it)|approved?)"
+AGREES = re.compile(LEAD + SAYS_YES + r'\b(?![-.]\w|[/|]|\s+[/|]\s|\s+or\b)', re.I)
+BARE_YES = re.compile(rf'{LEAD}(?:(?:{SAYS_YES}|and|please|thanks)\b\W*)*', re.I)
+TAKE = r'(?:cancel|revoke|reject|refuse|decline|withdraw|skip)(?:l?ed|d|n)?'
+TAKES_BACK = re.compile(rf'{LEAD}(?:i\s+)?{TAKE}\b', re.I)
+THEN_TAKES_BACK = re.compile(rf'(?:[,;:.\u2013\u2014]|\b(?:and|then))\s+(?:i\s+)?{TAKE}\b', re.I)
+TAKES_IT_BACK = re.compile(rf'{LEAD}(?:i\s+)?(?:{TAKE}|scratch|undo|forget|ignore|take)\s+(?:it|that|this)(?:\s+back)?\W*', re.I)
+LEAVES_OUT = re.compile(r'\b(?:without|instead of|rather than|leaving out|leave out)\b', re.I)
+EXCEPTS = re.compile(r'\b(?:except|excepting|excluding|besides|apart from|other than|all but)\b', re.I)
+QUESTION = re.compile(r'[?\u2047-\u2049](?!\w)|[\uff1f\u061f]')
+ASKS = re.compile(r"\W*(?:is|are|was|were|does|did|can|could|should|would|will|has|which|what|who|where|why|how)(?:'s)?\s", re.I)
+CROSSED = re.compile(r'\[ \]|[\u2610\u274c\u2717\u2718\U0001f44e\U0001f6ab]')
 # a false refusal costs one more ask and a false pass runs the action; no word list names every condition
 SAID_YES = {'yes', 'y', 'approve', 'approved', 'ok', 'okay', 'agreed', 'agree', 'yep', 'yeah', 'sure'}
 SAID_NO = {'no', 'n', 'nope', 'decline', 'declined'}
@@ -171,8 +190,8 @@ def names(text, key):
     return bool(key) and bool(re.search(rf'{before}{re.escape(key)}' + ('' if key.endswith('/') else r'(?![\w-])'), text, re.I))
 
 
-CONDITION = re.compile(r'\b(if|unless|until|once|after|when|provided|only|first|before|but|yet|as long as)\b', re.I)
-OPENS_CONDITION = re.compile(r'^\W*(?:and |actually )?(?:if|unless|until|once|after|when|provided|only|but|as long as)\b', re.I)
+CONDITION = re.compile(r'\b(if|unless|until|till|once|after|when|whenever|provided|providing|assuming|pending|only|first|before|but|yet|as long as|as soon as|subject to|depending on)\b', re.I)
+OPENS_CONDITION = re.compile(r'^\W*(?:and |actually )?(?:if|unless|until|till|once|after|when|whenever|provided|providing|assuming|pending|only|but|as long as|as soon as|subject to|depending on)\b', re.I)
 SENTENCE = re.compile(r'(?<=[.!?])\s+')
 # a refusal with fewer other words than this is about nothing else, so it is about the subject
 ABOUT_SOMETHING = 4
@@ -189,8 +208,28 @@ def beside(text, key):
     return rest if re.search(r'[^\W_]', rest) else text
 
 
+# the subject's own name is read as one word, so that no word inside it counts as an answer
+SUBJECT = 'thesubject'
+IN_WORD = r"""[^\s"'`()\[\]{}<>*,;:]"""
+
+
+def masked(text, key, also=()):
+    if key:
+        text = re.sub(rf'(?<![\w-]){re.escape(key)}' + (rf'{IN_WORD}*' if key.endswith('/') else r'(?![\w-])'), SUBJECT, text, flags=re.I)
+        text = re.sub(rf'(?<!{IN_WORD}){IN_WORD}*/{SUBJECT}', SUBJECT, text)
+    for a in also:
+        text = re.sub(rf'(?<![\w-]){re.escape(a)}', SUBJECT, text, flags=re.I)
+    return text
+
+
+def left_out(m):
+    last, past, first = m.rfind(SUBJECT), BARE_YES.match(m).end(), LEAVES_OUT.search(m)
+    return bool(EXCEPTS.search(m) or first and first.start() < last or re.search(rf'{SUBJECT}\s+(?:is\s+|was\s+)?{TAKE}(?<=[dn])\b', m, re.I)
+                or any(x.start() < last for x in THEN_TAKES_BACK.finditer(m, past)))
+
+
 # a refusal that points back at the thing just agreed to: "don't send it", "not that one", "hold this"
-POINTS_BACK = re.compile(r"\b(?:no|not|don'?t|wait|hold|stop)\b(?:\W+[\w']+){0,2}?\W+(?:it|that|this)\b", re.I)
+POINTS_BACK = re.compile(rf"\b{REFUSAL}\b(?:\W+\w+(?:'\w{{1,2}}\b)?){{0,2}}?\W+(?:it|that|this)\b", re.I)
 
 
 def action_words(gate):
@@ -198,7 +237,42 @@ def action_words(gate):
     return tuple(w for w in WORD.findall(name.lower()) if len(w) > 3)
 
 
+# what a message only shows: a line with a > in front, an indented line, words in quotation marks, struck words
+SHOWN = re.compile(r'(?m)^[ \t]*(?:[-*][ \t]*)?>.*$|^(?: {4}|\t).*$|[\u00ab\u201e][^\u00ab\u00bb\u201e\u201c\u201d]*[\u00bb\u201c\u201d]|["\u201c][^"\u201c\u201d]*["\u201d]'
+                   r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)|~~[^~\n]+~~")
+UNCLOSED = re.compile(r'(?m)^[ \t]*["\u201c\u00ab\u201e].*$')
+COMMENT = re.compile(r'(?s)<!--.*?(?:-->|\Z)')
+WHOLLY_QUOTED = re.compile(r"""^\s*(?:["\u201c]([^"\u201c\u201d\n]*)["\u201d]|['\u2018]([^'\u2018\u2019\n]*)['\u2019]|`([^`\n]*)`)\.?\s*$""")
+
+
+def own_words(text, shown=lambda quoted: True):
+    import checks
+    def out(m):
+        return '|' if shown(m[0]) else m[0]
+    text = WHOLLY_QUOTED.sub(lambda m: m[1] or m[2] or m[3] or '', text)
+    text = SHOWN.sub(out, checks.FENCE.sub('|', COMMENT.sub('|', text)))
+    return UNCLOSED.sub(out, text)
+
+
 def verdict(text, key, also=(), action=()):
+    # a refusal counts wherever it stands, a yes only in the person's own words
+    text, name = str(text), str(key).translate(LEVEL)
+    also, action = (tuple(str(w).translate(LEVEL) for w in words) for words in (also, action))
+    said = sentences_say(text, name, also, action)
+    if said != 'yes':
+        return said
+
+    def agrees(quoted):
+        return bool(YES.search(masked(quoted.translate(LEVEL), name, also)))
+    own = re.sub(r'`[^`\n]*`', lambda m: '|' if agrees(m[0]) else m[0], own_words(text, agrees))
+    return said if sentences_say(own, name, also, action) == 'yes' else None
+
+
+def sentences_say(text, key, also, action):
+    text = text.translate(LEVEL)
+    alone = re.compile(rf'{LEAD}(?:for\s+)?{SUBJECT}[\W_]+(?:is\s+)?(?:approved|yes|go ahead)(?:\W+(?:thanks|thank you|please))?[\W_]*', re.I)
+    about = re.compile(rf'{LEAD}(?:for\s+)?{SUBJECT}[\W_]*[:,\u2013\u2014-]\s*', re.I)
+
     def named(s):
         return names(s, key) or described(s, also)
 
@@ -209,13 +283,24 @@ def verdict(text, key, also=(), action=()):
 
     def refuses(s):
         head, terms = (beside(p, key) for p in parts(s))
-        return bool(NO.search(head) or CONDITION.search(head) or NO.search(terms) or OPENS_CONDITION.search(terms))
+        return bool(NO.search(head) or CONDITION.search(head) or NO.search(terms) or OPENS_CONDITION.search(terms) or takes_back(masked(s, key, also)))
+
+    def takes_back(m):
+        # a yes to cancelling or rejecting the subject is a yes when that is the action asked for
+        return left_out(m) or bool(TAKES_BACK.match(m))
+
+    def opens(s):
+        if QUESTION.search(s) or CROSSED.search(s):
+            return False
+        m = masked(s, key, also)
+        first = about.match(m)
+        return bool(AGREES.match(m[first.end():] if first else m) or alone.fullmatch(m))
 
     def agrees(s, after):
-        return bool(YES.search(parts(s)[0])) and not refuses(s) and (named(s) or named(after))
+        return opens(s) and bool(YES.search(parts(s)[0])) and not refuses(s) and (named(s) or named(after) and not QUESTION.search(after) and not ASKS.match(after))
 
     def length(s):
-        return len([w for w in WORD.findall(s.lower()) if not NO.fullmatch(w)])
+        return len([w for w in WORD.findall(s.lower()) if w.strip("'") and not NO.fullmatch(w)])
 
     def elsewhere(s, other):
         # one subject can have several gated actions, so a sentence with none of this one's words may be about another
@@ -228,25 +313,19 @@ def verdict(text, key, also=(), action=()):
         return None
     ours = max((i for i, (s, after) in enumerate(pairs) if action and agrees(s, after) and described(s, action)), default=-1)
     for i, (s, after) in enumerate(pairs):
-        if named(s) and (refuses(s) or ((NO.search(beside(after, key)) or OPENS_CONDITION.search(beside(after, key))) and not elsewhere(s, after))):
+        if named(s) and (refuses(s) or TAKES_IT_BACK.fullmatch(after) or ((NO.search(beside(after, key)) or OPENS_CONDITION.search(beside(after, key))) and not elsewhere(s, after))):
             return 'no'
-        if NO.search(beside(s, key)) and length(s) < ABOUT_SOMETHING and not (i < ours and not described(s, action)):
+        if (NO.search(beside(s, key)) and length(s) < ABOUT_SOMETHING or TAKES_IT_BACK.fullmatch(s)) and not (i < ours and not described(s, action)):
             return 'no'
     if any(agrees(s, after) for s, after in pairs):
         return 'yes'
     return None
 
 
-# what a message only shows: a line with a > in front, an indented line, words in quotation marks
-SHOWN = re.compile(r'(?m)^\s*(?:[-*]\s*)?>.*$|^(?: {4}|\t).*$|["\u201c][^"\u201c\u201d]*["\u201d]' r"|(?<!\w)['\u2018][^'\u2018\u2019\n]*['\u2019](?!\w)")
-
-
 def commit_named(text, key, gate):
     # `<action> ... <review> at <commit>` in the sentence that holds the yes, and nothing looser
-    import checks
     act, found = str(gate).split()[0], set()
-    text = re.sub(r'^\s*["\u201c]([^"\u201c\u201d\n]*)["\u201d]\.?\s*$', r'\1', str(text))
-    text = SHOWN.sub('|', checks.FENCE.sub('|', checks.COMMENT.sub('|', text)))
+    text = own_words(str(text))
     text = re.sub(r'`[^`\n]*`', lambda m: '|' if ' ' in m[0] else m[0], text).lower()
     for s in (s for line in text.split('\n') for s in SENTENCE.split(line) if YES.search(s) and '?' not in s):
         words = re.split(r'(?<![\w#.:-])(merge|validate)(?![\w#-])', s)
@@ -257,7 +336,7 @@ def commit_named(text, key, gate):
     return longest if all(longest.startswith(c) for c in found) else None
 
 
-PATH_IN_TEXT = re.compile(r"""[^\s"'`()\[\]{}<>*,;:]*/[^\s"'`()\[\]{}<>*,;:]*""")
+PATH_IN_TEXT = re.compile(rf"""(?<!{IN_WORD}){IN_WORD}*/{IN_WORD}*""")
 CONTROL_KEYS = {control_label(p) for p in (*CONTROL_FILES, *(f'{d}/x' for d in CONTROL_DIRS))}
 
 
@@ -700,6 +779,8 @@ def check(key, text):
     if said == 'no':
         return 1, (f'no: the gate reads this as a refusal or a condition on {key}, because a sentence naming it, or the one '
                    f'after it on its line, holds a refusal or condition word{tail}')
+    if names(text.translate(LEVEL), key.translate(LEVEL)):
+        return 1, f'none: this text names {key}, but no sentence of its own opens with a yes to it, so it opens nothing{tail}'
     return 1, f'none: nothing in this text names {key}, so it opens nothing{tail}'
 
 
