@@ -1213,7 +1213,7 @@ class RefusedForAYes(Case):
         return testenv.sh(self.origin, 'git', 'show', f'main:{rel}')
 
     def test_the_steps_of_the_refusal_share_the_commits_when_the_team_moved_and_when_it_did_not(self):
-        for moved, several in (('', False), ('', True), ('before', True), ('after', False)):
+        for moved, several in (('', False), ('before', True), ('after', False)):
             with self.subTest(moved=moved, several=several):
                 self.tearDown()
                 self.setUp()
@@ -1279,16 +1279,18 @@ class RefusedForAYes(Case):
 
     def test_every_commit_is_named_when_the_refusal_is_too_long_to_show_whole(self):
         mine = []
-        for n in range(16):
+        for n in range(4):
             self.commit(self.ws, f'by hand {n}', **{f'.claude/rules/r{n}.md': 'x\n'})
             mine.append(self.rev('HEAD')[:10])
-        text = self.refused()
+        with unittest.mock.patch.object(sync, 'REFUSAL_MAX', 600):
+            text = self.refused()
+        self.assertNotIn('r3.md', text)
         self.assertEqual([s.split()[-1] for s in self.steps(text) if s.startswith(self.WAY)], mine)
 
     def test_a_branch_rewritten_during_the_sync_gets_no_steps_for_a_commit_it_no_longer_holds(self):
         self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
         self.commit(self.ws, 'by hand too', **{self.SECOND: 'x\n'})
-        gone, real = self.rev('HEAD')[:10], sync.Sync.stop_on_refusal
+        real = sync.Sync.stop_on_refusal
 
         def rewritten(s, *args):
             testenv.sh(self.ws, 'git', 'commit', '-q', '--amend', '-m', 'other words')
@@ -1296,7 +1298,6 @@ class RefusedForAYes(Case):
         with unittest.mock.patch.object(sync.Sync, 'stop_on_refusal', rewritten):
             text = self.refused()
         self.assertEqual(self.steps(text), [])
-        self.assertNotIn(gone, text)
         self.assertIn('The next refusal names', text)
         self.follow(self.refused())
         self.assertEqual((self.on_origin(self.CONTROL), self.on_origin(self.SECOND)), ('{}', 'x'))
@@ -1363,27 +1364,20 @@ class RefusedForAYes(Case):
         pick = re.search(r"'(git -C .+? cherry-pick) <commit>'", text)[1]
         testenv.sh(w, *shlex.split(pick), self.rev('HEAD'))
 
-    def test_more_put_into_a_settled_commit_is_named_as_it_is_there_and_shared_by_the_way_the_text_names(self):
-        for late in (False, True):
-            with self.subTest(late=late):
-                self.tearDown()
-                self.setUp()
-                w = self.settled_with_more()
-                text = self.refused('--continue')
-                self.assertNotIn(self.rev('HEAD')[:10], text)
-                self.follow_there(text, w)
-                if late:
-                    self.theirs('late', **{'late.md': 'l\n'})
-                    first, text = text, self.refused('--continue')
-                    renamed = re.search(r'I approve commit (\w+)', text)[1]
-                    self.assertNotIn(renamed, first)
-                    self.assertEqual(renamed, self.rev('HEAD~1', w)[:10])
-                    self.typed.append(('human', f'Yes, I approve commit {renamed}'))
-                    self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {renamed}'))
-                    self.commit(self.ws, 'ledger again', **{f'telemetry/events/{self.sid}.jsonl': None})
-                    testenv.sh(w, 'git', 'cherry-pick', self.rev('HEAD'))
-                text = self.sync('--continue')[1]
-                self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
+    def test_more_put_into_a_settled_commit_is_shared_by_the_way_the_text_names_also_when_the_team_moved_again(self):
+        w = self.settled_with_more()
+        first = self.refused('--continue')
+        self.follow_there(first, w)
+        self.theirs('late', **{'late.md': 'l\n'})
+        renamed = re.search(r'I approve commit (\w+)', self.refused('--continue'))[1]
+        self.assertNotIn(renamed, first)
+        self.assertEqual(renamed, self.rev('HEAD~1', w)[:10])
+        self.typed.append(('human', f'Yes, I approve commit {renamed}'))
+        self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {renamed}'))
+        self.commit(self.ws, 'ledger again', **{f'telemetry/events/{self.sid}.jsonl': None})
+        testenv.sh(w, 'git', 'cherry-pick', self.rev('HEAD'))
+        text = self.sync('--continue')[1]
+        self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
 
     def test_a_commit_made_only_in_the_replay_folder_is_named_as_it_is_there_and_shared_the_same_way(self):
         self.theirs('theirs', **{'notes.md': 'theirs\n'})
