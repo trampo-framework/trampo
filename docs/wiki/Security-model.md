@@ -68,15 +68,18 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
   words of a shell command. A matching command waits for a yes.
-- **Control files.** `AGENTS.md` and `CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
-  `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/` and `.claude/skills/`. They decide what the assistant may do, or
-  what every session is told. `AGENTS.md` and `CLAUDE.md` anywhere else, such as in a code repository, are ordinary files, and a yes naming
+- **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
+  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything
+  under `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`,
+  `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/` and `.claude/skills/`.
+  They decide what the assistant may do, what every session is told, or what the runtime starts. A shell write that names
+  one of the added files (`.mcp.json`, `.claude/rules/` and the like) also waits in a code repository, where the file tool writes it freely. These four instruction files anywhere else, such as in a code repository, are ordinary files, and a yes naming
   one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
-  file is named as `.claude/settings.json`. A control folder is named by its path with the slash (`slots/`,
-  `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`) or by the path of the file being changed. The folder's word alone
+  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A control folder is named by its path with the slash (`slots/`,
+  `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,
+  `.claude/rules/`, `.claude/output-styles/`) or by the path of the file being changed. The folder's word alone
   does not count. A skill is named as `skills/<name>`.
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
@@ -459,11 +462,13 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   `exit`, `echo` or `printf` another meaning first.
 - A hook that reads a command is passed by rewording it: quoting, a variable, a wrapper script, a function,
   command substitution, a tool the wiring does not list.
-- A shell write to the workspace's own `AGENTS.md` or `CLAUDE.md` passes the gate hook when the text can't tell which
+- A shell write that names a control folder without its slash (`cp a.md .claude/rules`), or the file from inside its folder
+  (`cd .claude/rules && echo x > n.md`), passes the gate hook; the pre-push check still refuses its commit. Some files the
+  runtime reads are not on the list, such as `.claude/agent-memory/` and `.claude/loop.md`: `core/protocols/gates.md` names them.
+- A shell write to one of the workspace's own four instruction files passes the gate hook when the text can't tell which
   file it is, such as `echo x > "$DIR/CLAUDE.md"`; the pre-push check still refuses its commit. After a `cd` whose path has
   4,096 characters or more and stays long without its `./` and `sub/..`, such a write is refused by the file's name. A file
-  one of them imports or links to, other than `constitution.md`, and the other files the runtime loads (`CLAUDE.local.md`,
-  `.claude/CLAUDE.md`, `.claude/rules/`) change with no yes: a reviewer reads those.
+  one of them imports or links to, other than `constitution.md`, changes with no yes: a reviewer reads those.
 - A control file can still be removed without a yes by a plain `git switch` or `git checkout` to a commit that lacks it (it stays
   in the branch that was left), by the git forms the check does not read (`git merge`, `git pull`, `git rebase`, `git reset --keep`,
   `git stash pop`, `git checkout --no-overlay` and the others in `core/protocols/gates.md`),

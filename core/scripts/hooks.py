@@ -496,7 +496,7 @@ INSTRUCTION_PATH = re.compile(rf'(?i)(?<![^\s;&|<>"\'=(),])[^\s;&|<>"\'=(),]*(?<
 # what a program does to a link it writes onto: opens the file it leads to, or puts another file in its place
 OPENS, REPLACES = ('tee', 'truncate', 'dd', 'curl', 'wget', 'cp'), ('ln', 'mv', 'install', 'rsync', 'sed', 'perl')
 REDIRECT = '\1'
-UNPLACED = ('the path of the folder this command changes to is too long to tell which AGENTS.md or CLAUDE.md it writes. Give `cd` a '
+UNPLACED = ('the path of the folder this command changes to is too long to tell which instruction file (AGENTS.md, CLAUDE.md) it writes. Give `cd` a '
             'short path, or name the file by its full path, and run it again')
 
 
@@ -710,14 +710,18 @@ def control_why(ws, data, cmd, path):
     return why
 
 
+OWN_FILE = "If this is a code repository's own file, write it with the file tool, which tells the two apart. "
+
+
 def label_why(ws, data, cmd, rel, label):
     if approval.skill_problem(label):
         return approval.skill_problem(label)
+    own = OWN_FILE if cmd and label in approval.COMMON_IN_CODE else ''
     if common.storage_of(ws) == 'files':
-        return (f'{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
+        return (f'{own}{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
                 'proposals/<file>.md`, after an approver said yes to that proposal by name')
     why = ask(ws, data, 'control file', label, cmd or '', subject=subject_of_active(ws, data), path=rel or label)
-    return why and (f'{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
+    return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
                     f'{label}{FOLDER_HINT if label.endswith("/") else ""}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
                     f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}')

@@ -105,6 +105,21 @@ class ControlFiles(ControlFilesWorld):
         self.commit(f'add an approver\n\n{trailer}', 'workspace.yaml', self.more_approvers())
         self.assertEqual(self.push().returncode, 0)
 
+    def test_a_file_the_runtime_starts_or_follows_is_pushed_only_with_the_record_of_a_yes(self):
+        for rel, key in (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/launch.json', '.claude/launch.json'),
+                         ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
+                         ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/')):
+            with self.subTest(rel):
+                self.commit('one more setting', rel, '{}\n')
+                r = self.push()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('Approved-by', r.stderr)
+                self.assertIn(rel, r.stderr)
+                testenv.sh(self.ws, 'git', 'reset', '-q', '--hard', 'origin/main')
+                trailer = self.approve(key)
+                self.commit(f'one more setting\n\n{trailer}', rel, '{}\n')
+                self.assertEqual(self.push().returncode, 0)
+
     def test_the_name_must_be_an_approver_in_the_teams_copy_not_one_this_push_adds(self):
         trailer = self.approve('workspace.yaml', by='Sam Okoro')
         self.commit(f'add an approver\n\n{trailer}', 'workspace.yaml', self.more_approvers())
@@ -1460,7 +1475,7 @@ class InstructionFiles(YesOfTheGateHook):
     test_one_message_behind_two_edits_covers_one_commit_and_the_same_words_typed_again_cover_another = None
 
     def test_each_needs_its_own_yes_and_the_same_name_elsewhere_needs_none(self):
-        for name, other in (approval.INSTRUCTIONS, approval.INSTRUCTIONS[::-1]):
+        for name, other in zip(approval.INSTRUCTIONS, approval.INSTRUCTIONS[1:] + approval.INSTRUCTIONS[:1]):
             with self.subTest(name):
                 self.edit('', name)
                 self.refused(f'changes {name}, a control file, and carries no "Approved-by:')

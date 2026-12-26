@@ -6,6 +6,24 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
+### Security
+
+- More files at the top of a workspace are control files, so a session can no longer write or share them without a yes (new):
+  `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json` and everything under `.claude/commands/` and
+  `.claude/workflows/`, since the runtime can start programs or agents from them, and `CLAUDE.local.md`, `.claude/CLAUDE.md` and everything under `.claude/rules/` and `.claude/output-styles/`,
+  since it follows them as instructions. A code repository's own ones are free by the file tool
+  and by git. A shell write that names one waits there too, except `CLAUDE.local.md` and `.claude/CLAUDE.md`, and a
+  refusal for one such file says to use the file tool: the hook reads only text, and each reading that let some through was
+  passed.
+  **Upgrade:** look once at the ones your team already shares. On git, share the changes you have before you upgrade. Afterwards
+  a new change needs an approver's yes naming the file and the `Approved-by` line in its commit, and a commit made before and
+  not pushed yet needs `Yes, I approve commit <commit>` and `prepush.py adopt <workspace> <commit>`. Then commit the session
+  ledger, merge the team branch if it moved, and share with a plain `git push`. Don't use `sync.py` for it, nor the
+  commit it names: it writes the commit again under a new hash, which the yes doesn't cover. On a shared folder they
+  change only through a proposal an approver said yes to; what a session of 0.18.1 or older wrote there stays valid.
+
 ### Added
 
 - A team can choose where lasting facts about a code repository are kept: in the workspace's `memory/`, as now and by default,

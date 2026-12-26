@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -21,11 +22,22 @@ from test_approval import Case, grant  # noqa: E402
 
 CTX = 'mcp__plugin_context-mode_context-mode__ctx_execute'
 
+LOADED = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/launch.json', '.claude/launch.json'),
+          ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
+          ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/'))
+
+OWN_FILE = "If this is a code repository's own file, write it with the file tool, which tells the two apart."
+
 
 class SelfApproval(Case):
     storage = 'files'
     PROPOSAL = 'status: proposed\ntarget: workspace.yaml\nchange: add Sam Okoro under approvers\n'
     NAME = 'proposals/2026-01-05-add-approver.md'
+
+    def test_on_a_shared_folder_too_the_refusal_says_first_how_to_write_a_code_repositorys_own_one(self):
+        why = self.bash('echo x > code/app/.mcp.json')
+        self.assertTrue(why.startswith(OWN_FILE), why)
+        self.assertIn('journal --approval', why)
 
     def forge(self, **fields):
         self.put(self.NAME, self.PROPOSAL)
@@ -190,6 +202,70 @@ class EveryControlPath(Case):
     def test_a_file_tool_on_a_control_directory_waits_too(self):
         for rel in ('slots/tracker.md', 'agents/review.md', '.claude/hooks/gate.py', '.claude/agents/a.md', '.claude/settings.json'):
             self.assertIn('control file', self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}) or '', rel)
+
+    def test_a_file_the_runtime_starts_or_follows_waits_for_a_yes_that_names_it(self):
+        for rel, key in LOADED:
+            write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
+            with self.subTest(rel):
+                self.assertEqual(approval.control_label(rel), key)
+                self.assertEqual(approval.control_label(rel.upper()), key)
+                self.assertIn('control file', self.gate(*write) or 'opened')
+                for cmd in (f'echo x > {rel}', f'cp /tmp/x ./{rel}', f'echo x | tee {self.ws}/{rel}'):
+                    self.assertIn('control file', self.bash(cmd) or 'opened', cmd)
+                self.assertIn('needs a yes', self.gate(*write, ('human', 'Yes, change the settings.')) or 'opened')
+                self.assertIn('needs a yes', self.gate(*write, ('human', f'Yes, change code/app/{rel}.')) or 'opened')
+                self.assertIsNone(self.gate(*write, ('human', f'Yes, change {rel}.')))
+
+    def repositories(self):
+        inside, outside, bound = self.ws / 'code/app', Path(self.tmp.name) / 'shop', Path(self.tmp.name) / 'worker'
+        for top in (inside, outside, bound):
+            (top / 'docs').mkdir(parents=True)
+            testenv.sh(top, 'git', 'init', '-q')
+            for rel, _ in LOADED:
+                (top / rel).parent.mkdir(parents=True, exist_ok=True)
+                (top / rel).write_text('{}')
+        folder = common.config_dir() / 'bound'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / ('0' * 24)).write_text(json.dumps({'worktree': os.path.realpath(bound), 'workspace': str(self.ws), 'item': 'R-1', 'run': 'r'}))
+        self.assertTrue(common.bound_workspace(bound))
+        return inside, outside, bound
+
+    def test_a_code_repositorys_own_one_is_free_to_the_file_tools_and_to_git(self):
+        for top in self.repositories():
+            for rel, _ in LOADED:
+                for tool in ('Write', 'Edit'):
+                    self.assertIsNone(self.gate(tool, {'file_path': str(top / rel), 'content': 'x'}, cwd=top), (tool, rel, top))
+                for cmd in (f'git add {rel}', f'git commit -m "Change it" {rel}', f'git checkout -- {rel}', f'git checkout main -- {rel}', f'git restore {rel}'):
+                    self.assertIsNone(self.bash(cmd, cwd=top), (cmd, top))
+                    self.assertIsNone(self.bash(f'cd {top} && {cmd}'), (cmd, top))
+
+    def test_a_shell_write_that_names_one_waits_whichever_folder_it_is_in(self):
+        inside, _, bound = self.repositories()
+        for top in (inside, bound):
+            for rel, key in LOADED:
+                for cmd in (f'echo x > {rel}', f'cp docs/new {rel}', f'cd docs; echo x > ../{rel}', f'if [ -d nope ]; then\necho go\ncd {top}\nfi\necho x > {rel}',
+                            f'cp docs/new {rel}; cp -R {rel} ../../.claude'):
+                    self.assertIn(f'{key} is a control file', self.bash(cmd, cwd=top) or 'opened', cmd)
+
+    def test_the_refusal_of_a_shell_write_says_first_how_to_write_a_code_repositorys_own_one(self):
+        for rel, key in LOADED:
+            why = self.bash(f'echo x > code/app/{rel}')
+            self.assertTrue(why.startswith(OWN_FILE), why)
+            self.assertLess(why.index(OWN_FILE), why.index(f'{key} is a control file'))
+            self.assertNotIn(OWN_FILE, self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}))
+        self.assertNotIn(OWN_FILE, self.bash('echo x > slots/tracker'))
+
+    def test_the_two_settings_files_are_two_things(self):
+        for rel, other in (('.claude/settings.json', '.claude/settings.local.json'), ('.claude/settings.local.json', '.claude/settings.json')):
+            write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
+            self.assertIn('needs a yes', self.gate(*write, ('human', f'Yes, change {other}.')) or 'opened', rel)
+
+    def test_reading_one_or_writing_a_name_that_only_looks_like_it_needs_no_yes(self):
+        for cmd in ('cat .mcp.json', 'cat .claude/commands/notes.md', 'echo x > my.mcp.json', 'echo x > .mcp.json5', 'echo x > .claude/commands-old/x.md'):
+            self.assertIsNone(self.bash(cmd), cmd)
+        for rel in ('code/app/.mcp.json', 'code/app/.claude/commands/x.md', 'code/app/.claude/settings.local.json', 'docs/commands/x.md',
+                    'code/app/.claude/rules/x.md', 'code/app/.claude/output-styles/x.md', 'docs/rules/x.md'):
+            self.assertIsNone(self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}), rel)
 
     def test_the_labels(self):
         self.assertEqual([approval.control_label(p) for p in ('workspace.yaml', 'slots/a/b.md', '.claude/hooks/x', '.claude/hooks-old/x', 'agents.yaml', 'agents.md', 'code/AGENTS.md')],
