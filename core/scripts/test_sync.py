@@ -1238,6 +1238,38 @@ class RefusedForAYes(Case):
                 self.assertTrue(self.level())
                 self.assertEqual(self.sync()[0], 0)
 
+    def test_a_later_commit_whose_replay_changes_nothing_is_not_named_for_the_one_before_it(self):
+        self.theirs('theirs', **{'notes.md': 'one\ntwo\n', 't.md': 't\n'})
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        mine = self.rev('HEAD')[:10]
+        self.commit(self.ws, 'the same line', **{'notes.md': 'one\ntwo\n'})
+        text = self.refused()
+        self.assertIn('replaying it changes nothing', text)
+        self.assertEqual(set(re.findall(r'I approve commit (\w+)', text)), {mine}, text)
+
+    def test_a_commit_that_only_the_teams_move_makes_a_control_change_goes_on_to_the_push_that_names_the_merge(self):
+        self.theirs('base', **{'docs/foo.md': 'a\nb\nc\nd\n'})
+        testenv.sh(self.ws, 'git', 'pull', '-q')
+        self.commit(self.ws, 'mine', **{'docs/foo.md': 'a\nb\nc\nd\nmine\n'})
+        (self.other / '.claude/rules').mkdir(parents=True)
+        testenv.sh(self.other, 'git', 'mv', 'docs/foo.md', '.claude/rules/foo.md')
+        testenv.sh(self.other, 'git', 'commit', '-qm', 'moved')
+        testenv.sh(self.other, 'git', 'push', '-q')
+        text = self.refused()
+        yes, adopt, *steps, push = self.steps(text)
+        self.typed.append(('human', yes.removeprefix(f'{self.WAY}: ')))
+        self.assertIn('changes no control file', self.gate(adopt))
+        self.assertIn('says that the commit changes no control file, go on with the next step', text)
+        self.follow('\n'.join(f'1. {s}' for s in steps))
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        named = re.search(r'I approve commit (\w+)', r.stderr)[1]
+        self.assertEqual(named, self.rev('HEAD')[:10])
+        self.typed.append(('human', f'Yes, I approve commit {named}'))
+        self.assertIsNone(self.gate(f'python3 -B {HERE}/prepush.py adopt . {named}'))
+        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        testenv.sh(self.ws, *shlex.split(push))
+        self.assertIn('mine', self.on_origin('.claude/rules/foo.md'))
+
     def test_the_sync_still_refuses_a_commit_adopted_in_this_copy_and_names_the_same_one(self):
         self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
         self.theirs('theirs', **{'t.md': 't\n'})
@@ -1344,6 +1376,7 @@ class RefusedForAYes(Case):
     def settled_with_more(self):
         self.theirs('theirs', **{'notes.md': 'theirs\n'})
         self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        self.began = self.rev('HEAD')
         w = self.replay_folder(self.sync()[1])
         testenv.sh(w, 'git', 'sparse-checkout', 'disable')
         (w / 'notes.md').write_text('both\n')
@@ -1360,9 +1393,30 @@ class RefusedForAYes(Case):
         command = shlex.join(['python3', '-B', str(HERE / 'prepush.py'), 'adopt', str(self.ws), named])
         self.assertIsNone(self.gate(command))
         self.assertEqual(subprocess.run(command, shell=True, capture_output=True).returncode, 0)
-        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        ledger = f'telemetry/events/{self.sid}.jsonl'
+        self.commit(self.ws, 'ledger', **{ledger: None})
         pick = re.search(r"'(git -C .+? cherry-pick) <commit>'", text)[1]
-        testenv.sh(w, *shlex.split(pick), self.rev('HEAD'))
+        made = testenv.sh(self.ws, 'git', 'rev-list', '--reverse', f'{self.began}..HEAD', '--', ledger).split()
+        for commit in made if 'every commit of that ledger made since this replay began into the folder, oldest first and none twice' in text else made[-1:]:
+            testenv.sh(w, *shlex.split(pick), commit)
+
+    def test_every_ledger_commit_made_since_the_replay_began_goes_into_the_folder_also_when_the_ledger_was_shared_before(self):
+        for tracked in (False, True):
+            with self.subTest(tracked=tracked):
+                self.tearDown()
+                self.setUp()
+                ledger = f'telemetry/events/{self.sid}.jsonl'
+                if tracked:
+                    self.commit(self.ws, 'ledger before', **{ledger: None})
+                w = self.settled_with_more()
+                text = self.refused('--continue')
+                with (self.ws / ledger).open('a') as f:
+                    f.write('{"ev": "note"}\n')
+                self.commit(self.ws, 'ledger at the end of the turn', **{ledger: None})
+                self.follow_there(text, w)
+                text = self.sync('--continue')[1]
+                self.assertEqual((self.on_origin(self.SECOND), self.on_origin('notes.md')), ('only there', 'both'), text)
+                self.assertEqual(self.on_origin(ledger), (self.ws / ledger).read_text().strip())
 
     def test_more_put_into_a_settled_commit_is_shared_by_the_way_the_text_names_also_when_the_team_moved_again(self):
         w = self.settled_with_more()
@@ -1382,6 +1436,7 @@ class RefusedForAYes(Case):
     def test_a_commit_made_only_in_the_replay_folder_is_named_as_it_is_there_and_shared_the_same_way(self):
         self.theirs('theirs', **{'notes.md': 'theirs\n'})
         self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        self.began = self.rev('HEAD')
         w = self.replay_folder(self.sync()[1])
         (w / 'notes.md').write_text('both\n')
         testenv.sh(w, 'git', 'commit', '-qam', 'mine')

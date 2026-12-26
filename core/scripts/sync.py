@@ -589,6 +589,7 @@ class Sync:
         return ('A yes covers one exact commit, and each sync writes the commits again under new ids, so another sync is refused too. '
                 'The ids named here are those in your own copy, as git log shows them. Settle anything else the check names in a commit '
                 'there, then share from there:\n' + '\n'.join(f'{n}. {step}' for n, step in enumerate(steps, 1)) +
+                '\nWhen adopt says that the commit changes no control file, go on with the next step: the push then names the commit that needs the yes.'
                 f'\nIf the last step is refused because the team branch moved again, repeat from step {len(steps) - 2}.'
                 '\nA merge of two different changes to one control file needs a yes of its own: the refused push names it.')
 
@@ -600,7 +601,8 @@ class Sync:
         if settled:
             w = shlex.quote(str(self.w))
             way = ('\nFor a yes that names a commit: once prepush.py adopt is run for the id above, commit the session ledger in your own copy, '
-                   'take that commit into the folder with the cherry-pick above, then --continue. If the team branch moved meanwhile, the '
+                   'take every commit of that ledger made since this replay began into the folder, oldest first and none twice, with the '
+                   'cherry-pick above, then --continue. If the team branch moved meanwhile, the '
                    'replay gives the commit a new id and the next refusal asks for a yes to that one') if asked else ''
             raise Stop(1, f'{text}A conflict someone settled is in it, so it is kept in {self.w}. Settle what is named above in a commit '
                           f"there ('git -C {w} cherry-pick <commit>' takes one from the branch), then: sync.py {self.ws} --continue  "
