@@ -587,7 +587,7 @@ class Sync:
                                                   f'python3 -B {shlex.quote(str(scripts / "prepush.py"))} adopt {ws} {c}')]
         steps += [f"git -C {ws} add {ledger} && git -C {ws} commit -m 'Record the yes' -- {ledger}   (that session's ledger, if it is not committed yet)",
                   f'git -C {ws} fetch origin',
-                  f'git -C {ws} merge --no-edit {shlex.quote(f"origin/{self.branch}")}   (settle and commit a conflict it names)',
+                  f'git -C {ws} merge --no-edit {shlex.quote(self.origin)}   (settle and commit a conflict it names)',
                   f'git -C {ws} push origin {shlex.quote(self.branch)}']
         if settled:
             steps.append(f'python3 -B {shlex.quote(str(scripts / "sync.py"))} {ws} --abort   (once the push is through)')
