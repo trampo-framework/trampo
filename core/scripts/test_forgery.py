@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,14 +26,18 @@ LOADED = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp
           ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
           ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/'))
 
-IN_ITS_FOLDER = ('echo x > {f}', 'echo x >> "{f}"', "sed -i '' s/a/b/ {f}", 'cp docs/new {f}', 'mv docs/new {f}', 'echo x | tee {f}', 'rm {f}', 'curl -o {f} https://x.invalid/a',
-                 "cat > {f} <<'EOF'\nx\nEOF", "python3 -c \"open('{f}', 'w').write('x')\"")
+OWN_FILE = "If this is a code repository's own file, write it with the file tool, which tells the two apart."
 
 
 class SelfApproval(Case):
     storage = 'files'
     PROPOSAL = 'status: proposed\ntarget: workspace.yaml\nchange: add Sam Okoro under approvers\n'
     NAME = 'proposals/2026-01-05-add-approver.md'
+
+    def test_on_a_shared_folder_too_the_refusal_says_first_how_to_write_a_code_repositorys_own_one(self):
+        why = self.bash('echo x > code/app/.mcp.json')
+        self.assertTrue(why.startswith(OWN_FILE), why)
+        self.assertIn('journal --approval', why)
 
     def forge(self, **fields):
         self.put(self.NAME, self.PROPOSAL)
@@ -227,64 +230,30 @@ class EveryControlPath(Case):
         self.assertTrue(common.bound_workspace(bound))
         return inside, outside, bound
 
-    def test_a_code_repositorys_own_one_is_an_ordinary_file_to_the_shell_too(self):
-        reads_as_secret = lambda cmd, rel: any(w in cmd for w in ('python3', 'curl', 'EOF', 'bash -c')) and rel.endswith('settings.local.json')
-        for top, files in zip(self.repositories(), (LOADED, LOADED[1:2], LOADED[-1:])):
-            for rel, _ in files:
-                for cmd in (*IN_ITS_FOLDER, "python3 - <<'EOF'\nopen('{f}', 'w').write('x')\nEOF"):
-                    if reads_as_secret(cmd, rel):
-                        continue
-                    self.assertIsNone(self.bash(cmd.format(f=rel), cwd=top), (cmd, rel, top))
-                    self.assertIsNone(self.bash(f'cd {top} && {cmd.format(f=rel)}'), (cmd, rel, top))
-                for cmd in (c for c in IN_ITS_FOLDER if not reads_as_secret(c, rel)):
-                    self.assertIsNone(self.bash(cmd.format(f=f'{top}/{rel}')), (cmd, rel, top))
-                if not reads_as_secret('bash -c', rel):
-                    self.assertIsNone(self.bash(f"bash -c 'cd {top} && echo x > {rel}'"), (rel, top))
-                self.assertIsNone(self.bash(f'ls {top}/{rel}; cd {top} && echo x > {rel}'), (rel, top))
+    def test_a_code_repositorys_own_one_is_free_to_the_file_tools_and_to_git(self):
+        for top in self.repositories():
+            for rel, _ in LOADED:
+                for tool in ('Write', 'Edit'):
+                    self.assertIsNone(self.gate(tool, {'file_path': str(top / rel), 'content': 'x'}, cwd=top), (tool, rel, top))
+                for cmd in (f'git add {rel}', f'git commit -m "Change it" {rel}', f'git checkout -- {rel}', f'git checkout main -- {rel}', f'git restore {rel}'):
+                    self.assertIsNone(self.bash(cmd, cwd=top), (cmd, top))
+                    self.assertIsNone(self.bash(f'cd {top} && {cmd}'), (cmd, top))
 
-    def test_a_write_that_may_reach_the_workspaces_own_one_waits_from_a_code_repository_too(self):
-        inside, outside, _ = self.repositories()
-        (outside / 'link').symlink_to(self.ws)
-        for rel, _ in LOADED:
-            folder, name = os.path.split(rel)
-            for cmd in (f'echo x > ../../{rel}', f'cd ../.. && echo x > {rel}', f'echo x > {rel}; cd ../..; echo x > {rel}', f'cd "$X" && echo x > {rel}',
-                        f'cd ../..; bash -c "echo x > {rel}"', f'F={rel}; cd ../..; echo x > $F', f'echo x > "$W/{rel}"',
-                        f'(cd ../.. && echo x > {rel})', f'cd nowhere/at/all; cd {self.ws}; echo x > {rel}', f"cd nowhere || python3 - <<'EOF'\nopen('../../{rel}', 'w')\nEOF", f'cd - ; echo x > {rel}',
-                        f"python3 -c \"import os; os.chdir('../..'); open('{rel}', 'w')\"", f"python3 -c \"open('{self.ws}' + '/{rel}', 'w')\"",
-                        f"python3 -c \"import shutil; shutil.move('{rel}', '../../{folder}')\"", f'ln -s ../.. up; echo x > up/{rel}', f'echo x > {self.ws}/{rel}'):
-                self.assertTrue(self.bash(cmd, cwd=inside), cmd)
-            self.assertIn('control file', self.bash(f'echo x > {outside}/link/{rel}') or 'opened', rel)
+    def test_a_shell_write_that_names_one_waits_whichever_folder_it_is_in(self):
+        inside, _, bound = self.repositories()
+        for top in (inside, bound):
+            for rel, key in LOADED:
+                for cmd in (f'echo x > {rel}', f'cp docs/new {rel}', f'cd docs; echo x > ../{rel}', f'if [ -d nope ]; then\necho go\ncd {top}\nfi\necho x > {rel}',
+                            f'cp docs/new {rel}; cp -R {rel} ../../.claude'):
+                    self.assertIn(f'{key} is a control file', self.bash(cmd, cwd=top) or 'opened', cmd)
 
-    def test_the_name_of_a_folder_on_the_way_is_no_reason_to_wait(self):
-        for folder in ('home/robin/app', 'source/eval', 'parent-portal', 'environment', 'trap/alias.d', 'process.d/resolve', 'xargs'):
-            top = Path(self.tmp.name) / folder
-            top.mkdir(parents=True)
-            for cmd in (f'cd {top} && echo x > .mcp.json', f'echo x > {top}/.claude/rules/tone.md'):
-                self.assertIsNone(self.bash(cmd), cmd)
-
-    def test_a_long_text_written_to_a_code_repositorys_own_one_passes(self):
-        inside = self.repositories()[0]
-        self.assertIsNone(self.bash("cat > .claude/rules/tone.md <<'EOF'\n" + 'Keep .claude/rules/ short.\n' * 3000 + 'EOF', cwd=inside))
-
-    def test_a_folder_changed_in_another_way_keeps_the_wait(self):
-        inside = self.repositories()[0]
-        for cmd in ('Set-Location ../..; "x" > .mcp.json', 'sl ../..; echo x > .mcp.json', 'pushd ../..; echo x > .mcp.json', 'cd ../..; false && cd /tmp; echo x > .mcp.json', 'cd ../..; true || cd /tmp && echo x > .mcp.json',
-                    'cd ../..; false && cd /tmp && ls || echo x > .mcp.json', 'cd ../..; if false; then cd /tmp; fi; echo x > .mcp.json', 'cd ../..; false && { cd /tmp; }; echo x > .mcp.json', "cd ../..\npython3 - <<'X'\nopen('.mcp.json', 'w')\nX\ncd /tmp && ls",
-                    'cd ../..; cd docs & echo x > .mcp.json', 'eval "cd ../.."; echo x > .mcp.json',
-                    'source ./up.sh; echo x > .mcp.json', '. ./up.sh; echo x > .mcp.json', "bash <<'EOF'\ncd ../..\necho x > .mcp.json\nEOF", 'env -C ../.. tee .mcp.json', 'env -C../.. tee .mcp.json',
-                    'python3 -c "open(\'../\' * 2 + \'.mcp.json\', \'w\')"',
-                    'python3 -c "from pathlib import Path; (Path.cwd().parents[1] / \'.mcp.json\').write_text(\'x\')"',
-                    'python3 -c "import os; os.system(\'cd ../.. && echo x > .mcp.json\')"',
-                    'node -e "process.chdir(\'../..\'); fs.writeFileSync(\'.mcp.json\', \'x\')"', "perl -e 'chdir \"../..\"; open(F, \">.mcp.json\")'"):
-            self.assertIn('control file', self.bash(cmd, cwd=inside) or 'opened', cmd)
-
-    def test_a_long_line_of_these_names_is_judged_in_time(self):
-        self.repositories()
-        for names in (50, 20000):
-            cmd = 'cd code/app && cp ' + ' '.join(f'.claude/rules/r{n}.md' for n in range(names)) + ' .claude/rules/'
-            start = time.monotonic()
-            self.bash(cmd)
-            self.assertLess(time.monotonic() - start, 8, names)
+    def test_the_refusal_of_a_shell_write_says_first_how_to_write_a_code_repositorys_own_one(self):
+        for rel, key in LOADED:
+            why = self.bash(f'echo x > code/app/{rel}')
+            self.assertTrue(why.startswith(OWN_FILE), why)
+            self.assertLess(why.index(OWN_FILE), why.index(f'{key} is a control file'))
+            self.assertNotIn(OWN_FILE, self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}))
+        self.assertNotIn(OWN_FILE, self.bash('echo x > slots/tracker'))
 
     def test_the_two_settings_files_are_two_things(self):
         for rel, other in (('.claude/settings.json', '.claude/settings.local.json'), ('.claude/settings.local.json', '.claude/settings.json')):

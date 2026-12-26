@@ -537,57 +537,6 @@ def instruction_writes(ws, cmd, cwd, read=shellread.placed_within):
     return [labels - {None} for labels in out if labels != {None}]
 
 
-# what can move a write to a folder the words of the command do not show
-MOVES_THE_FOLDER = re.compile(r'(?<!\S)-\w*(?:(?-i:C)\b|\.\.)|--(?:git-dir|work-tree|directory|chdir|cwd)\b|GIT_(?:DIR|WORK_TREE)|\b(?:chdir|environ|getcwd|getenv|argv|expanduser'
-                              r'|dirname|abspath|realpath|symlink)\b|\bprocess\.(?:cwd|env)|\bcwd\b\W|\.parents?\b|\b(?:home|resolve)\(|[*+]\s*[\'"]|[\'"]\s*[*+]'
-                              r'|(?<![\w./-])(?:xargs|parallel|eval|source|trap|alias|pushd|popd|sl|\.)(?=\s)|\b(?:set|push|pop)-location\b|\bcd\s+-(?:\s|;|$)|\bcd\b[^;&|\n]*&(?!&)'
-                              r'|&&\s*cd\b[^;\n]*(?:[;\n]|\|\|)|(?:\|\||\b(?:then|else|do)|\{)\s*cd\b', re.I)
-PLAIN_PATH = re.compile(r'[^$`{}*?\[\]~]+')
-PATH_WORDS = re.compile(r'[^\s;&|<>"\'=(),]+')
-# a hook that runs out of time lets the call through, so a line with more to compare keeps its refusal
-MOST_COMPARED = 3000
-
-
-def only_elsewhere(ws, cmd, cwd, label):
-    # true only when the text shows for every mention that it is not the workspace's own file
-    shell, bodies = shellread.split_heredocs(cmd)
-    text = '\n'.join([shell, *bodies])
-    bare, name = re.sub(r'[\\"\']', '', text).casefold(), label.casefold()
-    if MOVES_THE_FOLDER.search(text) or not os.path.isabs(cwd) or bare.count(name) * len(bare.split()) > MOST_COMPARED:
-        return False
-    line = re.sub(r'[&<]?>+[|&]?(?!\()', f' {REDIRECT} ', shellread.joined_outputs_split(shell) + shellread.downloads_spelled_out(shell))
-    placed = shellread.placed_within(line, cwd)
-    # the text does not say which command reads a heredoc
-    readers = dict.fromkeys(folder for folder, toks in placed if toks[:1] != ['cd']) or [cwd]
-    placed += [(folder, [body]) for folder in readers for body in bodies]
-    stayed = [(folder, toks) for folder, toks in shellread.placed_if_cd_fails(line, cwd) if folder is not None]
-    stayed += [(folder, [body]) for folder in dict.fromkeys(folder for folder, _ in stayed) for body in bodies]
-    links = len([toks for _, toks in placed if toks[:1] != ['cd']]) > 1 and re.search(r'\bln\b', text)
-    seen = 0
-
-    def is_own(path):
-        return any(approval.control_at(ws, p + end) for p in {os.path.normpath(path), os.path.realpath(path)} for end in ('', '/x'))
-    for counts, folder, toks in [(True, *found) for found in placed] + [(False, *found) for found in stayed]:
-        given = set(shellread.texts_to_run(toks))
-        words = [w for t in toks if t not in given for w in PATH_WORDS.findall(t)]
-        named = [w for w in words if name in w.casefold()]
-        if not named:
-            continue
-        kept_for_later = any(re.match(r'\w+=', t) and name in t.casefold() for t in toks)
-        climbs = sum(set(w) <= {'.', '/'} and '..' in w for w in words)
-        moved_inside = any(re.search(r'\bcd\s', t) and t not in given for t in toks)
-        if links or kept_for_later or moved_inside or climbs > 1 or not folder or not PLAIN_PATH.fullmatch(folder) or shellread.too_long(folder):
-            return False
-        for word in named:
-            if not PLAIN_PATH.fullmatch(word) or os.path.dirname(word[:word.casefold().index(name) + 1]) == '/':
-                return False
-            into = [os.path.join(folder, w, kept) for w in words for kept in (word, os.path.basename(word.rstrip('/'))) if not os.path.isabs(kept)]
-            if any(is_own(path) for path in (os.path.join(folder, word), *into)):
-                return False
-            seen += counts * word.casefold().count(name)
-    return seen >= bare.count(name)
-
-
 REMOVERS = ('rm', 'rmdir', 'unlink', 'mv', 'git rm', 'git mv')
 INTO = {'-t', '--target-directory'}
 
@@ -699,10 +648,8 @@ def written_controls(ws, cmd, cwd=None):
     if any(UNPLACED in labels for labels in instructions + stayed):
         return set(), UNPLACED
     removed, taken = guarded(ws, 'removed_controls', lambda: removed_controls(ws, cmd, str(cwd or ws))) or ((), ())
-    whole, cmd = cmd, shellread.write_texts(cmd)
-    named = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}
-    named -= {l for l in named.intersection(approval.COMMON_IN_CODE) if guarded(ws, 'only_elsewhere', lambda: only_elsewhere(ws, whole, str(cwd or ws), l))}
-    labels = named.union(*instructions, *stayed, removed)
+    cmd = shellread.write_texts(cmd)
+    labels = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
     for path in shellread.written_among(cmd, {m.group(0) for m in SKILL_PATH.finditer(cmd)}, SKILLS):
         if '..' in path.split('/'):
             return labels, f'{shown(path, 80)} reaches a skill through "..": name the skill\'s own path'
@@ -763,14 +710,18 @@ def control_why(ws, data, cmd, path):
     return why
 
 
+OWN_FILE = "If this is a code repository's own file, write it with the file tool, which tells the two apart. "
+
+
 def label_why(ws, data, cmd, rel, label):
     if approval.skill_problem(label):
         return approval.skill_problem(label)
+    own = OWN_FILE if cmd and label in approval.COMMON_IN_CODE else ''
     if common.storage_of(ws) == 'files':
-        return (f'{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
+        return (f'{own}{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
                 'proposals/<file>.md`, after an approver said yes to that proposal by name')
     why = ask(ws, data, 'control file', label, cmd or '', subject=subject_of_active(ws, data), path=rel or label)
-    return why and (f'{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
+    return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
                     f'{label}{FOLDER_HINT if label.endswith("/") else ""}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
                     f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}')

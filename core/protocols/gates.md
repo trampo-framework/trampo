@@ -26,10 +26,10 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   or `rm` first), and both when the text can't tell (a script's write call, `cp -a`). A link to a file no yes names is
   asked about by its own name.
 - **`.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json` and the folders `.claude/commands/`, `.claude/workflows/`,
-  `.claude/rules/` and `.claude/output-styles/` count at the workspace's top only, too.** A code repository's own ones are
-  ordinary files. Here a shell command that leaves a doubt waits: it passes only when its text shows that each mention is
-  another folder's file. So a write in a code repository can still be asked about, such as one after `cd "$DIR"`, with
-  `git -C`, or in a script that builds its path. Write the path out, or use the file tool.
+  `.claude/rules/` and `.claude/output-styles/` count at the workspace's top only, too, but the shell asks everywhere.** A code
+  repository's own ones are free by the file tool and by `git add`, `commit`, `checkout` and `restore`. A shell write that names
+  one waits, whichever folder it is in: the hook reads the command's text, and each reading that let some through was passed.
+  The refusal says to use the file tool for a code repository's own file. A yes is only for the workspace's.
 - **Not on the list, though the runtime reads them:** `.claude/agent-memory/`, `.claude/loop.md`, `.claude/scheduled_tasks.json`,
   instruction files in a subfolder, a file that a listed one imports, and a script that a listed one starts. They change with
   no yes, so a reviewer reads them.
@@ -376,7 +376,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
   control file written any other way. What an earlier version's session journaled before the file was on the list stays
   valid: an `AGENTS.md` or `CLAUDE.md` of 0.12.0 or older, and of 0.18.1 or older `CLAUDE.local.md`, `.claude/CLAUDE.md`,
   `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and files under `.claude/commands/`, `.claude/workflows/`,
-  `.claude/rules/` and `.claude/output-styles/`.
+  `.claude/rules/` and `.claude/output-styles/`. That holds for the whole session, also after an upgrade in the middle of it.
 
 ## Which workspace a call answers to
 
