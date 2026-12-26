@@ -83,7 +83,7 @@ flowchart TD
 - `core/protocols/`: `read.md`, `write.md`, `gates.md`, `slots.md`.
 - `core/skills/`: `setup`, `session`, `readiness`, `retro`, `doctor`, `report-issue`, `propose`; `core/templates/readiness.md` is the readiness record, and `core/templates/memory-in-repository.md` the paragraph for a team that keeps facts about a code repository in that repository.
 - `core/hooks/hooks.json` and `core/scripts/hooks.py`: the gate, the prompt counter, the start steps, the two stop
-  checks.
+  checks. `core/scripts/compiled.py` keeps their modules compiled between calls.
 - `core/scripts/`: `event.py` (the ledger and, on shared folders, the journal), `approval.py` (how a yes is read),
   `prepush.py` (the boundary on git), `sync.py`, `slot.py`, `doctor.py`, `upgrade.py`, `report_issue.py`, `mask.py`, `telemetry.py` (opt-in counts to the team's own collector), `memory_review.py`, `untrusted.py`.
 - `modules/`: the parts a team adds to the core.

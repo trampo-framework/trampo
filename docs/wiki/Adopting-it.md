@@ -206,6 +206,10 @@ prompt: the cleared session has a new id, so nothing says which version it ran b
 When a workspace isn't reached in the time the hook has, the next prompts try again. After three tries the session names it and
 says to start a new session, which puts the check in. A session start says the same of a workspace it doesn't reach.
 
+The first hooks after an install or an update write their compiled modules into the plugin's own folder, and later calls are
+faster for it. Nobody has to do anything for that, nothing is written in the workspace, and the files go when that version's
+folder is removed.
+
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
@@ -222,7 +226,7 @@ move it when you can reload them. A worker keeps the version it was dispatched w
 leaves the link as it was when: the link is a file or a folder, points to something that is no Trampo folder or is
 inside the workspace; a sync replay waits to be continued or dropped; the `python3` on `PATH` is older than 3.12; or
 its own folder is not whole. For that it reads what the folder itself names: the list of hooks and each program in it, the push
-check, every skill folder, and the version in each part. The refusal says what is missing. The move is one step, but a hook that
+check, `compiled.py`, every skill folder, and the version in each part. The refusal says what is missing. The move is one step, but a hook that
 starts in that very instant may fail to find the folder, so move the link while the sessions are idle. The same command from the older folder is the way back. 0.14.0 and
 earlier don't have it: there a person types the `ln -sfn` line it printed at the move.
 

@@ -705,7 +705,7 @@ class Whole(Case):
         self.assertEqual(everything(self.new), held)
 
     def test_each_thing_that_is_missing_is_named_and_the_link_stays(self):
-        for rel in ('core/hooks/hooks.json', 'core/scripts/hooks.py', 'core/scripts/prepush.py', 'core/skills', 'modules/mode-run',
+        for rel in ('core/hooks/hooks.json', 'core/scripts/hooks.py', 'core/scripts/compiled.py', 'core/scripts/prepush.py', 'core/skills', 'modules/mode-run',
                     'core/skills/session/SKILL.md', 'modules/mode-card/module.md'):
             with self.subTest(rel):
                 aside = (self.new / rel).rename(self.top / 'aside')
@@ -716,6 +716,7 @@ class Whole(Case):
     def test_what_is_there_and_does_not_work_is_named(self):
         for rel, text, *words in (('core/hooks/hooks.json', '{', 'hooks.json'), ('core/hooks/hooks.json', '{"hooks": {}}', 'names no hook'),
                                   ('core/scripts/pushcheck.py', 'import nowhere_at_all', 'does not load', 'nowhere_at_all'),
+                                  ('core/scripts/compiled.py', 'def keep(', 'core/scripts/compiled.py does not load'),
                                   ('modules/mode-run/module.md', '---\nversion: 0.0.1\n---\n', 'modules/mode-run/module.md', '0.0.1'),
                                   ('core/upgrades/99.0.0.json', '[]', '99.0.0'),
                                   ('.claude-plugin/plugin.json', json.dumps({'name': 'trampo', 'version': testenv.VERSION}), 'plugin.json')):
