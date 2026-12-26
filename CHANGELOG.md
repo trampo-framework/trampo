@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A refusal of `sync.py` that asks for a yes naming a commit can now be followed to the end (issue #444). It named the commit
+  under the id that one sync had given it, so each new sync was refused again and named another one. It now names the commit in
+  your own copy, as `git log` shows it, and lists the steps as commands: the yes, `prepush.py adopt`, the commit of the ledger,
+  the merge of the team branch and a plain `git push`. What a yes covers and what the push check accepts are as before.
+  **Upgrade:** nothing to do. When a sync was refused this way before, run it once more and follow the steps it prints.
+
 ## [0.19.0] - 2026-12-26
 
 ### Security

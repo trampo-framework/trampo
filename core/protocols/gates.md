@@ -373,8 +373,9 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch need nothing. A commit made before the upgrade and not pushed yet is refused at the push, and the refusal
   spells out the way: an approver types `Yes, I approve commit <commit>` in a session, `prepush.py adopt <workspace>
   <commit>` is run, and the session ledger that holds the yes is committed and pushed with it. Push with a plain `git push`,
-  after merging the team branch if it moved. `<commit>` is the one in your own copy, as `git log` shows it: `sync.py`
-  writes it again under a new hash, which the yes doesn't cover, so its refusal names another commit each time.
+  after merging the team branch if it moved. `<commit>` is the one in your own copy, as `git log` shows it. `sync.py`
+  writes it again under a new hash, which the yes doesn't cover, so it is refused however often you run it. Its refusal
+  names the commit in your own copy and lists these steps as commands.
 - **storage: files.** The file changes only through `event.py journal --approval proposals/<file>.md`, after an
   approver said yes to that proposal by name; the proposal lists the file under `target:`. The health check fails a
   control file written any other way. What an earlier version's session journaled before the file was on the list stays

@@ -5,6 +5,8 @@ import io
 import json
 import os
 import random
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -19,7 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
+import event  # noqa: E402
 import hooks  # noqa: E402
+import prepush  # noqa: E402
 import sync  # noqa: E402
 
 
@@ -1162,6 +1166,163 @@ class PutBack(Case):
     def test_what_was_not_set_aside_yet_names_no_copy(self):
         text = self.sync_with('restore')
         self.assertNotIn('put back', text)
+
+
+class RefusedForAYes(Case):
+    replay_folder = Accounted.replay_folder
+    CONTROL, SECOND = '.mcp.json', 'CLAUDE.md'
+    WAY = 'an approver types in a session'
+
+    def setUp(self):
+        super().setUp()
+        prepush.install(self.ws)
+        self.sitting, self.typed = f'{Path(self.tmp.name).name}-adopt', []
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'adhoc', '--subject', 'tidy-up', '--session', self.sitting])
+        self.sid = common.active(self.ws, self.sitting)[0]
+
+    def refused(self, *mode):
+        code, text = self.sync(*mode)
+        self.assertEqual(code, 1, text)
+        self.assertIn('push refused, nothing was sent', text)
+        return text
+
+    def steps(self, text):
+        return re.findall(r'(?m)^\d+\. (.+)$', text)
+
+    def gate(self, command):
+        return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(self.ws), 'session_id': self.sitting,
+                               'transcript_path': testenv.sitting(self.ws, self.sitting, *self.typed)})
+
+    def follow(self, text, settle=None):
+        for step in self.steps(text):
+            if step.startswith(self.WAY):
+                self.typed.append(('human', step.removeprefix(f'{self.WAY}: ')))
+                continue
+            command = step.partition('   (')[0].replace('<sid>', self.sid)
+            self.assertIsNone(self.gate(command), command)
+            r = subprocess.run(command, shell=True, cwd=self.tmp.name, capture_output=True, text=True)
+            if r.returncode and settle and ' merge ' in command:
+                settle()
+                continue
+            self.assertEqual(r.returncode, 0, f'{command}\n{r.stdout}{r.stderr}')
+
+    def on_origin(self, rel):
+        return testenv.sh(self.origin, 'git', 'show', f'main:{rel}')
+
+    def test_the_steps_of_the_refusal_share_the_commits_when_the_team_moved_and_when_it_did_not(self):
+        for moved, several in (('', False), ('', True), ('before', True), ('after', False)):
+            with self.subTest(moved=moved, several=several):
+                self.tearDown()
+                self.setUp()
+                self.commit(self.ws, 'before', **{'b.md': 'b\n'})
+                self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+                mine = [self.rev('HEAD')[:10]]
+                self.commit(self.ws, 'between', **{'c.md': 'c\n'})
+                if several:
+                    self.commit(self.ws, 'by hand too', **{self.SECOND: 'x\n'})
+                    mine.append(self.rev('HEAD')[:10])
+                self.commit(self.ws, 'last', **{'d.md': 'd\n'})
+                if moved == 'before':
+                    self.theirs('theirs', **{'t.md': 't\n'})
+                tip = self.rev('HEAD')
+                text = self.refused()
+                self.assertEqual(list(dict.fromkeys(re.findall(r'I approve commit (\w+)', text))), mine, text)
+                self.assertEqual(self.rev('HEAD'), tip)
+                if moved == 'after':
+                    self.theirs('theirs', **{'t.md': 't\n'})
+                self.follow(text)
+                self.assertEqual([self.on_origin(f) for f in ('b.md', self.CONTROL, 'c.md', 'd.md')], ['b', '{}', 'c', 'd'])
+                self.assertTrue(self.level())
+                self.assertEqual(self.sync()[0], 0)
+
+    def test_the_sync_still_refuses_a_commit_adopted_in_this_copy_and_names_the_same_one(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        self.theirs('theirs', **{'t.md': 't\n'})
+        before, first = self.rev('refs/heads/main', self.origin), self.refused()
+        self.follow('\n'.join(l for l in first.splitlines() if ' push ' not in l and ' merge ' not in l))
+        again = self.refused()
+        self.assertEqual(self.steps(again), self.steps(first))
+        self.assertEqual(self.rev('refs/heads/main', self.origin), before)
+        self.follow('\n'.join(l for l in again.splitlines() if ' commit -m ' not in l))
+        self.assertEqual(self.on_origin(self.CONTROL), '{}')
+
+    def test_a_second_change_nobody_approved_is_still_refused_at_the_last_step(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        text = self.refused()
+        self.commit(self.ws, 'by hand later', **{self.SECOND: 'x\n'})
+        *steps, push = self.steps(text)
+        self.follow('\n'.join(f'1. {s}' for s in steps))
+        r = subprocess.run(shlex.split(push), capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.SECOND, r.stderr)
+        self.assertNotIn(self.WAY, r.stderr)
+
+    def test_a_commit_changed_after_the_yes_is_still_refused(self):
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        *steps, push = self.steps(self.refused())
+        testenv.sh(self.ws, 'git', 'commit', '-q', '--amend', '-m', 'by hand, other words')
+        self.typed.append(('human', steps[0].removeprefix(f'{self.WAY}: ')))
+        self.assertIsNone(self.gate(steps[1]))
+        self.commit(self.ws, 'ledger', **{f'telemetry/events/{self.sid}.jsonl': None})
+        self.assertNotEqual(subprocess.run(shlex.split(push), capture_output=True).returncode, 0)
+
+    def test_a_refusal_for_another_reason_reads_as_before(self):
+        self.commit(self.ws, 'claim', **{'memory/shared/x.md': '## The export job is enabled\n\nIt runs.\n'})
+        text = self.refused()
+        self.assertIn('claims live state', text)
+        self.assertTrue(text.rstrip('\n').endswith('The commits of this replay were not shared. They are still on the branch. Settle what is named above, '
+                                      f'commit, then run sync.py {self.ws.resolve()} again'), text)
+        self.assertEqual(self.steps(text), [])
+
+    def test_every_commit_is_named_when_the_refusal_is_too_long_to_show_whole(self):
+        mine = []
+        for n in range(16):
+            self.commit(self.ws, f'by hand {n}', **{f'.claude/rules/r{n}.md': 'x\n'})
+            mine.append(self.rev('HEAD')[:10])
+        text = self.refused()
+        self.assertEqual([s.split()[-1] for s in self.steps(text) if s.startswith(self.WAY)], mine)
+
+    def settled_conflict(self):
+        self.theirs('theirs', **{'notes.md': 'theirs\n'})
+        self.commit(self.ws, 'by hand', **{self.CONTROL: '{}\n'})
+        mine = self.rev('HEAD')[:10]
+        self.commit(self.ws, 'mine', **{'notes.md': 'mine\n'})
+        w = self.replay_folder(self.sync()[1])
+        (w / 'notes.md').write_text('both\n')
+        testenv.sh(w, 'git', 'add', 'notes.md')
+        return w, mine
+
+    def test_the_steps_share_the_commits_of_a_replay_that_holds_a_settled_conflict(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                self.tearDown()
+                self.setUp()
+                w, mine = self.settled_conflict()
+                if late:
+                    self.theirs('late', **{'late.md': 'l\n'})
+                text = self.refused('--continue')
+                self.assertEqual(set(re.findall(r'I approve commit (\w+)', text)), {mine}, text)
+                self.assertTrue(w.is_dir())
+
+                def settle():
+                    (self.ws / 'notes.md').write_text((w / 'notes.md').read_text())
+                    testenv.sh(self.ws, 'git', 'add', 'notes.md')
+                    testenv.sh(self.ws, 'git', 'commit', '-q', '--no-edit')
+                self.follow(text, settle)
+                self.assertEqual((self.on_origin(self.CONTROL), self.on_origin('notes.md'), w.exists()), ('{}', 'both', False))
+                self.assertEqual(self.sync()[0], 0)
+
+    def test_a_change_made_only_in_the_replay_folder_is_named_as_it_is_there(self):
+        w, _ = self.settled_conflict()
+        testenv.sh(w, 'git', 'commit', '-q', '-m', 'mine')
+        self.refused('--continue')
+        testenv.sh(w, 'git', 'sparse-checkout', 'disable')
+        self.commit(w, 'control only there', **{self.SECOND: 'x\n'})
+        text = self.refused('--continue')
+        self.assertIn(f'I approve commit {self.rev("HEAD", w)[:10]}', text)
+        self.assertIn('A conflict someone settled is in it', text)
+        self.assertEqual(self.steps(text), [])
 
 
 class Push(Case):

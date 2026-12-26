@@ -16,7 +16,9 @@ While another sync runs, this one waits up to 60 seconds for it to end, says so 
 --no-wait do not wait.
 
 A push that is refused while origin did not move is not tried again. Its text is shown once and the replay is removed:
-settle it, commit, sync again. A replay that holds a conflict someone settled is kept until --continue or --abort.
+settle it, commit, sync again. When it asks for a yes that names a commit, the text gives the steps that share it from
+this checkout with a plain git push, since each sync gives the commit a new id and the yes covers one id.
+A replay that holds a conflict someone settled is kept until --continue or --abort.
 Commits that land on the branch during a sync are sent by the same call, up to 4 rounds, unless it settled a conflict or
 set a commit aside: then it names what it shared and exits 1, and the next sync sends the rest.
 
@@ -47,6 +49,7 @@ PUSH_ATTEMPTS = 3
 ROUNDS = 4
 WAIT_SECONDS, GUARD_SECONDS, POLL = 60, 2, .5
 REFUSAL_MAX = 4000
+ADOPTS = re.compile(r'prepush\.py adopt <workspace> ([0-9a-f]{10})\b')
 # the session start's own --abort: it leaves a replay that holds what a person settled
 DROP_UNSETTLED = '--drop-unsettled'
 EVENT_LOGS = 'telemetry/events/*.jsonl'
@@ -190,6 +193,7 @@ class Sync:
         self.carry, self.keep, self.picking = None, None, False
         self.covered, self.mine = {}, {}
         self.todo, self.at, self.moved, self.asked, self.stranding = None, '', None, '', False
+        self.made = {}
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
     def fetch(self):
@@ -251,6 +255,7 @@ class Sync:
             self.w, self.start = Path(pairs['worktree']) if pairs.get('worktree') else None, pairs.get('head', '')
             self.picking = pairs.get('picking') == 'yes'
             self.todo, self.at = pairs['todo'].split() if 'todo' in pairs else None, pairs.get('at', '')
+            self.made = dict(p.split(':') for p in pairs.get('made', '').split())
             self.asked, self.stranding = pairs.get('asked', ''), pairs.get('strand') == 'yes'
             # an older sync did not record it, and what may be a person's is kept
             self.by_hand = pairs.get('by_hand', 'no' if self.stranding else 'yes') == 'yes'
@@ -258,7 +263,7 @@ class Sync:
     def save(self):
         new = self.state.with_name(f'{NAME}.new')
         new.write_text(f'worktree={self.w}\nhead={self.start}\npicking=yes\nat={self.at}\ntodo={" ".join(self.todo)}\n'
-                       f'asked={self.asked}\nstrand={"yes" if self.strand else "no"}\nby_hand={"yes" if self.by_hand else "no"}\n')
+                       f'made={" ".join(map(":".join, self.made.items()))}\nasked={self.asked}\nstrand={"yes" if self.strand else "no"}\nby_hand={"yes" if self.by_hand else "no"}\n')
         os.replace(new, self.state)
 
     def remove_worktree(self):
@@ -450,8 +455,10 @@ class Sync:
         return (self.git_dir() / 'CHERRY_PICK_HEAD').exists()
 
     def settled(self):
-        self.todo.pop(0)
+        c, before = self.todo.pop(0), self.at
         self.at = self.head(self.w)
+        if self.at != before:
+            self.made[self.at] = self.made.get(c, c)
         self.save()
         if self.picking_now():
             self.undo(out)
@@ -549,7 +556,8 @@ class Sync:
             r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True)
             if r.returncode == 0:
                 return
-            text = (r.stderr + r.stdout).decode('utf-8', 'replace').strip()[:REFUSAL_MAX]
+            text, adopt = self.in_own_names((r.stderr + r.stdout).decode('utf-8', 'replace').strip())
+            text = text[:REFUSAL_MAX]
             try:
                 self.fetch()
             except Stop as e:
@@ -559,16 +567,44 @@ class Sync:
             if self.is_in(head, self.origin):
                 return
             if self.is_in(self.origin, head):
-                self.stop_on_refusal(f'push rejected, and {self.origin} had not moved', text)
+                self.stop_on_refusal(f'push rejected, and {self.origin} had not moved', text, adopt)
             if attempt == PUSH_ATTEMPTS:
-                self.stop_on_refusal(f'push rejected {attempt} times, and {self.origin} moved each time', text)
+                self.stop_on_refusal(f'push rejected {attempt} times, and {self.origin} moved each time', text, adopt)
             say(f'origin moved during the push; replaying again (attempt {attempt + 1})')
             # after --continue the worktree's commits hold what a person settled; the local ones do not
             self.begin(self.to_send(self.start if self.local else self.head(self.w)))
 
-    def stop_on_refusal(self, why, text):
+    def in_own_names(self, text):
+        # a yes covers one exact commit, and only the one on the branch keeps its id until it is pushed
+        named, own = dict.fromkeys(ADOPTS.findall(text)), {new[:10]: c for new, c in self.made.items()}
+        if not named or not all(n in own and self.is_in(own[n], 'HEAD') for n in named):
+            return text, []
+        return re.sub(r'\b[0-9a-f]{10}\b', lambda m: own.get(m[0], m[0])[:10], text), list(dict.fromkeys(own[n][:10] for n in named))
+
+    def way_to_share(self, adopt, settled):
+        ws, scripts, ledger = shlex.quote(str(self.ws)), Path(__file__).resolve().parent, 'telemetry/events/<sid>.jsonl'
+        steps = [step for c in adopt for step in (f'an approver types in a session: Yes, I approve commit {c}',
+                                                  f'python3 -B {shlex.quote(str(scripts / "prepush.py"))} adopt {ws} {c}')]
+        steps += [f"git -C {ws} add {ledger} && git -C {ws} commit -m 'Record the yes' -- {ledger}   (that session's ledger, if it is not committed yet)",
+                  f'git -C {ws} fetch origin',
+                  f'git -C {ws} merge --no-edit {shlex.quote(f"origin/{self.branch}")}   (settle and commit a conflict it names)',
+                  f'git -C {ws} push origin {shlex.quote(self.branch)}']
+        if settled:
+            steps.append(f'python3 -B {shlex.quote(str(scripts / "sync.py"))} {ws} --abort   (once the push is through)')
+        return ('A yes covers one exact commit, and each sync writes the commits again under new ids, so another sync is refused too. '
+                'The ids named here are those in your own copy, as git log shows them. Settle anything else the check names in a commit '
+                'there, then share from there:\n' + '\n'.join(f'{n}. {step}' for n, step in enumerate(steps, 1)))
+
+    def stop_on_refusal(self, why, text, adopt):
         text = f'{why}:\n{text}\nThe commits of this replay were not shared. '
-        if self.by_hand or self.head(self.w) != self.at:
+        settled = self.by_hand or self.head(self.w) != self.at
+        if adopt:
+            kept = (f'The conflict someone settled is kept in {self.w}: the merge below can ask about it again, and the last step drops that '
+                    'folder with any commit made only there, so take over what you need first. ') if settled else ''
+            if not settled:
+                self.remove_worktree()
+            raise Stop(1, f'{text}They are still on the branch. {kept}{self.way_to_share(adopt, settled)}')
+        if settled:
             w = shlex.quote(str(self.w))
             raise Stop(1, f'{text}A conflict someone settled is in it, so it is kept in {self.w}. Settle what is named above in a commit '
                           f"there ('git -C {w} cherry-pick <commit>' takes one from the branch), then: sync.py {self.ws} --continue  "
@@ -899,7 +935,7 @@ class Sync:
         self.replay_local()
 
     def replay_local(self):
-        self.start, self.by_hand = self.head(), False
+        self.start, self.by_hand, self.made = self.head(), False, {}
         self.local = self.to_send(self.start)
         if not self.local:
             return
