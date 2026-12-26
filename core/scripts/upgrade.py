@@ -308,7 +308,8 @@ def commands_in(hooks):
 
 
 def not_whole(core):
-    lacks, plugin, programs = [], json.loads((ROOT / '.claude-plugin/plugin.json').read_text(encoding='utf-8')), {'core/scripts/prepush.py'}
+    lacks, plugin = [], json.loads((ROOT / '.claude-plugin/plugin.json').read_text(encoding='utf-8'))
+    programs = {'core/scripts/prepush.py', 'core/scripts/compiled.py'}
     if not (isinstance(plugin.get('hooks'), str) and plugin.get('skills')):
         return ['.claude-plugin/plugin.json names no hooks or no skills']
     try:

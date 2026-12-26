@@ -16,6 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+if __name__ == '__main__':
+    try:
+        import compiled
+        compiled.use(sys.path[0])
+    except Exception:
+        pass
+
 import approval
 import common
 import event
