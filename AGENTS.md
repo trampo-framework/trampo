@@ -1,6 +1,6 @@
 # Working on Trampo
 
-This repository is the product: the core, the parts under `modules/` (six modes, the runbooks part and two parts that need nothing, planning and practices) and the docs. The instructions an assistant follows inside
+This repository is the product: the core, the parts under `modules/` (seven modes, the runbooks part and two parts that need nothing, planning and practices) and the docs. The instructions an assistant follows inside
 a team's workspace are `core/seeds/AGENTS.md`; this file is for work on the product itself.
 
 ## The frame
