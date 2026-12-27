@@ -315,6 +315,35 @@ class Entry(World):
         cfg.write_text(text + 'branch: side\n')
         self.merges()
 
+    def unknown_branch(self):
+        text = (self.ws / 'workspace.yaml').read_text()
+        testenv.sh(self.ws, 'git', 'switch', '-q', '-c', 'side')
+        (self.ws / 'workspace.yaml').write_text(text + 'branch: side\n')
+        testenv.sh(self.ws, 'git', 'commit', '-qam', 'side')
+        testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'side')
+        testenv.sh(self.ws, 'git', 'switch', '-q', '-')
+        (self.ws / '.git/refs/remotes/origin/HEAD').unlink(missing_ok=True)
+        common.branch_file(common.git_store(self.ws)).unlink(missing_ok=True)
+        self.assertIsNone(common.team_branch(self.ws))
+
+    def test_a_typed_yes_counts_before_a_grant_where_the_team_branch_was_not_known_yet(self):
+        for way in ('no name', 'no copy'):
+            with self.subTest(way):
+                self.setUp()
+                self.unknown_branch() if way == 'no name' else testenv.sh(self.ws, 'git', 'update-ref', '-d', 'refs/remotes/origin/main')
+                self.typed_yes()
+                self.assertIn("Robin Vale's yes", self.merges())
+                self.assertEqual(self.uses(), [])
+
+    def test_nothing_merges_and_nothing_is_used_while_the_team_branch_cannot_be_told(self):
+        self.unknown_branch()
+        testenv.sh(self.origin, 'git', 'symbolic-ref', 'HEAD', 'refs/heads/nowhere')
+        self.typed_yes()
+        self.stopped('the team branch cannot be told', 'prepush.py branch')
+        self.assertIsNone(common.choose_branch(self.ws, 'main'))
+        self.assertIn("Robin Vale's yes", self.merges())
+        self.assertEqual(self.uses(), [])
+
     def test_a_branch_the_team_agreed_is_the_one_that_is_read(self):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'branch: team\n')

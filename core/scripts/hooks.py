@@ -342,14 +342,38 @@ def ask(ws, data, gate, key, text, **fields):
     return why
 
 
-def declared_why(cmd, path):
-    said = ('who is at the keyboard, which folders are working areas and where each sitting\'s transcript is are declared by a '
+NOT_A_WORD = re.compile(r'\s*\d?>&\s*\d(?=[\s;&|)]|$)|\s*\d?>>?\s*[^\s;&|<>()"\']+')
+
+
+def names_team_branch(cmd):
+    # only `prepush.py branch <workspace>`, spelled out, is known to choose nothing
+    for _, toks in shellread.calls(NOT_A_WORD.sub(' ', shellread.live(cmd))) if 'branch' in cmd else ():
+        at = next((i for i, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'prepush.py'), None)
+        rest = toks[at + 1:] if at is not None else ['install']
+        if rest and rest[0] not in ('install', 'run', 'adopt', 'message') and (len(rest) > 2 or 'xargs' in toks or re.search(r'[$`*?{\[]', ' '.join(rest))):
+            return True
+    return False
+
+
+def takes_kept_branch(cmd, cwd):
+    kept = os.path.realpath(common.config_dir() / 'branches')
+    for folder, toks in shellread.placed_within(cmd, cwd) + shellread.placed_if_cd_fails(cmd, cwd) if re.search(r'\b(?:rm|rmdir|unlink|mv)\b', cmd) else ():
+        for at, path in removals(folder, toks):
+            path = os.path.realpath(os.path.join(at or cwd, os.path.expanduser(os.path.expandvars(path))))
+            if inside(path, kept) or inside(kept, path) or any(fnmatch.fnmatch(str(p), path) for p in (kept, *Path(kept).parents)):
+                return True
+    return False
+
+
+def declared_why(cmd, path, cwd=None):
+    said = ('who is at the keyboard, which folders are working areas, which branch is the team branch and where each sitting\'s transcript is are declared by a '
             f'person or the runtime, in {common.config_dir()}: the assistant never writes them. Ask the person to do it')
     if path and inside(path, common.config_dir()):
         return said
     if cmd and (DECLARES.search(shellread.live(cmd)) or shellread.shell_write(cmd, DECLARED_FILES)
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
-                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches)(?:/[^\s;&|<>"\']*)?'], raw=True)):
+                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches)(?:/[^\s;&|<>"\']*)?'], raw=True)
+                or names_team_branch(cmd) or takes_kept_branch(cmd, str(cwd or os.getcwd()))):
         return said
     if cmd and (shellread.sets_git_name(cmd) or shellread.shell_write(cmd, GIT_CONFIG_FILES, raw=True)):
         return ('who is at the keyboard is the git user name, declared by a person: the assistant never changes it, in the '
@@ -2105,7 +2129,7 @@ def read_call(data):
         return None
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
-    why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path))])
+    why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path, cwd))])
     if why:
         return why
     ws = (guarded(None, 'lookup', here) or (path and guarded(None, 'lookup', lambda: common.find_workspace(Path(path).parent)))
@@ -2573,7 +2597,7 @@ def start(data):
     said += [not_reached(left)] if left else []
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
-    said += guarded(ws, 'team_branch', lambda: team_branch_news(ws)) or []
+    said[:0] = guarded(ws, 'team_branch', lambda: team_branch_news(ws)) or []
     common_dir = _git_main_dir(ws)
     if not common_dir:
         return {'say': '\n'.join(said)} if said else None

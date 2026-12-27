@@ -43,7 +43,7 @@ flowchart TD
   nothing until it has been approved and shared.
 - Which branch that is, is kept on each machine for each clone, outside the checkout, and taken the first time from origin. So
   neither an edit of `branch:` or `storage:` nor a branch someone checks out decides whose list counts. When it can't be told, no
-  approver counts and a push is refused. The team changes its branch by an approver's yes to the new `branch:` line, pushed to
+  approver counts, a push is refused, and a person chooses with `prepush.py branch <workspace> <name>` in their own terminal. The team changes its branch by an approver's yes to the new `branch:` line, pushed to
   the team branch of today before the new branch is pushed (`core/protocols/gates.md`, "Changing the team branch").
 - On git the person at the keyboard is the git user name. On a shared folder it is a name the person declared by
   hand in the machine's config folder. Both are declared, never proven: there are no signatures.
@@ -541,6 +541,10 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   renamed. A workspace whose file is gone from disk is still checked on the kept team branch.
 - The kept name of the team branch comes from origin, so whoever can change origin's main branch, or write in the machine's config
   folder outside a session, can change it. While a team moves to a new branch, the new branch is only as safe as its rule on the code host.
+- A clone whose remote has another name than `origin` counts as not shared, so its checkout's own rules count. A repository put
+  together by hand that fetched one branch of origin alone takes that branch, when it names itself, until origin is asked: the sync does that, and
+  `prepush.py branch <workspace>`.
+- That a session can't choose, write or remove the kept name is a guard that reads commands. A script or another language passes it.
 - Identity is declared, never proven. There are no signatures and no cryptography.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the
   assistant writes. The close reads the line. Nothing checks that QA ran, that a separate helper ran it, or that

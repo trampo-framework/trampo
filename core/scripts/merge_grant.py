@@ -136,7 +136,8 @@ def used(ws, g):
 
 def settle(ws):
     if common.storage_of(ws) == 'git' and not common.ask_origin(ws, FETCH_SECONDS):
-        raise Unknown("the team's branch could not be fetched, so whether the grant still stands is unknown")
+        note = common.branch_note(ws)
+        raise Unknown("the team's branch could not be fetched, so whether the grant still stands is unknown" + (f': {note}' if note else ''))
 
 
 def of_run(run):

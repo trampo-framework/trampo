@@ -2588,6 +2588,11 @@ def merge(run, item):
     old = outdated(run, item)
     if old:
         raise Refused(f'{item} is not merged: {old}')
+    # asked before the yes is looked for: with no approver known, a typed yes would be passed over for a grant
+    if common.storage_of(run.ws) == 'git' and not common.listed(approval.approved_config(run.ws), 'approvers'):
+        common.ask_origin(run.ws)
+        if common.team_branch(run.ws) is None:
+            raise Refused(f'{item} is not merged: {common.branch_note(run.ws)}')
     why = slot.merge_refusal(run.ws, [review])
     err, out = io.StringIO(), io.StringIO()
     use, lacks = merge_grant.proven(run, item, review) if why else (None, '')

@@ -12,14 +12,21 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `storage:` lines of the checkout, committed or not, don't decide it, and neither does the branch that is checked out. The
   pre-push check goes by the same name, and also checks a push to a branch whose own `workspace.yaml` on the remote names it as
   the team branch. When the name can't be told, no approver counts, a push is refused, and the text names
-  `prepush.py branch <workspace>`, which asks origin. A push over a remote commit that the clone doesn't hold is refused until it is fetched.
+  `prepush.py branch <workspace>`, which asks origin, and the line `prepush.py branch <workspace> <name>`, with which a person chooses in their own terminal. A push over a remote commit that the clone doesn't hold is refused until it is
+  fetched from there.
 - The session start and the health check say when `workspace.yaml` in the checkout names another team branch than the one in use, and
   what to do.
 - A worker can't be given Trampo's own config folder, or one that holds it, under `run: writable_dirs`.
-  **Upgrade:** nothing to do, also on a team branch that isn't `main`. To change the team branch from now on, an approver agrees to the new `branch:` line, that
-  commit is pushed to the present team branch, and then the new branch is pushed with the same line; each clone follows. If origin's main
-  branch holds an old `workspace.yaml` that names itself while the team works on another branch, the session start says so: change its
-  `branch:` line there, or make the team's branch the main one on the code host. A team that lists `~/.config` under `writable_dirs` names the folder a tool needs instead.
+  **Upgrade:** most teams do nothing, also on a team branch that isn't `main`. The table says which do. To change the team branch from now on, an approver agrees to the new `branch:` line, that
+  commit is pushed to the present team branch, and then the new branch is pushed with the same line; each clone follows.
+  Reload every open session: until then an install of 0.20.1 whose session starts last puts its own push check back.
+
+  | Team | What to do |
+  |---|---|
+  | Origin's main branch holds the team's workspace, or names the team's branch, or no workspace is there and one branch names itself | nothing |
+  | Origin's main branch holds an old `workspace.yaml` that names itself, and the team works on another branch | until then the old one's approvers count and the sync stops: on each clone a person types the line the session start prints. To spare new clones that, make the team's branch the main one on the code host |
+  | Origin's main branch is missing or holds no workspace, and two or more branches name themselves | until then no approver counts and pushes are refused: on each clone a person types the line the session start prints |
+  | `run: writable_dirs` lists `~/.config` | list the folder the tool needs instead |
 
 ## [0.20.2] - 2026-12-28
 

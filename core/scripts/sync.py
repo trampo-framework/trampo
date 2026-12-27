@@ -993,7 +993,8 @@ class Sync:
             self.branch, self.origin = common.branch_of(self.ws), common.team_ref(self.ws)
             self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
-                raise Stop(1, f'checkout is not on {self.branch}')
+                note = common.branch_note(self.ws)
+                raise Stop(1, f'checkout is not on {self.branch}' + (f': {note}' if note else ''))
             self.read_state()
             if mode in ('--abort', DROP_UNSETTLED):
                 if not self.w:

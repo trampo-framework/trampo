@@ -4,6 +4,9 @@
   prepush.py install <workspace>      put the hook in place (a hook already there is kept and run after this one)
   prepush.py run <workspace> <remote> what the installed hook calls, with git's ref lines on stdin
   prepush.py branch <workspace>       asks origin which branch is the team branch, fetches it and keeps the name for this clone
+  prepush.py branch <workspace> <name>
+                                      typed by a person in their own terminal: keeps that branch as this clone's team branch,
+                                      once origin has it and its workspace.yaml names it
   prepush.py adopt <workspace> <commit>
                                       run in a session by an approver's word: says whether their yes for a control-file
                                       commit made outside any session is on record. The gate hook writes the record when
@@ -506,7 +509,11 @@ def names_team(ws, commit):
     return str(common.parse_yaml(text).get('branch') or 'main') if text else None
 
 
-def to_another(ws, new, ref, old, team, agreed):
+def named_remote(remote):
+    return 'the address you push to' if re.search(r'://[^/@]*:[^/]*@', remote) else shown(shlex.quote(remote), 300)
+
+
+def to_another(ws, remote, new, ref, old, team, agreed):
     # a clone that takes this ref for the team branch, or soon will, would read its rules from it
     if not ref.startswith('refs/heads/'):
         return []
@@ -516,7 +523,7 @@ def to_another(ws, new, ref, old, team, agreed):
             raise CannotTell(f'git handed it a ref line it does not know: {shown(ref, 80)}')
         if call(ws, 'cat-file', '-e', f'{old}^{{commit}}').returncode:
             raise CannotTell(f'this clone does not hold what {shown(ref, 80)} is on the remote now, so whether that is the team branch cannot be told: '
-                             f'run git fetch origin {shown(ref, 200)}, then push again')
+                             f'run git fetch {named_remote(remote)} {shown(ref, 200)}, then push again')
     moving = agreed and folded(agreed) != folded(team) and folded(agreed) == folded(name)
     own = not first and folded(names_team(ws, old) or '') == folded(name)
     if not own and not moving:
@@ -526,7 +533,8 @@ def to_another(ws, new, ref, old, team, agreed):
     if ZERO.fullmatch(new):
         return [f'{why}, and this push deletes it: a person does that, outside a session'] if own else []
     found = problems(ws, old if own else git(ws, 'rev-parse', '--verify', f'{common.team_ref(ws)}^{{commit}}').strip(), new)
-    return [f'{why}, so this push is checked as one to the team branch', *found] if found else []
+    choices = [c for c in [common.branch_choices(ws, team)] if c and own]
+    return [f'{why}, so this push is checked as one to the team branch', *found, *choices] if found else []
 
 
 def run(ws, remote, lines):
@@ -535,7 +543,9 @@ def run(ws, remote, lines):
     lines = [line for line in lines if line.strip()]
     if not lines:
         return []
-    if common.team_branch(ws) is None and not common.ask_origin(ws, 20):
+    if common.team_branch(ws) is None:
+        common.ask_origin(ws, 20)
+    if common.team_branch(ws) is None:
         raise CannotTell(common.branch_note(ws))
     team, out = common.branch_of(ws), []
     branch, agreed = f'refs/heads/{team}', names_team(ws, common.team_ref(ws))
@@ -545,7 +555,7 @@ def run(ws, remote, lines):
             raise CannotTell(f'git handed it a ref line it does not know: {line.strip()[:80]}')
         _, new, ref, old = parts
         if folded(ref) != folded(branch):
-            out += to_another(ws, new, ref, old, team, agreed)
+            out += to_another(ws, remote, new, ref, old, team, agreed)
             continue
         twin = '' if ref == branch else (f'{shown(ref, 80)} differs from the team branch {branch} only in letter case or in how an accent is '
                                          'stored, and a remote whose disk ignores that takes the two for one')
@@ -924,11 +934,20 @@ def main(argv=None, beside=()):
             return 1
         return 0
     if len(argv) >= 2 and argv[0] == 'branch':
-        known, name = common.ask_origin(argv[1]), common.team_branch(argv[1])
-        note = common.branch_note(argv[1])
-        said = [name and f'the team branch is {shown(name, 80)}', not known and 'origin did not answer, or a branch it names could not be fetched', note]
+        if len(argv) > 2:
+            why = ('a person types this in their own terminal, never a session' if any(os.environ.get(v) for v in SESSION_MARKS) else
+                   'give one name after the workspace' if len(argv) > 3 else common.choose_branch(argv[1], argv[2]))
+            if why:
+                print(f'nothing was changed: {why}', file=sys.stderr)
+                return 1
+        answered = len(argv) > 2 or common.git_in(argv[1], 'ls-remote', 'origin', 'HEAD', timeout=60)[0]
+        if answered and len(argv) == 2:
+            common.ask_origin(argv[1])
+        name = common.team_branch(argv[1])
+        said = [name and f'the team branch is {shown(name, 80)}', name == '' and 'origin holds no workspace yet',
+                not answered and 'origin did not answer', common.branch_note(argv[1])]
         print(*filter(None, said), sep='\n')
-        return 0 if known else 1
+        return 0 if answered and name else 1
     if len(argv) >= 3 and argv[0] == 'adopt':
         try:
             full = git(argv[1], 'rev-parse', '--verify', '--quiet', f'{argv[2]}^{{commit}}').strip()

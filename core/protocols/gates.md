@@ -65,9 +65,15 @@ for the `branch:` and `storage:` lines too, committed or not, and for any branch
 - **Which branch is the team branch** (new). The name is kept on this machine, one for each clone, in `branches/` in the
   machine's config folder. It is taken the first time from what the clone holds of origin: origin's main branch, or the
   branch that one's `workspace.yaml` names when that branch says the same. With no such word it is the one branch
-  of origin that names itself. The sync asks origin itself once, and so does `prepush.py branch <workspace>`. Before anything is shared, the
-  checkout's own line counts, since there is no other. When the name cannot be told, or this clone has no copy of that
-  branch, no approver counts, a push is refused and the text names the command.
+  of origin that names itself, in a clone that fetches every branch. The sync asks origin itself once, and so does `prepush.py branch <workspace>`. Before anything is shared, the
+  checkout's own line counts, since there is no other: that is so only where the clone would hold origin's main branch and finds no
+  workspace there, or has no `origin`. When the name cannot be told, or this clone has no copy of that
+  branch, no approver counts, a push and a merge are refused and the text names the command.
+- **A person chooses the team branch** (new). Origin doesn't always settle it: its main branch is missing or holds no workspace while two branches
+  name themselves, or it holds an old workspace while the team works on another branch. Nothing is guessed. In the first
+  case no approver counts, in the second the main branch goes on counting. The texts then print, for each branch that names itself,
+  the line a person types in their own terminal: `prepush.py branch <workspace> <name>`. It keeps that name for this clone, once
+  origin has the branch and its `workspace.yaml` names it. The gate hook refuses it in a session, and so does the command itself.
 - **Changing the team branch** (new). An approver agrees to the new `branch:` line in `workspace.yaml`, that commit is pushed to the
   team branch of today, and then the new branch is pushed with the same line. That first push is checked against today's
   team branch. Each clone follows at its next session start, sync or `prepush.py branch`, once it has fetched both, and the session start
@@ -383,7 +389,8 @@ merges, and the address of origin is the one in the clone's own settings. When m
   it is checked against the team's copy as last fetched.
 
   A push to another branch is checked the same way, against what that branch is on the remote now, when its `workspace.yaml` there names it as the
-  team branch (new). When this clone does not hold that commit, the push is refused until it is fetched.
+  team branch (new). When this clone does not hold that commit, the push is refused
+  until it is fetched from the remote the push goes to.
 
   A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1
   at <head>". That stands on one line and in one sentence, with the yes: the word merge or validate, then the review's id, `at` and 12 to 64 characters of the commit, with only
@@ -446,7 +453,7 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 ## What the assistant never writes
 
 The gate hook refuses a session's write to: the declared name and working areas in the machine's config folder, and the
-kept name of each clone's team branch there; the git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
+kept name of each clone's team branch there, which it doesn't let a session remove or choose either; the git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
 the runtime's own transcripts (`.jsonl` files under its `projects/` folder, in any case, by a full path or one
 relative to the command's working folder), the transcript the hook was handed and the `.jsonl` files beside it
 wherever the runtime keeps them; the pins of each sitting's

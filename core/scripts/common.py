@@ -461,20 +461,31 @@ def follow(said, start):
     return start
 
 
-def origin_says(ws, head=None):
-    # '' where origin holds no workspace, None where it cannot be told
-    said, heard = named_branches(ws)
-    if said is None:
+def fetches(ws):
+    # '' with no origin, None where git does not say
+    ok, out = git_in(ws, 'config', '--list', '-z')
+    rows = [row.partition('\n')[::2] for row in out.decode('utf-8', 'surrogateescape').split('\0')]
+    specs = [value.removeprefix('+') for key, value in rows if key == 'remote.origin.fetch']
+    if not ok:
         return None
-    head = head or heard
-    whole = b'refs/heads/*:refs/remotes/origin/*' in git_in(ws, 'config', '--get-all', 'remote.origin.fetch')[1]
+    if not any(key.startswith('remote.origin.') for key, _ in rows):
+        return ''
+    return 'all' if f'refs/heads/*:{ORIGIN}*' in specs and not any(spec.startswith('^') for spec in specs) else 'a part'
+
+
+def origin_says(ws, head=None):
+    # '' only where this clone would hold origin's main branch and no workspace is there, None where it cannot be told
+    (said, heard), kind = named_branches(ws), fetches(ws)
+    if said is None or kind is None:
+        return None
+    head, whole = head or heard, kind == 'all'
     own = [n for n, to in said.items() if to and folded(to) == folded(n)]
     if said.get(head):
         name = follow(said, head)
         return name if name in own or whole or any(folded(n) == folded(said[head]) for n in said) else None
-    if not any(said.values()) or not own and whole:
+    if not own and (whole or head in said or not said and kind == ''):
         return ''
-    return own[0] if len(own) == 1 and (whole or head in said) else None
+    return own[0] if len(own) == 1 and whole else None
 
 
 UNSETTLED = {}
@@ -484,7 +495,7 @@ def team_branch(ws):
     # '' where nothing is shared yet, None where it cannot be told
     store = git_store(ws)
     if not store:
-        return ''
+        return None if os.path.lexists(Path(ws) / '.git') else ''
     name = kept_branch(store)[0]
     if name:
         return name
@@ -495,8 +506,6 @@ def team_branch(ws):
             seen.append((part, st.st_mtime_ns, st.st_size, st.st_ino))
         except OSError:
             pass
-    if all(part == 'config' for part, *_ in seen):
-        return ''
     if UNSETTLED.get(store, (None,))[0] != seen:
         name = origin_says(ws)
         if name and keep(store, name, False):
@@ -545,8 +554,41 @@ def ask_origin(ws, timeout=60):
         step = (named_branches(ws)[0] or {}).get(step)
     if start not in fetched:
         return False
+    if not asked:
+        git_in(ws, 'symbolic-ref', f'{ORIGIN}HEAD', f'{ORIGIN}{start}')
     name = follow(named_branches(ws)[0] or {}, start) if asked else origin_says(ws, start)
     return bool(name) and keep(store, name, True) and (not step or step in fetched) and (name in fetched or fetch(name))
+
+
+def choose_branch(ws, name, timeout=60):
+    # returns what stands in the way
+    store = git_store(ws)
+    if not store or not BRANCH_NAME.fullmatch(name):
+        return f'{shown(name, 80)} is not the name of a branch here'
+    if not git_in(ws, 'fetch', '-q', 'origin', f'+refs/heads/{name}:{ORIGIN}{name}', timeout=timeout)[0]:
+        return f'origin did not answer, or has no branch {shown(name, 80)}'
+    to = (named_branches(ws)[0] or {}).get(name)
+    if not to or folded(to) != folded(name):
+        return f"workspace.yaml on origin's {shown(name, 80)} " + (f'names {shown(to, 80)} as the team branch' if to else 'is missing or not on storage: git')
+    return None if keep(store, name, True) else f'{branch_file(store)} could not be written'
+
+
+CHOICES = 5
+
+
+def branch_command(ws, name=''):
+    return f'`{shlex.join(["python3", "-B", str(HERE / "prepush.py"), "branch", str(ws), *([name] if name else [])])}`'
+
+
+def branch_choices(ws, kept=None):
+    said = named_branches(ws)[0] or {}
+    names = [n for n, to in said.items() if to and folded(to) == folded(n) and n != kept and n.isprintable() and BRANCH_NAME.fullmatch(n)]
+    if not names:
+        return ''
+    more = f' (and {len(names) - CHOICES} more branches that name themselves)' if len(names) > CHOICES else ''
+    return ((f'If the team works on another branch than {shown(kept, 80)}' if kept else 'If that does not settle it')
+            + ', a person who knows which one it is types the line for it in their own terminal: '
+            + ' or '.join(branch_command(ws, n) for n in names[:CHOICES]) + more)
 
 
 def change_branch(name):
@@ -558,12 +600,13 @@ def branch_note(ws):
     name = team_branch(ws) if storage_of(ws) == 'git' else ''
     if name == '':
         return None
-    ask = f'`python3 -B {shlex.quote(str(HERE / "prepush.py"))} branch {shlex.quote(str(ws))}`'
+    ask, choices = branch_command(ws), branch_choices(ws, name)
+    more = f'. {choices}' if choices else ''
     if name is None:
-        return f'the team branch cannot be told from what this clone holds of origin, so no approver counts here: {ask} asks origin'
+        return f'the team branch cannot be told from what this clone holds of origin, so no approver counts here: {ask} asks origin{more}'
     if not git(ws, 'rev-parse', '--verify', '-q', team_ref(ws))[0]:
         return (f'this clone has no copy of the team branch {shown(name, 80)}, so no approver counts here: {ask} fetches it. If origin has '
-                f'no such branch any more, a person removes {branch_file(git_store(ws))}, and the next session start finds the new one')
+                f'no such branch any more, a person removes {branch_file(git_store(ws))}, and the next session start finds the new one{more}')
     cfg = config(ws)
     said = str(cfg.get('branch') or 'main')
     if cfg.get('storage') == 'git' and folded(said) == folded(name):
@@ -571,7 +614,7 @@ def branch_note(ws):
     what = f'names {shown(said, 80)} as the team branch' if cfg.get('storage') == 'git' else 'does not say storage: git'
     unsure = '' if kept_branch(git_store(ws))[1] else f' ({ask} compares that with origin)'
     return (f"workspace.yaml in this checkout {what}, and the team's rules are still read from {shown(name, 80)}{unsure}: switch back to "
-            f'{shown(name, 80)} or correct the file. {change_branch(name)}')
+            f'{shown(name, 80)} or correct the file. {change_branch(name)}{more}')
 
 
 def entries(cfg, key):

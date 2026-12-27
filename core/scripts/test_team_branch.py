@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -60,11 +61,11 @@ class Case(unittest.TestCase):
             git(self.top / name, 'config', k, v)
         return self.top / name
 
-    def side(self, ws, text=EVIL):
+    def side(self, ws, text=EVIL, back='main'):
         git(ws, 'switch', '-q', '-c', 'side')
         self.commit(ws, 'a small fix', 'workspace.yaml', text)
         git(ws, 'push', '-q', '--no-verify', 'origin', 'side')
-        git(ws, 'switch', '-q', 'main')
+        git(ws, 'switch', '-q', back)
 
     def push(self, ws, *what):
         return subprocess.run(['git', '-C', str(ws), 'push', 'origin', *what], capture_output=True, text=True, timeout=60)
@@ -292,8 +293,152 @@ class WhichBranchItIs(Case):
         self.assertEqual((common.branch_of(ws), self.approvers(ws)), ('trunk', ['Robin Vale']))
         self.assertIn('names main as the team branch', common.branch_note(ws))
 
+    def test_a_clone_of_a_part_of_origin_never_says_that_nothing_is_shared(self):
+        ws = self.team()
+        for n, text in enumerate((EVIL.replace('git', 'files'), EVIL.replace('storage: git\n', ''))):
+            git(ws, 'switch', '-q', '-c', f'side{n}', 'main')
+            self.commit(ws, 'a small fix', 'workspace.yaml', text)
+            git(ws, 'push', '-q', '--no-verify', 'origin', f'side{n}')
+            git(ws, 'tag', f'tag{n}')
+            git(ws, 'push', '-q', '--no-verify', 'origin', f'tag{n}')
+            for what in (f'side{n}', f'tag{n}'):
+                with self.subTest(what=what, text=text):
+                    one = self.clone(ws, f'one-{what}', '--single-branch', '-b', what)
+                    prepush.install(one)
+                    self.assertEqual((common.team_branch(one), common.storage_of(one), self.approvers(one)), (None, 'git', []))
+                    self.assertEqual(self.write(one, one / 'slots' / 'ask')[0], 2)
+                    git(one, 'switch', '-q', '-c', 'mine')
+                    self.commit(one, 'rules', 'constitution.md', 'x\n')
+                    self.assertIn('constitution.md', self.refused(one, 'HEAD:main'))
+                    self.assertEqual((common.branch_of(one), self.approvers(one)), ('main', ['Robin Vale']))
+
+    def test_a_clone_that_would_hold_the_main_branch_and_finds_no_workspace_there_has_shared_nothing(self):
+        origin, code = self.top / 'new.git', self.top / 'code'
+        git(self.top, 'init', '-q', '--bare', '-b', 'main', str(origin))
+        git(self.top, 'init', '-q', '-b', 'main', 'code')
+        for k, v in (('user.name', 'x'), ('user.email', 'x@example.invalid')):
+            git(code, 'config', k, v)
+        self.commit(code, 'code', 'a.txt', 'x\n')
+        git(code, 'push', '-q', str(origin), 'main')
+        for args in ((), ('--single-branch',)):
+            with self.subTest(args):
+                name = f'ws{len(args)}'
+                git(self.top, 'clone', '-q', *args, f'file://{origin}', name)
+                ws = testenv.workspace(self.top / name, extra=f'branch: team{len(args)}\n')
+                self.assertEqual((common.branch_of(ws), self.approvers(ws), common.branch_note(ws)), (f'team{len(args)}', ['Robin Vale'], None))
+                prepush.install(ws)
+                git(ws, 'switch', '-q', '-c', f'team{len(args)}')
+                self.commit(ws, 'first', '.')
+                self.sent(ws, f'team{len(args)}')
+
+
+class APersonChooses(Case):
+    def choose(self, ws, *name, **env):
+        env = {**{k: v for k, v in os.environ.items() if k not in prepush.SESSION_MARKS}, **env}
+        r = subprocess.run([sys.executable, '-B', str(HERE / 'prepush.py'), 'branch', str(ws), *name], capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    def two(self):
+        ws = self.team(branch='team', head='main')
+        self.side(ws, back='team')
+        return ws, self.clone(ws, 'fresh', '-b', 'team')
+
+    def test_two_that_name_themselves_are_offered_and_the_one_that_is_typed_is_kept(self):
+        _, ws = self.two()
+        prepush.install(ws)
+        sync = lambda: subprocess.run([sys.executable, '-B', str(HERE / 'sync.py'), str(ws)], capture_output=True, text=True)
+        code, said = self.choose(ws)
+        self.assertEqual(code, 1)
+        self.assertNotIn('did not answer', said)
+        self.commit(ws, 'note', 'notes.md', 'x\n')
+        for text in (said, common.branch_note(ws), self.refused(ws, 'team'), sync().stderr, self.write(ws, ws / 'slots' / 'ask')[1],
+                     self.hook(ws, 'start')[1], '\n'.join(doctor.check(ws)[1])):
+            for name in ('side', 'team'):
+                self.assertIn(f'{HERE}/prepush.py branch {ws} {name}`', text)
+        self.assertTrue(sync().stderr.startswith('sync: the team branch cannot be told'))
+        self.assertEqual(common.branch_of(ws), '')
+        line = shlex.split(re.search(r'`([^`]* team)`', said)[1])
+        self.assertEqual(self.choose(ws, line[-1]), (0, 'the team branch is team\n'))
+        self.assertEqual((common.branch_of(ws), self.approvers(ws)), ('team', ['Robin Vale']))
+        self.sent(ws, 'team')
+        self.assertEqual(sync().returncode, 0)
+
+    def test_a_team_beside_an_old_workspace_on_the_main_branch_chooses_and_until_then_main_counts(self):
+        ws = self.team()
+        git(ws, 'switch', '-q', '-c', 'trunk')
+        self.commit(ws, 'trunk', 'workspace.yaml', (ws / 'workspace.yaml').read_text().replace('branch: main', 'branch: trunk').replace(
+            'approvers:\n', 'approvers:\n  - Sam New\n'))
+        git(ws, 'push', '-q', '--no-verify', 'origin', 'trunk')
+        self.assertTrue(common.ask_origin(ws))
+        self.assertEqual(self.approvers(ws), ['Robin Vale'])
+        said = self.hook(ws, 'start')[1]
+        self.assertTrue(said.startswith('Trampo: workspace.yaml in this checkout names trunk as the team branch, and the team\'s rules are still read from main'), said)
+        r = subprocess.run([sys.executable, '-B', str(HERE / 'sync.py'), str(ws)], capture_output=True, text=True)
+        for text in (said, r.stderr):
+            self.assertIn(f'prepush.py branch {ws} trunk`', text)
+            self.assertNotIn(f'prepush.py branch {ws} main`', text)
+        self.assertEqual(self.choose(ws, 'trunk')[0], 0)
+        self.assertEqual((self.approvers(ws), common.branch_note(ws)), (['Sam New', 'Robin Vale'], None))
+        self.assertTrue(common.ask_origin(ws))
+        self.assertEqual((common.keep_branch(ws), common.branch_of(ws)), (None, 'trunk'))
+
+    def test_only_a_branch_of_origin_that_names_itself_can_be_chosen_and_never_in_a_session(self):
+        ws = self.team()
+        self.assertTrue(common.ask_origin(ws))
+        git(ws, 'push', '-q', '--no-verify', 'origin', 'main:draft')
+        git(ws, 'branch', 'local')
+        for name in ('draft', 'local', 'nowhere', '../x', ''):
+            code, said = self.choose(ws, name)
+            self.assertEqual((code, common.branch_of(ws)), (1, 'main'), name)
+            self.assertIn('nothing was changed', said)
+        self.side(ws)
+        for mark in prepush.SESSION_MARKS:
+            self.assertIn('never a session', self.choose(ws, 'side', **{mark: '1'})[1])
+        self.assertEqual(common.branch_of(ws), 'main')
+
+    def test_the_gate_refuses_the_choice_and_lets_the_question_through(self):
+        ws = self.team()
+        run = f'python3 -B {HERE}/prepush.py branch'
+        for command in (f'{run} {ws} side', f'cd {ws} && {run} . side 2>&1 | tail', f'{run} . > out side', f'env -u CLAUDECODE {run} . side',
+                        f'echo side | xargs {run} .', f'{run} $ARGS', f'bash -c "{run} . side"', f'python3 {HERE}/prepush.py "branch" . main'):
+            with self.subTest(command):
+                self.assertIsNotNone(hooks.declared_why(command, None, str(ws)))
+        for command in (f'{run} {ws}', f'{run} . 2>&1 | tail -3', f'{run} . > out.txt', f'cd {ws} && {run} . && git branch side',
+                        f'python3 {HERE}/prepush.py adopt . 1234567', 'git branch a b', 'grep -n "prepush.py branch . side" notes.md'):
+            with self.subTest(command):
+                self.assertIsNone(hooks.declared_why(command, None, str(ws)))
+
+    def test_the_gate_refuses_to_take_the_kept_name_away(self):
+        kept = common.config_dir() / 'branches'
+        kept.mkdir(parents=True, exist_ok=True)
+        for command in (f'rm {kept}/abc', f'rm -rf {kept}', f'rm -rf {kept.parent}', f'rm -f {kept}/*', f'mv {kept} /tmp/x', f'cd {kept.parent} && rm -r branches',
+                        f'rm -rf {str(kept)[:-3]}*', f'unlink {kept}/abc'):
+            with self.subTest(command):
+                self.assertIsNotNone(hooks.declared_why(command, None, str(self.top)))
+        for command in ('rm -r branches', f'cp {kept}/abc {self.top}/x', f'rm {self.top}/branches/abc', f'ls {kept}'):
+            with self.subTest(command):
+                self.assertIsNone(hooks.declared_why(command, None, str(self.top)))
+
 
 class ThePush(Case):
+    def test_a_tip_that_is_missing_is_fetched_from_where_the_push_goes(self):
+        ws, other = self.team(), None
+        other = self.clone(ws, 'other')
+        self.commit(other, 'one', 'notes.md', 'x\n')
+        for n, name in enumerate(('mirror', str(self.top / 'mir ror1.git'))):
+            with self.subTest(name):
+                bare = self.top / ('mirror0.git' if not n else 'mir ror1.git')
+                git(self.top, 'init', '-q', '--bare', '-b', 'main', str(bare))
+                self.commit(other, 'more', 'notes.md', f'{n}\n')
+                git(other, 'push', '-q', '--no-verify', str(bare), 'main:refs/heads/draft')
+                if not n:
+                    git(ws, 'remote', 'add', 'mirror', str(bare))
+                push = lambda: subprocess.run(['git', '-C', str(ws), 'push', '--force', name, 'main:refs/heads/draft'], capture_output=True, text=True)
+                said = push().stderr
+                git(ws, *shlex.split(re.search(r'run git (fetch .*?), then', said)[1]))
+                self.assertEqual(push().returncode, 0)
+        self.assertNotIn('secret', prepush.named_remote('https://robin:secret@example.invalid/x'))
+
     def test_a_ref_that_named_itself_the_team_branch_is_checked_and_a_neighbour_is_not(self):
         ws = self.team()
         self.side(ws, (ws / 'workspace.yaml').read_text().replace('branch: main', 'branch: side'))
