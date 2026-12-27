@@ -124,6 +124,14 @@ class SameAnswers(unittest.TestCase):
         self.assertEqual('a  c ', merge_grant.visible('a <!-- b\n --> c <!-- d'))
         self.assertEqual('a ', merge_grant.visible('a <!--> b'))
 
+    def test_a_fence_mark_in_a_comment_hides_nothing(self):
+        self.assertEqual('\na\n', merge_grant.visible('<!--\n```\n-->\na\n<!--\n```\n-->'))
+
+    def test_words_after_an_answer_leave_it_open(self):
+        for findings, unanswered in ((' none', 0), (' none of these were fixed', 1), ('\n- a: pass.', 0), ('\n- a: pass..', 1)):
+            with self.subTest(findings):
+                self.assertEqual(unanswered, event.self_review_of(REVIEW.format('b.py', findings)).unanswered)
+
     def test_code_is_a_run_and_the_next_run_that_holds_it(self):
         code, rng = re.compile(r'(`+)(?:(?!\1).)+\1'), random.Random(453)
         for _ in range(5000):
