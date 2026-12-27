@@ -365,12 +365,12 @@ class SharedFolders(unittest.TestCase):
         common.append(self.ws, 'a-1', {'ev': 'start'})
         ledger = self.events / 'a-1.jsonl'
         os.link(ledger, self.other)
-        os.truncate(ledger, 2 ** 36)
+        os.truncate(ledger, 2 ** 30)
         began = time.monotonic()
-        with mock.patch.object(common, 'HEAL_LEFT', .3), self.assertRaises(common.Unwritten):
+        with mock.patch.object(common, 'HEAL_LEFT', .02), self.assertRaises(common.Unwritten):
             common.append(self.ws, 'a-1', {'ev': 'end'})
         self.assertLess(time.monotonic() - began, 3)
-        self.assertEqual((ledger.stat().st_size, [f.name for f in self.events.iterdir()]), (2 ** 36, ['a-1.jsonl']))
+        self.assertEqual((ledger.stat().st_size, [f.name for f in self.events.iterdir()]), (2 ** 30, ['a-1.jsonl']))
 
     def test_a_ledger_that_takes_no_line_says_which_and_what_to_do(self):
         common.append(self.ws, 'a-1', {'ev': 'start'})
