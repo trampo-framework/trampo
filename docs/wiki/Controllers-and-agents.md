@@ -14,7 +14,7 @@ flowchart TD
   owner["Owner"] -->|"gives the word to go"| controller["Controller<br/>a session of kind run"]
   controller --> readiness["Readiness<br/>every question asked once"]
   readiness -->|"Verdict: READY"| controller
-  controller -->|"prints a start command"| person["The controller or the person types it,<br/>as chosen at readiness"]
+  controller -->|"prints a start command"| person["The controller or the person types it,<br/>as chosen at readiness.<br/>On a shared folder, the person"]
   person --> w1["Worker, item 1<br/>own worktree and branch"]
   person --> w2["Worker, item 2<br/>own worktree and branch"]
   w1 -->|"writes"| report["Worker reports<br/>one report file per item"]
@@ -71,7 +71,8 @@ What a person still does in an epic run:
 
 - answers the readiness questions, once
 - gives the word to go after seeing the plan
-- allows the start of workers in their own settings, or types each printed start command: they choose at readiness
+- allows the start of workers in their own settings, or types each printed start command: they choose at readiness, and on a shared
+  folder (`storage: files`) they always type them
 - says yes to every gated action
 - approves on the code host, and says yes to each merge or writes one grant for the run's merges
 
@@ -234,7 +235,10 @@ What a person still does with unattended agents:
 ## The shared state
 
 - **Run records.** One run ledger, one phase log and one blocker register per run: `sessions/<run>/run-ledger.md`,
-  `phase-log.md` and `blockers.md`, beside `readiness.md`.
+  `phase-log.md` and `blockers.md`, beside `readiness.md`. The report counts a row of `blockers.md` that a person
+  owns as one stop, whatever number of items it names. An outside party is written as the owner `outside: <name>`, and its
+  row is a stop only when a person was asked or it names a person the run knows. A worker's own tagged touches are not a
+  person's messages when its ledger shows it is a worker.
 - **A worker's report.** The worker writes `sessions/<item>/report.md`. `run.py confirm` reads it. The controller,
   not the worker, writes the run records, through `run.py`.
 - **What a worker hands over.** A worker writes no outward state. It leaves a `Commit:` line in its report, its proof
