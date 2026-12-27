@@ -39,7 +39,13 @@ def copy_of(ws):
         os.close(fd)
     except FileExistsError:
         pass
-    return hashlib.sha256(f'{f.read_text().strip()}:{Path(ws).resolve()}'.encode()).hexdigest()[:16]
+    try:
+        name = common.plain_text(f, cap=common.RECORD_CAP).strip()
+    except (OSError, UnicodeDecodeError) as e:
+        # another name would make this copy's own claims a stranger's
+        raise SystemExit(f'{f} can not be used: {getattr(e, "strerror", None) or "it is no text"}. It names this machine in its claims, '
+                         'in one short line: a person looks at it and puts that line back') from None
+    return hashlib.sha256(f'{name}:{Path(ws).resolve()}'.encode()).hexdigest()[:16]
 
 
 def paths_of(paths):

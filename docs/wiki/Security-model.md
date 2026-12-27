@@ -487,12 +487,14 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   neither have four gaps: the whole workspace
   folder by its name, a control file by the real path of a linked folder outside the workspace, the hooks' own memory in
   the machine's config folder, and a damaged file under `.trampo/state/`.
-- A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with one exception: a gate
-  that ran out of time refuses, since it checked nothing. The gate hook has 15 seconds. After 13.5, counted from when Python has
+- A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with two exceptions: a gate
+  that ran out of time refuses, since it checked nothing, and so does one that finds a session's own record in a state no hook leaves it in. The gate hook has 15 seconds. After 13.5, counted from when Python has
   started, it refuses the call with one line that says to run it again, and lets only `Read` and `Grep` through, whose output is then not
   checked for secrets. The end of the turn tells the person once how many calls this met. A large ledger is searched only for the lines a check needs. What can still
   reach the limit: a command of a megabyte or more, a slow pattern of the team's own under `gated_commands`, a very large
   `workspace.yaml` or transcript, a ledger of several GB, very many ledgers or approvals, a pipe in place of `workspace.yaml` or a git ref, and slow git.
+  A session's own record in the machine's config folder (`sittings/`, `pinned/`, `bound/`) that is over 64 KB or no plain file refuses shell commands and
+  writes at once, until a person takes it away.
   When every call of a session ends like this, a person finds the cause with the command the refusal ends with, and removes it in a terminal
   of their own, or starts a new session.
   What stays open: whoever can stop the waiting process runs the call unchecked. And on a machine so slow that Python needs over a second to start, the runtime can end the hook first, and the call runs unchecked.

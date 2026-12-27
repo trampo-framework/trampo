@@ -50,9 +50,7 @@ def answer(step):
             end(child)
             data = payload(given)
             said, code = at_the_limit(step, data)
-            signal.signal(signal.SIGALRM, lambda *_: os._exit(code))
-            signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
-            log(step, data, said)
+            log_aside(step, data, said, code)
         finally:
             os._exit(code)
 
@@ -82,6 +80,27 @@ def answer(step):
     if os.WIFSIGNALED(status):
         over()
     os._exit(os.WEXITSTATUS(status))
+
+
+def log_aside(step, data, said, code):
+    # in a process of its own: what it reads can hold it in a long call into C, where a signal has to wait
+    writer = 0
+
+    def late(*_):
+        if writer:
+            os.kill(writer, signal.SIGKILL)
+        os._exit(code)
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
+    try:
+        writer = os.fork()
+    except OSError:
+        pass
+    if writer:
+        os.waitpid(writer, 0)
+    else:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        log(step, data, said)
 
 
 def payload(given):

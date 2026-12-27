@@ -2156,6 +2156,16 @@ PIPED_PUSH = ('this push, or the pre-push check run by hand, is piped into anoth
               'so a refusal does not stop the line. Redirect the output to a file and read it in a second call, or run `set -o pipefail` first')
 
 
+def own_record_why(data, cwd):
+    f = common.own_no_record(data.get('session_id'), cwd)
+    if not f:
+        return None
+    way = ('takes it away and dispatches the item again' if f.parent.name == 'bound'
+           else 'takes it away, or starts a new session')
+    return (f'{shown(str(f), 300)} is larger than any record the hooks write, or no plain file, so what this session belongs to is not known and '
+            f'the call did not run. Leave it as it is and tell the person, who looks at it in a terminal of their own and {way}')
+
+
 def read_call(data):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     cwd = data.get('cwd') or os.getcwd()
@@ -2170,6 +2180,9 @@ def read_call(data):
         return why
     if not cmd and not raw:
         return None
+    why = guarded(here, 'own_record_why', lambda: own_record_why(data, cwd))
+    if why:
+        return why
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
     why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path))])
@@ -2368,7 +2381,11 @@ def mark_worker(data, prompted=False):
         def put(ws):
             mark = run.worker_marks(ws, item) / name
             if prompted or not mark.exists():
-                text = json.dumps({'copy': claims.copy_of(ws), 'config': runtime.config_home()})
+                try:
+                    copy = claims.copy_of(ws)
+                except SystemExit as e:
+                    raise OSError(str(e)) from None
+                text = json.dumps({'copy': copy, 'config': runtime.config_home()})
                 common.afterwards(lambda: common.write_record(mark, text))
         in_turn(MARK_SECONDS, every[0], every[1:], put)
 

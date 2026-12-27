@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import approval  # noqa: E402
+import claims  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
@@ -27,9 +29,20 @@ sys.argv = ['hooks.py', {step!r}]
 runpy.run_path({here!r} + '/hooks.py', run_name='__main__')
 '''
 STOPPED = '''
+FORKS, FORK = [], os.fork
+def fork():
+    FORKS.append(1)
+    return FORK()
+os.fork = fork
 def hangs(found):
-    return lambda *given: os.getpid() != PARENT and os.kill(os.getpid(), signal.SIGSTOP) or found(*given)
+    return lambda *given: os.getpid() != PARENT and len(FORKS) == 1 and os.kill(os.getpid(), signal.SIGSTOP) or found(*given)
 PARENT, common.find_workspace, common.workspaces_above = os.getpid(), hangs(common.find_workspace), hangs(common.workspaces_above)
+'''
+HOLDS_THE_LOG = '''
+def held(data):
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+    time.sleep(20)
+intime.place = held
 '''
 KILLED = STOPPED.replace('SIGSTOP', 'SIGKILL')
 SLOW_IMPORT = '''
@@ -167,7 +180,9 @@ class AtTheLimit(Case):
                 os.mkfifo(place)
                 self.addCleanup(place.unlink, missing_ok=True)
                 self.assertEqual(json.loads(self.fire('needs-you', seconds=8)[1])['decision'], 'block')
-                self.assertEqual(self.fire('gate', seconds=8), (0, '', ''))
+                own = place.parent.name in ('sittings', 'pinned')
+                code, _, err = self.fire('gate', seconds=8)
+                self.assertEqual((code, str(place) in err), (2, True) if own else (0, False), err)
                 place.unlink(missing_ok=True)
 
     def test_the_block_stands_when_the_message_can_not_be_had(self):
@@ -175,6 +190,12 @@ class AtTheLimit(Case):
         for told in ('time.sleep(60)', '1 / 0'):
             said = json.loads(self.fire('needs-you', f'intime.told = lambda data: {told}', seconds=5)[1])
             self.assertEqual((said['decision'], 'systemMessage' in said), ('block', False))
+
+    def test_the_answer_does_not_wait_for_a_log_line_that_hangs(self):
+        code, _, err = self.fire('gate', STOPPED + HOLDS_THE_LOG)
+        self.assertEqual(code, 2)
+        self.assertIn('Run the same call again', err)
+        self.assertEqual(self.fire('needs-you', STOPPED + HOLDS_THE_LOG)[0], 0)
 
     def test_the_constant_lets_the_call_through_and_logs_it(self):
         self.assertEqual(self.fire('gate', STOPPED + LETS_THROUGH), (0, '', ''))
@@ -217,6 +238,185 @@ class AtTheLimit(Case):
         for step, seconds in intime.ANSWER_BY.items():
             limit = next(h['timeout'] for entries in wired.values() for e in entries for h in e['hooks'] if h['command'].endswith(f'hooks.py {step}'))
             self.assertLess(seconds + intime.LOG_SECONDS, limit)
+
+
+class SmallRecords(Case):
+    CASES = (('sittings/zz', lambda: common.sitting_workspace('zz')), ('pinned/zz', lambda: common.pinned_file('zz')), ('areas', common.areas))
+
+    def record(self, name, data):
+        f = common.config_dir() / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(f.unlink, missing_ok=True)
+        f.unlink(missing_ok=True)
+        f.write_bytes(data)
+        return f
+
+    def test_an_honest_record_is_read_and_a_longer_one_counts_as_none(self):
+        pinned = Path(self.data['transcript_path'])
+        for (name, read), held, said, none in zip(self.CASES, (self.ws, pinned, self.ws), (self.ws, pinned, [str(self.ws)]), (None, None, [])):
+            with self.subTest(name):
+                self.record(name, f'{held}\n'.encode())
+                self.assertEqual(read(), said)
+                self.record(name, f'{held}\n'.encode() + b'\n' * common.RECORD_CAP)
+                self.assertEqual(read(), none)
+                self.record(name, b'\xff\xfe')
+                self.assertEqual(read(), none)
+
+    def test_a_person_may_keep_such_a_record_behind_a_link(self):
+        kept = self.ws.parent / 'kept'
+        kept.write_text('/srv\n')
+        self.record('areas', b'').unlink()
+        (common.config_dir() / 'areas').symlink_to(kept)
+        self.assertEqual(common.areas(), ['/srv'])
+
+    def test_the_user_and_the_machine_are_records_too(self):
+        ws = testenv.workspace(self.ws.parent / 'shared', storage='files')
+        self.record('user', b'Robin Vale\n')
+        self.assertEqual(common.identity(ws), 'Robin Vale')
+        self.record('user', b'Robin Vale\n' + b'\n' * common.RECORD_CAP)
+        self.assertEqual(common.identity(ws), '')
+        self.record('machine', b'ab12')
+        self.assertEqual(claims.copy_of(ws), claims.copy_of(ws))
+        self.record('machine', b'ab12' + b'\n' * common.RECORD_CAP)
+        name = str(common.config_dir() / 'machine')
+        with self.assertRaises(SystemExit) as said:
+            claims.copy_of(ws)
+        self.assertIn(f'{name} can not be used: it is larger than such a record can be', str(said.exception))
+        r = subprocess.run([sys.executable, '-B', str(HERE / 'replay.py'), '--ws', str(ws), 'leftovers', 'W-1', '--cwd', str(ws)],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, name in r.stderr, 'Traceback' in r.stderr), (1, True, False), r.stderr)
+        self.record('machine', b'\xff')
+        self.assertRaisesRegex(SystemExit, 'it is no text', claims.copy_of, ws)
+
+    def test_a_machine_record_too_long_ends_no_hook_of_a_worker(self):
+        self.record('machine', b'ab12' + b'\n' * common.RECORD_CAP)
+        with mock.patch.object(hooks, 'worker_of', return_value=([self.ws], 'W-1')):
+            why = hooks.gate_why({**self.data, 'tool_name': 'Bash', 'tool_use_id': 't1', 'tool_input': {'command': 'sh deliver.sh other'}})
+        self.assertIn('gated action', why)
+
+
+
+class OwnRecord(Case):
+    WRITES = (('Bash', {'command': 'ls'}), ('PowerShell', {'command': 'ls'}), ('Write', {'file_path': 'a.md', 'content': 'x'}))
+    READS = (('Read', {'file_path': 'a.md'}), ('Grep', {'pattern': 'x', 'path': 'a.md'}))
+    LONG = b'\n' * common.RECORD_CAP + b'x'
+
+    def setUp(self):
+        super().setUp()
+        self.away = self.ws.parent / 'code' / 'app'
+        self.away.mkdir(parents=True)
+        (self.away.parent / '.git').mkdir()
+        self.places = [common.config_dir() / name for name in ('sittings/c1', 'pinned/c1', self.binding(self.away.parent))]
+        for place in self.places:
+            place.parent.mkdir(parents=True, exist_ok=True)
+            self.addCleanup(self.clear, place)
+
+    def binding(self, tree):
+        return 'bound/' + hashlib.sha256(str(tree).encode()).hexdigest()[:24]
+
+    def clear(self, place):
+        place.rmdir() if place.is_dir() and not place.is_symlink() else place.unlink(missing_ok=True)
+
+    def ask(self, tool='Bash', given=None, **over):
+        self.data = {**self.data, 'cwd': str(self.away), **over}
+        return self.fire('gate', tool=tool, given=given or {'command': 'ls'}, seconds=8)
+
+    def test_a_record_that_no_hook_wrote_refuses_a_command_and_a_write_and_no_read(self):
+        kept = self.ws.parent / 'kept'
+        kept.write_text(str(self.ws))
+        shapes = {'long': lambda f: f.write_bytes(self.LONG), 'pipe': os.mkfifo, 'folder': Path.mkdir, 'link': lambda f: f.symlink_to(kept),
+                  'link to nothing': lambda f: f.symlink_to(kept.with_name('gone')), 'device': lambda f: f.symlink_to('/dev/zero')}
+        for place in self.places:
+            for shape, make in shapes.items():
+                self.clear(place)
+                make(place)
+                for tool, given in self.WRITES if shape == 'long' else self.WRITES[:1]:
+                    with self.subTest(place=place.parent.name, shape=shape, tool=tool):
+                        code, out, err = self.ask(tool, given)
+                        self.assertEqual((code, out, str(place) in err, 'terminal of their own' in err), (2, '', True, True), err)
+                for tool, given in self.READS if shape in ('long', 'pipe') else ():
+                    with self.subTest(place=place.parent.name, shape=shape, tool=tool):
+                        self.assertEqual(self.ask(tool, given), (0, '', ''))
+                self.assertTrue(os.path.lexists(place))
+            self.clear(place)
+            self.assertEqual(self.ask(), (0, '', ''))
+
+    def test_from_inside_the_workspace_too(self):
+        for place in self.places[:2]:
+            place.unlink(missing_ok=True)
+            place.write_bytes(self.LONG)
+            self.assertEqual(self.ask(cwd=str(self.ws))[0], 2)
+            place.unlink()
+            self.assertEqual(self.ask(cwd=str(self.ws)), (0, '', ''))
+            self.assertTrue(place.is_file())
+
+    def test_a_folder_name_that_is_no_text_hides_nothing(self):
+        for name in ('\ud800', '\udcff', 'a\0b'):
+            cwd = str(self.ws.parent / name)
+            self.assertEqual(self.ask(cwd=cwd), (0, '', ''))
+            self.places[0].write_bytes(self.LONG)
+            self.assertEqual(self.ask(cwd=cwd)[0], 2)
+            self.places[0].unlink()
+
+    def test_a_binding_counts_only_for_the_checkout_the_call_is_made_in(self):
+        inner = self.away / 'inner'
+        inner.mkdir()
+        (inner / '.git').write_text('gitdir: /nowhere/worktrees/inner\n')
+        plain = self.ws.parent / 'plain'
+        plain.mkdir()
+        top = self.places[2]
+        above = [common.config_dir() / self.binding(tree) for tree in ('/', Path.home().resolve(), self.ws.parent)]
+        for place in above:
+            self.addCleanup(self.clear, place)
+            place.write_bytes(self.LONG)
+        for cwd in (self.away, self.away.parent, inner, plain, self.ws):
+            self.assertEqual(self.ask(cwd=str(cwd)), (0, '', ''), cwd)
+        top.write_bytes(self.LONG)
+        for cwd, code in ((self.away, 2), (self.away.parent, 2), (inner, 0), (plain, 0), (self.ws, 0)):
+            self.assertEqual(self.ask(cwd=str(cwd))[0], code, cwd)
+
+    def test_no_other_step_writes_over_it(self):
+        self.places[1].write_bytes(self.LONG)
+        for step in ('post-tool', 'needs-you'):
+            self.fire(step, seconds=8)
+        self.assertEqual(self.places[1].read_bytes(), self.LONG)
+
+    def test_a_missing_a_shut_and_a_broken_record_of_ordinary_size_refuse_nothing(self):
+        for place in self.places:
+            for data, mode in ((b'{"worktree": ', 0o600), (b'\xff\xfe', 0o600), (b'', 0o600), (b'x' * common.RECORD_CAP, 0o600), (b'x', 0)):
+                with self.subTest(place=place.parent.name, size=len(data), mode=mode):
+                    self.clear(place)
+                    place.write_bytes(data)
+                    place.chmod(mode)
+                    self.assertEqual(self.ask(), (0, '', ''))
+        self.places[0].parent.chmod(0)
+        self.addCleanup(self.places[0].parent.chmod, 0o755)
+        self.assertEqual(self.ask(), (0, '', ''))
+
+    def test_the_record_of_another_session_or_worker_stops_nobody(self):
+        for name in ('sittings/c2', 'pinned/c2', self.binding(self.ws.parent / 'code' / 'other'), self.binding(self.away / 'below')):
+            place = common.config_dir() / name
+            self.addCleanup(self.clear, place)
+            place.write_bytes(self.LONG)
+        self.assertEqual(self.ask(), (0, '', ''))
+        self.assertEqual(self.ask(cwd=str(self.ws)), (0, '', ''))
+        self.places[0].write_bytes(self.LONG)
+        self.assertEqual(self.ask(session_id='c9'), (0, '', ''))
+
+    def test_a_pipe_where_the_check_reads_an_agent_is_refused_in_time_and_elsewhere_answered_at_once(self):
+        with (self.ws / 'workspace.yaml').open('a') as f:
+            f.write("  assign: 'assign <agents>'\n")
+        for name, code in (('agents/monitor.yaml', 2), ('slots/mail.yaml', 0), ('memory/shared/grants.md', 0), ('proposals/2026-01-01-x.md', 0)):
+            place = self.ws / name
+            with self.subTest(name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.unlink(missing_ok=True)
+                os.mkfifo(place)
+                got, _, err = self.fire('gate', seconds=4)
+                self.assertEqual((got, 'ran out of time' in err), (code, bool(code)), err)
+                place.unlink()
+                place.write_text('')
+                self.assertEqual(self.fire('gate', seconds=8), (0, '', ''))
 
 
 class ReadsWhatItNeeds(Case):

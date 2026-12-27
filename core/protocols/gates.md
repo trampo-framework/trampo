@@ -469,7 +469,8 @@ writes what it would have refused to `.trampo/state/hook-log.jsonl`, and blocks 
 hook lets the call through when it cannot tell, because a failing hook must never stop a session. Inside the gate,
 each check runs on its own: one that fails is skipped, logged by name when the call is in a workspace, and the checks
 after it still run. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
-nothing was checked: the call can be run again.
+nothing was checked: the call can be run again. So does a gate that finds a session's own record in the machine's config folder
+over 64 KB or no plain file: the call stays refused until a person has looked (the list below says which records).
 
 ## Every hook is a check against a confused assistant
 
@@ -612,10 +613,19 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   of ordinary lines adds about a third of a second to a call, 900 MB about four, and 75 MB of lines that all name a subject about twelve. What can still reach the limit: a command of a megabyte or more,
   a slow pattern of the team's own under `gated_commands`, a very large `workspace.yaml` or transcript, a ledger of several GB or
   with very many approvals, tens of thousands of files in `telemetry/events`, a pipe where `workspace.yaml` or one of git's refs should be, slow git.
+  A very large file in `agents/`, `slots/`, `proposals/` or `memory/shared/grants.md`, or a pipe in `agents/`, can reach it too, and is refused in time like the rest.
 - A session whose every call ends at the limit can't repair the cause itself. A person does, in a terminal of their own. The refusal ends with a
   `find` command that lists every pipe, device and file over 10 MB in the workspace, its git folder and the machine's config folder:
   what doesn't belong there is removed or put back. When the transcript grew, a new session leaves it behind. A call of more than 4 MB is
   refused at the limit whatever its tool, and its log line names no session.
+- The small records in the machine's config folder (`sittings/`, `pinned/`, `areas`, `user`, `machine`) are read up to 64 KB. A larger one, or
+  one that is no plain file or no text, counts as not there. `machine` is one exception: whatever needs it, such as a claim, ends with a line that names the file and what is wrong with it.
+  The other is a session's own record in `sittings/` or `pinned/`, and the one in `bound/` for the checkout the call is made in,
+  which is the nearest folder that holds a `.git`; one for a folder above that checkout refuses nobody. When such a record is larger, or a pipe, a device, a folder or a link, shell commands and writes are refused with
+  the file's name, and `Read` and `Grep` go through (new). No hook writes over it: a person looks at it in a terminal of their own and
+  takes it away, or starts a new session; for `bound/` they dispatch the item again. A record that is missing, that can't be looked at or that is
+  broken at an ordinary size refuses nothing. The line in the hook log is written by a process of
+  its own after the answer is decided, and is left out when it takes over 0.7 seconds.
 - What stays open: whoever can stop the waiting process, with a signal from outside, makes the runtime run the call unchecked. And on a machine so slow that Python needs over a second to start, or to be stopped, the runtime can end the hook first and the call runs unchecked. A
   longer limit in `core/hooks/hooks.json` would leave more room, at the price of a longer wait for each call that reaches it.
 - The session hooks keep their modules compiled, one file per module and Python version, in `core/scripts/__pycache__/` of the

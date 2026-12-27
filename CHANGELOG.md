@@ -80,6 +80,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The brief of a worker says how to compare the output of two commands, since `diff <(a) <(b)` fails in its sandbox, and to
   keep a command's error text in a check.
   **Upgrade:** a team with a brief of its own adds the two lines from the run mode's `templates/brief.md`.
+- The hooks read the small records in the machine's config folder, and their own compiled modules, only up to a size no honest one
+  reaches, and a pipe in their place holds nothing up. A larger record counts as not there, but a `machine` file that can't be used is named by whatever needs it. One exception (new): when a session's own record of its workspace
+  or transcript, or a worker's dispatch binding, is larger or is no plain file, its shell commands and writes are refused, and the refusal names the file. `Read` and `Grep` go through. After its time limit the gate no longer waits for
+  its log line longer than 0.7 seconds, whatever that line needs to read.
+  **Upgrade:** nothing to set. When a call is refused this way, a person looks at the named file in a terminal of their own and takes it
+  away, or starts a new session.
 
 ## [0.20.2] - 2026-12-28
 

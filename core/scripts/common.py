@@ -2,6 +2,7 @@
 import contextlib
 import errno
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -211,10 +212,7 @@ def sitting_workspace(session, ws=None):
     if not name:
         return None
     store = config_dir() / 'sittings' / name
-    try:
-        known = plain_text(store).strip()
-    except OSError:
-        known = ''
+    known = machine_record(f'sittings/{name}').strip()
     if ws is None:
         return Path(known) if known and (Path(known) / 'workspace.yaml').exists() else None
     if known != str(ws):
@@ -228,10 +226,10 @@ def pin_transcript(session, path, replace=False):
     if not name or not isinstance(path, str) or not os.path.isabs(path) or not path.endswith('.jsonl'):
         return
     store = config_dir() / 'pinned' / name
-    try:
-        held = plain_text(store)
-    except OSError:
-        held = None
+    # the gate refuses on it until a person has looked, so it stays
+    if no_record(store):
+        return
+    held = machine_record(f'pinned/{name}')
     if held == path or (held and not replace and os.path.isfile(held)):
         return
     write_record(store, path, 0o666)
@@ -288,7 +286,7 @@ def pinned_file(session):
     if len(found) != 1:
         return None
     try:
-        f = Path(plain_text(config_dir() / 'pinned' / found[0]).strip())
+        f = Path(machine_record(f'pinned/{found[0]}').strip())
         return f if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None
@@ -502,11 +500,7 @@ def config_dir():
 
 
 def areas():
-    try:
-        lines = plain_text(config_dir() / 'areas').splitlines()
-    except OSError:
-        return []
-    return [l.strip() for l in lines if os.path.isabs(l.strip())]
+    return [l.strip() for l in machine_record('areas').splitlines() if os.path.isabs(l.strip())]
 
 
 def identity(ws):
@@ -515,11 +509,7 @@ def identity(ws):
     name = os.environ.get('TRAMPO_USER', '').strip()
     if name:
         return name
-    try:
-        lines = plain_text(config_dir() / 'user').splitlines()
-    except OSError:
-        return ''
-    return next((l.strip() for l in lines if l.strip()), '')
+    return next((l.strip() for l in machine_record('user').splitlines() if l.strip()), '')
 
 
 def is_approver(ws, name, cfg=None):
@@ -564,12 +554,49 @@ def open_plain(path):
     raise OSError(errno.EINVAL, 'it is not a plain file', str(path))
 
 
-def plain_text(path, errors='strict'):
-    with io.TextIOWrapper(open_plain(path), encoding='utf-8', errors=errors) as fh:
+def plain_text(path, errors='strict', cap=None):
+    with open_plain(path) as fh:
+        data = fh.read() if cap is None else fh.read(cap + 1)
+    if cap is not None and len(data) > cap:
+        raise OSError(errno.EFBIG, 'it is larger than such a record can be', str(path))
+    with io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors=errors) as fh:
         return fh.read()
 
 
 RECORD_CAP = 65536
+
+
+def machine_record(name):
+    # a person may keep one behind a link, which read_record would not follow
+    try:
+        return plain_text(config_dir() / name, cap=RECORD_CAP)
+    except (OSError, ValueError):
+        return ''
+
+
+def no_record(path):
+    # one that can't be looked at is not judged here: a missing one is ordinary
+    try:
+        f = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    return not stat.S_ISREG(f.st_mode) or f.st_size > RECORD_CAP
+
+
+def binding_name(tree):
+    return hashlib.sha256(str(tree).encode('utf-8', 'surrogatepass')).hexdigest()[:24]
+
+
+def own_no_record(session, cwd):
+    name = re.sub(r'[^\w-]', '', str(session or ''))
+    for f in (config_dir() / kind / name for kind in ('sittings', 'pinned') if name):
+        if no_record(f):
+            return f
+    here = Path(os.path.realpath(cwd))
+    # a bad one for the root or the home folder would else stop every session of the machine
+    top = next((d for d in (here, *here.parents) if os.path.lexists(d / '.git')), None)
+    f = top and config_dir() / 'bound' / binding_name(top)
+    return f if f and no_record(f) else None
 
 
 def read_record(path, cap=None):

@@ -1220,7 +1220,7 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None, model=Non
     # the spawn check (start_why) compares a start with this record, so all that dispatch decided for the worker is in it
     real = Path(worktree).resolve()
     # in the machine's own folder, where no checkout can carry it
-    f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
+    f = common.config_dir() / 'bound' / common.binding_name(real)
     f.parent.mkdir(parents=True, exist_ok=True)
     # the gate reads the first binding naming the item, so an earlier one, elsewhere or from an older version, goes
     for old in common.binding_files():
