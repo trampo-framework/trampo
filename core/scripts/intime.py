@@ -132,12 +132,9 @@ def folders(ws):
     if top and os.path.isdir(os.path.join(top, '.git')):
         found += [os.path.join(top, '.git')] if top != here else []
     elif top:
-        try:
-            # a worktree's .git is a file that names its folder in the shared one
-            shared = common.plain_text(os.path.join(top, '.git')).partition('gitdir:')[2].strip().partition('/worktrees/')[0]
-            found += [os.path.realpath(shared)] if os.path.isabs(shared) else []
-        except (OSError, ValueError):
-            pass
+        # a worktree's .git is a file that names its folder in the shared one
+        shared = (common.read_record(os.path.join(top, '.git')) or '').partition('gitdir:')[2].strip().partition('/worktrees/')[0]
+        found += [os.path.realpath(shared)] if os.path.isabs(shared) and '\0' not in shared else []
     return [shlex.quote(f) for f in (*found, os.path.realpath(str(common.config_dir())))]
 
 

@@ -145,6 +145,13 @@ class AtTheLimit(Case):
         listed = subprocess.run(err[err.index('find '):], shell=True, capture_output=True, text=True, timeout=20)
         self.assertEqual((sorted(listed.stdout.split()), listed.stderr), (sorted(map(str, (cause, big))), ''))
 
+    def test_a_very_large_file_in_place_of_the_git_folder_does_not_hold_the_answer(self):
+        (self.ws / '.git').rename(self.ws.parent / 'moved')
+        with (self.ws / '.git').open('wb') as f:
+            f.truncate(2 ** 30)
+        code, _, err = self.fire('gate', STOPPED)
+        self.assertEqual((code, 'find ' in err), (2, True))
+
     def test_a_subject_written_after_the_first_look_is_seen(self):
         self.assertEqual(common.first_subject(self.ws, 'later'), '')
         common.append(self.ws, 'later', {'ev': 'start', 'kind': 'card', 'subject': 'W-1'})
