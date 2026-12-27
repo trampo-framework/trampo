@@ -1,6 +1,6 @@
 ---
 name: mode-coordinator
-version: 0.20.0
+version: 0.20.1
 depends:
   - core
 kind: adhoc

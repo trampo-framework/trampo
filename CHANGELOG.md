@@ -12,8 +12,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   with an open ledger on this machine. It says what each one does, needs next and waits on, whether it is open, parked or
   closed without an end, and which item has two sessions or a worker open at a terminal. Open asks come first, what hasn't
   moved for 7 days is one line of names, and every other running session on the machine is named with its folder. For a
-  closed session it prints the
-  line a person types to open it again, never for a worker or a background session, and only when that session's own
+  closed session it prints the line a person types to open it again, never for a worker or a background session, and only when that session's own
   transcript holds the words `event.py open` prints for this ledger, and no other session on it may still run. It only reads and calls no slot, and nothing runs until somebody asks for it. **Upgrade:** a workspace with a `parts:` list adds the line `  - mode-coordinator` there, which an approver
   approves. The skill works without a `modes/coordinator.md`: copy the part's seed only to change it.
 - `sessions.py asks` in `mode-coordinator` (new, issue #398): every open ask of every session, oldest first, with the session
@@ -22,6 +21,35 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
   coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
   more than for the part itself.
+
+## [0.20.1] - 2026-12-27
+
+### Changed
+
+- A merge under a grant and the comparison of a QA pass with the head read the commits from a copy in which git names
+  each object by its content. What cannot be read that way needs an approver's typed yes, or is said to be not
+  compared. Under a grant the QA pass is compared against the main branch as origin has it. `run.py confirm` holds an
+  item when a folder or file it reads in a clone has content that is not what its name says; for a commit it says that it could
+  not compare.
+  **Upgrade:** nothing to do. With 100,000 commits and 50,000 files the comparison takes about two seconds longer.
+
+### Fixed
+
+- `run.py write` drafts the validation sheet of an item that reaches Ready before it saves the batch, and puts it in place after
+  the save. When `sessions/<item>/validation.md` or its folder is a link, or can't be written, the batch is refused with the
+  file's name, nothing of it is saved, and a sheet someone edited stays as it was.
+- What a hook answers no longer depends on its own notes. Whatever stands in place of a note in `.trampo/state/`, the hook
+  log or the push log, a refusal is given as before, and a pipe there is not waited on. The gate, the push check and the checks at the
+  end of a turn write their logs once the answer is known, and leave out what isn't written within a second.
+- A hook log, push log, `touch.log` or `trampo-session-sync.log` that is a link, has a second hard link or can't be opened stays as it is and
+  takes no new line. What runs beside the session, such as the sync at its start, still runs.
+- A ledger that has a second hard link gets a file of its own with all its lines, and the other name is left as it is. A hook spends at
+  most two seconds on this for all ledgers together. After that the line is not recorded.
+  A yes that can't be recorded opens nothing, and a merge on a yes is refused before it is made when the ledger takes no line. The
+  message names the ledger and what to do.
+- `sync.py` removes a file, or sets a draft aside, only in the file's own folder. The notes on a colour and on a signature outside release
+  days are kept in `.trampo/agents/`, where no worker can change them before they are posted.
+  **Upgrade:** nothing to do. A push check on `block` now also refuses where the push log can't be kept, as when `sessions` is a link.
 
 ## [0.20.0] - 2026-12-27
 

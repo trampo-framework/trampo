@@ -236,3 +236,27 @@ def pushed(ws, origin):
     if not sent.returncode:
         git('update-ref', 'refs/remotes/origin/main', head)
     return sent
+
+
+PLANTS = ('a link', 'a dead link', 'a hard link', 'a pipe', 'a folder', 'a read-only file')
+
+
+def plant(f, how, other):
+    f, other = Path(f), Path(other)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    was = f.read_bytes() if f.is_file() else b''
+    f.rmdir() if f.is_dir() and not f.is_symlink() else f.unlink(missing_ok=True)
+    other.unlink(missing_ok=True)
+    if how in ('a link', 'a hard link'):
+        other.write_bytes(was)
+    if how in ('a link', 'a dead link'):
+        f.symlink_to(other)
+    elif how == 'a hard link':
+        os.link(other, f)
+    elif how == 'a pipe':
+        os.mkfifo(f)
+    elif how == 'a folder':
+        f.mkdir()
+    else:
+        f.write_bytes(was)
+        f.chmod(0o444)

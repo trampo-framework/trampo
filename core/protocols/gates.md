@@ -253,6 +253,14 @@ The slot's `diff` is not used: it does not say which commit it belongs to, and a
 sides of a move count, and so do a removal, a mode change and a binary file. When no clone holds the two commits and the newest one of main,
 nothing merges until someone fetches, also after each merge of the run. When `base` is the tip of the main branch, what main took since the
 item's branch left it counts as changed too: merge main into the branch.
+What git needs for this, and for comparing the commit QA saw with the head, is first copied into a new repository under
+`.trampo/state/proof/`, where git names each commit, folder and file by its own content, and only that copy is read; it goes when the
+command ends, and one that a stopped command left goes at the next use after a day. File contents are copied only where two of them
+are compared. A commit or folder the clone lacks, a shallow clone cut between the item and main, a copy that cannot be written or a
+git call over 60 seconds means that the change cannot be read, so an approver's typed yes is needed. Under a grant the QA pass is
+compared against the main branch as origin has it; `confirm` alone asks origin nothing and reads the main branch of the clone.
+A folder or file that `confirm` reads and whose content is not what its name says counts as missing there too, and a person checks that clone. For a
+commit like that, the head included, `confirm` only says that it could not compare; under a grant that still needs the typed yes.
 
 **A typed yes stays needed** for a change to a control file (the list above, at the top of the repository) and for these at any depth:
 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `SKILL.md`, `workspace.yaml`, `constitution.md`, `grants.md`, `approval-gates.md`,
