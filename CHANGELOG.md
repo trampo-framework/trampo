@@ -22,6 +22,19 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
   more than for the part itself.
 
+### Fixed
+
+- `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
+  stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
+  a stop only when it carries an `ask`, or names an approver or a person who owns another row. The tagged touches of a worker are
+  not a person's messages when its ledger proves that it is one: a prompt from another session, none from a person, and `bound` naming
+  its item. A worker without that proof, as in an older ledger, may still count too many.
+  **Upgrade:** nothing to do, and old records are read as they are. A run with a row that names several items shows fewer stops than
+  before. To leave a row an outside party owns out of the count, write its owner as `outside: <name>`,
+  only for a party that nobody of the team can answer for. Take that sentence over into your `modes/run.md`.
+- `run.py write` refuses an `edit` that gives a row another `ask` and says to write a new row (issue #459). It took the edit before
+  and dropped the ask without a word. **Upgrade:** nothing to do.
+
 ## [0.20.1] - 2026-12-27
 
 ### Changed

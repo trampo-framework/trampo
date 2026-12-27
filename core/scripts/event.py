@@ -1519,6 +1519,7 @@ def asks_by_kind(sids, by_sid):
 
 STOPS_SHOWN, STOP_CHARS = 20, 160
 ROW_STATUS = re.compile(r'(?:open|cleared)\b(?: \d[\d-]*)?(?: ask=(\w+))?')
+OUTSIDE_OWNER = re.compile(r'outside: \S.*')
 OPENED_SID = re.compile(r'(.+)-\d{8}T\d{4}x*')
 
 
@@ -1607,16 +1608,28 @@ def waits_for_owner(moves):
     return waits + [(item, 'owner review', asked) for item, (_, asked) in since.items()]
 
 
+def names_a_person(owner, known):
+    return any(re.search(rf'(?<!\w){re.escape(name)}(?!\w)', owner, re.I) for name in known if name)
+
+
 def run_stops(r, got, why, items):
     import run
     rows = [] if 'run-ledger' in why else got['blockers']
     person = {owner: run.of_a_person(r, owner) for owner in {b['owner'] for b in rows}}
+    known = [*common.listed(approval.approved_config(r.ws), 'approvers'), *(o for o, is_one in person.items() if is_one and not OUTSIDE_OWNER.fullmatch(o))]
     stops = []
     for row in rows:
-        if person[row['owner']]:
+        ask = ROW_STATUS.match(row['status'])[1]
+        if person[row['owner']] and (ask or not OUTSIDE_OWNER.fullmatch(row['owner']) or names_a_person(row['owner'], known)):
             named = dict.fromkeys(i for i in (w.rstrip('.:') for w in run.ITEM_ID.findall(row['items'])) if i in items)
-            stops += [(i, ROW_STATUS.match(row['status'])[1] or 'not asked', row['missing']) for i in named or [row['items']]]
+            stops.append((', '.join(named) or row['items'], ask or 'not asked', row['missing']))
     return stops + waits_for_owner(got['phase-log'])
+
+
+def another_started(events):
+    # a person's first prompt often comes before the record opens, so a prompt from a peer alone proves nothing
+    origins, bounds = [e.get('prompt_origin') for e in events], [e['bound'] for e in events if 'bound' in e]
+    return 'peer' in origins and 'human' not in origins and all(e.get('kind') != 'run' for e in events) and bool(bounds) and all(bounds)
 
 
 def messages_typed(by_sid, sids, subjects, bad):
@@ -1630,6 +1643,7 @@ def messages_typed(by_sid, sids, subjects, bad):
         tagged = sum((e.get('cause') or 'untagged') != 'untagged' and e.get('prompt_origin') not in NOT_A_PERSON for e in touches)
         if any(o not in ('human', *NOT_A_PERSON) for o in origins):
             return None, 'a prompt on record does not say who typed it'
+        tagged = 0 if another_started(by_sid[sid]) else tagged
         typed, prompts = typed + max(origins.count('human'), tagged), prompts + len(origins) + tagged
     return (typed, None) if prompts else (None, 'no prompt is on record')
 
@@ -1659,7 +1673,7 @@ def run_needs(ws, name, sids_of, by_sid, bad, trusted):
            + (f'; merged items with no session on record: {unfiled}' if unfiled and not unsaid else '')]
     if stops:
         out.append(f'    each stop ({DATA}):')
-        out += [f'      {shown(item, 60)}, {shown(kind, 40)}: {shown(asked, STOP_CHARS)}' for item, kind, asked in stops[:STOPS_SHOWN]]
+        out += [f'      {shown(item, run.REG_CAP)}, {shown(kind, 40)}: {shown(asked, STOP_CHARS)}' for item, kind, asked in stops[:STOPS_SHOWN]]
     return out + ([f'      and {len(stops) - STOPS_SHOWN} more'] if len(stops) > STOPS_SHOWN else [])
 
 
