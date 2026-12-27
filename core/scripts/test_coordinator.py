@@ -280,6 +280,21 @@ class Listed(Workspace):
         self.assertIn('price-study (adhoc): parked', text)
         self.assertRegex(text, r'worker W-31 of the run old-epic: parked, .*waits on: "a key"')
 
+    def test_a_name_with_two_old_ledgers_keeps_the_mark_of_an_open_ask_in_either_order(self):
+        ask = {'ev': 'block', 'note': 'a key', 'ts': at(60 * 24 * 9)}
+        self.opened(A, 'old-epic', 'run', moved=60 * 24 * 9)
+        for first, second in (([ask], []), ([], [ask])):
+            for kind, name in (('adhoc', 'long-ago'), ('card', 'W-31')):
+                for moved in (5, 60 * 24 * 9):
+                    with self.subTest(first=first, kind=kind, moved=moved):
+                        for session, stamp, events in ((B, '20261201T0900', first), (C, '20261202T0900', second)):
+                            self.ledger(f'{name}-{stamp}', kind, name, *events)
+                            self.filed(session, f'{name}-{stamp}', kind)
+                            f = testenv.sitting(self.ws, session)
+                            os.utime(f, (time.time() - (moved if kind == 'card' else 60 * 24 * 9) * 60,) * 2)
+                        self.bound('W-31', 'old-epic')
+                        self.assertIn(f'{name} (open ask)', self.said())
+
     def test_an_old_worker_is_named_by_its_item(self):
         self.opened(A, 'odd-name', 'card', moved=60 * 24 * 9, bound='W-31')
         self.assertIn('such a run: 1 (W-31)', self.said())
@@ -841,6 +856,42 @@ class TheLine(Workspace):
         self.assertEqual(got.stdout.splitlines(), [str(self.ws), '--resume', A, '--plugin-dir', "/opt/a b'c"], got.stderr)
 
 
+class OddValues(Workspace):
+    STAMP = '20261227T0900'
+
+    def test_an_odd_value_in_any_field_costs_only_its_own_ledger_in_both_views(self):
+        fields = ('kind', 'subject', 'bound', 'note', 'cause', 'subtag', 'ask', 'ask_kind', 'refs', 'ts', 'ns', 'ev')
+        ask = {'ev': 'block', 'cause': 'direction', 'note': 'a key'}
+        self.opened(B, 'export-epic', 'run', ask)
+        for kind_of in ('start', 'block', 'clear', 'end'):
+            for field in fields:
+                for value in (5, True, 1.5, ['x', 5, None], {'a': 1}, None, 'x' * 3000):
+                    for note in ('a list', None):
+                        line = {**ask, 'note': note, 'ev': kind_of, field: value}
+                        self.sat(A, 'price-study', 'adhoc')
+                        self.put(f'telemetry/events/price-study-{self.STAMP}.jsonl', ''.join(json.dumps(
+                            {'sid': f'price-study-{self.STAMP}', 'ts': at(60 - n), 'ns': n, 'kind': 'adhoc', **e}) + '\n' for n, e in enumerate(
+                                [line, ask] if kind_of == 'start' else [{'ev': 'start', 'subject': 'price-study', 'bound': ''}, ask, line])))
+                        for view in ((), ('asks',)):
+                            with self.subTest(ev=kind_of, field=field, value=str(value)[:20], note=note, view=view):
+                                text = self.said(*view)
+                                self.assertRegex(text, r'export-epic \(run\).*(\n.*){0,3}"a key"')
+
+    def test_a_ledger_whose_line_cannot_be_used_is_named_first_in_both_views(self):
+        self.opened(B, 'export-epic', 'run')
+        for line in ({'ev': 'block', 'cause': 'direction', 'refs': 5}, {'ev': 'block', 'note': 'a key', 'ts': 5}, {'ev': 'end', 'ns': 'x'}, {'ev': 'end', 'ts': None}):
+            for view in ((), ('asks',)):
+                with self.subTest(line=line, view=view):
+                    self.opened(A, 'price-study', 'adhoc', line, {'ev': 'touch'})
+                    first = self.said(*view).splitlines()[0]
+                    self.assertIn('there may be more, since these cannot be read: price-study-20261227T0900. ', first)
+        self.opened(A, 'price-study', 'adhoc', {'ev': 'touch', 'ts': 5, 'note': 'an "end"'}, {'ev': 'touch'})
+        self.assertNotIn('cannot be read', self.said())
+        f = self.ws / 'telemetry/events/price-study-20261227T0900.jsonl'
+        f.write_text(f.read_text() + '{"ts": "2026-12-27T')
+        self.assertNotIn('cannot be read', self.said())
+
+
 class Asks(Workspace):
     STAMP = '20261227T0900'
     RECORD = 'sessions/coordinator/session.md'
@@ -875,11 +926,11 @@ class Asks(Workspace):
         was = self.ids()
         self.opened(A, 'billing-epic', 'run', first, {'ev': 'touch', 'ts': at(5)}, {**first, 'ts': at(4)}, moved=1)
         self.assertEqual(self.ids(), was)
-        for same in ({'ask': 'access'}, {'ask': None}, {'cause': 'tooling'}, {'refs': ['R-1']}):
+        for same in ({'ask': 'secret'}, {'ask': None}, {'cause': 'tooling'}, {'refs': ['R-1']}):
             with self.subTest(same):
                 self.opened(A, 'billing-epic', 'run', first, {**first, 'ts': at(3), **same})
                 self.assertEqual(self.ids(), was)
-        for change in ([{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3)}],
+        for change in ([{**first, 'ts': at(3), 'ask': 'access'}], [{**first, 'ask': 'access'}], [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3)}],
                        [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3), 'note': 'another key'}]):
             with self.subTest(change):
                 self.opened(A, 'billing-epic', 'run', first, *change)
@@ -889,6 +940,12 @@ class Asks(Workspace):
         self.opened(A, 'billing-epic', 'run', first)
         self.opened(B, 'export-epic', 'run', first)
         self.assertEqual(len(set(self.ids())), 2)
+
+    def test_a_repeat_shows_the_newest_class_and_one_without_a_class_keeps_it(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('may I', 9), self.ask('may I', 8, ask='direction'), self.ask('may I', 7, ask='grant'), self.ask('may I', 6))
+        text = self.listed()
+        self.assertIn('asks: 1 open', text)
+        self.assertRegex(text, r'grant: "may I", since [\d-]+, 7 min ago')
 
     def test_asks_without_words_are_told_apart_by_what_labels_them(self):
         plain = self.ask(None, cause='intake')

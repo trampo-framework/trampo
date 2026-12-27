@@ -97,7 +97,8 @@ billing-epic (run): CLOSED without an end, last moved 2 h 20 min ago
   A record's own words stand in "quotes", and a name that is no plain name is shown as `[unsafe name ...]`.
 - `parked` is a closed session with an open ask on its ledger. `CLOSED without an end` is one with none. `open in 2 sessions at
   once` is a ledger that two running sessions file under, or one session the runtime lists twice.
-- A record that can't be read costs only its own block. A folder that can't be read is named in the first line.
+- A record that can't be read costs only its own block. A folder that can't be read is named in the first line, and so is a
+  ledger with a line that can't be used.
 - Open asks come first under `waits on`, up to 30 of them, with a run's open blockers that a person owns. Then come parked
   items and other blockers, up to 8.
 - A session that is surely closed and last moved more than 7 days ago (`--days`) is only named, in one line with the others
@@ -133,9 +134,9 @@ ask-c0a7712e  billing-epic (run), its worker W-31  direction: "round per line or
 
 - An ask is a `block` line in a session's ledger that no `clear` and no `end` closed. **An ask made only in a session's chat
   isn't in this list yet**, and nothing notices that it is missing. A blocker of a run's register is in the first list only.
-- The id stays while the ask is unchanged. Other words, or the same ask after a `clear`, give a new id. An ask without words
-  is told apart by its cause, class and refs. An ask repeated before its `clear` counts once here, with its first day, and a
-  `block` after an `end` isn't shown.
+- The id stays while the ask is unchanged. Other words, another class, or the same ask after a `clear` give a new id. An ask without words
+  is told apart by its cause, class and refs. An ask repeated before its `clear` counts once here, with its first day unless
+  its class changed, and a `block` after an `end` isn't shown.
 - `--told sessions/coordinator/session.md` leaves out the ids that stand under `## Log` there, outside "quotes", and says how
   many. It reads only a plain file inside the workspace. When it can't, it says so and shows every ask.
 - A worker's ask stands under its run, since the controller passes the answer on. An ask of a session last used on another

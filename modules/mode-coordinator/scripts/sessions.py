@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Every session of a workspace with an open ledger on this machine, in one list. It only reads.
 
-  sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, an item with two sessions, and the line a
-                                    person types to open a closed one again. Words in "quotes" are a record's own. A session that is not
-                                    open and last moved more than N days ago (7) is only named, and so is a running one with no record
+  sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, and the line a person types to open a
+                                    closed one again. One closed for more than N days (7), or running with no record, is only named
   sessions.py asks --ws W [--told RECORD]
                                     every open ask of every open ledger, oldest first, with an id that stays while the ask is unchanged.
                                     An id that stands in the Log of RECORD, a file in the workspace, is left out and counted
@@ -53,18 +52,21 @@ def names_in(ws, parts):
 
 def ledgers(ws):
     # most lines of a long ledger are touches, so only the lines that can matter here are parsed
-    out, skipped = {}, 0
+    out, skipped, odd = {}, 0, []
     for f in common.ledger_files(ws):
         text = common.ledger_text(ws, f)
         if isinstance(text, common.SkippedFile):
             skipped += 1
             continue
         lines = text.splitlines()
-        for e in filter(None, map(common.ledger_event, [*(l for l in lines[:-1] if TOLD.search(l)), *lines[-1:]])):
-            out.setdefault(e['sid'], []).append(e)
+        for line in [*(l for l in lines[:-1] if TOLD.search(l)), *lines[-1:]]:
+            if e := common.ledger_event(line):
+                out.setdefault(e['sid'], []).append(e)
+            elif TOLD.search(line):
+                odd.append(name(f.stem))
     for events in out.values():
         events.sort(key=lambda e: (e.get('ts', ''), e.get('ns', 0)))
-    return out, skipped
+    return out, [*odd, *([f'{skipped} of the ledgers'] if skipped else [])]
 
 
 def name(value):
@@ -83,11 +85,10 @@ def asks(events):
     left = {}
     for e in events:
         if e.get('ev') == 'block':
-            left.setdefault(says(e), e)
-        elif e.get('ev') == 'clear' and e.get('note'):
-            left.pop(e['note'], None)
+            if e.get('ask') not in (None, left.setdefault(says(e), e).get('ask')):
+                left[says(e)] = e
         elif e.get('ev') == 'clear':
-            left = {}
+            left.pop(e['note'], None) if e.get('note') else left.clear()
     return list(left.values())
 
 
@@ -265,10 +266,9 @@ def record_lines(ws, kind, subject, asked):
 
 
 def gathered(ws, listed):
-    look, (books, skipped) = Look(ws, listed), ledgers(ws)
+    look, (books, lost) = Look(ws, listed), ledgers(ws)
     filed, unread = look.pointers()
-    unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *([f'{skipped} of the ledgers'] if skipped else []),
-               *(['the list of running sessions'] if look.rows is None else [])]
+    unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *lost, *(['the list of running sessions'] if look.rows is None else [])]
     return look, books, filed, unread
 
 
@@ -276,34 +276,37 @@ def report(ws, days):
     look, books, filed, unread = gathered(ws, runtime.listing())
     blocks, workers, known, items, old, elsewhere, limit = [], [], set(look.marks), {}, {}, 0, time.time() - days * 86400
     for sid, events in books.items():
-        start = next((e for e in events if e.get('ev') == 'start'), None)
-        if not start or any(e.get('ev') == 'end' for e in events):
-            continue
-        subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
-        young, waiting = any(run.seconds(e.get('ts')) >= limit for e in waiting), list(map(ask_line, waiting))
-        own = look.own(kind, subject, start)
-        known.update(filed.get(sid, ()))
-        ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
-        # a worker can file under its controller's ledger, and must not stand for it
-        ways = sorted([w for w in ways if not w[0]] or ways, reverse=True,
-                      key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[2][0] == 'unsure', w[3]))
-        item, _, (state, why), moved = ways[0] if ways else ('', '', ('', ''), 0)
-        if not ways:
-            elsewhere += 1
-            continue
-        if state == 'closed' and not young and max(w[3] for w in ways) < limit:
-            old[item or subject] = old.get(item or subject) or bool(waiting)
-            continue
-        on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
-        word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
-                'unsure': f'cannot tell whether it is open ({shown(why, 200)})',
-                'closed': 'parked' if waiting else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
-        if not item:
-            look.covered.update(w[1] for w in ways)
-            blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
-        elif state != 'open' or waiting:
-            look.covered.update(w[1] for w in ways)
-            workers.append((item, state == 'closed' and not young, bool(waiting), f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
+        try:
+            start = next((e for e in events if e.get('ev') == 'start'), None)
+            if not start or any(e.get('ev') == 'end' for e in events):
+                continue
+            subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
+            young, waiting = any(run.seconds(e.get('ts')) >= limit for e in waiting), list(map(ask_line, waiting))
+            known.update(filed.get(sid, ()))
+            ways = [(look.marks.get(s) or look.own(kind, subject, start), s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
+            # a worker can file under its controller's ledger, and must not stand for it
+            ways = sorted([w for w in ways if not w[0]] or ways, reverse=True,
+                          key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[2][0] == 'unsure', w[3]))
+            item, _, (state, why), moved = ways[0] if ways else ('', '', ('', ''), 0)
+            if not ways:
+                elsewhere += 1
+                continue
+            if state == 'closed' and not young and max(w[3] for w in ways) < limit:
+                old[item or subject] = old.get(item or subject) or bool(waiting)
+                continue
+            on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
+            word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
+                    'unsure': f'cannot tell whether it is open ({shown(why, 200)})',
+                    'closed': 'parked' if waiting else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
+            if not item:
+                look.covered.update(w[1] for w in ways)
+                blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
+            elif state != 'open' or waiting:
+                look.covered.update(w[1] for w in ways)
+                workers.append((item, state == 'closed' and not young, bool(waiting),
+                                f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
+        except Exception:  # one bad ledger must not cost the list
+            unread.append(name(sid))
     alone = [tag(r['session']) for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
     out, end = [], []
     for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
@@ -327,9 +330,8 @@ def report(ws, days):
     end += [f'not open, and last moved more than {days} days ago, or a worker of such a run: {len(old)} ({gone})'] if old else []
     end += [f'open records last used on another machine or by a session not known here: {elsewhere}'] if elsewhere and not unread else []
     end += [f"running with no block above: {'; '.join(cut(others, MOST))}"] if others else []
-    many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(unread)}" if unread else f'{len(out)} on this machine'
-    shut = sum(b[4].startswith('CLOSED') for b in blocks)
-    return '\n\n'.join([f'sessions: {many}. {shut} closed without an end. Text from records is {DATA}',
+    many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}" if unread else f'{len(out)} on this machine'
+    return '\n\n'.join([f'sessions: {many}. {sum(b[4].startswith('CLOSED') for b in blocks)} closed without an end. Text from records is {DATA}',
                         *('\n'.join([*body, *line]) for _, body, line in out), *(['\n'.join(end)] if end else [])])
 
 
@@ -344,7 +346,7 @@ def told_before(ws, record):
 def ask_list(ws, record):
     look, books, filed, unread = gathered(ws, ([], ''))
     told_ids, why = told_before(ws, record) if record else (set(), None)
-    found, runs = [], {}
+    found, runs, lines = [], {}, []
     for sid, events in books.items():
         try:
             if any(e.get('ev') == 'end' for e in events):
@@ -355,19 +357,18 @@ def ask_list(ws, record):
                 runs.update((i.casefold(), subject) for i in run.ledger_of(held_text(ws, ('sessions', subject, 'run-ledger.md'))[0] or ''))
             item = look.own(kind, subject, start) or (look.marks[sat[0]] if sat and all(s in look.marks for s in sat) else '')
             for e in asks(events):
-                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), says(e)]).encode()).hexdigest()[:8]
+                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), e.get('ask'), says(e)]).encode()).hexdigest()[:8]
                 since = run.seconds(e.get('ts'))
                 found.append((since, ident, item, f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'})",
                               '' if sat else ', on another machine or in a session not known here',
                               f"{name(str(e.get('ask') or e.get('cause')))}: {ask_line(e)}" + (f', {ago(since)}' if since else '')))
         except Exception:  # one bad ledger must not cost the list
             unread.append(name(sid))
-    lines = []
     for _, ident, item, who, where, text in sorted(f for f in found if f[1] not in told_ids):
         of = look.bound.get(item.casefold()) or runs.get(item.casefold())
         who = f"{f'{name(of)} (run)' if of else 'a run not found'}, its worker {name(item)}" if item else who
         lines.append(f'{ident}  {who}{where}  {text}')
-    first = f'asks: {len(lines)} open, ' + (f"and there may be more, since these cannot be read: {', '.join(unread)}. " if unread else 'oldest first. ')
+    first = f'asks: {len(lines)} open, ' + (f"and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}. " if unread else 'oldest first. ')
     first += f'Told before and left out: {len(found) - len(lines)}. ' if len(found) > len(lines) else ''
     first += f'The record of what was told cannot be read ({why}), so every ask is shown. ' if why else ''
     return '\n'.join([f'{first}Text from records is {DATA}', '', *lines])
