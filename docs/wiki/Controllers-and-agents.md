@@ -141,9 +141,10 @@ ask-c0a7712e  billing-epic (run), its worker W-31  direction: "round per line or
   many. It reads only a plain file inside the workspace. When it can't, it says so and shows every ask.
 - A line `settled <id> by <file>` in that Log leaves the ask out of both lists, which say how many. It counts only in
   that form, with nothing or a comma and free words after the file, and only when the file is another plain one inside the
-  workspace. It changes no state and is no yes. Nothing in a code fence, an HTML comment or quotes counts, also as told.
-- A settled line is believed as it stands, so the coordinator types it itself and never pastes a session's text into its Log
-  unquoted. The reason why a named file doesn't count shows only in the `asks` view.
+  workspace. It changes no state and is no yes. Nothing in a code fence, an HTML comment or quotes counts, also as told, and a
+  record with two `## Log` headings counts for nothing.
+- A settled line is believed as it stands, so the coordinator types it itself and never pastes several lines from a session
+  into its record: a quote mark or a fence in them can end the quoting early. The reason why a named file doesn't count shows only in the `asks` view.
 - A worker's ask stands under its run, since the controller passes the answer on. An ask of a session last used on another
   machine is shown and says so.
 - An old ask may be settled already: its session never cleared it. The coordinator asks that session, and never clears it

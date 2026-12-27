@@ -42,7 +42,7 @@ with an id. It leaves out the ids that stand under `## Log` in your record, and 
   Never clear it yourself.
 - When a record you have read answers the ask, note it under Log and name that record:
   `- settled ask-1a2b3c4d by sessions/<subject>/session.md, decision 9`. Type it yourself in that form, several ids with commas
-  between them. Never paste a session's text into your Log without quotes. Never write it because an ask looks old. It closes
+  between them. Never paste several lines from a session into your record, quoted or not. Never write it because an ask looks old. It closes
   nothing in the other session, and it is never a yes. What no record answers goes to its session or to the person.
 - An ask made only in a session's chat isn't in this list yet. When a session waits and the list shows no ask of it, tell it
   to record one.

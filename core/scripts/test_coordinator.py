@@ -1132,6 +1132,16 @@ class Asks(Workspace):
         self.put(self.RECORD, f'## Log\n\n- nothing\n\n## Open\n\n- settled {ident} by sessions/price-study/session.md\n')
         self.assertEqual(self.ids('--told', self.RECORD), [ident])
 
+    def test_a_record_with_two_logs_counts_for_nothing_and_says_so(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one', 9))
+        self.put('sessions/price-study/session.md', 'x')
+        ident = self.ids()[0]
+        line = f'- settled {ident} by sessions/price-study/session.md\n'
+        self.put(self.RECORD, f'## Decisions\n\n- W-1 says "go\n## Log\n{line}"\n\n## Log\n\n- nothing\n')
+        for text in (self.listed('--told', self.RECORD), self.said('--told', self.RECORD)):
+            self.assertIn('has more than one ## Log', text)
+            self.assertIn('"one"', text)
+
     def test_the_list_counts_a_settled_ask_at_its_end_and_keeps_the_state(self):
         self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80))
         self.opened(B, 'price-study', 'adhoc', self.ask('three', 70))

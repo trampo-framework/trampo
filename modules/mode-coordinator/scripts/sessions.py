@@ -355,7 +355,8 @@ def plain(ws, path):
 def told_before(ws, record):
     text, why = plain(ws, record) if record else ('', None)
     # a session's own words are in quotes there, and must not mark another ask as told
-    log = (LOG.search(ASIDE.sub('\0', text or '')) or ('', ''))[1]
+    logs = LOG.findall(ASIDE.sub('\0', text or ''))
+    log, why = (logs[0], why) if len(logs) == 1 else ('', why or ('has more than one ## Log' if logs else None))
     for quotes in (r'"[^"\n]*"', r'"[^"]*(?:"|\Z)'):
         log = re.sub(quotes, '\0', log)
     by = {i: p for ids, p in SETTLED.findall(log) for i in ASK.findall(ids)}
