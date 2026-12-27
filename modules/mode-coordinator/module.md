@@ -1,0 +1,19 @@
+---
+name: mode-coordinator
+version: 0.20.1
+depends:
+  - core
+kind: adhoc
+seeds:
+  - seeds/modes/coordinator.md
+---
+
+# mode-coordinator
+
+One list of every session of the workspace on this machine, for a person with several controllers open: what each one does, needs next and waits on, which one is closed, and the line a person types to open it again. A coordinator does no work itself.
+
+A second view, `asks`, lists every open ask of those sessions with an id, so that the person hears each one once.
+
+It only reads, calls no slot, and runs when somebody asks for it. The coordinator's own session files under the kind `adhoc`.
+
+The team owns `modes/coordinator.md` once setup has copied it, and edits it directly: it wins over the skill.

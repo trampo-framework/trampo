@@ -10,7 +10,7 @@ mode-<name>/
   seeds/modes/<name>.md        the working instructions, copied into the workspace by setup
   seeds/...                    any other file the mode needs in the workspace
   templates/                   the records the mode fills
-  scripts/<kind>.py            only for a part that ships an agent kind: its tick and FIELDS
+  scripts/...                  only for a part with a program of its own: a view, or an agent kind's tick and FIELDS
 ```
 
 - **The substance goes in the seeded mode file, not the skill.** The team owns `modes/<name>.md` once setup has copied

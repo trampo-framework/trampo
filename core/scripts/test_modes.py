@@ -24,6 +24,7 @@ SECOND_SELF_REVIEW_LINES = 400
 MODES = {'adhoc': ['templates/session.md'],
          'card': ['templates/session.md', 'templates/proof.md'],
          'run': ['templates/brief.md', 'templates/plan.md', 'templates/run-rules.md'],
+         'coordinator': ['scripts/sessions.py'],
          'review': ['templates/findings.json'],
          'agents': ['templates/draft.md', 'loop/agent-loop.sh'],
          'triage': ['templates/incident/README.md', 'templates/incident/analysis.md', 'templates/incident/actions.md',
