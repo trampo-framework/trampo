@@ -245,16 +245,17 @@ class Endpoints(Case):
         (self.ws / 'sessions/refund-letter/push-log.md').mkdir()
         self.assertIsNone(self.push())
 
-    def test_test_files_do_not_count_toward_the_line_limit(self):
-        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
-            self.pushed('tests/a.py', 'x = 1\n' * 9)
-            self.assertEqual('', self.log())
-            self.pushed('app/a.py', '@app.get("/a")\n')
-        self.assertIn('endpoints in 1 places', self.log())
-        self.assertNotIn(self.UNFINISHED, self.log())
+    def test_the_reading_loop_asks_no_more_names_than_the_stubs_need(self):
+        self.commit('app/a.py', 'x = 1\n')
+        self.commit('tests/b.py', 'x = 1\n')
+        code = []
+        with mock.patch.object(pushcheck, 'is_test') as asked:
+            pushcheck.added(time.monotonic() + 5, self.repo, 'main', 'feature', ['fake'], pushcheck.TEST_NAMES, code)
+        self.assertFalse(asked.called)
+        self.assertEqual({'app/a.py', 'tests/b.py'}, {name for name, _, _ in code})
 
-    def test_past_the_file_limit_no_more_names_are_asked_and_tests_still_give_no_place(self):
-        with mock.patch.object(pushcheck, 'MOST_FILES', 0), mock.patch.object(pushcheck, 'MOST_LINES', 3):
+    def test_test_files_count_toward_the_line_limit_and_give_no_place(self):
+        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
             self.pushed('tests/a.py', '@app.get("/a")\n' * 9)
         self.assertNotIn('endpoints in', self.log())
         self.assertIn(self.UNFINISHED, self.log())

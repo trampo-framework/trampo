@@ -20,7 +20,7 @@ FIXED_MAX = 20
 PUSH_TAKES = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
 PART = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
 CODE = ('.py', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.go', '.java', '.kt', '.cs', '.php')
-MOST_LINES, MOST_FILES, MOST_WIDE, RECORD_MOST = 20000, 5000, 300, 512 * 1024
+MOST_LINES, MOST_WIDE, RECORD_MOST = 20000, 300, 512 * 1024
 SEARCH_SECONDS, SEARCH_NEEDS = 0.3, 1.0
 # ponytail: common web frameworks only; upgrade path: a team setting for its own shapes
 ENDPOINT = re.compile(r'''(?x)
@@ -65,13 +65,11 @@ def added(deadline, repo, base, sha, words, names, code):
     ok, diff = git(deadline, repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, sha)
     if not ok:
         raise Unread('git could not read the change')
-    words, places, name, line, kept, asked = {w.lower() for w in words}, [], '', 0, False, 0
+    words, places, name, line, kept = {w.lower() for w in words}, [], '', 0, False
     for row in diff.split('\n'):
         if row.startswith('+++ '):
             name = row[6:] if row.startswith('+++ b/') else ''
             kept = name.lower().endswith(CODE)
-            if kept and asked < MOST_FILES:
-                kept, asked = not is_test(name, names), asked + 1
         elif HUNK.match(row):
             line = int(HUNK.match(row).group(1))
         elif row.startswith('+') and name:
