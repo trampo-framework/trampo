@@ -2552,7 +2552,7 @@ def record_spawns(run, items, closing=False):
 def write_spawns(run, items, closing, out):
     import event
     here, home, listing = claims.copy_of(run.ws), runtime.config_home(), functools.cache(runtime.listing)
-    with common.appendable(common.state_dir(run.ws) / 'spawns.lock') as lock:
+    with common.plain_file(common.state_dir(run.ws) / 'spawns.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         events = common.whole_ledger(run.ws)
         opened = [e for e in events if (e.get('ev'), e.get('kind'), e.get('subject')) == ('start', 'run', run.name)]

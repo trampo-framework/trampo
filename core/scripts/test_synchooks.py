@@ -65,6 +65,11 @@ class StopGate(Case):
                     testenv.plant(common.state_dir(self.ws) / name, how, Path(self.tmp.name) / 'other')
                     self.assertIn('a.md', (self.stop('a.md') or {}).get('block', ''))
 
+    def test_a_stop_is_answered_while_the_log_takes_too_long(self):
+        (self.ws / 'a.md').write_text('x\n')
+        with mock.patch.object(common, 'log_line', lambda path, line: time.sleep(30)):
+            self.assertIn('a.md', (self.stop('a.md') or {}).get('block', ''))
+
     def test_committed_but_not_on_origin_blocks_and_pushed_does_not(self):
         (self.ws / 'a.md').write_text('x\n')
         testenv.sh(self.ws, 'git', 'add', 'a.md')
@@ -210,6 +215,24 @@ class StopGate(Case):
 
 
 class Start(Case):
+    def test_what_runs_beside_the_session_starts_whatever_stands_where_its_log_goes(self):
+        (self.ws / '.git/trampo-sync-stranded.txt').write_text('abc123 my change\n')
+        prompt = {'cwd': str(self.ws), 'session_id': 'c1', 'transcript_path': str(self.ws / 'none'), 'prompt_id': 'p1'}
+        started, real = [], hooks.subprocess.Popen
+
+        def popen(argv, *a, **kw):
+            return started.append(Path(argv[2]).name) if kw.get('start_new_session') else real(argv, *a, **kw)
+        for how in testenv.PLANTS:
+            with self.subTest(how), mock.patch.object(hooks, 'install_checks'), \
+                    mock.patch.object(hooks, 'filed_under', lambda data: (self.ws, ('W-1-1', 'card'))), \
+                    mock.patch.object(hooks.subprocess, 'Popen', popen):
+                for log in (self.ws / '.git/trampo-session-sync.log', common.state_dir(self.ws) / 'touch.log'):
+                    testenv.plant(log, how, Path(self.tmp.name) / 'other')
+                self.assertIn('1 local commit', hooks.start({'cwd': str(self.ws)})['say'])
+                hooks.touch(prompt)
+                self.assertEqual(started, ['sync.py', 'hooks.py'])
+                started.clear()
+
     def start(self, **extra):
         spawned = []
         with mock.patch.object(hooks, 'detach', side_effect=lambda argv, log: spawned.append(argv)):

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -138,6 +139,18 @@ class NotesThatCannotBeKept(Case):
                         self.assertIn('needs a yes', self.bash(cmd) or '')
                         self.assertIsNone(self.bash(cmd, ('human', 'draft it'), self.YES))
                         self.assertEqual(sum(e.get('ev') == 'approve' for e in common.whole_ledger(self.ws)), 1)
+
+    def test_an_answer_does_not_wait_for_notes_that_take_too_long(self):
+        slow, real = [], common.keep_note
+
+        def note(ws, name, text):
+            return real(ws, name, text) if name.startswith('waiting.') else slow.append(name) or time.sleep(20)
+        began = time.monotonic()
+        with mock.patch.object(common, 'keep_note', note), mock.patch.object(common, 'log_line', lambda path, line: time.sleep(20)):
+            said = hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': SEND}, 'cwd': str(self.ws), 'session_id': 'c1'})
+        self.assertIn('needs a yes', said or '')
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(slow[:1], ['filed.c1'])
 
     def test_a_pipe_where_the_open_session_is_noted_is_not_waited_on(self):
         testenv.plant(common.state_dir(self.ws) / 'active-sid.c1', 'a pipe', Path(self.tmp.name) / 'other')

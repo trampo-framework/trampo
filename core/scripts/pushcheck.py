@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import contextlib
 import fnmatch
 import os
 import re
@@ -182,27 +181,31 @@ def where(deadline, ws, repo):
 NOTE_CAP = 8 * 1024 * 1024
 
 
-def note(ws, subject, rel, text, said):
+def note(ws, subject, rel, text):
     # what the check answers never depends on whether its log can be read or written
-    f = None if common.path_problem(ws, rel) else Path(ws) / rel
-    for t in text:
-        if t in said:
-            continue
-        said.add(t)
-        if f and once(t) and t in (common.read_record(f, NOTE_CAP) or '').splitlines():
-            continue
-        if f:
-            with contextlib.suppress(OSError):
-                common.append_line(f, (t + '\n').encode('utf-8', 'replace'))
+    f, lines = None if common.path_problem(ws, rel) else Path(ws) / rel, list(dict.fromkeys(text))
+    if f and any(map(once, lines)):
+        had = set((common.read_record(f, NOTE_CAP) or '').splitlines())
+        lines = [t for t in lines if not (once(t) and t in had)]
+    if f and lines:
+        common.log_line(f, ''.join(t + '\n' for t in lines).encode('utf-8', 'replace'))
+    for t in lines:
         common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
 
 
 def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
+    lines = []
+    try:
+        return refusals(ws, subject, cmds, cwd, deadline, mode, lines)
+    finally:
+        common.afterwards(lambda: note(ws, subject, f'sessions/{subject}/push-log.md', lines))
+
+
+def refusals(ws, subject, cmds, cwd, deadline, mode, lines):
     # `cmds` are the forms one command is read in, so a push found in two of them counts once
-    rel = f'sessions/{subject}/push-log.md'
     deadline = time.monotonic() + BUDGET if deadline is None else deadline
     refused = []
-    found, said, later = {}, set(), []
+    found, later = {}, []
     for cmd in cmds:
         try:
             read = pushes(cmd, cwd)
@@ -230,10 +233,10 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
                 if not isinstance(e, Unread):
                     common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
                 text.append(f'Pushed with no check read: {e if isinstance(e, Unread) else type(e).__name__}.')
-        note(ws, subject, rel, text, said)
+        lines += text
     for branch, short, code in later:
         try:
-            note(ws, subject, rel, endpoint_lines(ws, subject, branch, short, code, deadline), said)
+            lines += endpoint_lines(ws, subject, branch, short, code, deadline)
         except Exception as e:
             common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
     return list(dict.fromkeys(refused))

@@ -571,7 +571,8 @@ def note_path(ws, call):
 
 def qa_note(ws, call, card):
     # before a tool call; qa_after, once it ended, compares and takes the note away
-    common.write_record(note_path(ws, call), json.dumps({'card': str(card), 'sha256': report_hash(ws, card)}))
+    text = json.dumps({'card': str(card), 'sha256': report_hash(ws, card)})
+    common.afterwards(lambda: common.write_record(note_path(ws, call), text))
 
 
 def qa_after(ws, call, agent, session):

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import fcntl
 import json
 import os
 import subprocess
@@ -178,7 +179,7 @@ class SharedFolders(unittest.TestCase):
                 self.events / 'W-9-1.jsonl': lambda: common.append(self.ws, 'W-9-1', {'ev': 'note'}),
                 self.state / 'touch.log': touched,
                 self.state / 'spawns.lock': lambda: run.write_spawns(SimpleNamespace(ws=self.ws, name='export'), [], False, []),
-                self.ws / 'sessions/W-1/push-log.md': lambda: pushcheck.note(self.ws, 'W-1', 'sessions/W-1/push-log.md', ['Pushed.'], set())}
+                self.ws / 'sessions/W-1/push-log.md': lambda: pushcheck.note(self.ws, 'W-1', 'sessions/W-1/push-log.md', ['Pushed.'])}
         return {**{self.state / name: write for name, write in notes.items()}, **logs}
 
     def tried(self, write):
@@ -303,6 +304,73 @@ class SharedFolders(unittest.TestCase):
                 common.append_line(path, b'one\n')
                 held.write(b'two\n')
                 self.assertEqual(path.read_bytes(), b'one\ntwo\n')
+
+    def test_a_log_with_a_second_name_is_left_as_it_is_without_a_wait(self):
+        for place in (self.state / 'hook-log.jsonl', self.state / 'touch.log', self.ws / 'sessions/W-1/push-log.md'):
+            with self.subTest(place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text('earlier\n')
+                os.link(place, self.other)
+                with place.open() as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    began = time.monotonic()
+                    self.writers()[place]()
+                    self.assertLess(time.monotonic() - began, 1)
+                self.assertEqual((place.read_text(), place.stat().st_nlink), ('earlier\n', 2))
+                self.assertEqual([f.name for f in place.parent.iterdir() if f.name.endswith('.tmp')], [])
+                self.other.unlink()
+
+    def test_a_shared_folder_that_reports_no_names_takes_a_line(self):
+        real = os.fstat
+
+        def nameless(fd):
+            st = real(fd)
+            return os.stat_result((*st[:3], 0, *st[4:]))
+        with mock.patch.object(common.os, 'fstat', nameless):
+            common.append(self.ws, 'a-1', {'ev': 'start'})
+            common.hook_log(self.ws, {'hook': 'x'})
+        self.assertEqual(len((self.events / 'a-1.jsonl').read_text().splitlines()), 1)
+        self.assertEqual(len((self.state / 'hook-log.jsonl').read_text().splitlines()), 1)
+
+    def test_a_shared_folder_that_numbers_a_file_anew_at_each_look_takes_a_line_once(self):
+        real, looks = os.lstat, []
+
+        def renumbered(path, **kw):
+            looks.append(path)
+            st = real(path, **kw)
+            return os.stat_result((st[0], st[1] + len(looks), *st[2:]))
+        with mock.patch.object(common.os, 'lstat', renumbered):
+            common.append(self.ws, 'a-1', {'ev': 'start'})
+        self.assertEqual(len((self.events / 'a-1.jsonl').read_text().splitlines()), 1)
+
+    def test_ledgers_held_by_another_share_one_limit(self):
+        held = []
+        for sid in ('a-1', 'a-2', 'a-3'):
+            common.append(self.ws, sid, {'ev': 'start'})
+            os.link(self.events / f'{sid}.jsonl', Path(self.tmp.name) / sid)
+            held.append((self.events / f'{sid}.jsonl').open())
+            fcntl.flock(held[-1], fcntl.LOCK_EX)
+        began = time.monotonic()
+        with mock.patch.object(common, 'HEAL_LEFT', .5):
+            for sid in ('a-1', 'a-2', 'a-3'):
+                with self.assertRaises(common.Unwritten):
+                    common.append(self.ws, sid, {'ev': 'end'})
+        self.assertLess(time.monotonic() - began, 1.5)
+        for fh in held:
+            fh.close()
+        common.append(self.ws, 'a-1', {'ev': 'end'})
+        self.assertEqual([e['ev'] for e in common.session_events(self.ws, 'a-1')], ['start', 'end'])
+
+    def test_a_ledger_too_large_to_copy_in_time_stays_as_it_is(self):
+        common.append(self.ws, 'a-1', {'ev': 'start'})
+        ledger = self.events / 'a-1.jsonl'
+        os.link(ledger, self.other)
+        os.truncate(ledger, 2 ** 36)
+        began = time.monotonic()
+        with mock.patch.object(common, 'HEAL_LEFT', .3), self.assertRaises(common.Unwritten):
+            common.append(self.ws, 'a-1', {'ev': 'end'})
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual((ledger.stat().st_size, [f.name for f in self.events.iterdir()]), (2 ** 36, ['a-1.jsonl']))
 
     def test_a_ledger_that_takes_no_line_says_which_and_what_to_do(self):
         common.append(self.ws, 'a-1', {'ev': 'start'})

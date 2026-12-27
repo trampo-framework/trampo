@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import contextlib
 import fnmatch
 import functools
 import glob
@@ -214,6 +215,26 @@ CROWDED = (f'more than {MOST_WORKSPACES} folders above this call hold a workspac
 class OutOfTime(BaseException):
     # no Exception, so that no check inside a workspace's turn takes it for a failure of its own and goes on
     pass
+
+
+# within the limits in hooks.json of the gate, the needs-you check and the sync gate
+GATE_ENDS, ASK_ENDS, SYNC_ENDS, NOTE_SECONDS = 13.5, 9.0, 18.0, 1.0
+
+
+def decided(ends, check):
+    # logs and notes wait until the answer is known, and what is not written in time is left out
+    began, common.LATER = time.monotonic(), []
+    try:
+        return check()
+    finally:
+        later, common.LATER = common.LATER, None
+
+        def write():
+            for each in later:
+                with contextlib.suppress(Exception):
+                    each()
+        with contextlib.suppress(OutOfTime):
+            limited(min(NOTE_SECONDS, ends - (time.monotonic() - began)), write)
 
 
 def limited(seconds, call):
@@ -1897,7 +1918,7 @@ PENDING = []
 
 def gate(data):
     # the push check runs last, so that it never delays a refusal or a later check
-    return gate_why(data, push_check)
+    return decided(GATE_ENDS, lambda: gate_why(data, push_check))
 
 
 def gate_why(data, last=lambda *call: None):
@@ -1936,6 +1957,7 @@ def gate_why(data, last=lambda *call: None):
         cmds, cwd = [*dict.fromkeys(p[2] for p in PENDING)], PENDING[0][3]
         why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd))
     PENDING.clear()
+    common.HEAL_LEFT = min(common.HEAL_LEFT, GATE_ENDS - (time.monotonic() - began))
     return settle(why, held)
 
 
@@ -2234,7 +2256,7 @@ def filed(ws, session):
     here = common.active(ws, session)
     if here and here[0] not in sids:
         sids.append(here[0])
-        common.keep_note(ws, store.name, '\n'.join(sids))
+        common.afterwards(lambda: common.keep_note(ws, store.name, '\n'.join(sids)))
     return sids
 
 
@@ -2243,7 +2265,7 @@ def gated(ws, session):
     name = re.sub(r'[^\w-]', '', str(session or ''))
     store = common.state_dir(ws) / f'gated.{name}'
     if name and not store.exists():
-        common.keep_note(ws, store.name, '')
+        common.afterwards(lambda: common.keep_note(ws, store.name, ''))
 
 
 def worker_of(data):
@@ -2275,7 +2297,8 @@ def mark_worker(data, prompted=False):
         def put(ws):
             mark = run.worker_marks(ws, item) / name
             if prompted or not mark.exists():
-                common.write_record(mark, json.dumps({'copy': claims.copy_of(ws), 'config': runtime.config_home()}))
+                text = json.dumps({'copy': claims.copy_of(ws), 'config': runtime.config_home()})
+                common.afterwards(lambda: common.write_record(mark, text))
         in_turn(MARK_SECONDS, every[0], every[1:], put)
 
 
@@ -2332,7 +2355,8 @@ def worker_stopped(data):
         every, item = here
 
         def put(ws):
-            common.keep_note(ws, f'worker-stop.{item}', json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}))
+            text = json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')})
+            common.afterwards(lambda: common.keep_note(ws, f'worker-stop.{item}', text))
         in_turn(STOP_SECONDS, every[0], every[1:], put)
 
 
@@ -2343,6 +2367,10 @@ def asked_in_folder(data, seconds, ask):
 
 
 def sync_gate(data):
+    return decided(SYNC_ENDS, lambda: sync_gate_in_time(data))
+
+
+def sync_gate_in_time(data):
     def check():
         try:
             worker_stopped(data)
@@ -2407,8 +2435,12 @@ def hook_mode(ws, name, default='block', cfg=None):
 
 
 def detach(argv, log):
-    with common.appendable(log) as fh:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, start_new_session=True)
+    try:
+        out = common.log_file(log)
+    except OSError:
+        out = open(os.devnull, 'ab')
+    with out:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
 
 
 def _git_main_dir(ws):
@@ -2775,7 +2807,7 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    return asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data))
+    return decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
 
 
 def needs_you_in(ws, data):

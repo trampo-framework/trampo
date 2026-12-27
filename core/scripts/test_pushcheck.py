@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import fcntl
 import io
 import json
 import subprocess
@@ -87,6 +88,31 @@ class LogThatCannotBeKept(Case):
             with self.subTest(how):
                 testenv.plant(self.ws / 'sessions/refund-letter/push-log.md', how, self.top / 'other')
                 self.assertIn('No self review', self.push() or '')
+
+    def test_a_push_is_refused_in_time_while_another_holds_both_logs(self):
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  push-proof: block\n')
+        self.commit('app/a.py', 'y = 2\n')
+        logs = [self.ws / 'sessions/refund-letter/push-log.md', common.state_dir(self.ws) / 'hook-log.jsonl']
+        with contextlib.ExitStack() as stack:
+            for log in logs:
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_text('')
+                testenv.os.link(log, self.top / log.name)
+                fcntl.flock(stack.enter_context(log.open()), fcntl.LOCK_EX)
+            began = time.monotonic()
+            said = self.push('git push origin none1; git push origin none2; git push -u origin feature')
+        self.assertIn('No self review', said or '')
+        self.assertLess(time.monotonic() - began, 4)
+
+    def test_every_push_is_decided_before_a_line_is_written(self):
+        done, real = [], pushcheck.review
+        self.commit('app/a.py', 'y = 2\n')
+        with mock.patch.object(pushcheck, 'review', lambda *a, **kw: done.append('decided') or real(*a, **kw)), \
+                mock.patch.object(common, 'log_line', lambda *a: done.append('written'), create=True):
+            pushcheck.run(self.ws, 'refund-letter', ['git push origin none1; git push -u origin feature'], str(self.repo))
+        self.assertEqual(done[:2], ['decided'] * 2)
+        self.assertIn('written', done)
+        self.assertNotIn('decided', done[2:])
 
 
 class Pushes(Case):
@@ -192,14 +218,13 @@ class Endpoints(Case):
 
     UNFINISHED = 'the search for endpoints did not finish'
 
-    def test_the_search_runs_after_every_other_line_is_written(self):
+    def test_a_search_stopped_halfway_leaves_every_other_line_in_the_log(self):
         self.touching('none')
         self.commit('app/a.py', 'fake = 1\n@app.get("/a")\n')
-        seen = []
-        with mock.patch.object(pushcheck, 'endpoints', side_effect=lambda *a: seen.append(self.log()) or ([], True)):
+        with mock.patch.object(pushcheck, 'endpoints', side_effect=hooks.OutOfTime):
             self.push()
-        self.assertIn('adding stubs in 1 places', seen[0])
-        self.assertIn('no passing check', seen[0])
+        self.assertIn('adding stubs in 1 places', self.log())
+        self.assertIn('no passing check', self.log())
 
     def test_an_error_in_the_search_refuses_nothing_and_is_said(self):
         (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
