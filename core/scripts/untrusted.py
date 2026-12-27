@@ -134,33 +134,19 @@ def walked(base, parts, make=False):
     return fd
 
 
-STATE = ('.trampo', 'state')
-
-
-def plain_file(ws, name, folder=STATE, flags=0):
-    # the caller closes it; no O_TRUNC, since a file with a second name keeps its text
-    fd = walked(os.path.realpath(ws), folder, make=True)
+def state_note(ws, name, text, folder=('.trampo', 'state')):
+    fd = walked(ws, folder, make=True)
     try:
-        f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | flags, 0o666, dir_fd=fd)
+        f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
     finally:
         os.close(fd)
-    st = os.fstat(f)
-    if not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
-        os.close(f)
-        raise OSError(f'{name} is not a plain file with one name')
-    return f
-
-
-def state_note(ws, name, text, folder=STATE):
-    with os.fdopen(plain_file(ws, name, folder), 'w', encoding='utf-8') as out:
+    with os.fdopen(f, 'w', encoding='utf-8') as out:
+        st = os.fstat(f)
+        if not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
+            raise OSError(f'{name} is not a plain file with one name')
         out.truncate(0)
         out.write(text)
     return str(Path(ws).joinpath(*folder) / name)
-
-
-def state_line(ws, name, text, folder=STATE):
-    with os.fdopen(plain_file(ws, name, folder, os.O_APPEND), 'a', encoding='utf-8') as out:
-        out.write(text)
 
 
 def read_held(fd, entry, cap):

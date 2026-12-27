@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import errno
+import fcntl
 import json
 import os
 import re
@@ -9,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from untrusted import SID_RE, clean, plain_file, shown, state_line
+from untrusted import SID_RE, clean, shown
 
 HERE = Path(__file__).resolve().parent
 TS = '%Y-%m-%dT%H:%M:%SZ'
@@ -580,13 +582,13 @@ def read_record(path, cap=None):
         return None
 
 
-def write_record(path, text):
+def write_record(path, text, mode=0o600):
     # a new file, so a link in its place is replaced and not written through
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
             fh.write(text)
         os.replace(tmp, path)
@@ -599,16 +601,93 @@ def write_record(path, text):
         return False
 
 
+def keep_note(ws, name, text):
+    # False when it can't be written, never an error: a check must not end on its own bookkeeping
+    return write_record(state_dir(ws) / name, text, 0o666)
+
+
+HEAL_SECONDS, APPEND_TRIES = 2, 5
+
+
+def one_name(path):
+    # a second name may be another file of the machine, so the text moves to a new file and that name is left alone
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb', buffering=0) as held:
+        until = time.monotonic() + HEAL_SECONDS
+        while True:
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(.02)
+            except OSError:
+                # a file system without locks
+                break
+        st = os.fstat(held.fileno())
+        if st.st_nlink == 1 or not same_file(path, st):
+            return
+        new = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+        try:
+            with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as out:
+                out.write(held.readall())
+                os.fchmod(out.fileno(), st.st_mode & 0o777)
+            os.replace(new, path)
+        finally:
+            new.unlink(missing_ok=True)
+        # a session that had the file open may have added a line since it was read
+        late = held.readall()
+    if late:
+        append_line(path, late)
+
+
+def same_file(path, st):
+    try:
+        now = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return (now.st_dev, now.st_ino) == (st.st_dev, st.st_ino)
+
+
+def appendable(path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(APPEND_TRIES):
+        fh = os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666), 'ab', buffering=0)
+        st = os.fstat(fh.fileno())
+        if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            return fh
+        fh.close()
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, 'it is not a plain file', str(path))
+        if st.st_nlink > 1:
+            one_name(path)
+    raise OSError(errno.EBUSY, 'it keeps getting a second name', str(path))
+
+
+def append_line(path, line):
+    for _ in range(APPEND_TRIES):
+        with appendable(path) as fh:
+            done = fh.write(line)
+            if done != len(line):
+                end = fh.tell()
+                # a line another session added since then stays
+                if fh.seek(0, os.SEEK_END) == end:
+                    fh.truncate(end - done)
+                raise OSError(errno.ENOSPC, 'it took only part of a line: is the disk full?', str(path))
+            if same_file(path, os.fstat(fh.fileno())):
+                return
+        # another call gave the file one name meanwhile: a line there twice is read once, by its id
+    raise OSError(errno.EBUSY, 'it keeps being replaced', str(path))
+
+
 def active(ws, session=None):
     # one file per assistant session, so two in one checkout never file each other's prompts
     if os.environ.get('TRAMPO_SID'):
         return os.environ['TRAMPO_SID'], None
     own = [f'active-sid.{session}'] if session and SID_RE.fullmatch(str(session)) else []
     for name in [*own, 'active-sid']:
-        try:
-            sid, _, kind = (state_dir(ws) / name).read_text(encoding='utf-8').strip().partition(' ')
-        except OSError:
-            continue
+        sid, _, kind = (read_record(state_dir(ws) / name) or '').strip().partition(' ')
         if sid:
             return sid, kind.strip() or None
     return None
@@ -719,6 +798,26 @@ def session_events(ws, sid):
     return session_ledger(ws, sid)[0]
 
 
+class Unwritten(OSError):
+    pass
+
+
+def ledger_unwritten(ws, sid, e):
+    return Unwritten(e.errno, f'the ledger telemetry/events/{sid}.jsonl takes no new line ({e.strerror or e}), so nothing was recorded. A person '
+                     'makes it a plain file this account can write, with all its lines, and then this can run again')
+
+
+def ledger_refusal(ws, sid):
+    # before an act that can't be taken back, and that has to be on record afterwards
+    try:
+        why = path_problem(ws, f'telemetry/events/{sid}.jsonl')
+        if not why:
+            appendable(Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl').close()
+        return why
+    except OSError as e:
+        return ledger_unwritten(ws, sid, e).strerror
+
+
 def append(ws, sid, event, ts=None):
     if not valid_sid(sid):
         raise SystemExit(f'a sid is a file name: letters, digits, _ . - only, got {sid!r}')
@@ -728,16 +827,10 @@ def append(ws, sid, event, ts=None):
     why = path_problem(ws, f'telemetry/events/{sid}.jsonl')
     if why:
         raise SystemExit(why)
-    name = f'{sid}.jsonl'
-    line = (json.dumps(event, ensure_ascii=False) + '\n').encode('utf-8')
-    with os.fdopen(plain_file(ws, name, ('telemetry', 'events'), os.O_APPEND), 'ab', buffering=0) as fh:
-        done = fh.write(line)
-        if done != len(line):
-            end = fh.tell()
-            # a line another session added since then stays
-            if fh.seek(0, os.SEEK_END) == end:
-                fh.truncate(end - done)
-            raise OSError(f'{name} took only part of a line: is the disk full?')
+    try:
+        append_line(Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl', (json.dumps(event, ensure_ascii=False) + '\n').encode('utf-8'))
+    except OSError as e:
+        raise ledger_unwritten(ws, sid, e) from e
     return event
 
 
@@ -752,7 +845,7 @@ def hook_log(ws, row):
             return
         LOGGED.add(check)
     try:
-        state_line(ws, 'hook-log.jsonl', json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n')
+        append_line(state_dir(ws) / 'hook-log.jsonl', (json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n').encode('utf-8'))
     except OSError:
         pass
 

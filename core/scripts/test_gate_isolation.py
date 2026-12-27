@@ -14,6 +14,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import common  # noqa: E402
 import hooks  # noqa: E402
 import shellread  # noqa: E402
 from test_approval import GATES, SEND, Case  # noqa: E402
@@ -114,6 +115,51 @@ class AnUnreadableFolder(unittest.TestCase):
             why = hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': 'git config user.name x'}, 'cwd': '/nowhere',
                                   'session_id': 's1'})
         self.assertTrue(why)
+
+
+
+class NotesThatCannotBeKept(Case):
+    YES = ('human', 'Yes, go ahead with refund-letter')
+    TWICE = './deliver.sh \\\n sessions/refund-letter/reply.txt'
+
+    def notes(self):
+        state = common.state_dir(self.ws)
+        return [state / name for name in ('waiting.c1.json', 'filed.c1', 'gated.c1', 'hook-log.jsonl')]
+
+    def test_the_gate_answers_the_same_whatever_stands_where_its_notes_go(self):
+        for cmd in (SEND, self.TWICE):
+            for how in testenv.PLANTS:
+                for n in range(4):
+                    with self.subTest(cmd, how=how, note=self.notes()[n].name):
+                        self.tearDown()
+                        self.setUp()
+                        self.assertIn('needs a yes', self.bash(cmd))
+                        testenv.plant(self.notes()[n], how, Path(self.tmp.name) / 'other')
+                        self.assertIn('needs a yes', self.bash(cmd) or '')
+                        self.assertIsNone(self.bash(cmd, ('human', 'draft it'), self.YES))
+                        self.assertEqual(sum(e.get('ev') == 'approve' for e in common.whole_ledger(self.ws)), 1)
+
+    def test_a_pipe_where_the_open_session_is_noted_is_not_waited_on(self):
+        testenv.plant(common.state_dir(self.ws) / 'active-sid.c1', 'a pipe', Path(self.tmp.name) / 'other')
+        self.assertIn('no session is open here', self.bash(SEND, self.YES))
+
+    def test_a_yes_that_cannot_be_recorded_opens_nothing_and_counts_once_it_can(self):
+        ledger = self.ws / f'telemetry/events/{self.sid}.jsonl'
+        for cmd in (SEND, self.TWICE):
+            with self.subTest(cmd):
+                self.bash(cmd)
+                ledger.chmod(0o444)
+                self.assertIn('could not be recorded', self.bash(cmd, ('human', 'draft it'), self.YES) or '')
+                ledger.chmod(0o644)
+                self.assertIsNone(self.bash(cmd, ('human', 'draft it'), self.YES))
+
+    def test_a_gate_set_to_log_stops_nothing_when_a_yes_cannot_be_recorded(self):
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text() + 'hooks:\n  gate: log\n')
+        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'log')
+        (self.ws / f'telemetry/events/{self.sid}.jsonl').chmod(0o444)
+        for cmd in (SEND, self.TWICE):
+            self.assertIsNone(self.bash(cmd, self.YES))
 
 
 if __name__ == '__main__':

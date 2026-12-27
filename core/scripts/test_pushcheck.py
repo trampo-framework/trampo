@@ -78,6 +78,17 @@ class Case(unittest.TestCase):
         return f.read_text() if f.exists() else ''
 
 
+class LogThatCannotBeKept(Case):
+    def test_a_push_is_refused_for_the_same_reason_whatever_stands_where_the_log_goes(self):
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  push-proof: block\n')
+        self.commit('app/a.py', 'y = 2\n')
+        self.assertIn('No self review', self.push())
+        for how in testenv.PLANTS:
+            with self.subTest(how):
+                testenv.plant(self.ws / 'sessions/refund-letter/push-log.md', how, self.top / 'other')
+                self.assertIn('No self review', self.push() or '')
+
+
 class Pushes(Case):
     def test_no_passing_check_is_logged_and_not_stopped(self):
         sha = self.commit('app/a.py', 'y = 2\n')

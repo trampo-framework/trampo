@@ -30,7 +30,7 @@ import pushcheck
 import python_version
 import shellread
 import slot
-from untrusted import plain_file, shown, state_line, state_note
+from untrusted import shown
 
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
@@ -289,16 +289,20 @@ READING = []
 
 
 def approve(ws, sid, line):
+    # returns why it is not on record: what no record holds opens nothing
     if READING:
         READING[0].yeses.append((ws, sid, line))
-    else:
+        return None
+    try:
         common.append(ws, sid, {'ev': 'approve', **line})
+        return None
+    except (OSError, SystemExit) as e:
+        return f'the approval could not be recorded, so it opens nothing: {shown(getattr(e, "strerror", None) or e, 500)}'
 
 
 def record(ws, session, **fields):
     here = common.active(ws, session)
-    if here:
-        approve(ws, here[0], fields)
+    return approve(ws, here[0], fields) if here else None
 
 
 def ask(ws, data, gate, key, text, **fields):
@@ -309,8 +313,8 @@ def ask(ws, data, gate, key, text, **fields):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
-        record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-               **proof, **fields, **seen)
+        why = record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
+                     **proof, **fields, **seen)
     return why
 
 
@@ -977,31 +981,32 @@ def adopt_why(ws, data, cmd):
             return (f'{said} is an approval, so it needs the approver\'s own typed yes naming the commit, for example '
                     f'"Yes, I approve commit {key}". Show them what the commit changes first (git show {key}).\n'
                     + (why or 'A reply through the bridge does not count for this'))
-        approve(ws, here[0], {'gate': prepush.ADOPTED, 'by': by, 'via': via, 'key': key, 'commit': full,
-                              'sitting': data.get('session_id'), **proof})
+        why = approve(ws, here[0], {'gate': prepush.ADOPTED, 'by': by, 'via': via, 'key': key, 'commit': full,
+                                    'sitting': data.get('session_id'), **proof})
+        if why:
+            return why
     return None
 
 
 def waiting_in(ws, data):
     store = common.state_dir(ws) / ('waiting.' + re.sub(r'[^\w-]', '', str(data.get('session_id'))) + '.json')
     held = READING[0].waits if READING else {}
-    return store, held[store] if store in held else waits_at(store)
+    return store, held[ws, store] if (ws, store) in held else waits_at(store)
 
 
 def waits_at(store):
     try:
-        waiting = json.loads(store.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        waiting = json.loads(common.read_record(store) or '')
+    except (ValueError, RecursionError):
         waiting = {}
     return {k: v for k, v in waiting.items() if isinstance(v, int)} if isinstance(waiting, dict) else {}
 
 
-def keep_waiting(store, waiting):
+def keep_waiting(ws, store, waiting):
     if READING:
-        READING[0].waits[store] = waiting
+        READING[0].waits[ws, store] = waiting
         return
-    # store is <workspace>/.trampo/state/<name>
-    state_note(store.parents[2], store.name, json.dumps(waiting))
+    common.keep_note(ws, store.name, json.dumps(waiting))
 
 
 SLOT_RUNNER = Path(__file__).resolve().parent / 'slot.py'
@@ -1065,7 +1070,9 @@ def gated_why(ws, cfg, data, cmd):
         subject = subject_of(ws, sid)
         grants = approval.granted(ws, gate, kind, sid, data.get('cwd') or str(ws), runs, cfg)
         if all(grants):
-            approve(ws, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
+            why = approve(ws, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
+            if why:
+                return why
             continue
         if not all(g or approval.names(' '.join(args), subject) for g, args in zip(grants, runs)):
             for reading in READING:
@@ -1083,7 +1090,7 @@ def gated_why(ws, cfg, data, cmd):
             waiting.setdefault(mine, len(approval.typed(transcript_of(data))))
         else:
             waiting.pop(mine, None)
-        keep_waiting(store, waiting)
+        keep_waiting(ws, store, waiting)
         if why:
             how = (f'It is the one gated action waiting in this sitting, so '
                    f'{opener(subject, words)}' if len(waiting) == 1 and words else
@@ -1131,7 +1138,7 @@ def outside_why(ws, cfg, data, path):
         waiting.setdefault(name, said)
     else:
         waiting.pop(name, None)
-    keep_waiting(store, waiting)
+    keep_waiting(ws, store, waiting)
     if not why:
         return None
     others = [k for k in waiting if k != name]
@@ -1929,17 +1936,18 @@ def gate_why(data, last=lambda *call: None):
         cmds, cwd = [*dict.fromkeys(p[2] for p in PENDING)], PENDING[0][3]
         why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd))
     PENDING.clear()
-    settle(why, held)
-    return why
+    return settle(why, held)
 
 
 def settle(why, held):
     # only a call read more than once holds its yeses: refused, it uses up none, and run, it uses each once
-    for store, now in [w for r in held for w in r.waits.items()]:
-        was = waits_at(store)
-        keep_waiting(store, {**now, **was} if why else {k: v for k, v in was.items() if k in now})
     for ws, sid, line in [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values():
-        approve(ws, sid, line)
+        lost = None if why else approve(ws, sid, line)
+        why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)
+    for (ws, store), now in [w for r in held for w in r.waits.items()]:
+        was = waits_at(store)
+        keep_waiting(ws, store, {**now, **was} if why else {k: v for k, v in was.items() if k in now})
+    return why
 
 
 def push_check(ws, data, cmds, cwd):
@@ -2222,14 +2230,11 @@ def changed(ws, *paths):
 def filed(ws, session):
     # noted while each is open: once a session is closed, nothing else says which sitting its ledger belonged to
     store = common.state_dir(ws) / ('filed.' + re.sub(r'[^\w-]', '', str(session)))
-    try:
-        sids = store.read_text(encoding='utf-8').split()
-    except OSError:
-        sids = []
+    sids = (common.read_record(store) or '').split()
     here = common.active(ws, session)
     if here and here[0] not in sids:
         sids.append(here[0])
-        state_note(ws, store.name, '\n'.join(sids))
+        common.keep_note(ws, store.name, '\n'.join(sids))
     return sids
 
 
@@ -2238,10 +2243,7 @@ def gated(ws, session):
     name = re.sub(r'[^\w-]', '', str(session or ''))
     store = common.state_dir(ws) / f'gated.{name}'
     if name and not store.exists():
-        try:
-            state_line(ws, store.name, '')
-        except OSError:
-            pass
+        common.keep_note(ws, store.name, '')
 
 
 def worker_of(data):
@@ -2330,7 +2332,7 @@ def worker_stopped(data):
         every, item = here
 
         def put(ws):
-            state_note(ws, f'worker-stop.{item}', json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}))
+            common.keep_note(ws, f'worker-stop.{item}', json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}))
         in_turn(STOP_SECONDS, every[0], every[1:], put)
 
 
@@ -2405,7 +2407,7 @@ def hook_mode(ws, name, default='block', cfg=None):
 
 
 def detach(argv, log):
-    with log as fh:
+    with common.appendable(log) as fh:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, start_new_session=True)
 
 
@@ -2551,7 +2553,7 @@ def start(data):
             said.append(f"{python_version.LINE}. Here the gates still work, but no script runs, so this workspace isn't synced. Tell the person.")
         else:
             # detached, so that the session never waits on a fetch
-            detach([sys.executable, '-B', str(SYNC_SCRIPT), str(ws), '--session'], (Path(common_dir) / 'trampo-session-sync.log').open('ab'))
+            detach([sys.executable, '-B', str(SYNC_SCRIPT), str(ws), '--session'], Path(common_dir) / 'trampo-session-sync.log')
     return {'say': '\n'.join(said)} if said else None
 
 
@@ -2658,7 +2660,7 @@ def touch(data):
         offset = 0
     # the prompt's own line is written only after this hook returns, so a child waits for it
     detach([sys.executable, '-B', str(Path(__file__).resolve()), 'touch-resolve', str(ws), sid, kind or '', transcript, prompt_id,
-            str(offset), ts], os.fdopen(plain_file(ws, 'touch.log', flags=os.O_APPEND), 'ab'))
+            str(offset), ts], common.state_dir(ws) / 'touch.log')
     return None
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import errno
 import fcntl
 import io
 import json
@@ -1139,19 +1140,64 @@ class PutBack(Case):
         for name in ('a.md', 'b.md'):
             (self.ws / name).write_text('mine\n')
             os.utime(self.ws / name, (1, 1))
-        real = shutil.copy2
+        real = os.rename
 
-        def copy(src, dst, **kw):
-            if str(src).endswith('b.md'):
+        def rename(src, dst, **kw):
+            if src == 'b.md':
                 raise OSError(28, 'No space left on device')
             return real(src, dst, **kw)
-        with unittest.mock.patch.object(sync.shutil, 'copy2', copy):
+        with unittest.mock.patch.object(sync.os, 'rename', rename):
             code, text = self.sync()
         folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
         self.assertEqual((code, self.held(), (folder / 'a.md').read_text(), (self.ws / 'b.md').read_text()),
                          (1, self.MINE, 'mine\n', 'mine\n'), text)
         self.assertIn(str(folder), text)
         self.assertIn('No space left on device', text)
+
+    def test_a_draft_set_aside_leaves_and_keeps_what_a_session_still_writes(self):
+        self.theirs('drafts', **{'a.md': 'theirs\n'})
+        draft, real = self.ws / 'a.md', os.rename
+        draft.write_text('mine\n')
+        os.utime(draft, (1, 1))
+        with draft.open('a') as held:
+            os.utime(draft, (1, 1))
+
+            def rename(src, dst, **kw):
+                done = real(src, dst, **kw)
+                if src == 'a.md':
+                    held.write('one more\n')
+                    held.flush()
+                return done
+            with unittest.mock.patch.object(sync.os, 'rename', rename):
+                code, text = self.sync()
+        folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
+        self.assertEqual((code, (folder / 'a.md').read_text(), draft.read_text()), (0, 'mine\none more\n', 'theirs\n'), text)
+
+    def test_a_draft_on_another_disk_is_copied_and_then_leaves(self):
+        self.theirs('drafts', **{'a.md': 'theirs\n'})
+        draft, real = self.ws / 'a.md', os.rename
+        draft.write_text('mine\n')
+        os.utime(draft, (1, 1))
+
+        def rename(src, dst, **kw):
+            if src == 'a.md':
+                raise OSError(errno.EXDEV, 'Cross-device link')
+            return real(src, dst, **kw)
+        with unittest.mock.patch.object(sync.os, 'rename', rename):
+            code, text = self.sync()
+        folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
+        self.assertEqual((code, (folder / 'a.md').read_text(), draft.read_text()), (0, 'mine\n', 'theirs\n'), text)
+
+    def test_a_draft_that_is_a_link_is_copied_to_another_disk_as_a_link(self):
+        self.theirs('drafts', **{'a.md': 'theirs\n'})
+        draft, target = self.ws / 'a.md', Path(self.tmp.name) / 'target.md'
+        target.write_text('mine\n')
+        os.utime(target, (1, 1))
+        draft.symlink_to(target)
+        with unittest.mock.patch.object(sync.os, 'rename', side_effect=OSError(errno.EXDEV, 'Cross-device link')):
+            code, text = self.sync()
+        folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
+        self.assertEqual((code, (folder / 'a.md').is_symlink(), draft.read_text(), target.read_text()), (0, True, 'theirs\n', 'mine\n'), text)
 
     def test_a_folder_that_turns_into_a_link_during_a_sync_costs_no_file_behind_it(self):
         for name, text, old in (('a file origin holds', 'theirs\n', None), ('a draft', 'mine\n', 1)):

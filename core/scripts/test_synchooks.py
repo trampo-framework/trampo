@@ -55,6 +55,16 @@ class StopGate(Case):
         self.assertIn('not committed', found['block'])
         self.assertIsNone(self.stop('a.md', stop_hook_active=True))
 
+    def test_a_file_left_uncommitted_blocks_whatever_stands_where_the_notes_go(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'refund-letter', '--session', 'c1'])
+        (self.ws / 'a.md').write_text('x\n')
+        for name in ('filed.c1', 'hook-log.jsonl'):
+            for how in testenv.PLANTS:
+                with self.subTest(name, how=how):
+                    testenv.plant(common.state_dir(self.ws) / name, how, Path(self.tmp.name) / 'other')
+                    self.assertIn('a.md', (self.stop('a.md') or {}).get('block', ''))
+
     def test_committed_but_not_on_origin_blocks_and_pushed_does_not(self):
         (self.ws / 'a.md').write_text('x\n')
         testenv.sh(self.ws, 'git', 'add', 'a.md')

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import contextlib
 import fnmatch
 import os
 import re
@@ -10,7 +11,6 @@ import card_check
 import common
 import event
 import shellread
-from untrusted import state_line
 
 STUB_WORDS = ['mock', 'fake', 'stub']
 TEST_NAMES = ['test*', '*test', '*tests', '*spec']
@@ -179,15 +179,21 @@ def where(deadline, ws, repo):
     return 'own' if os.path.realpath(top) == os.path.realpath(ws) else 'repo'
 
 
+NOTE_CAP = 8 * 1024 * 1024
+
+
 def note(ws, subject, rel, text, said):
-    f = Path(ws) / rel
+    # what the check answers never depends on whether its log can be read or written
+    f = None if common.path_problem(ws, rel) else Path(ws) / rel
     for t in text:
         if t in said:
             continue
         said.add(t)
-        if once(t) and f.is_file() and t in f.read_text(encoding='utf-8').splitlines():
+        if f and once(t) and t in (common.read_record(f, NOTE_CAP) or '').splitlines():
             continue
-        state_line(ws, f.name, t + '\n', Path(rel).parent.parts)
+        if f:
+            with contextlib.suppress(OSError):
+                common.append_line(f, (t + '\n').encode('utf-8', 'replace'))
         common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
 
 
@@ -196,8 +202,6 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
     rel = f'sessions/{subject}/push-log.md'
     deadline = time.monotonic() + BUDGET if deadline is None else deadline
     refused = []
-    if common.path_problem(ws, rel):
-        return refused
     found, said, later = {}, set(), []
     for cmd in cmds:
         try:

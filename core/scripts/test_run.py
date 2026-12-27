@@ -31,7 +31,6 @@ import agent  # noqa: E402
 import approval  # noqa: E402
 import claims  # noqa: E402
 import common  # noqa: E402
-import untrusted  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
@@ -5676,7 +5675,7 @@ class OwnerValidation(Case):
             self.assertIn('a move names its item', said)
             self.assertFalse(stray.exists(), stray)
         with self.assertRaises(run.Refused):
-            run.write_sheet(run.Run(self.ws, 'export'), '..', {})
+            run.draft_sheet(contextlib.ExitStack(), run.Run(self.ws, 'export'), '..', {})
         self.assertFalse((self.ws / 'validation.md').exists())
 
     def sheet_spots(self):
@@ -5711,6 +5710,43 @@ class OwnerValidation(Case):
                 self.assertEqual(common.git(self.ws, 'rev-parse', 'HEAD'), head)
                 self.assertEqual(list((Path(self.tmp.name) / 'outside').iterdir()), [])
 
+    def test_a_refused_batch_leaves_an_edited_sheet_as_it_was(self):
+        self.cmd('plan', 'W-1', 'W-3')
+        sheet, blocked = self.ws / 'sessions/W-1/validation.md', self.ws / 'sessions/W-3/validation.md'
+        blocked.mkdir(parents=True)
+        sheet.parent.mkdir(exist_ok=True)
+        sheet.write_text('edited\n')
+        both = [{'op': 'move', 'item': i, 'to': 'Ready', 'why': 'checked'} for i in ('W-1', 'W-3')]
+        self.write(*both, status=1)
+        blocked.rmdir()
+        with mock.patch.object(run.Run, 'put', side_effect=run.Refused('disk full')):
+            self.write(*both, status=1)
+        self.assertEqual(([f.name for f in sheet.parent.iterdir()], sheet.read_text()), (['validation.md'], 'edited\n'))
+        self.assertEqual(run.Run(self.ws, 'export').phases(), {})
+        sheet.chmod(0o640)
+        self.write(*both)
+        self.assertEqual((sheet.read_text().splitlines()[0], sheet.stat().st_mode & 0o777), ('# Validation: W-1, Add the export', 0o640))
+
+    def test_the_sheet_says_what_the_same_batch_sets(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'title': 'Another title'}},
+                   {'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'checked'})
+        self.assertIn('# Validation: W-1, Another title', self.sheet())
+
+    def test_a_merge_waits_for_a_ledger_that_can_record_it(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        ledger = self.ws / f'telemetry/events/{common.active(self.ws, self.sitting)[0]}.jsonl'
+        ledger.chmod(0o444)
+        said = self.cmd('merge', 'W-1', status=1)
+        self.assertIn('takes no new line', said)
+        self.assertIn('Nothing was merged', said)
+        self.assertEqual(self.state_of(), 'open')
+        ledger.chmod(0o644)
+        os.link(ledger, Path(self.tmp.name) / 'second')
+        self.cmd('merge', 'W-1')
+        self.assertEqual(self.state_of(), 'merged')
+        self.assertIsNone(event.merge_yes(self.ws, self.ref))
+
     def test_a_plain_sheet_is_written_over_and_committed(self):
         (self.ws / 'sessions/W-1').mkdir(exist_ok=True)
         (self.ws / 'sessions/W-1/validation.md').write_text('an edited sheet, longer than nothing\n' * 200)
@@ -5721,7 +5757,7 @@ class OwnerValidation(Case):
         self.assertIn('run export: W-1 validation sheet', common.git(self.ws, 'log', '-3', '--format=%s')[1])
 
     def test_a_record_folder_swapped_while_the_sheet_is_written_leads_it_nowhere_else(self):
-        record, other, real = self.ws / 'sessions/W-1', self.ws / 'sessions/W-3', untrusted.walked
+        record, other, real = self.ws / 'sessions/W-1', self.ws / 'sessions/W-3', run.walked
         record.mkdir(exist_ok=True)
         other.mkdir()
         (other / 'validation.md').write_text('of W-3\n')
@@ -5732,7 +5768,7 @@ class OwnerValidation(Case):
                 record.rename(self.ws / 'sessions/aside')
                 record.symlink_to(other)
             return fd
-        with mock.patch.object(untrusted, 'walked', walked):
+        with mock.patch.object(run, 'walked', walked):
             self.move('Ready')
         self.assertEqual((other / 'validation.md').read_text(), 'of W-3\n')
 
