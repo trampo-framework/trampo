@@ -17,8 +17,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - A card that touches `money` or `personal-data` now needs a misuse table, as the other areas did. For `money` and three of
   the new words, `sign-in`, `access` and `public-endpoint`, a row has to name the area in the table's new Area column.
-  With `card-check: block`, such a card that is open when you upgrade is refused until its table is filled in. Copy the
-  new Misuse table and `Touches` row from the `mode-card` template into your own.
+  With `card-check: block`, such a card that is open when you upgrade is refused until its table is complete: a run
+  doesn't dispatch it, and no push of its code goes out.
+- Before you upgrade, note two things. An open card that already had one of the four new words under `Touches` now needs
+  the `Mutation:` line too, also when the word is taken out later. And a new record gets the new table by itself, but
+  your own `modes/card.md` does not change: take over its new **Security level** point and the changed **Misuse table**,
+  **Card check** and **Mutation proof** points. In the records that are open, add the Area column and fill in the table.
 
 ### Fixed
 

@@ -647,8 +647,31 @@ class SecurityLevel(Case):
         self.assertEqual(1, self.run_check(self.covered('public-endpoint', 'signed-in-endpoint')).code)
 
     def test_an_incomplete_row_covers_no_area(self):
-        text = self.covered('access', 'access').replace('test_0', 'tbd')
-        self.assertEqual({'misuse'}, set(self.kinds(text)))
+        gaps = self.run_check(self.covered('access', 'access').replace('test_0', 'tbd')).gaps
+        self.assertEqual({'Misuse table, column Area', 'Misuse table, row 1'}, {g['anchor'] for g in gaps})
+
+    def test_placeholder_text_names_no_area(self):
+        for area in ('`<one of: sign-in, access>`', '<one of: sign-in, access> x', '<sign-in>', '<one of: sign-in, access'):
+            self.assertEqual(['misuse'], self.kinds(self.covered('sign-in', area)), area)
+        self.assertEqual(0, self.run_check(self.covered('sign-in', '<area> sign-in')).code)
+
+    def test_the_first_refusal_says_all_a_missing_table_needs(self):
+        gaps = self.run_check(record('money, untrusted-input')).gaps
+        self.assertEqual(1, len(gaps))
+        for said in ('who could misuse', 'its test', 'Area column', 'names money'):
+            self.assertIn(said, gaps[0]['question'])
+
+    def test_a_table_with_no_area_column_is_told_to_add_it(self):
+        gaps = self.run_check(record('money', misuse=[REFUSAL])).gaps
+        self.assertIn('has no Area column', gaps[0]['question'])
+        self.assertNotIn('has no Area column', self.run_check(self.covered('money', 'gate')).gaps[0]['question'])
+
+    def test_many_incomplete_rows_do_not_hide_the_area_question(self):
+        rows = ['| a stranger | a path | refuse it | |'] * 4
+        self.assertEqual('Misuse table, column Area', self.run_check(record('money', misuse=rows)).gaps[0]['anchor'])
+
+    def test_an_older_area_with_no_table_is_not_told_of_the_area_column(self):
+        self.assertNotIn('Area', self.run_check(record('gate')).gaps[0]['question'])
 
     def test_a_record_in_the_older_form_that_touches_only_the_older_surfaces_still_passes(self):
         for word in ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input', 'gate, sandbox'):

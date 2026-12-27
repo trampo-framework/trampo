@@ -26,6 +26,7 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SEPARATOR = re.compile(r':?-+:?')
 SIZE = re.compile(r'(\d{1,3}(?:,\d{3})+|\d+)(?:\s*lines?)?', re.I)
 PLACEHOLDER = re.compile(r'<[^<>]*>')
+PLACEHOLDER_PART = re.compile(r'<[^<>]*>?')
 EMPTY_WORDS = {'-', 'n/a', 'na', 'tbd', 'todo', 'none', '?'}
 READ = {'goal list': 'Goal list', 'requirement-to-test map': 'Requirement-to-test map', 'misuse table': 'Misuse table'}
 RANK = ('no-slice', 'no-requirement', 'no-test', 'misuse', 'oversize', 'criteria-count', 'no-size', 'touches-unknown')
@@ -263,11 +264,15 @@ def mutation_reason(ws, card):
     return reason_of(*got) if got else None
 
 
+def has_area(misuse):
+    return 'area' in [c.lower() for c in misuse[0]]
+
+
 def covered(misuse):
-    if 'area' not in [c.lower() for c in misuse[0]]:
+    if not has_area(misuse):
         return set()
     rows = table(misuse, 'Misuse table', ['Area', 'Who', 'Input they control', 'What the code must refuse', 'Test'])
-    return {w for r in rows if all(r.values()) for w in words_of(r['Area'])}
+    return {w for r in rows if all(r.values()) for w in words_of(PLACEHOLDER_PART.sub(' ', r['Area']))}
 
 
 def gaps_of(text):
@@ -320,18 +325,19 @@ def gaps_of(text):
     elif level != 'none':
         misuse = secs.get('misuse table')
         rows = table(misuse, 'Misuse table', ['Who', 'Input they control', 'What the code must refuse', 'Test']) if misuse else []
+        named = covered(misuse) if rows else ()
+        left = ', '.join(w for w in dict.fromkeys(words) if w in NAMED and w not in named)
         if not rows:
             gap('misuse', 'Misuse table', 'List who could misuse the rule, the input they control and what the code must refuse, '
-                                          'one row each with its test.')
+                                          'one row each with its test.' + (f' Add an Area column, with a complete row that names {left}.' if left else ''))
+        elif left:
+            gap('misuse', 'Misuse table, column Area', ('' if has_area(misuse) else 'The table has no Area column: add it. ') +
+                f'No complete row names {left} in its Area cell: who could misuse it, with which input, what must the code refuse, '
+                'and which test proves it?')
         for n, row in enumerate(rows, 1):
             if not all(row.values()):
                 gap('misuse', f'Misuse table, row {n}', f'Row {n} lacks its who, its input, what the code must refuse or its test: '
                                                        'which are they?')
-        named = covered(misuse) if rows else ()
-        left = [w for w in dict.fromkeys(words) if w in NAMED and w not in named]
-        if rows and left:
-            gap('misuse', 'Misuse table, column Area', f'No complete row names {", ".join(left)} in its Area cell: who could misuse '
-                                                       'it, with which input, and what must the code refuse?')
     found.sort(key=lambda g: RANK.index(g['kind']))
     return found[:MAX_GAPS]
 

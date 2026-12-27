@@ -71,13 +71,14 @@ Verify every claim the card makes against the code and the data, then write into
   those it touches (`none` otherwise). The table lists who could misuse the rule, the input they control and what the
   code must refuse, each row with its test. Before it is written, survey the inputs the code reads from real data (logs,
   transcripts, payloads); an input shape not listed is refused.
-- **Security level.** The card check works it out from `Touches`, so nobody chooses it: **full** for `gate`, `approval`,
-  `sandbox`, `path-check`, `sign-in`, `access`, `public-endpoint`, `money`, and **light** for `untrusted-input`,
-  `signed-in-endpoint`, `personal-data`. One full area makes the whole card full, and `none` asks for nothing. Light
-  needs one complete row in the misuse table. Full also needs a row whose Area cell names each of `sign-in`, `access`,
-  `public-endpoint` and `money` that the card touches. `public-endpoint` is an endpoint that answers a caller who is not
-  signed in, a sign-in page or an incoming webhook included; `signed-in-endpoint` is one that refuses such a caller,
-  and its row says which test proves that. `access` is who may see or do what, the separation of customers included.
+- **Security level.** The card check works it out from `Touches`, so nobody chooses it: **full** for `gate`,
+  `approval`, `sandbox`, `path-check`, `sign-in`, `access`, `public-endpoint`, `money`, and **light** for
+  `untrusted-input`, `signed-in-endpoint`, `personal-data`. One full area makes the whole card full, and `none` asks
+  for nothing. Light needs a misuse table with at least one row, and every row complete. Full also needs a row whose
+  Area cell names each of `sign-in`, `access`, `public-endpoint` and `money` that the card touches. `public-endpoint`
+  is an endpoint that answers a caller who is not signed in, a sign-in page or an incoming webhook included;
+  `signed-in-endpoint` is one that refuses such a caller, and its row says which test proves that. `access` is who may
+  see or do what, the separation of customers included.
 - **Plan check:** a read-only helper, briefed to break the plan and not to confirm it, reads the goal list, the
   requirement-to-test map, the path table and the misuse table against the card and the code: a requirement with no
   slice, a slice that cannot be checked alone, a path the table misses. It lists every input the item reads, and flags
