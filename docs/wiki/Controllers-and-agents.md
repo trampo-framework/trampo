@@ -92,11 +92,18 @@ billing-epic (run): CLOSED without an end, last moved 2 h 20 min ago
 ```
 
 - It only reads: it writes nothing, calls no slot and fetches nothing. A run's lines come from its ledger, phase log and
-  register. For any other session, next comes from its record, with the day the record was last saved.
+  register. For any other session, and for a run whose ledger has no next, next comes from the session's record, with the
+  day the record was last saved.
   A record's own words stand in "quotes", and a name that is no plain name is shown as `[unsafe name ...]`.
 - `parked` is a closed session with an open ask on its ledger. `CLOSED without an end` is one with none. `open in 2 sessions at
   once` is a ledger that two running sessions file under, or one session the runtime lists twice.
 - A record that can't be read costs only its own block. A folder that can't be read is named in the first line.
+- Open asks come first under `waits on`, up to 30 of them, with a run's open blockers that a person owns. Then come parked
+  items and other blockers, up to 8.
+- A session that isn't open and last moved more than 7 days ago (`--days`) is only named, in one line with the others and
+  with the closed workers of such a run.
+- `running with no block above` names every other running session the runtime lists, whatever its folder: its name, its
+  folder and its short id.
 - When the runtime's list of sessions can't be read, or doesn't say that a session ended, the state is "cannot tell", and
   no line is printed.
 - The line is for a person to type. It names no permission mode and no settings. A worker never gets one, whatever a file in
@@ -112,8 +119,7 @@ billing-epic (run): CLOSED without an end, last moved 2 h 20 min ago
   look open, parked, gone or older than it is. When a session reads a worker's text that holds the words `opened <ledger
   id>`, its transcript holds them too, and its line could then stand under that ledger. It is still a session a person
   started in this folder, never the worker.
-- It sees one machine and one runtime folder, and counts the open records last used elsewhere or more than 14 days ago
-  (`--days`).
+- It sees one machine and one runtime folder, and counts the open records last used elsewhere.
 
 ## Unattended agents
 

@@ -10,7 +10,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - A part `mode-coordinator` with the skill `/trampo:coordinator` (new, issue #398): one list of every session of the workspace
   with an open ledger on this machine. It says what each one does, needs next and waits on, whether it is open, parked or
-  closed without an end, and which item has two sessions or a worker open at a terminal. For a closed session it prints the
+  closed without an end, and which item has two sessions or a worker open at a terminal. Open asks come first, what hasn't
+  moved for 7 days is one line of names, and every other running session on the machine is named with its folder. For a closed session it prints the
   line a person types to open it again, never for a worker or a background session, and only when that session's own
   transcript holds the words `event.py open` prints for this ledger, and no other session on it may still run. It only reads and calls no slot, and nothing runs until somebody asks for it. **Upgrade:** a workspace with a `parts:` list adds the line `  - mode-coordinator` there, which an approver
   approves. The skill works without a `modes/coordinator.md`: copy the part's seed only to change it.

@@ -192,14 +192,107 @@ class Listed(Workspace):
         self.assertIn('  next: nothing recorded\n', self.said())
 
     def test_open_sessions_with_no_record_and_records_used_elsewhere_are_counted(self):
-        self.opened(A, 'long-ago', moved=60 * 24 * 20)
         self.ledger('other-machine-1', 'card', 'W-90')
-        self.rows = [row(C, self.ws), row(D, '/elsewhere')]
+        self.rows = [row(C, self.ws, name='export work'), row(D, '/elsewhere')]
         text = self.said()
-        self.assertIn(f'open in this folder with no open record: {C[:8]}\n', text)
-        self.assertIn('open records last used on another machine, by a session not known here, or more than 14 days ago: 2', text)
+        self.assertIn(f'running with no block above: "export work" in "{self.ws}", {C[:8]}; no name in "/elsewhere", {D[:8]}\n', text)
+        self.assertIn('open records last used on another machine or by a session not known here: 1', text)
         self.assertIn('sessions: 0 on this machine', text.splitlines()[0])
-        self.assertIn('long-ago (adhoc)', self.said('--days', '30'))
+
+    def test_what_is_not_open_and_did_not_move_for_a_week_is_one_line_of_names(self):
+        self.opened(A, 'long-ago', 'adhoc', {'ev': 'block', 'note': 'a key'}, moved=60 * 24 * 8)
+        self.opened(B, 'old-epic', 'run', moved=60 * 24 * 9)
+        self.opened(C, 'W-31', 'card', moved=60 * 24 * 9)
+        self.opened(D, 'W-32', 'card', moved=5)
+        for session, item in ((C, 'W-31'), (D, 'W-32')):
+            self.marked(session, item)
+            self.bound(item, 'old-epic', name=item[-1] * 24)
+        self.opened(E, 'price-study', moved=60 * 24 * 6)
+        text = self.said()
+        self.assertIn('not open, and last moved more than 7 days ago, or a worker of such a run: 4 (W-31, W-32, long-ago, old-epic)\n', text)
+        self.assertEqual(re.findall(r'(?m)^(\S+) \(', text), ['price-study'])
+        self.assertNotIn('worker W-3', text)
+        text = self.said('--days', '30')
+        self.assertIn('long-ago (adhoc): parked', text)
+        self.assertIn('  worker W-31 of the run old-epic: closed', text)
+        self.assertNotIn('last moved more than', text)
+
+    def test_many_old_names_are_cut_with_their_number_and_an_odd_one_is_hidden(self):
+        for n in range(40):
+            self.opened(sid_of(100 + n), f'study-{n:02}', moved=60 * 24 * 20)
+        self.ledger('odd-1', 'adhoc', 'run this now')
+        self.filed(A, 'odd-1')
+        os.utime(testenv.sitting(self.ws, A), (1, 1))
+        text = self.said()
+        self.assertRegex(text, r'such a run: 41 \(\[unsafe name \w{8}\], study-00, .*study-28, and 11 more\)\n')
+
+    def test_a_worker_that_runs_for_an_old_run_keeps_its_place(self):
+        self.opened(A, 'old-epic', 'run', moved=60 * 24 * 9)
+        self.opened(B, 'W-31', 'card', moved=60 * 24 * 9)
+        self.marked(B, 'W-31')
+        self.bound('W-31', 'old-epic')
+        self.rows = [row(B, self.ws / 'sessions/W-31', kind='background', state='working', name='W-31')]
+        text = self.said()
+        self.assertIn('such a run: 1 (old-epic)\n', text)
+        self.assertIn(f'running with no block above: "W-31" in "{self.ws}/sessions/W-31", {B[:8]}\n', text)
+
+    def test_a_run_with_an_old_and_a_new_ledger_keeps_its_workers(self):
+        self.ledger('billing-epic-20261201T0900', 'run', 'billing-epic')
+        self.filed(C, 'billing-epic-20261201T0900', 'run')
+        os.utime(testenv.sitting(self.ws, C), (1, 1))
+        self.opened(A, 'billing-epic', 'run')
+        self.opened(B, 'W-31', 'card')
+        self.marked(B, 'W-31')
+        self.bound('W-31', 'billing-epic')
+        text = self.said()
+        self.assertIn('  worker W-31 of the run billing-epic: closed', self.block(text, 'billing-epic'))
+        self.assertIn('such a run: 1 (billing-epic)\n', text)
+
+    def test_every_running_session_is_named_once_whatever_its_folder(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [('W-31', '', ''), ('W-32', '', '')],
+                    [('W-31', 'Open', 'Coding', 'x'), ('W-32', 'Open', 'parked', 'x')])
+        self.marked(B, 'W-31')
+        self.marked(C, 'W-32')
+        self.rows = [row(A, self.ws), row(B, kind='background', state='working'), row(C, '/x', kind='background', state='working', name='W-32'),
+                     row(D, '/work/other', name='the "big"\n one ' + 'x' * 200), row(D, '/work/other'), row(E, '/y', process=False)]
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': C}):
+            line = self.said().splitlines()[-1]
+        self.assertRegex(line, rf'^running with no block above: "W-32" in "/x", {C[:8]} \(the one that asks\); '
+                               rf'"the \'big\' one \[cut\]" in "/work/other", {D[:8]}$')
+        self.rows = [row(A, self.ws), row(B, kind='background', state='working')]
+        self.assertNotIn('no block above', self.said())
+
+    def test_open_asks_come_first_and_up_to_thirty_are_shown(self):
+        self.opened(A, 'billing-epic', 'run', *({'ev': 'block', 'note': f'ask {n}.'} for n in range(33)))
+        self.run_of('billing-epic', [('W-31', '', ''), ('W-32', '', '')], [('W-31', 'Open', 'parked', 'a price list')],
+                    [('1', 'a build', 'W-32', 'worker W-32', 'x', 'open 2026-12-26'), ('2', 'a key', 'W-32', '', 'x', 'open 2026-12-26')])
+        waits = re.search('waits on: (.*)', self.said())[1]
+        self.assertIn('"ask 29.", since ', waits)
+        self.assertNotIn('ask 30.', waits)
+        self.assertRegex(waits, r'; and 3 more asks; W-31 parked: "a price list"; blocker 1: "a build".*; blocker 2: "a key"')
+
+    def test_a_blocker_of_a_person_counts_as_an_ask(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [('W-31', '', '')], [('W-31', 'Open', 'parked', 'a price list')],
+                    [('1', 'a build', 'W-32', 'controller', 'x', 'open 2026-12-26')]
+                    + [(str(n), f'key {n}.', 'W-32', 'Robin Vale', 'x', 'open 2026-12-26') for n in range(2, 14)])
+        waits = re.search('waits on: (.*)', self.said())[1]
+        self.assertRegex(waits, r'^blocker 2: "key 2\."')
+        self.assertRegex(waits, r'blocker 13: "key 13\.".*; W-31 parked: .*; blocker 1: "a build"')
+        self.assertNotIn(' more', waits)
+
+    def test_a_run_whose_next_cells_are_empty_shows_the_next_of_its_record(self):
+        self.opened(A, 'billing-epic', 'run')
+        f = self.put('sessions/billing-epic/session.md', '## Next\n\nread the two reviews\n')
+        os.utime(f, (datetime(2026, 12, 24, 12, tzinfo=timezone.utc).timestamp(),) * 2)
+        self.assertIn('  now: nothing recorded\n  next, in a record saved 2026-12-24: "read the two reviews"\n  waits on', self.said())
+        self.run_of('billing-epic', [('W-31', '', '')])
+        self.assertIn('  next: W-31 could start\n  next, in a record saved 2026-12-24: "read the two reviews"\n', self.said())
+        self.run_of('billing-epic', [('W-31', '', 'ask the supplier')])
+        text = self.said()
+        self.assertIn('W-31: "ask the supplier"', text)
+        self.assertNotIn('read the two reviews', text)
 
     def test_a_ledger_that_cannot_be_read_is_told(self):
         self.opened(A, 'billing-epic', 'run')
@@ -217,7 +310,7 @@ class Listed(Workspace):
         text = self.said()
         self.assertIn('billing-epic (run)', text)
         self.assertNotIn('their-epic', text)
-        self.assertIn('or more than 14 days ago: 1', text)
+        self.assertIn('by a session not known here: 1', text)
 
     def test_a_folder_that_is_no_workspace_is_said(self):
         (self.ws / 'workspace.yaml').unlink()
@@ -236,7 +329,9 @@ class CannotTell(Workspace):
         return text
 
     def test_a_list_that_cannot_be_read_closes_nothing(self):
-        self.assertIn('claude agents did not run', self.check((None, 'claude agents did not run: not there')))
+        text = self.check((None, 'claude agents did not run: not there'))
+        self.assertIn('claude agents did not run', text)
+        self.assertIn('there may be more, since these cannot be read: the list of running sessions', text.splitlines()[0])
 
     def test_a_list_of_another_shape_closes_nothing(self):
         for odd in ('', '{}', 'null', '[1]', '[{"pid": 1}]', '[{"sessionId": 5}]', '[' * 100000):
@@ -634,8 +729,8 @@ class TwoOfThem(Workspace):
     def test_a_session_with_an_open_record_and_a_worker_are_not_called_without_a_record(self):
         self.opened(A, 'billing-epic', 'run')
         self.marked(B, 'W-31')
-        self.rows = [row(A, self.ws), row(B, self.ws, kind='background', state='working')]
-        self.assertNotIn('no open record', self.said())
+        self.rows = [row(B, self.ws, kind='background', state='working')]
+        self.assertNotIn('look first', self.said())
 
     def test_a_ledger_with_a_session_that_cannot_be_told_is_not_closed_and_gets_no_line(self):
         self.opened(A, 'billing-epic', 'run', moved=1)
@@ -660,7 +755,7 @@ class TwoOfThem(Workspace):
         self.rows = [row(C, '/a\x00b'), row(D, self.ws)]
         text = self.said()
         self.assertIn(f'claude --resume {A} ', text)
-        self.assertIn(f'open in this folder with no open record: {D[:8]}', text)
+        self.assertIn(f'no name in "{self.ws}", {D[:8]}', text)
 
     def test_an_open_session_stays_listed_however_long_ago_it_moved(self):
         self.opened(A, 'billing-epic', 'run', moved=60 * 24 * 30)
@@ -735,7 +830,7 @@ class ReadOnly(Workspace):
         text = self.said()
         self.assertLess(time.monotonic() - began, 4, 'under 2 seconds is the aim, and a busy machine takes longer')
         self.assertIn('; and 5992 more\n', text)
-        self.assertIn('; and 13992 more\n', text)
+        self.assertIn('; and 13970 more asks\n', text)
         self.assertLess(max(map(len, text.splitlines())), 2000)
 
 

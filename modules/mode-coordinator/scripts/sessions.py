@@ -3,7 +3,7 @@
 
   sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, an item with two sessions, and the line a
                                     person types to open a closed one again. Words in "quotes" are a record's own. A session that is not
-                                    open and last moved more than N days ago (14) is only counted
+                                    open and last moved more than N days ago (7) is only named, and so is a running one with no record
 """
 import argparse
 import os
@@ -12,6 +12,7 @@ import shlex
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'core' / 'scripts'))
 import approval  # noqa: E402
@@ -26,7 +27,7 @@ PLUGIN = Path(os.path.abspath(__file__)).parents[3]
 STATE, EVENTS, POINTER = ('.trampo', 'state'), ('telemetry', 'events'), 'active-sid.'
 WORKERS = (*STATE, 'proof', 'workers')
 TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
-PART_CHARS, PARTS, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 2, 1 << 20, 256
+PART_CHARS, PARTS, MOST, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 30, 2, 1 << 20, 256
 NEXT = re.compile(r'(?ms)^## Next[ \t]*\n(.*?)(?=^## |\Z)')
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
@@ -86,14 +87,25 @@ def ago(at):
             else f'{minutes // 1440} days ago')
 
 
+def cut(parts, most=PARTS, more='more'):
+    return [*parts[:most], *([f'and {len(parts) - most} {more}'] if len(parts) > most else [])]
+
+
 def told(label, parts):
-    more = f'; and {len(parts) - PARTS} more' if len(parts) > PARTS else ''
-    return f'  {label}: ' + ('; '.join(parts[:PARTS]) + more or 'nothing recorded')
+    return f'  {label}: ' + ('; '.join(cut(parts)) or 'nothing recorded')
+
+
+def waits(asked, rest=()):
+    return '  waits on: ' + ('; '.join(cut(asked, MOST, 'more asks') + cut(list(rest))) or 'nothing recorded')
+
+
+def tag(session):
+    return shown(session, 60)[:8] + (' (the one that asks)' if session == common.runtime_session_id() else '')
 
 
 class Look:
     def __init__(self, ws):
-        self.ws, (self.rows, self.why), self.running, self.until = ws, runtime.listing(), {}, None
+        self.ws, (self.rows, self.why), self.running, self.covered, self.until = ws, runtime.listing(), {}, set(), None
         self.rows = self.rows and [{**r, 'cwd': os.path.realpath(r['cwd'].replace('\0', '?') or '/')} for r in self.rows]
         items = names_in(ws, WORKERS)
         marks = {item: names_in(ws, (*WORKERS, item)) for item in items or ()}
@@ -180,7 +192,18 @@ class Look:
         return f.stat().st_mtime if f and f.is_file() else run.seconds(events[-1].get('ts'))
 
 
-def run_lines(look, subject, waiting, items):
+def next_of(ws, parts):
+    text, why = held_text(ws, parts) if event.SUBJECT.fullmatch(parts[1]) else (None, 'is under a subject that is no folder name')
+    words = (NEXT.search(text or '') or ('', ''))[1].strip()
+    if why not in (None, 'not there'):
+        return f'  its records cannot be read: {parts[-1]} {shown(why)}'
+    if words and not re.fullmatch(r'<[^>]*>', words):
+        saved = time.strftime('%Y-%m-%d', time.gmtime(os.lstat(Path(ws, *parts)).st_mtime))
+        return f'  next, in a record saved {saved}: {quoted(words, 300)}'
+    return ''
+
+
+def run_lines(look, subject, asked, items):
     held = {n: held_text(look.ws, ('sessions', subject, f'{n}.md')) for n in ('run-ledger', 'phase-log', 'blockers')}
     ledger, log, register = (text or '' for text, _ in held.values())
     rows, moves, blockers = run.ledger_of(ledger), run.moves_of(log), run.register_of(register)
@@ -190,43 +213,46 @@ def run_lines(look, subject, waiting, items):
         ('run-ledger', piped(ledger) not in (-2, len(rows))), ('blockers', piped(register) not in (-2, len(whole))),
         ('phase-log', any(line[:1].isdigit() and not run.MOVE.match(line) for line in log.splitlines()))) if damaged]
     phases, reasons = {i: to for _, i, _, to, _ in moves}, {i: why for _, i, _, _, why in moves}
-    now, then, notes, opened = [], [], [], [b for b in whole if b['status'].startswith('open')]
+    now, then, notes, parked, said, opened = [], [], [], [], set(), [b for b in whole if b['status'].startswith('open')]
     stuck, ready = {i for b in opened for i in re.split(r'[\s,;]+', b['items'])}, run.LADDER[run.LADDER.index('Ready'):]
     for item, cells in rows.items():
         phase, on = phases.get(item, 'Open'), look.running.get(item.casefold(), [])
         if phase == 'parked':
-            waiting.append(f'{name(item)} parked: {quoted(reasons[item])}')
+            parked.append(f'{name(item)} parked: {quoted(reasons[item])}')
         elif phase not in run.CLOSED and (phase != 'Open' or on):
             at = phase if phase in (*run.LADDER, 'Open') else 'at a phase not known here'
             now.append(f'{name(item)} {at}' + (' (its worker still runs)' if on else ''))
+            said.update(r['session'] for r in on)
         elif phase == 'Open' and not odd and item not in stuck and all(n in rows and phases.get(n) in ready for n in cells['needs'].split()):
             then.append(f'{name(item)} could start')
         then += [f"{name(item)}: {quoted(cells['next'])}"] if cells['next'] and phase not in run.CLOSED else []
         typed = any(r['kind'] != 'background' for r in on)
         if typed or len(on) > 1:
+            said.update(r['session'] for r in on)
             notes.append(f"{name(item)} has {len(on)} running{', one at a terminal, where its sandbox may be missing' if typed else ''}. Its controller settles it")
-    waiting += [f"blocker {name(b['id'])}: {quoted(b['missing'])} (items {quoted(b['items'])}, owner {quoted(b['owner'])}), "
-                f"since {name(b['status'][5:15])}" for b in opened]
+    crew = {c['worker']: c for c in rows.values()}
+    whose = {b['owner']: bool(b['owner']) and run.of_a_person(SimpleNamespace(ws=look.ws, ledger=lambda: crew), b['owner']) for b in opened}
+    lines = [(whose[b['owner']], f"blocker {name(b['id'])}: {quoted(b['missing'])} (items {quoted(b['items'])}, owner {quoted(b['owner'])}), "
+                                 f"since {name(b['status'][5:15])}") for b in opened]
     items.update(dict.fromkeys(map(str.casefold, rows), subject))
-    return [*([f"  its records cannot be read: {'; '.join(odd)}"] if odd else []), told('now', now), told('next', then), told('waits on', waiting),
+    look.covered |= said
+    saved = '' if any(c['next'] and phases.get(i) not in run.CLOSED for i, c in rows.items()) else next_of(look.ws, ('sessions', subject, 'session.md'))
+    return [*([f"  its records cannot be read: {'; '.join(odd)}"] if odd else []), told('now', now), *([told('next', then)] if then or not saved else []),
+            *([saved] if saved else []), waits(asked + [t for person, t in lines if person], parked + [t for person, t in lines if not person]),
             *([told('sessions of one item', notes)] if notes else [])]
 
 
-def record_lines(ws, kind, subject, waiting):
+def record_lines(ws, kind, subject, asked):
     parts = ('incidents', subject, 'README.md') if kind == 'triage' else ('sessions', subject, 'session.md')
-    text, why = held_text(ws, parts) if event.SUBJECT.fullmatch(subject) else (None, 'is under a subject that is no folder name')
-    words = (NEXT.search(text or '') or ('', ''))[1].strip()
-    then = (f'  its records cannot be read: {parts[-1]} {shown(why)}' if why not in (None, 'not there')
-            else told('next', []) if not words or re.fullmatch(r'<[^>]*>', words)
-            else f"  next, in a record saved {time.strftime('%Y-%m-%d', time.gmtime(os.lstat(Path(ws, *parts)).st_mtime))}: {quoted(words, 300)}")
-    return [then, told('waits on', waiting)]
+    return [next_of(ws, parts) or told('next', []), waits(asked)]
 
 
 def report(ws, days):
     look, (books, skipped) = Look(ws), ledgers(ws)
     filed, unread = look.pointers()
-    unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *([f'{skipped} of the ledgers'] if skipped else [])]
-    blocks, workers, known, items, elsewhere = [], [], set(look.marks), {}, 0
+    unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *([f'{skipped} of the ledgers'] if skipped else []),
+               *(['the list of running sessions'] if look.rows is None else [])]
+    blocks, workers, known, items, old, elsewhere = [], [], set(look.marks), {}, set(), 0
     for sid, events in books.items():
         start = next((e for e in events if e.get('ev') == 'start'), None)
         if not start or any(e.get('ev') == 'end' for e in events):
@@ -239,19 +265,23 @@ def report(ws, days):
         ways = sorted([w for w in ways if not w[0]] or ways, reverse=True,
                       key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[2][0] == 'unsure', w[3]))
         item, _, (state, why), moved = ways[0] if ways else ('', '', ('', ''), 0)
-        if not ways or state != 'open' and max(w[3] for w in ways) < time.time() - days * 86400:
+        if not ways:
             elsewhere += 1
+            continue
+        if state != 'open' and max(w[3] for w in ways) < time.time() - days * 86400:
+            old.add(item or subject)
             continue
         on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
         word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
                 'unsure': f'cannot tell whether it is open ({shown(why, 200)})',
                 'closed': 'parked' if waiting else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
         if not item:
+            look.covered.update(w[1] for w in ways)
             blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
         elif state != 'open' or waiting:
-            workers.append((item, f"{word}. No line to open it: its controller brings it back" + (f". {told('waits on', waiting).strip()}" if waiting else '')))
-    alone = [shown(r['session'], 60)[:8] + (' (the one that asks)' if r['session'] == common.runtime_session_id() else '')
-             for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
+            look.covered.update(w[1] for w in ways)
+            workers.append((item, state, f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
+    alone = [tag(r['session']) for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
     out, end = [], []
     for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
         try:
@@ -262,11 +292,18 @@ def report(ws, days):
         out.append((subject, [f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'}): {word}", *body],
                     look.reopen(closed, sid, subject, alone) if closed else []))
     bodies = {subject: body for subject, body, _ in out}
-    for item, text in workers:
+    for item, state, text in workers:
         of = look.bound.get(item.casefold()) or items.get(item.casefold())
+        if state != 'open' and of in old and of not in bodies:
+            old.add(item)
+            continue
         bodies.get(of, end).append(f"{'  ' if of in bodies else ''}worker {name(item)} of the run {name(of) if of else 'not found'}: {text}")
-    end += [f"open in this folder with no open record: {', '.join(alone[:PARTS])}" + (f' and {len(alone) - PARTS} more' if len(alone) > PARTS else '')] if alone else []
-    end += [f'open records last used on another machine, by a session not known here, or more than {days} days ago: {elsewhere}'] if elsewhere and not unread else []
+    others = {r['session']: r for r in reversed(look.rows or ()) if r['process'] and r['session'] not in look.covered}
+    others = [f"{quoted(r['name'], 60) if r['name'] else 'no name'} in {quoted(r['cwd'])}, {tag(s)}" for s, r in reversed(others.items())]
+    gone = ', '.join(cut(sorted(map(name, old)), MOST))
+    end += [f'not open, and last moved more than {days} days ago, or a worker of such a run: {len(old)} ({gone})'] if old else []
+    end += [f'open records last used on another machine or by a session not known here: {elsewhere}'] if elsewhere and not unread else []
+    end += [f"running with no block above: {'; '.join(cut(others, MOST))}"] if others else []
     many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(unread)}" if unread else f'{len(out)} on this machine'
     shut = sum(b[4].startswith('CLOSED') for b in blocks)
     return '\n\n'.join([f'sessions: {many}. {shut} closed without an end. Text from records is {DATA}',
@@ -276,7 +313,7 @@ def report(ws, days):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--ws', default='.')
-    p.add_argument('--days', type=int, default=14)
+    p.add_argument('--days', type=int, default=7)
     a = p.parse_args(argv)
     ws = os.path.realpath(a.ws)
     if not os.path.isfile(os.path.join(ws, 'workspace.yaml')):
