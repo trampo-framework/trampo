@@ -49,6 +49,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says on who starts the workers into your
   `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
   On git, add the line `.claude/settings.local.json` to the workspace's `.gitignore`.
+- A message typed while the assistant works is counted as a person's (issue #460). The prompt hook reads the attachment line
+  the runtime stores it in, so it no longer goes missing after a tool result or takes the origin of a notification or
+  another session that began the turn. What a notification, another session or a schedule sends during a turn keeps its own
+  origin. A message stored twice counts once (new). A message whose line is not there 10 seconds after the hook ran, as during
+  a long tool call, still takes the origin of the prompt that began the turn, or is not counted when a tool result came
+  meanwhile. Messages with the same words in one turn can then be confused, so one is missed or takes another sender's origin.
+  No gate reads this count, so nothing new opens one.
+  **Upgrade:** nothing to do. Touches already in a ledger stay as they are, so a run may show more typed messages from now on
+  than one before the upgrade.
 
 ## [0.20.2] - 2026-12-28
 

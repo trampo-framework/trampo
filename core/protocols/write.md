@@ -80,6 +80,16 @@ it by file and line until a person removes it.
   the command says why in one line, answers as it would have, and the next `state` tries again.
 - The prompt hook writes one `touch` per prompt, `cause: untagged`, with `prompt_origin` (`human`, `loop`, `peer`,
   `notification`). At close the session emits one tagged touch per prompt from a person that changed the work.
+  A message typed during a turn is read from the attachment line the runtime stores it in, found by its words, and
+  counts as `human` only where that line says a person typed it. The hook looks for 10 seconds. When the line is not
+  there by then, as during a long tool call, and the hook was given the running turn's id, the message takes the origin of the
+  prompt that began the turn, or is no touch when a tool result came meanwhile. With an id that stands nowhere the origin is unknown.
+  A message stored twice counts once: `.trampo/state/counted.<sid>` keeps a mark for each of about the last 500 to 1000
+  messages, readable by its owner only, and goes when the session's record ends. The same words sent again in a turn are a message of their own, and
+  count with the turn's origin while their line is not there. Where a hook runs again for a message and it can't be told from such a
+  repeat, it counts again. Messages with the same words in one turn can still be confused while a line is late: one can be missed, as when
+  two are sent within a second or an earlier one is stored a second time, and a person's can take the origin of another sender's.
+  The origin is a count and never a yes: a gate reads the person's message itself.
 - When the version of Trampo changed under a running session, the prompt hook writes one `version` line in the session's
   ledger, with the version before (`core_before`) and after (`core_version`). It does so at the first prompt after the
   change, so its time is when the session noticed. A session with no open record gets no line.

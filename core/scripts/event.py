@@ -1155,6 +1155,10 @@ def close_session(ws, a):
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note,
                        refs=a.refs, session=a.session))
     active_file(ws, a.session).unlink(missing_ok=True)
+    try:
+        (state_dir(ws) / f'counted.{sid}').unlink()
+    except OSError:
+        pass
     promoted, notes, refused = promote_runbooks(ws, subject) if card_done else ([], {}, [])
     flag = qa_flag(ws, subject) if card_done else None
     said = promotions_said(promoted, notes) + [f'not promoted: {r}' for r in refused] + ([warn] if warn else []) + ([flag] if flag else [])

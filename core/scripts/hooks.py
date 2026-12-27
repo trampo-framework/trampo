@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
+import collections
 import contextlib
+import fcntl
 import fnmatch
 import functools
 import glob
+import hashlib
 import itertools
 import json
 import os
@@ -2437,13 +2440,17 @@ def hook_mode(ws, name, default='block', cfg=None):
     return value if value in ('block', 'log', 'off') else default
 
 
-def detach(argv, log):
+def detach(argv, log, given=''):
     try:
         out = common.log_file(log)
     except OSError:
         out = open(os.devnull, 'ab')
     with out:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        child = subprocess.Popen(argv, stdin=subprocess.PIPE if given else subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    if given:
+        # by a pipe, since any account of the machine can read a command line
+        with contextlib.suppress(OSError), child.stdin as pipe:
+            pipe.write(given.encode())
 
 
 def _git_main_dir(ws):
@@ -2595,10 +2602,17 @@ def start(data):
 ORIGINS = {'human': 'human', 'peer': 'peer', 'task-notification': 'notification'}
 PROMPT_CLASSES = ('human', 'loop', 'peer', 'notification')
 TOUCH_WAIT = 10.0
+COUNT_WAIT = 2.0
+COUNT_KEEP = 500
+
+
+def origin_kind(r):
+    kind = r['origin'].get('kind') if isinstance(r.get('origin'), dict) else None
+    return kind if isinstance(kind, str) else None
 
 
 def prompt_class(r):
-    content = (r.get('message') or {}).get('content')
+    content = r['message'].get('content') if isinstance(r.get('message'), dict) else None
     if isinstance(content, list):
         if any(isinstance(i, dict) and i.get('type') == 'tool_result' for i in content):
             return None
@@ -2607,7 +2621,7 @@ def prompt_class(r):
     text = approval.text_of(r['message'])
     if r.get('isCompactSummary'):
         return None
-    kind = (r.get('origin') or {}).get('kind')
+    kind = origin_kind(r)
     if kind in ORIGINS:
         return ORIGINS[kind]
     if r.get('scheduledTaskId') or r.get('turnOrigin') == 'scheduled' or r.get('promptSource') == 'sdk':
@@ -2620,31 +2634,129 @@ def prompt_class(r):
     return 'human'
 
 
-def prompt_origin(path, prompt_id, offset=0, wait=TOUCH_WAIT, poll=0.05):
+def queued_class(e, a):
+    kind, mode = origin_kind(a), a.get('commandMode')
+    if a.get('isMeta') or e.get('isMeta'):
+        return 'none'
+    if a.get('scheduledTaskId') or e.get('scheduledTaskId') or a.get('turnOrigin') == 'scheduled' or a.get('promptSource') == 'sdk':
+        return 'loop'
+    if mode == 'task-notification':
+        return 'notification'
+    if kind == 'human':
+        return 'human' if mode == 'prompt' else None
+    if kind:
+        return ORIGINS.get(kind, 'unseen')
+    return 'notification' if approval.text_of({'content': a.get('prompt')}).lstrip().startswith('<task-notification>') else None
+
+
+def hash_of_words(text):
+    words = ' '.join(text.split()) if isinstance(text, str) else ''
+    return hashlib.sha256(words.encode('utf-8', 'replace')).hexdigest() if words else None
+
+
+Message = collections.namedtuple('Message', 'origin ref said')
+
+
+def messages(path, prompt_id, offset, of_turn=False, end=None):
+    seen, own, queued = False, [], []
+    try:
+        with common.open_plain(path) as fh:
+            fh.seek(offset)
+            tail = fh.read() if end is None else fh.read(end)
+    except OSError:
+        tail = b''
+    for raw in tail.splitlines():
+        if b'"user"' not in raw and b'"queued_command"' not in raw:
+            continue
+        try:
+            r = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(r, dict):
+            continue
+        a = approval.queued_message(r)
+        if a is not None and (seen or not of_turn):
+            origin, into, text = queued_class(r, a), queued, {'content': a.get('prompt')}
+        elif r.get('type') == 'user' and r.get('promptId') == prompt_id:
+            seen, origin, into, text = True, prompt_class(r), own, r.get('message')
+        else:
+            continue
+        if origin:
+            into.append(Message(origin, approval.message_id(r, a) or hashlib.sha256(raw).hexdigest(), hash_of_words(approval.text_of(text))))
+    return seen, own, queued
+
+
+def stored_before(path, prompt_id, offset, own, queued):
+    # its first copy stands before this hook ran, or its id belongs to no other message
+    begun, earlier, delivered = messages(path, prompt_id, 0, end=offset)
+    return bool(own) and not begun or not {m.ref for m in own + queued}.isdisjoint(m.ref for m in earlier + delivered)
+
+
+def prompt_origin(path, prompt_id, offset=0, wait=TOUCH_WAIT, poll=0.05, said=None, first=lambda ref: 'new'):
     deadline, seen = time.monotonic() + wait, False
     while True:
-        try:
-            with open(path, 'rb') as fh:
-                fh.seek(offset)
-                tail = fh.read()
-        except OSError:
-            tail = b''
-        for raw in tail.splitlines():
-            try:
-                r = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(r, dict) and r.get('type') == 'user' and r.get('promptId') == prompt_id:
-                seen = True
-                found = prompt_class(r)
-                if found:
-                    return found
-        if time.monotonic() >= deadline:
+        now, own, queued = messages(path, prompt_id, offset)
+        seen, late = seen or now, time.monotonic() >= deadline
+        mine = [m for m in own if said in (None, m.said)]
+        if said:
+            queued = [m for m in queued if m.said == said]
+        elif not late or len({m.origin for m in queued}) != 1:
+            queued = []
+        counted = set()
+        for m in mine + queued:
+            counted.add(first(m.ref))
+            if 'new' in counted:
+                return m.origin
+        if own and not counted:
+            return own[0].origin
+        if late:
             break
         time.sleep(poll)
-    if not seen and offset:
-        return prompt_origin(path, prompt_id, 0, 0, poll)
+    if 'this run' in counted or counted and stored_before(path, prompt_id, offset, mine, queued):
+        return 'none'
+    if own:
+        return own[0].origin
+    if seen or not offset:
+        return 'none' if seen else 'unseen'
+    seen, own, queued = messages(path, prompt_id, 0, of_turn=True)
+    for m in queued:
+        found = first(m.ref) if said and m.said == said else None
+        if found == 'new':
+            return m.origin
+        if found == 'this run':
+            return 'none'
+    if own:
+        return own[0].origin
     return 'none' if seen else 'unseen'
+
+
+def first_count(ws, sid, ref, run):
+    note = common.state_dir(ws) / f'counted.{sid}'
+    mark, by = (hashlib.sha256(t.encode('utf-8', 'replace')).hexdigest() for t in (ref, run))
+    try:
+        with common.log_file(note) as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            until = time.monotonic() + COUNT_WAIT
+            while True:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= until:
+                        return 'new'
+                    time.sleep(.02)
+            lines = common.plain_text(note, 'replace').splitlines()
+            for line in lines:
+                if line.startswith(mark):
+                    return 'this run' if line.endswith(by) else 'before'
+            if len(lines) >= 2 * COUNT_KEEP:
+                fh.truncate(0)
+                common.add(fh, note, ''.join(f'{line}\n' for line in lines[-COUNT_KEEP:]).encode())
+            common.add(fh, note, f'{mark} {by}\n'.encode())
+    except OSError:
+        # a touch too many is seen in the report, a lost one is not
+        pass
+    return 'new'
 
 
 def write_touch(ws, sid, kind, origin, ts):
@@ -2652,8 +2764,9 @@ def write_touch(ws, sid, kind, origin, ts):
                             'prompt_origin': origin}, ts=ts)
 
 
-def resolve_touch(ws, sid, kind, transcript, prompt_id, offset, ts, wait=TOUCH_WAIT):
-    origin = prompt_origin(transcript, prompt_id, int(offset), wait)
+def resolve_touch(ws, sid, kind, transcript, prompt_id, offset, ts, wait=TOUCH_WAIT, said=None):
+    origin = prompt_origin(transcript, prompt_id, int(offset), wait, said=said,
+                           first=lambda ref: first_count(ws, sid, ref, f'{prompt_id} {offset} {ts}'))
     if origin != 'none':
         write_touch(ws, sid, kind or None, origin if origin in PROMPT_CLASSES else None, ts)
 
@@ -2695,7 +2808,7 @@ def touch(data):
         offset = 0
     # the prompt's own line is written only after this hook returns, so a child waits for it
     detach([sys.executable, '-B', str(Path(__file__).resolve()), 'touch-resolve', str(ws), sid, kind or '', transcript, prompt_id,
-            str(offset), ts], common.state_dir(ws) / 'touch.log')
+            str(offset), ts], common.state_dir(ws) / 'touch.log', given=hash_of_words(data.get('prompt')) or '')
     return None
 
 
@@ -2936,7 +3049,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         if argv[0] == 'touch-resolve':
-            return resolve_touch(*argv[1:8])
+            return resolve_touch(*argv[1:8], said=sys.stdin.read(64) or None)
         payload = json.loads(sys.stdin.read())
         steps = [argv[0]]
         if '--with-index' in argv[1:]:

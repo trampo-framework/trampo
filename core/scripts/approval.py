@@ -360,6 +360,16 @@ def read_yes(ws, text, key, also=(), action=()):
     return said if verdict(PATH_IN_TEXT.sub(own, text), key, also, action) == 'yes' else None
 
 
+def queued_message(e):
+    a = e.get('attachment') if e.get('type') == 'attachment' else None
+    return a if isinstance(a, dict) and a.get('type') == 'queued_command' else None
+
+
+def message_id(e, queued=None):
+    ref = queued and queued.get('source_uuid') or e.get('uuid')
+    return ref if isinstance(ref, str) else None
+
+
 def said_by_person(transcript):
     out, seen, turn = [], set(), 0
     for line in transcript.split('\n'):
@@ -371,13 +381,13 @@ def said_by_person(transcript):
             continue
         if not isinstance(e, dict):
             continue
-        a = e.get('attachment') if e.get('type') == 'attachment' else None
-        midturn = isinstance(a, dict) and a.get('type') == 'queued_command' and a.get('commandMode') == 'prompt'
+        a = queued_message(e)
+        midturn = a is not None and a.get('commandMode') == 'prompt'
         origin = a.get('origin') if midturn else e.get('origin') if e.get('type') == 'user' else None
         if not isinstance(origin, dict) or origin.get('kind') != 'human':
             continue
-        ref = midturn and a.get('source_uuid') or e.get('uuid')
-        if isinstance(ref, str):
+        ref = message_id(e, midturn and a)
+        if ref is not None:
             if ref in seen:
                 continue
             seen.add(ref)

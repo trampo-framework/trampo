@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import contextlib
+import fcntl
+import hashlib
 import io
 import json
 import os
@@ -8,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -122,7 +126,7 @@ class Touch(Case):
     def test_a_prompt_with_a_transcript_is_resolved_by_a_detached_child_so_the_prompt_never_waits(self):
         sid, seen = self.open(), []
         path = self.lines(prompt('p0'))
-        with mock.patch.object(hooks, 'detach', lambda argv, log: seen.append(argv)):
+        with mock.patch.object(hooks, 'detach', lambda argv, log, given='': seen.append(argv)):
             hooks.touch({'cwd': str(self.ws), 'session_id': 'c1', 'transcript_path': path, 'prompt_id': 'p1'})
         self.assertEqual(self.touches(sid), [])
         self.assertEqual(seen[0][3:9], ['touch-resolve', str(self.ws), sid, 'card', path, 'p1'])
@@ -135,6 +139,192 @@ class Touch(Case):
         self.assertEqual(event.untagged(common.session_events(self.ws, sid)), 3)
         said = '\n'.join(event.report(self.ws))
         self.assertIn('prompts by origin: human 2, loop 1, notification 1, unknown 1', said)
+
+
+class TypedDuringATurn(Case):
+    HUMAN, PEER, NOTICE = {'kind': 'human'}, {'kind': 'peer'}, {'kind': 'task-notification'}
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.open()
+
+    def queued(self, text='use the new form', uid='q1', origin=HUMAN, line=None, **over):
+        told = {} if origin is None else {'origin': origin}
+        return {'type': 'attachment', 'uuid': f'a-{uid}', **(line or {}), 'attachment': {
+            'type': 'queued_command', 'prompt': text, 'commandMode': 'prompt', 'source_uuid': uid, **told, **over}}
+
+    def result(self, pid='p1'):
+        return {'type': 'user', 'uuid': 'r1', 'promptId': pid, 'message': {'content': [{'type': 'tool_result', 'content': 'x'}]}}
+
+    def began(self, origin=HUMAN):
+        return prompt('p1', 'start on the letter', uuid='u0', origin=origin)
+
+    def hook(self, before, after, text='use the new form', pid='p1', wait=0, ts='2026-01-05T09:00:00Z'):
+        path = self.lines(*before)
+        offset = Path(path).stat().st_size
+        self.lines(*before, *after)
+        said = None if text is None else hooks.hash_of_words(text)
+        old = {t['event_id'] for t in self.touches(self.sid)}
+        hooks.resolve_touch(str(self.ws), self.sid, 'card', path, pid, str(offset), ts, wait=wait, said=said)
+        return [t.get('prompt_origin') for t in self.touches(self.sid) if t['event_id'] not in old]
+
+    def fresh(self):
+        (common.state_dir(self.ws) / f'counted.{self.sid}').unlink(missing_ok=True)
+
+    def test_a_message_typed_during_a_turn_is_one_touch_of_a_person_whatever_id_the_hook_got(self):
+        for text in ('use the new form', None):
+            for pid in ('p1', 'p2'):
+                for origin, after in ((self.HUMAN, [self.queued(), self.result()]), (self.HUMAN, [self.result(), self.queued()]),
+                                      (self.HUMAN, [self.queued()]), (self.NOTICE, [self.queued()]), (self.PEER, [self.queued()]),
+                                      (self.PEER, [prompt(pid, 'use the new form', uuid='q1', origin=self.HUMAN)])):
+                    self.fresh()
+                    self.assertEqual(self.hook([self.began(origin)], after, text, pid), ['human'], (text, pid, origin, after))
+
+    def test_what_no_person_typed_keeps_its_own_origin_during_a_turn(self):
+        for text in ('use the new form', None):
+            for pid in ('p1', 'p2'):
+                for row, want in ((self.queued(origin=self.PEER), ['peer']), (self.queued(origin=self.NOTICE), ['notification']),
+                                  (self.queued(commandMode='task-notification'), ['notification']),
+                                  (self.queued(origin=None, scheduledTaskId='t1'), ['loop']), (self.queued(scheduledTaskId='t1'), ['loop']),
+                                  (self.queued(line={'scheduledTaskId': 't1'}), ['loop']), (self.queued(origin=None, promptSource='sdk'), ['loop']),
+                                  (self.queued(isMeta=True), []), (self.queued(line={'isMeta': True}), []),
+                                  (self.queued(origin={'kind': 'coordinator'}), [None])):
+                    self.fresh()
+                    self.assertEqual(self.hook([self.began()], [row, self.result()], text, pid), want, (text, pid, row))
+
+    def test_the_line_with_the_hooks_own_text_is_read_and_not_one_delivered_beside_it(self):
+        beside = [self.queued('a worker is done', 'q0', self.NOTICE), self.queued()]
+        for after in (beside, beside[::-1]):
+            self.fresh()
+            self.assertEqual(self.hook([self.began()], after), ['human'])
+            self.assertEqual(self.hook([self.began()], after, 'a worker is done'), ['notification'])
+        self.assertEqual(self.hook([self.began()], [self.queued('use  the\nnew form', 'q5')]), ['human'])
+        self.assertEqual(self.hook([self.began()], [self.queued([{'type': 'text', 'text': 'use the new form'}, {'type': 'image'}], 'q6')]), ['human'])
+
+    def test_a_message_stored_twice_or_a_hook_run_twice_counts_once(self):
+        row, own = self.queued(), prompt('p2', 'use the new form', uuid='q1', origin=self.HUMAN)
+        far = [self.queued('other work', f'x{n}', self.NOTICE) for n in range(200)]
+        for second in ('p1', 'p2'):
+            self.fresh()
+            self.assertEqual(self.hook([self.began()], [row, own]), ['human'])
+            self.assertEqual(self.hook([self.began()], [row, own], pid=second), [])
+            self.assertEqual(self.hook([self.began(), row, *far], [{**own, 'promptId': second}], pid=second), [])
+            self.assertEqual(self.hook([self.began(), row], [self.result()], pid='p1'), [])
+            self.assertEqual(self.hook([self.began()], [row, own], pid='p2', ts='2026-01-05T09:00:07Z'), [])
+
+    def test_the_same_words_typed_twice_are_two_messages(self):
+        twice = [self.queued('go on', 'q1'), self.queued('go on', 'q2')]
+        self.assertEqual([self.hook([self.began()], twice, 'go on') for _ in range(3)], [['human'], ['human'], []])
+
+    def test_the_same_words_not_delivered_in_time_still_count_with_the_origin_of_the_turn(self):
+        first, noise = self.queued('go on', 'q1'), self.queued('done', 'n1', self.NOTICE)
+        for origin, want in ((self.HUMAN, 'human'), (self.PEER, 'peer')):
+            for before, after in (([first], []), ([first, noise], []), ([first], [noise]), ([], [first]), ([], [noise, first])):
+                self.fresh()
+                began = [self.began(origin)]
+                self.assertEqual(self.hook(began, [*before, *after], 'go on'), ['human'])
+                self.assertEqual(self.hook([*began, *before], after, 'go on', ts='2026-01-05T09:00:03Z'), [want], (before, after))
+                self.assertEqual(self.hook([*began, *before, *after], [self.queued('go on', 'q2')], 'go on', ts='2026-01-05T09:00:20Z'), ['human'])
+
+    def test_a_message_delivered_before_the_hook_looked_is_read_in_its_own_turn_alone(self):
+        late, began = self.queued('go on', 'q1'), self.began(self.PEER)
+        self.assertEqual(self.hook([began, late], [], 'go on'), ['human'])
+        self.assertEqual(self.hook([began, late], [], 'go on'), [])
+        self.fresh()
+        self.assertEqual(self.hook([late, began], [], 'go on'), ['peer'])
+
+    def test_only_a_prompt_counts_as_typed_and_the_origin_of_the_turn_is_not_the_messages(self):
+        for mode in ('bash', None, ['prompt']):
+            self.assertEqual(self.hook([self.began(self.PEER)], [self.queued(commandMode=mode)]), ['peer'], mode)
+        self.assertEqual(self.hook([self.began(self.PEER)], [self.queued(uid='q2', origin=None, turnOrigin='scheduled')]), ['loop'])
+        self.assertEqual(self.hook([self.began(self.NOTICE)], [self.queued(uid='q3', line={'turnOrigin': 'scheduled'})]), ['human'])
+
+    def test_two_hooks_at_once_count_one_message_once(self):
+        ref, note = 'q1', common.state_dir(self.ws) / f'counted.{self.sid}'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        got = []
+        with open(note, 'ab') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            other = threading.Thread(target=lambda: got.append(hooks.first_count(self.ws, self.sid, ref, 'b')))
+            other.start()
+            time.sleep(.2)
+            self.assertEqual(got, [])
+            held.write(f"{hashlib.sha256(b'q1').hexdigest()} {hashlib.sha256(b'a').hexdigest()}\n".encode())
+            held.flush()
+        other.join()
+        self.assertEqual(got, ['before'])
+        with open(note, 'ab') as held, mock.patch.object(hooks, 'COUNT_WAIT', .05):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(hooks.first_count(self.ws, self.sid, ref, 'b'), 'new')
+
+    def test_the_note_is_its_owners_alone_stays_small_and_goes_when_the_record_ends(self):
+        note = common.state_dir(self.ws) / f'counted.{self.sid}'
+        with mock.patch.object(hooks, 'COUNT_KEEP', 3):
+            for n in range(20):
+                self.assertEqual(hooks.first_count(self.ws, self.sid, f'q{n}', 'a'), 'new')
+                self.assertEqual(hooks.first_count(self.ws, self.sid, f'q{n}', 'a'), 'this run')
+                self.assertLessEqual(len(note.read_text().splitlines()), 6)
+        self.assertEqual(note.stat().st_mode & 0o777, 0o600)
+        for how in (['--park', '--cause', 'approval-gate', '--note', 'waits'], ['--outcome', 'no-action']):
+            self.assertTrue(note.exists())
+            with contextlib.redirect_stdout(io.StringIO()):
+                event.main(['close', '--ws', str(self.ws), '--session', 'c1', *how])
+        self.assertFalse(note.exists())
+
+    def test_where_the_transcript_cannot_tell_the_origin_stays_what_it_was(self):
+        untold = self.queued(origin=None)
+        mixed = [self.queued('a', 'q8'), self.queued('b', 'q9', self.PEER)]
+        for after, text in (([], 'use the new form'), ([untold], 'use the new form'), ([untold], None), (mixed, None), ([self.queued('other')], 'use the new form')):
+            for origin, want in ((self.HUMAN, 'human'), (self.NOTICE, 'notification'), (self.PEER, 'peer')):
+                self.assertEqual(self.hook([self.began(origin)], after, text), [want], (after, text))
+            self.assertEqual(self.hook([self.began()], [*after, self.result()], text), [])
+            self.assertEqual(self.hook([self.began()], after, text, 'p2'), [None])
+
+    def test_a_prompt_between_turns_is_read_from_its_own_line_whatever_was_delivered_beside_it(self):
+        late = self.queued('typed before', 'q4')
+        self.assertEqual(self.hook([self.began()], [late, prompt('p2', 'a worker says hello', uuid='u2', origin=self.PEER)], 'a worker says hello', 'p2'), ['peer'])
+        self.assertEqual(self.hook([self.began()], [late, prompt('p3', '/compact', uuid='u3')], '/compact', 'p3'), [])
+
+    def test_odd_lines_neither_stop_the_reading_nor_count(self):
+        odd = [prompt('p1', origin=7), prompt('p1', origin={'kind': ['human']}), {**prompt('p1'), 'message': 'x'}, {**prompt('p1'), 'message': [1]}]
+        for row in odd:
+            hooks.prompt_class(row)
+        rows = [self.queued(origin=o, uid=u) for o in ('human', ['human'], 7, {}, {'kind': ['human']}, {'kind': None}) for u in ('q', 7, None, ['q'])]
+        rows += [self.queued(p) for p in (None, 7, {'text': 'use the new form'}, ['use the new form'])] + [{'type': 'attachment', 'attachment': 7}]
+        path = self.lines(self.began(self.NOTICE), *rows)
+        with open(path, 'ab') as fh:
+            fh.write(b'{"type":"attachment","queued_command":' + b'[' * 200000 + b'\n"queued_command" \xff\xfe\n["queued_command"]\n')
+            fh.write(json.dumps(self.queued('half \ud800', 'q3')).encode() + b'\n' + json.dumps(self.queued()).encode())
+        offset = len(json.dumps(self.began(self.NOTICE))) + 1
+        for said in (hooks.hash_of_words('use the new form'), hooks.hash_of_words('half \ud800')):
+            hooks.resolve_touch(str(self.ws), self.sid, 'card', path, 'p1', str(offset), '2026-01-05T09:00:00Z', wait=0, said=said)
+        self.assertEqual([t['prompt_origin'] for t in self.touches(self.sid)], ['human', 'human'])
+
+    def test_a_note_that_cannot_be_kept_loses_no_touch(self):
+        note = common.state_dir(self.ws) / f'counted.{self.sid}'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.symlink_to(self.top / 'elsewhere')
+        self.assertEqual(self.hook([self.began(self.PEER)], [self.queued()]), ['human'])
+        self.assertFalse((self.top / 'elsewhere').exists())
+        note.unlink()
+        os.mkfifo(note)
+        self.assertEqual(self.hook([self.began(self.PEER)], [self.queued()]), ['human'])
+
+    def test_the_child_gets_a_mark_of_the_words_by_a_pipe_and_nothing_of_them_as_an_argument(self):
+        seen, marks = [], []
+        path = self.lines(self.began(self.PEER))
+        with mock.patch.object(hooks, 'detach', lambda argv, log, given='': (seen.append(argv), marks.append(given))):
+            hooks.touch({'cwd': str(self.ws), 'session_id': 'c1', 'transcript_path': path, 'prompt_id': 'p1', 'prompt': 'use the new form'})
+            for odd in (None, 7, ' ', ['x']):
+                hooks.touch({'cwd': str(self.ws), 'session_id': 'c1', 'transcript_path': path, 'prompt_id': 'p1', 'prompt': odd})
+        self.assertEqual(marks, [hooks.hash_of_words('use the new form'), '', '', '', ''])
+        self.assertFalse([a for a in seen[0] if 'new form' in a or marks[0] in a])
+        self.lines(self.began(self.PEER), self.queued('noise', 'q0', self.NOTICE), self.queued())
+        hooks.detach(seen[0], self.top / 'log', given=marks[0])
+        until = time.monotonic() + 20
+        while not self.touches(self.sid) and time.monotonic() < until:
+            time.sleep(.05)
+        self.assertEqual([t['prompt_origin'] for t in self.touches(self.sid)], ['human'])
 
 
 SHAPED = """**Closed the refund letter.**
