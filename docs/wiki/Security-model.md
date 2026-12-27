@@ -541,10 +541,12 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   renamed. A workspace whose file is gone from disk is still checked on the kept team branch.
 - The kept name of the team branch comes from origin, so whoever can change origin's main branch, or write in the machine's config
   folder outside a session, can change it. While a team moves to a new branch, the new branch is only as safe as its rule on the code host.
-- A clone whose remote has another name than `origin` counts as not shared, so its checkout's own rules count. A repository put
-  together by hand that fetched one branch of origin alone takes that branch, when it names itself, until origin is asked: the sync does that, and
-  `prepush.py branch <workspace>`.
-- That a session can't choose, write or remove the kept name is a guard that reads commands. A script or another language passes it.
+- A clone that holds no branch of origin counts as not shared, so its checkout's own rules count: one whose remote has another name, and one
+  made from a tag alone. A repository put together by hand that fetched one branch of origin alone takes that branch, when it names
+  itself, until a sync or `prepush.py branch <workspace>` has reached origin.
+- That a session can't choose or write the kept name is a guard that reads commands. A script, another language, a name spelled in pieces
+  (`br""anch`), a variable in the place of `branch` or of the file's name, and `-m prepush` pass it; `prepush.py` itself refuses the choice in a session.
+  Removing the kept name only makes the clone take origin's word again.
 - Identity is declared, never proven. There are no signatures and no cryptography.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the
   assistant writes. The close reads the line. Nothing checks that QA ran, that a separate helper ran it, or that

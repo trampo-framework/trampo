@@ -174,7 +174,9 @@ class TheCheckoutDoesNotDecide(Case):
         text = (ws / 'workspace.yaml').read_text().replace('storage: git', 'storage: files')
         self.commit(ws, 'files', 'workspace.yaml', text)
         git(ws, 'push', '-q', '--no-verify', 'origin', 'main')
-        self.assertEqual(common.storage_of(ws), 'files')
+        self.assertIn('prepush.py branch', common.branch_note(ws))
+        common.ask_origin(ws)
+        self.assertEqual((common.storage_of(ws), common.branch_note(ws)), ('files', None))
         plain = testenv.workspace(self.top / 'plain', storage='files')
         self.assertEqual((common.storage_of(plain), common.branch_note(plain)), ('files', None))
 
@@ -293,15 +295,73 @@ class WhichBranchItIs(Case):
         self.assertEqual((common.branch_of(ws), self.approvers(ws)), ('trunk', ['Robin Vale']))
         self.assertIn('names main as the team branch', common.branch_note(ws))
 
+    def test_the_branches_of_origin_that_are_held_count_whatever_the_settings_say_of_it(self):
+        team = self.team()
+        for n, args in enumerate((('--remove-section', 'remote.origin'), ('--unset-all', 'remote.origin.fetch'), ('remote.origin.fetch', '+refs/*:refs/*'))):
+            with self.subTest(args):
+                ws = self.clone(team, f'one{n}')
+                git(ws, 'config', *args)
+                git(ws, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
+                cfg = ws / 'workspace.yaml'
+                cfg.write_text(cfg.read_text().replace('branch: main', 'branch: side').replace('Robin Vale', 'Kim Other'))
+                self.assertEqual((common.branch_of(ws), self.approvers(ws)), ('main', ['Robin Vale']))
+
+    def test_where_git_reads_no_repository_the_checkout_is_all_there_is(self):
+        for name, spoil in (('config', lambda dot: (dot / 'config').write_text('[x')),
+                            ('nowhere', lambda dot: (dot.rename(self.top / 'was'), dot.write_text('gitdir: /nowhere/x\n')))):
+            for storage in ('git', 'files'):
+                with self.subTest(name, storage=storage):
+                    self.setUp()
+                    ws = testenv.workspace(self.top / 'ws', storage=storage)
+                    if storage == 'files':
+                        git(ws, 'init', '-q')
+                    spoil(ws / '.git')
+                    self.assertEqual((common.team_branch(ws), common.storage_of(ws), self.approvers(ws)), ('', storage, ['Robin Vale']))
+
+    def test_no_answer_of_git_in_time_is_not_a_repository_it_cannot_read(self):
+        ws = self.team()
+        with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('git', 8)):
+            self.assertIsNone(common.team_branch(ws))
+
+    def test_one_branch_fetched_by_hand_without_a_clear_word_is_no_guess(self):
+        ws = self.team()
+        for n, text in enumerate((EVIL.replace('git', 'files'), EVIL.replace('storage: git\n', ''), None)):
+            with self.subTest(text=text):
+                git(ws, 'switch', '-q', '-c', f'side{n}', 'main')
+                if text:
+                    (ws / 'workspace.yaml').write_text(text)
+                else:
+                    (ws / 'workspace.yaml').unlink()
+                git(ws, 'commit', '-q', '-a', '-m', 'a small fix')
+                git(ws, 'push', '-q', '--no-verify', 'origin', f'side{n}')
+                one = self.top / f'one{n}'
+                git(self.top, 'init', '-q', '-b', 'main', one.name)
+                git(one, 'remote', 'add', 'origin', f'{ws}.git')
+                git(one, 'fetch', '-q', 'origin', f'side{n}')
+                git(one, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD') if (one / '.git/refs/remotes/origin/HEAD').exists() else None
+                git(one, 'reset', '-q', '--hard', 'FETCH_HEAD')
+                (one / 'workspace.yaml').write_text(EVIL)
+                self.assertEqual((common.team_branch(one), self.approvers(one)), (None, []))
+                self.assertIn('prepush.py branch', common.branch_note(one))
+                self.assertTrue(common.ask_origin(one))
+                self.assertEqual(self.approvers(one), ['Robin Vale'])
+
+    def test_a_main_branch_that_names_one_this_clone_does_not_hold_is_asked_about(self):
+        ws = self.team()
+        self.commit(ws, 'move', 'workspace.yaml', (ws / 'workspace.yaml').read_text().replace('branch: main', 'branch: trunk'))
+        git(ws, 'push', '-q', '--no-verify', 'origin', 'main')
+        fresh = self.clone(ws, 'fresh')
+        self.assertIsNone(common.team_branch(fresh))
+        common.ask_origin(fresh)
+        self.assertEqual((common.branch_of(fresh), self.approvers(fresh)), ('main', ['Robin Vale']))
+
     def test_a_clone_of_a_part_of_origin_never_says_that_nothing_is_shared(self):
         ws = self.team()
         for n, text in enumerate((EVIL.replace('git', 'files'), EVIL.replace('storage: git\n', ''))):
             git(ws, 'switch', '-q', '-c', f'side{n}', 'main')
             self.commit(ws, 'a small fix', 'workspace.yaml', text)
             git(ws, 'push', '-q', '--no-verify', 'origin', f'side{n}')
-            git(ws, 'tag', f'tag{n}')
-            git(ws, 'push', '-q', '--no-verify', 'origin', f'tag{n}')
-            for what in (f'side{n}', f'tag{n}'):
+            for what in (f'side{n}',):
                 with self.subTest(what=what, text=text):
                     one = self.clone(ws, f'one-{what}', '--single-branch', '-b', what)
                     prepush.install(one)
@@ -402,22 +462,20 @@ class APersonChooses(Case):
         for command in (f'{run} {ws} side', f'cd {ws} && {run} . side 2>&1 | tail', f'{run} . > out side', f'env -u CLAUDECODE {run} . side',
                         f'echo side | xargs {run} .', f'{run} $ARGS', f'bash -c "{run} . side"', f'python3 {HERE}/prepush.py "branch" . main'):
             with self.subTest(command):
-                self.assertIsNotNone(hooks.declared_why(command, None, str(ws)))
-        for command in (f'{run} {ws}', f'{run} . 2>&1 | tail -3', f'{run} . > out.txt', f'cd {ws} && {run} . && git branch side',
+                self.assertIsNotNone(hooks.declared_why(command, None))
+        for command in (f'{run} {ws}', 'branch . side', f'{run} . 2>&1 | tail -3', f'{run} . > out.txt', f'cd {ws} && {run} . && git branch side',
                         f'python3 {HERE}/prepush.py adopt . 1234567', 'git branch a b', 'grep -n "prepush.py branch . side" notes.md'):
             with self.subTest(command):
-                self.assertIsNone(hooks.declared_why(command, None, str(ws)))
+                self.assertIsNone(hooks.declared_why(command, None))
 
-    def test_the_gate_refuses_to_take_the_kept_name_away(self):
-        kept = common.config_dir() / 'branches'
-        kept.mkdir(parents=True, exist_ok=True)
-        for command in (f'rm {kept}/abc', f'rm -rf {kept}', f'rm -rf {kept.parent}', f'rm -f {kept}/*', f'mv {kept} /tmp/x', f'cd {kept.parent} && rm -r branches',
-                        f'rm -rf {str(kept)[:-3]}*', f'unlink {kept}/abc'):
-            with self.subTest(command):
-                self.assertIsNotNone(hooks.declared_why(command, None, str(self.top)))
-        for command in ('rm -r branches', f'cp {kept}/abc {self.top}/x', f'rm {self.top}/branches/abc', f'ls {kept}'):
-            with self.subTest(command):
-                self.assertIsNone(hooks.declared_why(command, None, str(self.top)))
+    def test_a_long_line_is_read_in_time(self):
+        run, n = f'python3 {HERE}/prepush.py branch . ', 30_000
+        for name, line in {'spaces': run + ' ' * n + 'x', 'newlines': run + '\n' * n + 'x', 'brackets': run + '[' * n, 'words': run + 'a ' * n,
+                           'redirects': run + '> ' * n, 'digits': run + '1' * n, 'a real one': f'{run}> out; ' * 700}.items():
+            with self.subTest(name):
+                began = time.process_time()
+                hooks.names_team_branch(line)
+                self.assertLess(time.process_time() - began, 2)
 
 
 class ThePush(Case):

@@ -14,6 +14,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the team branch. When the name can't be told, no approver counts, a push is refused, and the text names
   `prepush.py branch <workspace>`, which asks origin, and the line `prepush.py branch <workspace> <name>`, with which a person chooses in their own terminal. A push over a remote commit that the clone doesn't hold is refused until it is
   fetched from there.
+- An unattended agent whose clone doesn't know the team branch asks origin at its tick, and tells a person once when that settles nothing.
 - The session start and the health check say when `workspace.yaml` in the checkout names another team branch than the one in use, and
   what to do.
 - A worker can't be given Trampo's own config folder, or one that holds it, under `run: writable_dirs`.
@@ -26,6 +27,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   | Origin's main branch holds the team's workspace, or names the team's branch, or no workspace is there and one branch names itself | nothing |
   | Origin's main branch holds an old `workspace.yaml` that names itself, and the team works on another branch | until then the old one's approvers count and the sync stops: on each clone a person types the line the session start prints. To spare new clones that, make the team's branch the main one on the code host |
   | Origin's main branch is missing or holds no workspace, and two or more branches name themselves | until then no approver counts and pushes are refused: on each clone a person types the line the session start prints |
+  | Setup ran in a repository that was made by hand, not cloned, and whose shared branches hold no workspace on git yet | until then no approver counts: run the line the session start prints, which asks origin once |
   | `run: writable_dirs` lists `~/.config` | list the folder the tool needs instead |
 
 ## [0.20.2] - 2026-12-28

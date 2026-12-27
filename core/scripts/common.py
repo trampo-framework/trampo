@@ -377,9 +377,14 @@ def git_in(ws, *args, timeout=8, text=''):
     try:
         r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, timeout=timeout, env={**env, 'GIT_TERMINAL_PROMPT': '0'},
                            input=text.encode('utf-8', 'surrogateescape'))
-    except (OSError, subprocess.SubprocessError):
-        return False, b''
+    except (OSError, subprocess.SubprocessError) as e:
+        return None if isinstance(e, subprocess.TimeoutExpired) else False, b''
     return r.returncode == 0, r.stdout
+
+
+def unreadable(ws):
+    # git says so itself: no answer in time is not that
+    return git_in(ws, 'rev-parse', '--git-dir')[0] is False
 
 
 STORES = {}
@@ -427,7 +432,7 @@ ORIGIN = 'refs/remotes/origin/'
 
 
 def named_branches(ws):
-    # each branch of origin with the team branch its own workspace.yaml names, None where it holds none on git
+    # origin's branches, each with the team branch its workspace.yaml names: '' where that is not on git, None with no file
     ok, out = git_in(ws, 'for-each-ref', '--format=%(refname) %(symref)', ORIGIN)
     rows = [row.partition(' ') for row in out.decode('utf-8', 'surrogateescape').splitlines()]
     head = next((to.removeprefix(ORIGIN) for ref, _, to in rows if ref == ORIGIN + 'HEAD'), None)
@@ -444,7 +449,7 @@ def named_branches(ws):
             size = int(first[-1])
             if first[0] not in read:
                 cfg = parse_yaml(out[at:at + size].decode('utf-8', 'replace')) if first[-2] == b'blob' else {}
-                read[first[0]] = str(cfg.get('branch') or 'main') if cfg.get('storage') == 'git' else None
+                read[first[0]] = str(cfg.get('branch') or 'main') if cfg.get('storage') == 'git' else ''
             said[name], at = read[first[0]], at + size + 1
     return said, head
 
@@ -461,41 +466,36 @@ def follow(said, start):
     return start
 
 
-def fetches(ws):
-    # '' with no origin, None where git does not say
-    ok, out = git_in(ws, 'config', '--list', '-z')
-    rows = [row.partition('\n')[::2] for row in out.decode('utf-8', 'surrogateescape').split('\0')]
-    specs = [value.removeprefix('+') for key, value in rows if key == 'remote.origin.fetch']
-    if not ok:
-        return None
-    if not any(key.startswith('remote.origin.') for key, _ in rows):
-        return ''
-    return 'all' if f'refs/heads/*:{ORIGIN}*' in specs and not any(spec.startswith('^') for spec in specs) else 'a part'
+def fetches_a_part(ws):
+    specs = git_in(ws, 'config', '--get-all', 'remote.origin.fetch')[1].decode('utf-8', 'surrogateescape').split()
+    return any(s.startswith('^') for s in specs) or bool(specs) and not any(re.match(r'\+?refs/(?:heads/)?\*:', s) for s in specs)
 
 
-def origin_says(ws, head=None):
-    # '' only where this clone would hold origin's main branch and no workspace is there, None where it cannot be told
-    (said, heard), kind = named_branches(ws), fetches(ws)
-    if said is None or kind is None:
-        return None
-    head, whole = head or heard, kind == 'all'
+def origin_says(ws, asked=None):
+    # '' where the checkout is all there is, None where it cannot be told
+    said, heard = named_branches(ws)
+    if said is None:
+        return '' if unreadable(ws) else None
     own = [n for n, to in said.items() if to and folded(to) == folded(n)]
-    if said.get(head):
-        name = follow(said, head)
-        return name if name in own or whole or any(folded(n) == folded(said[head]) for n in said) else None
-    if not own and (whole or head in said or not said and kind == ''):
+    main = said.get(asked or heard)
+    if main:
+        name = follow(said, asked or heard)
+        return name if asked or name in own else None
+    if not said or main == '':
         return ''
-    return own[0] if len(own) == 1 and whole else None
+    if own:
+        return own[0] if len(own) == 1 and not fetches_a_part(ws) else None
+    return '' if (asked or heard) in said and not any(to is not None for to in said.values()) else None
 
 
 UNSETTLED = {}
 
 
 def team_branch(ws):
-    # '' where nothing is shared yet, None where it cannot be told
+    # '' where the checkout is all there is, None where it cannot be told
     store = git_store(ws)
     if not store:
-        return None if os.path.lexists(Path(ws) / '.git') else ''
+        return '' if not os.path.lexists(Path(ws) / '.git') or unreadable(ws) else None
     name = kept_branch(store)[0]
     if name:
         return name

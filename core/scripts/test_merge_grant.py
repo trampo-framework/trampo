@@ -339,7 +339,7 @@ class Entry(World):
         self.unknown_branch()
         testenv.sh(self.origin, 'git', 'symbolic-ref', 'HEAD', 'refs/heads/nowhere')
         self.typed_yes()
-        self.stopped('the team branch cannot be told', 'prepush.py branch')
+        self.stopped('is not merged: the team branch cannot be told', 'prepush.py branch')
         self.assertIsNone(common.choose_branch(self.ws, 'main'))
         self.assertIn("Robin Vale's yes", self.merges())
         self.assertEqual(self.uses(), [])

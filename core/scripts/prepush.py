@@ -944,7 +944,7 @@ def main(argv=None, beside=()):
         if answered and len(argv) == 2:
             common.ask_origin(argv[1])
         name = common.team_branch(argv[1])
-        said = [name and f'the team branch is {shown(name, 80)}', name == '' and 'origin holds no workspace yet',
+        said = [name and f'the team branch is {shown(name, 80)}', name == '' and 'origin holds no workspace on git',
                 not answered and 'origin did not answer', common.branch_note(argv[1])]
         print(*filter(None, said), sep='\n')
         return 0 if answered and name else 1
