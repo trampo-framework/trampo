@@ -182,8 +182,11 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's, and the helper of the second self review writes its own section in the same file.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
-   Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
-   that breaks the central rule re-runs its path table first. Each new branch, record, parser or verb that a fix adds
+   Fix or refute every finding, then commit once and push. Before the push of a fix, run the reviewer's failing cases, and
+   the cases that passed, on the old head and the new one: every answer that changed belongs to a named finding. A change
+   that no finding asks for waits, or is named first in the report, and an older gap gets its own item. When a second fix
+   round fails for a fault that a fix brought in, don't patch again: take the added part out, or bring the owner a simpler
+   design. A finding that breaks the central rule re-runs its path table first. Each new branch, record, parser or verb that a fix adds
    gets its own rows in the path table, and a misuse row when it reads input or gates an action, written and tested
    before the fix's code. A fix that brings in a new concept, such as a verb, a record kind or a state the item did not
    have, is a scope change: ask the owner whether it belongs in its own item before building it.
