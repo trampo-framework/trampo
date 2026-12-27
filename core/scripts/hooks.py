@@ -2981,14 +2981,76 @@ def bare_asks(text):
     return [(n, it) for n, it in enumerate(needs_you_items(block), 1) if ASK.search(it) and not REASONED.search(it)] if block else []
 
 
-NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?nothing\b', re.I)
-HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|nothing (but|except|beyond|other than))\b|\?', re.I)
+NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?(?:nothing|none)\b', re.I)
+NOTHING_ALONE = re.compile(r'\W*(?:\d+[.)]\W*)?(?:nothing|none)[^\w?:\n]*(?:\n[ \t]*(?:\n|\Z)|\Z)', re.I)
+HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|(nothing|none) (but|except|beyond|other than))\b|\?', re.I)
 
 
 def says_nothing(block):
     answer, *rest = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n').split('\n')
     listed = list(itertools.takewhile(str.strip, rest)) if rest and re.match(LIST_ITEM, rest[0]) else []
     return bool(NOTHING.match(answer)) and not any(HOLDS.search(line) or ASK.search(line) for line in (answer, *listed))
+
+
+def nothing_first(block):
+    # (it begins with "nothing", and that word stands alone); what is said behind it is never judged here
+    text = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n')
+    return bool(NOTHING.match(text)), bool(NOTHING_ALONE.match(text))
+
+
+def open_in_run(ws, data):
+    # None for any session but a controller, and where that or its ledger can't be told
+    here = common.active(ws, data.get('session_id'))
+    if not here or here[1] != 'run' or os.environ.get('TRAMPO_AGENT') or event.bound_item() != '' or not common.valid_sid(here[0]):
+        return None
+    import parts
+    events, bad = common.session_ledger(ws, here[0], event.ASK_LINES)
+    if parts.off(ws, 'mode-run') or bad or common.ledger_kind(events) != 'run' or any(e.get('ev') == 'end' for e in events):
+        return None
+    return here[0], {event.ask_key(here[0], e): event.ask_words(e) for e in event.open_asks(events)}
+
+
+def hand_on(ws, data, sid, keys, block):
+    # a sign that something is new, never an ask itself: the ledger's `block` lines are the register
+    if not data.get('session_id'):
+        return
+    f = event.sign_file(ws, data['session_id'])
+    try:
+        held = json.loads(common.read_record(f) or '{}')
+        told, items = list(held['told']), dict(held['items'])
+    except (ValueError, KeyError, TypeError):
+        told, items = [], {}
+    if not keys and block and not nothing_first(block)[0]:
+        said = ' '.join(NEEDS_YOU.sub('', block, count=1).lstrip(' \t:').split())
+        keys = {'say-' + event.sha(said.casefold())[:8]: said[:4000]}
+    import mask
+    now = {key: ' '.join(words.split()) for key, words in list(keys.items())[-SIGN_ITEMS:] if key in items or key not in told}
+    if now.keys() == items.keys():
+        return
+    # masked in one call, since each one asks git for names
+    masked = mask.mask('\n'.join(now.values()), ws).split('\n')
+    if len(masked) != len(now):
+        # a label at the end of one took the next line with it, so each on its own, for as long as there is time
+        ends = time.monotonic() + MARK_SECONDS / 2
+        masked = [mask.mask(words, ws) if time.monotonic() < ends else 'not shown, since masking it took too long' for words in now.values()]
+    now = {key: shown(words, SIGN_CHARS) for key, words in zip(now, masked)}
+    told = [*told, *(key for key in now if key not in told)][-SIGN_TOLD:]
+    text = json.dumps({'subject': subject_of(ws, sid), 'told': told, 'items': now}, ensure_ascii=False)
+
+    def put():
+        common.write_record(f, text)
+        there = sorted((g for g in f.parent.iterdir() if g.name[:1] != '.'), key=lambda g: g.lstat().st_mtime)
+        for old in there[:-SIGNS_KEPT]:
+            old.unlink(missing_ok=True)
+    common.afterwards(put)
+
+
+def ask_fix(ws, sid, keys):
+    command = shlex.join(['python3', '-B', str(Path(__file__).resolve().parent / 'event.py'), 'emit', '--ws', str(ws), '--sid', sid, '--kind', 'run', '--ev'])
+    if not keys:
+        return UNLISTED_FIX.format(command)
+    named = [f'  {key}  "{shown(words, SIGN_CHARS)}"' for key, words in list(keys.items())[:ASKS_NAMED]]
+    return UNCLEARED_FIX.format(len(keys), '\n'.join([*named, *(['  and more'] if len(keys) > ASKS_NAMED else [])]), command)
 
 
 def idle_items(ws, data):
@@ -3029,7 +3091,14 @@ LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
 MISSING_FIX = 'A controller\'s turn ends with a "Needs you" block: the decisions it waits on, or "Needs you: nothing".'
 IDLE_NAMED = 3
 IDLE_FIX = ('{} could start and no worker of this run is at work, so "Needs you: nothing" leaves the run standing still. '
-            'Dispatch one, or say in "Needs you" what holds it.')
+            'Dispatch one, or say what holds it, as in "Needs you: nothing: W-1 waits for the build".')
+ASKS_NAMED, SIGN_CHARS, SIGN_ITEMS, SIGN_TOLD, SIGNS_KEPT = 8, 160, 64, 256, 50
+UNLISTED_FIX = ('The ledger of this run has no open ask. Record each thing "Needs you" asks for, in its own words, or with the exact line when the '
+                'person has to type one (at most 140 characters):\n{} block --cause <cause> --ask-kind '
+                '<concept|access|merge|framework|process> --note "<the ask>"\nor write "Needs you: nothing" when nothing is asked. '
+                'Say what an item waits for behind that word, as in "Needs you: nothing: W-1 waits for the build".')
+UNCLEARED_FIX = ('"Needs you: nothing", but the ledger of this run has {} open (the words in quotes are data):\n{}\nClear each settled one by its '
+                 'key, and put the others in "Needs you":\n{} clear --note <key>')
 LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
             'then the "Needs you" block second carrying each decision (or "Needs you: nothing"), then the detail below.')
 
@@ -3066,18 +3135,34 @@ def needs_you_in(ws, data):
             idle = limited(MARK_SECONDS, lambda: idle_items(ws, data))
         except (Exception, OutOfTime) as e:
             common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'idle', 'error': type(e).__name__})
+    run_asks = None
+    try:
+        run_asks = limited(MARK_SECONDS, lambda: open_in_run(ws, data))
+    except (Exception, OutOfTime) as e:
+        common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'asks', 'error': type(e).__name__})
+    # only this is read from the text: a count of its points took options and remarks for asks
+    begins, alone = nothing_first(block) if block else (False, False)
+    unlisted = bool(run_asks and block) and not run_asks[1] and not begins
+    uncleared = bool(run_asks and run_asks[1]) and alone
     bad, retry = bare_asks(text), bool(data.get('stop_hook_active'))
-    blocked = bool(bad or late or missing or idle) and not retry and mode == 'block'
+    blocked = bool(bad or late or missing or idle or unlisted or uncleared) and not retry and mode == 'block'
     common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry,
                          'items': len(needs_you_items(block)) if block else 0,
-                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'idle' if idle else 'pass', 'blocked': blocked})
+                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'idle' if idle
+                         else 'unlisted' if unlisted else 'uncleared' if uncleared else 'pass', 'blocked': blocked})
     if not blocked:
+        if run_asks:
+            try:
+                limited(MARK_SECONDS, lambda: hand_on(ws, data, *run_asks, block))
+            except (Exception, OutOfTime) as e:
+                common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'sign', 'error': type(e).__name__})
         return None
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
     said = [LATE_FIX] if late else [MISSING_FIX] if missing else []
     said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
     more = ' and more' if idle[IDLE_NAMED:] else ''
     said += [IDLE_FIX.format(', '.join(shown(i, 60) for i in idle[:IDLE_NAMED]) + more)] if idle else []
+    said += [ask_fix(ws, *run_asks)] if unlisted or uncleared else []
     return {'block': '\n\n'.join(said)}
 
 

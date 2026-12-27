@@ -2386,7 +2386,8 @@ def stalled(run, minutes):
         if not item or record_digest(fresh) != still['digest'] or not keep_told(fresh, claim):
             return None
         return (f'{titled(fresh, item)} could start, no worker is at work and no record of the run has changed since '
-                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say in "Needs you" what holds it')
+                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say what holds it, '
+                f'as in "Needs you: nothing: W-1 waits for the build"')
     except Exception:
         # the wait still ends for a worker's turn or its minutes, and `state` says the same facts
         return None

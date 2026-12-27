@@ -494,9 +494,7 @@ class IdleRun(Case):
     def test_nothing_needed_while_an_item_could_start_is_sent_back_and_names_the_item(self):
         self.records({'W-1': '', 'W-2': 'W-1', 'W-3': 'W-2'}, ('W-1', 'Merged'))
         said = self.stop(self.NOTHING)['block']
-        self.assertIn('W-2', said)
-        self.assertNotIn('W-1', said)
-        self.assertNotIn('W-3', said)
+        self.assertTrue(said.startswith('W-2 could start'), said)
         self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('idle', True)])
 
     def test_each_spelling_of_nothing_is_read(self):
@@ -504,8 +502,9 @@ class IdleRun(Case):
         for text in ('**Needs you:** nothing', '**Needs you:** nothing.', '**Needs you:** **nothing**', '**Needs you:** Nothing for this pass.',
                      '**Needs you:**\nnothing', '**Needs you:**\n\nNothing.', '**Needs you:**\n- nothing', '**Needs you:**\n1. nothing right now.',
                      '**Needs you**: nothing', '**\u2b50\ufe0f Needs you:** nothing', '\u2b50\ufe0f **Needs you:** nothing needed from you',
-                     '**Needs you:** nothing\n**Detail** merged one item.', '**Needs you:** nothing\n\nW-1 is next.'):
-            self.assertIn('W-1', (self.stop(text) or {}).get('block', ''), text)
+                     '**Needs you:** nothing\n**Detail** merged one item.', '**Needs you:** nothing\n\nW-1 is next.',
+                     '**Needs you:** none', '**Needs you:** None.', '**Needs you:** none right now', '**Needs you:**\n- **None**'):
+            self.assertIn('W-1 could start', (self.stop(text) or {}).get('block', ''), text)
 
     def sent_back(self, *texts):
         self.records({'W-1': ''})
@@ -533,19 +532,19 @@ class IdleRun(Case):
                     'or is W-1 yours? I left it', 'want me to start W-1'):
             for text in (f'**Needs you:** nothing, {why}.', f'**Needs you:**\nNothing. {why.capitalize()}.', f'**Needs you:** nothing\n- W-7 merged.\n- {why}.'):
                 self.assertNotIn('could start', (self.stop(text) or {}).get('block', ''), text)
-        self.assertEqual({r['verdict'] for r in self.rows()} - {'bare-ask'}, {'pass'})
+        self.assertNotIn('idle', {r['verdict'] for r in self.rows()})
 
     def test_a_block_that_starts_with_a_decision_passes(self):
         self.records({'W-1': ''})
         for text in ('**Needs you:**\n1. Start W-1 today: yes costs one worker, no waits to Monday. Your call.',
-                     '**Needs you:** nothing but a yes for the host of W-1.', '**Needs you:** nothing except the key.', '**Needs you:** the key for W-1. Nothing else.', '**Needs you:**\n1. The key for W-1.\n2. nothing more'):
-            self.assertIsNone(self.stop(text), text)
+                     '**Needs you:** nothing but a yes for the host of W-1.', '**Needs you:** nothing except the key.', '**Needs you:** none but a yes for the host of W-1.', '**Needs you:** the key for W-1. Nothing else.', '**Needs you:**\n1. The key for W-1.\n2. nothing more'):
+            self.assertNotIn('could start', (self.stop(text) or {}).get('block', ''), text)
 
     def test_a_parked_item_could_start_once_its_blocker_is_cleared(self):
         self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'open 2026-01-05')])
         self.assertIsNone(self.stop(self.NOTHING))
         self.records({'W-1': ''}, ('W-1', 'parked'), blockers=[('W-1', 'cleared 2026-01-06')])
-        self.assertIn('W-1', self.stop(self.NOTHING)['block'])
+        self.assertIn('W-1 could start', self.stop(self.NOTHING)['block'])
 
     def test_three_items_are_named_and_the_rest_only_mentioned(self):
         self.records({f'W-{n}': '' for n in range(1, 4)})
@@ -614,6 +613,244 @@ class IdleRun(Case):
             with mock.patch.object(run, 'idle', side_effect=failure):
                 self.assertIsNone(self.stop(self.NOTHING))
                 self.assertIn('headline', self.stop(late)['block'])
+
+
+class RunAsks(Case):
+    stop = NeedsYou.stop
+    rows = LateAsk.rows
+    opened = ControllerNeedsYou.opened
+    mode = IdleRun.mode
+    ASKS = '**Merged the third item.**\n\n**Needs you:**\n1. The test key for W-1.'
+    NOTHING = IdleRun.NOTHING
+
+    def setUp(self):
+        super().setUp()
+        self.opened('run')
+        self.sid = common.active(self.ws, 'c1')[0]
+        self.sign = common.proof_dir(self.ws) / 'asks/c1'
+
+    def emit(self, ev, note, *more):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            event.main(['emit', '--ws', str(self.ws), '--sid', self.sid, '--kind', 'run', '--ev', ev, '--note', note,
+                        *(('--cause', 'tooling') if ev == 'block' else ()), *more])
+        return out.getvalue().strip()
+
+    ASKING = ('pick the rounding:\n- per line\n- per invoice', '\n1. Send it today, your call:\n   - yes: it goes out\n   - no: it waits',
+              'for your information, W-3 is merged.', 'approve 7', 'merge W-3', 'Not urgent: pick a colour',
+              'No host is known for W-4', '\n| what | item |\n| --- | --- |\n| the key | W-1 |', '\u8bf7\u628a\u5bc6\u94a5\u7ed9\u6211', 'nichts',
+              'W-1 waits for the build', 'nonetheless, the key for W-1')
+
+    def test_anything_but_nothing_is_sent_back_once_while_the_ledger_has_no_open_ask(self):
+        for asked in self.ASKING:
+            with self.subTest(asked):
+                said = self.stop(f'**Needs you:** {asked}')['block']
+                self.assertIn('The ledger of this run has no open ask', said)
+                self.assertIn(f'--sid {self.sid} --kind run --ev block --cause', said)
+                self.assertIn('or write "Needs you: nothing"', said)
+                self.assertIsNone(self.stop(f'**Needs you:** {asked}', stop_hook_active=True))
+        self.assertIsNone(self.stop(self.NOTHING))
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()][:2], [('unlisted', True), ('unlisted', False)])
+
+    def test_one_open_ask_is_enough_whatever_the_text_holds(self):
+        self.emit('block', 'the test key for W-1')
+        for asked in (*self.ASKING, '\n1. The key for W-1.\n2. The price list.'):
+            self.assertIsNone(self.stop(f'**Needs you:** {asked}'), asked)
+
+    def test_nothing_with_an_open_line_is_sent_back_once_with_its_key(self):
+        self.assertIsNone(self.stop(self.NOTHING))
+        key = self.emit('block', 'the test key for W-1')
+        self.assertRegex(key, r'^ask-[0-9a-f]{8}$')
+        said = self.stop(self.NOTHING)['block']
+        self.assertIn(f'{key}  "the test key for W-1"', said)
+        self.assertIn('--ev clear --note <key>', said)
+        self.assertIsNone(self.stop(self.NOTHING, stop_hook_active=True))
+        self.assertIsNone(self.stop('**Needs you:** nothing until the key is there'))
+        self.emit('clear', key)
+        self.assertIsNone(self.stop(self.NOTHING))
+
+    def test_what_begins_with_nothing_is_never_unlisted_and_only_the_bare_word_is_uncleared(self):
+        bare = ('nothing', 'Nothing.', '**nothing**', '_nothing_.', '\n\nnothing', '\n- nothing', '\n1. nothing.', '`nothing`', 'nothing\n\nW-1 is next.',
+                'none', 'None.', '**None**', '\n- none')
+        more = ('nothing: W-1 waits for the nightly build', 'nothing new: still the key for W-1', 'nothing until you merge W-3', 'nothing but a yes for W-1',
+                'nothing right now', 'nothing, W-3 is merged', 'nothing?', 'nothing\n- W-3 is merged.', '\n1. nothing more\n2. the list', 'nothing \u7121',
+                'none right now', 'none: W-1 waits for the build')
+        for text in (*bare, *more):
+            self.assertIsNone(self.stop(f'**Needs you:** {text}'), text)
+        self.assertFalse(self.sign.exists())
+        self.emit('block', 'the key')
+        for text in bare:
+            self.assertIn('has 1 open', (self.stop(f'**Needs you:** {text}') or {}).get('block', ''), text)
+        for text in more:
+            self.assertIsNone(self.stop(f'**Needs you:** {text}'), text)
+
+    def test_no_two_messages_that_meet_ask_for_opposite_things(self):
+        IdleRun.records(self, {'W-1': ''})
+        late = '**Merged the export fix.**\n\n**Detail** first.\n\n**Needs you:** {}\n\n' + LateAsk.LONG + '\n\nShould I go ahead?'
+        says = {'late': 'headline first', 'missing': 'ends with a "Needs you" block', 'bare': 'state no consequence', 'idle': 'W-1 could start',
+                'unlisted': 'no open ask', 'uncleared': 'has 1 open'}
+        met = set()
+
+        def told(text):
+            said = (self.stop(text) or {}).get('block', '')
+            met.add(tuple(k for k, words in says.items() if words in said))
+            return [k for k, words in says.items() if words in said]
+        way_out = '**Needs you:** nothing: W-1 waits for the nightly build'
+        self.assertEqual(told('Done.'), ['missing'])
+        self.assertEqual(told('**Needs you:** nothing'), ['idle'])
+        self.assertEqual(told('**Needs you:** should I send it?'), ['bare', 'unlisted'])
+        self.assertEqual(told(late.format('should I send it?')), ['late', 'bare', 'unlisted'])
+        self.assertEqual(told(late.format('nothing')), ['late', 'idle'])
+        self.assertEqual(told(way_out), [])
+        self.emit('block', 'the key')
+        self.assertEqual(told('Done.'), ['missing'])
+        self.assertEqual(told('**Needs you:** nothing'), ['idle', 'uncleared'])
+        self.assertEqual(told('**Needs you:** nothing new: still the key for W-2'), ['idle'])
+        self.assertEqual(told('**Needs you:** should I send it?'), ['bare'])
+        self.assertEqual(told(late.format('nothing')), ['late', 'idle', 'uncleared'])
+        for text in (way_out, '**Needs you:** the key, W-1 waits for it'):
+            self.assertEqual(told(text), [])
+        self.assertFalse([m for m in met if {'unlisted', 'idle'} <= {*m} or {'unlisted', 'uncleared'} <= {*m}])
+
+    def test_the_form_that_idle_and_unlisted_name_is_sent_back_by_neither(self):
+        IdleRun.records(self, {'W-1': ''})
+        form = 'Needs you: nothing: W-1 waits for the build'
+        idle, unlisted = (self.stop(f'**Needs you:** {text}')['block'] for text in ('nothing', 'W-1 waits for the build'))
+        self.assertIn('W-1 could start', idle)
+        self.assertIn('The ledger of this run has no open ask', unlisted)
+        for said in (idle, unlisted):
+            self.assertIn(f'"{form}"', said)
+        for _ in range(2):
+            self.assertIsNone(self.stop(form.replace('Needs you:', '**Needs you:**')))
+            self.emit('block', 'the key')
+
+    def test_each_ask_is_masked_as_its_own_when_masking_joins_their_lines(self):
+        import mask
+        real = mask.mask
+        keys = [self.emit('block', words) for words in ('the password:', 'the list for W-2', 'token=Zx81Qwerty99')]
+        joins = lambda text, ws=None: real(text, ws).replace('\n', ' ', 1)  # noqa: E731
+        with mock.patch.object(mask, 'mask', joins):
+            self.stop('**Needs you:** see the list')
+        held = self.held()
+        self.assertEqual(list(held), keys)
+        self.assertEqual(held[keys[1]], 'the list for W-2')
+        self.assertNotIn('Zx81Qwerty99', held[keys[2]])
+        self.sign.unlink()
+        with mock.patch.object(mask, 'mask', joins), mock.patch.object(hooks, 'MARK_SECONDS', 0):
+            hooks.hand_on(self.ws, {'session_id': 'c1'}, self.sid, dict.fromkeys(keys, 'token=Zx81Qwerty99'), None)
+        self.assertEqual(set(self.held().values()), {'not shown, since masking it took too long'})
+
+    def test_any_session_but_a_controller_is_treated_as_before(self):
+        for name, value in ((run.WORKER_ENV, 'W-1'), ('TRAMPO_AGENT', 'card-agent')):
+            with mock.patch.dict(os.environ, {name: value}):
+                self.assertIsNone(self.stop(self.ASKS), name)
+        with mock.patch.object(event, 'bound_item', return_value=None):
+            self.assertIsNone(self.stop(self.ASKS))
+        for kind in ('card', 'adhoc', 'triage', 'review', 'monitor'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                event.main(['open', '--ws', str(self.ws), '--kind', kind, '--subject', f'a-{kind}', '--session', f's-{kind}'])
+            self.assertIsNone(self.stop(self.ASKS, session_id=f's-{kind}'), kind)
+        common.keep_note(self.ws, 'active-sid.s-card', common.active(self.ws, 's-card')[0] + ' run\n')
+        self.assertIsNone(self.stop(self.ASKS, session_id='s-card'))
+        self.assertFalse(self.sign.parent.exists())
+        self.assertTrue(self.stop(self.ASKS))
+
+    def test_a_ledger_that_cannot_be_told_passes(self):
+        f = self.ws / f'telemetry/events/{self.sid}.jsonl'
+        whole = f.read_text()
+        for text in (whole + '{"ev": "block", "sid": \n', '', whole + json.dumps({'sid': self.sid, 'ev': 'end', 'kind': 'run'}) + '\n'):
+            f.write_text(text)
+            self.assertIsNone(self.stop(self.ASKS), text[-60:])
+        f.write_text(whole)
+        for failure in (OSError, hooks.OutOfTime):
+            with mock.patch.object(hooks, 'open_in_run', side_effect=failure):
+                self.assertIsNone(self.stop(self.ASKS))
+        self.assertTrue(self.stop(self.ASKS))
+
+    def test_log_mode_lets_it_through_and_off_or_no_run_mode_does_not_look(self):
+        kept = (self.ws / 'workspace.yaml').read_text()
+        self.mode('log')
+        self.assertIsNone(self.stop(self.ASKS))
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('unlisted', False)])
+        self.assertTrue(self.sign.exists())
+        self.sign.unlink()
+        (self.ws / 'workspace.yaml').write_text(kept)
+        self.mode('off')
+        self.assertIsNone(self.stop(self.ASKS))
+        (self.ws / 'workspace.yaml').write_text(kept + 'parts:\n  - mode-card\n')
+        self.assertIsNone(self.stop(self.ASKS))
+        self.assertFalse(self.sign.exists())
+
+    def held(self):
+        return json.loads(self.sign.read_text())['items']
+
+    def test_a_recorded_ask_leaves_a_masked_sign_whatever_the_text_says(self):
+        key = self.emit('block', 'type: approve 7')
+        self.assertFalse(self.sign.exists())
+        for text in ('approve 7', 'Not urgent: pick a colour', 'nothing until you merge W-3'):
+            self.sign.unlink(missing_ok=True)
+            self.assertIsNone(self.stop(f'**Needs you:** {text}'))
+            self.assertEqual(self.held(), {key: 'type: approve 7'}, text)
+        other = self.emit('block', 'is this right: password=Zx81Qwerty99')
+        self.assertIsNone(self.stop('No block at all.', stop_hook_active=True))
+        self.assertEqual(list(self.held()), [key, other])
+        self.assertNotIn('Zx81Qwerty99', self.sign.read_text())
+        self.assertEqual(self.sign.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.sign.read_text())['subject'], 'epic')
+
+    def test_the_sign_is_written_again_only_when_the_open_asks_change(self):
+        first = self.emit('block', 'the key')
+        self.stop('**Needs you:** the key')
+        was = self.sign.stat().st_ino
+        for text in ('**Needs you:** the key', '**Needs you:** still that key, please'):
+            self.stop(text)
+            self.assertEqual(self.sign.stat().st_ino, was, text)
+        second = self.emit('block', 'the list')
+        self.stop('**Needs you:** the key')
+        self.assertEqual(list(self.held()), [first, second])
+        self.emit('clear', first)
+        self.stop('**Needs you:** the list')
+        self.assertEqual(list(self.held()), [second])
+        self.emit('clear', second)
+        self.stop(self.NOTHING)
+        self.assertEqual(self.held(), {})
+
+    def test_words_that_were_never_recorded_are_handed_on_once(self):
+        texts = ('**Needs you:** the key', '**Needs you:**\nThe  key', '**Needs you:** the list')
+        (one,), (same,), (other,) = [(self.stop(text, stop_hook_active=True), list(self.held()))[1] for text in texts]
+        self.assertRegex(one, r'^say-[0-9a-f]{8}$')
+        self.assertEqual(one, same)
+        self.assertNotEqual(one, other)
+        self.stop(self.NOTHING)
+        self.stop(texts[0], stop_hook_active=True)
+        self.assertEqual(self.held(), {})
+        self.stop('**Needs you:** password=Zx81Qwerty99 ' + 'x ' * 5000, stop_hook_active=True)
+        self.assertNotIn('Zx81Qwerty99', self.sign.read_text())
+        self.assertLess(self.sign.stat().st_size, 1000)
+
+    def test_signs_are_bounded_and_go_with_the_session(self):
+        for n in range(70):
+            self.emit('block', f'ask {n} ' + '\u5bc6' * 100)
+        self.sign.parent.mkdir(parents=True)
+        for n in range(60):
+            (self.sign.parent / f'old-{n}').write_text('{}')
+            os.utime(self.sign.parent / f'old-{n}', (time.time() - 1000 + n,) * 2)
+        self.assertIsNone(self.stop('**Needs you:** see the list'))
+        self.assertEqual(len(self.held()), 64)
+        self.assertLess(self.sign.stat().st_size, 65536)
+        self.assertIn('ask 69', list(self.held().values())[-1])
+        self.assertEqual(len(list(self.sign.parent.iterdir())), 50)
+        self.assertFalse((self.sign.parent / 'old-0').exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['close', '--ws', str(self.ws), '--session', 'c1', '--outcome', 'abandoned'])
+        self.assertFalse(self.sign.exists())
+
+    def test_a_sign_that_cannot_be_written_changes_no_answer(self):
+        self.sign.parent.parent.mkdir(parents=True)
+        self.sign.parent.write_text('not a folder')
+        self.assertTrue(self.stop(self.ASKS))
+        self.emit('block', 'the test key for W-1')
+        self.assertIsNone(self.stop(self.ASKS))
 
 
 class Index(Case):

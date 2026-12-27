@@ -979,7 +979,7 @@ class StallMessage(RunMessages):
         said = self.wait()
         self.assertTrue(29 * 60 < self.clock.now - start < 32 * 60)
         self.assertIn(f'W-1 "Add the export" could start, no worker is at work and no record of the run has changed since {at.strftime(common.TS)}', said)
-        self.assertIn('Dispatch it, or say in "Needs you" what holds it', said)
+        self.assertIn('Dispatch it, or say what holds it, as in "Needs you: nothing: W-1 waits for the build"', said)
         self.assertRegex(said, r'wait again with --since \S+Z')
         self.assertNotIn('no worker turn ended', said)
         self.assertEqual(len(said.splitlines()), 1)

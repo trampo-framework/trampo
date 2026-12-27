@@ -660,8 +660,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   can by editing the scripts beside it, and no gate asks about either.
 - The `needs-you` check sends a controller's turn back once when its "Needs you" block says "nothing" while an item of
   the run could start and no worker is at work, by the run's records. The answer is the header's own line, or the first
-  line with text after it, and it says nothing when it starts with that word. It passes when that line, or a list right
-  under it, asks something or has a word that says what holds the run, such as "until", "waits", "because" or "paused";
+  line with text after it, and it says nothing when it starts with that word or with "none", which counts the same here
+  and below. It passes when that line, or a list right under it, asks something or has a word that says what holds the run, such as "until", "waits", "because" or "paused";
   such a word used for something else passes as well. What follows a blank line is not read. An item is named only when
   dispatch's own checks of the records let it start. One parked while its old worker may still run is named too, and
   dispatch first asks about that worker. The turn passes when a record is missing or holds a line `run.py` did not
@@ -671,6 +671,23 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   is named holds for the stall line of `run.py wait` too, and for the line in `run.py state`, except that `state` looks at the
   runtime's session list: it names no item whose worker may still run, and none at all while the worker of an Open or
   parked item, or of one from Intake up to Ready, is seen to run. The worker of an item at Ready or later is not looked at.
+- The `needs-you` check also looks at the open `block` lines of a controller's ledger. It sends the turn back once when "Needs you"
+  doesn't begin with "nothing" and no ask is open, and when it says "nothing" and no more while one is open, with the command that
+  records or clears the ask. The answer for a missing ask and the one for an item that could start both name the form that
+  passes, "nothing: W-1 waits for the build".
+  An ask written behind "nothing ..." and not recorded isn't noticed. One open ask is enough to pass: **a second ask beside a recorded one isn't noticed**, and an old line that nobody
+  cleared hides a new ask. A remark, or a "nothing" in another language, counts as an ask. The turn passes when the session is no run, is a
+  worker or an agent, or when reading the ledger takes over a second.
+  When a `start`, `block`, `clear` or `end` line of that ledger can't be read, or the file itself, the hook can't tell what is open: no
+  turn of that run is sent back for this and no sign is left, without a word, until a person repairs the line. The health check
+  names it, and the coordinator's lists name a damaged ledger in their first line.
+- When such a turn passes, the hook writes the run's open asks, up to the newest 64, in a sign for the coordinator, `.trampo/state/proof/asks/<session>`:
+  the key of each and its words from the ledger, masked and cut at 160 characters. It writes only when they changed. With no ask on
+  the ledger the sign holds the words of "Needs you" under a key `say-...`, once for the same words. One file per session, the
+  newest 50, readable by its owner only. The close of the session removes it. It is never counted as an ask and never a yes.
+  A worker's sandbox can't write there, and the hook writes none for a worker. The gate refuses the shell writes it can see from
+  a session with no sandbox, and no more than that: such a session can plant a sign by a way the gate does not see. The reader
+  also leaves out a session marked as a worker's and one whose transcript this machine has not on record.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, or after 18 when a step can't be interrupted,
   before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
   turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a

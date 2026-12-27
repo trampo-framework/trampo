@@ -100,6 +100,9 @@ it by file and line until a person removes it.
   with no kind as `unkinded`, which includes waits that are not asks), what each run needed of its owner, outcomes, review findings and
   repeated classes;
   `event.py waiting` lists every block nobody has cleared.
+- `event.py emit --ev block` prints the key of the ask, such as `ask-1a2b3c4d`, which stays while the ask is unchanged. A `clear`
+  whose `--note` is that key, or the ask word for word, closes that one, and the line keeps the ask's words. One that matches no
+  open ask of that ledger, an empty one too, is refused, writes nothing and prints the open ones. A `clear` with no `--note` closes them all and says how many.
 - What a run needed of its owner is of the whole run. A window only picks the runs with a session in it. A stop is each
   row of `blockers.md` that a person owns, open or cleared, however many items it names, and each time an item waited at
   `Owner review`: it is still there, or left more than 1 minute later by the phase log.

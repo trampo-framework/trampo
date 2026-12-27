@@ -19,7 +19,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   that acts on it, its words, its class and its age. Each has an id that stays while the ask is unchanged. `--told` leaves out
   the ids the coordinator wrote under Log in its record, so the person hears each ask once. With
   `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
-  coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
+  coordinator may answer and what never. **Upgrade:** nothing
   more than for the part itself.
 - The card mode and a run's brief say three rules for a fix after a review (new, issue #456). Before its push, the reviewer's
   cases run on the old head and the new one, and every answer that changed belongs to a named finding. A change that no finding
@@ -27,6 +27,19 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   part goes out or the owner gets a simpler design. Nothing checks them. **Upgrade:** take over point 4 of section 3 of
   `modules/mode-card/seeds/modes/card.md` into your `modes/card.md`. The brief comes with the plugin: change a copy your team
   keeps the same way.
+- The stop hook compares a controller's "Needs you" with the open `block` lines of its ledger (new, issue #458). A turn that doesn't
+  begin with "nothing" while no ask is open, or says only "nothing" while one is open, is sent back once with the command to type. "none"
+  counts as "nothing". What an item waits for goes behind that word, as in "nothing: W-1 waits for the build", and the hook's answers say so. An
+  unrecorded ask behind "nothing ..." or beside a recorded one isn't noticed. `hooks: needs-you`
+  sets it to `log` or `off` with the rest of that check. **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says
+  under "Blockers" into your `modes/run.md`. In a run that is open now, clear the settled asks once: `event.py waiting` lists them,
+  and the hook prints their keys when a turn needs nothing.
+- `event.py emit --ev block` prints a short key for the ask, and a `clear` names it with `--note <key>` (new, issue #458). A `clear` whose
+  note is empty or matches no open ask is refused and prints the open ones. Before, an empty one cleared them all. The ask word for
+  word works as before, and so does a `clear` with no `--note`, which now says how many it cleared. **Upgrade:** nothing to do, and old ledgers are read as they are.
+- `sessions.py watch` in `mode-coordinator` (new, issue #458): a background command that ends when a controller has a new ask, and so wakes the
+  coordinator. The stop hook leaves the sign it waits for. `sessions.py asks --told` says whether one runs. **Upgrade:** if you copied
+  `modes/coordinator.md`, take over "Keep a watch running" from the part's seed.
 
 ### Fixed
 
