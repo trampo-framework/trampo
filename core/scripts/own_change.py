@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
+import atexit
 import collections
+import functools
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 
 import common
 import learning
 
+OBJECT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HUNK = re.compile(rb'@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@')
-SUBMODULE = '160000'
+SUBMODULE, FOLDER = '160000', '040000'
 MAINS = ('refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master')
 # --text keeps every attribute, and so a person's diff driver, out of what git compares
 PLAIN = ('--text', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--inter-hunk-context=0', '--diff-algorithm=myers',
          '--no-indent-heuristic')
+
+ELSEWHERE = ('GIT_DIFF_OPTS', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+             'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE')
 
 File = collections.namedtuple('File', 'old_mode mode old blob status source')
 Hunk = collections.namedtuple('Hunk', 'at removed added text')
@@ -31,15 +39,16 @@ class NoCommit(Exception):
     pass
 
 
-def git(repo, *args):
-    env = {k: v for k, v in os.environ.items() if k != 'GIT_DIFF_OPTS'}
+def git(repo, *args, data=None):
+    env = {k: v for k, v in os.environ.items() if k not in ELSEWHERE}
+    given = {'stdin': subprocess.DEVNULL} if data is None else {'input': data}
     try:
-        r = subprocess.run([*common.GIT, '-C', str(repo), *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+        r = subprocess.run([*common.GIT, '-C', str(repo), *args], capture_output=True, timeout=60, **given,
                            env={**common.read_only_git(env), 'GIT_NO_LAZY_FETCH': '1'})
     except (OSError, subprocess.SubprocessError) as e:
         raise Unread(f'git could not run in {repo}: {type(e).__name__}')
     if r.returncode:
-        raise Unread(f'git {args[0]} failed in {repo}')
+        raise Unread(f"git {args[0]} failed on what {getattr(repo, 'clone', repo)} holds")
     return r.stdout
 
 
@@ -47,11 +56,95 @@ def words(repo, *args):
     return os.fsdecode(git(repo, *args)).split()
 
 
+def raw_rows(out):
+    parts = os.fsdecode(out).split('\0')[:-1]
+    rows = [(meta[1:].split(' '), path) for meta, path in zip(parts[::2], parts[1::2])]
+    if len(parts) % 2 or any(len(meta) != 5 for meta, _ in rows):
+        raise Unread('what git says of the changed files cannot be read')
+    return rows
+
+
+class Copy:
+    # git names each object it takes in by its content, and git reading a clone does not: only what is in here is read
+    def __init__(self, clone, ws=None):
+        self.clone, self.walked, self.cuts = str(clone), [], set()
+        try:
+            # a worker may write in the temporary folder, and not in the one its sandbox keeps from it
+            if ws:
+                common.proof_dir(ws).mkdir(parents=True, exist_ok=True)
+            self.folder = tempfile.mkdtemp(prefix='copy-', dir=ws and common.proof_dir(ws))
+        except OSError as e:
+            raise Unread(f'no folder to read {clone} in could be made ({e.strerror or e})')
+        atexit.register(shutil.rmtree, self.folder, ignore_errors=True)
+        git(self, 'init', '-q', '--template=', f"--object-format={words(clone, 'rev-parse', '--show-object-format')[0]}")
+
+    def __str__(self):
+        return self.folder
+
+    def take(self, names, *how):
+        pack = git(self.clone, 'pack-objects', '--quiet', '--stdout', '--window=0', *how, data='\n'.join([*names, '']).encode())
+        git(self, 'index-pack', '--stdin', data=pack)
+
+    def held(self, where, names):
+        said = git(where, 'cat-file', '--batch-check=%(objectname)', data='\n'.join([*names, '']).encode()).decode().splitlines()
+        return {name for name in said if ' ' not in name}
+
+    def need(self, names):
+        names = set(names)
+        lacking = names - self.held(self, names) if names else ()
+        here = self.held(self.clone, lacking) if lacking else ()
+        if here:
+            self.take(sorted(here))
+
+    def commits(self, *ids):
+        new = [i for i in dict.fromkeys(ids) if i not in self.walked]
+        if not new:
+            return
+        self.take([*new, *(f'^{i}' for i in self.walked)], '--revs', '--filter=tree:0')
+        named = os.path.join(self.clone, os.fsdecode(git(self.clone, 'rev-parse', '--git-path', 'shallow')).rstrip('\n'))
+        if os.path.exists(named):
+            with open(named, encoding='ascii', errors='replace') as f:
+                self.cuts = self.held(self, [i for i in f.read().split() if OBJECT.fullmatch(i)])
+            with open(os.path.join(str(self), '.git', 'shallow'), 'w', encoding='ascii') as f:
+                f.writelines(f'{i}\n' for i in sorted(self.cuts))
+        if len(self.held(self, new)) != len(new):
+            raise Unread(f'{self.clone} does not hold what its commits name')
+        self.walked += new
+
+    def root(self, commit):
+        self.need([commit])
+        return words(self, 'rev-list', '--no-walk', '--format=%T', commit)[2]
+
+    def files_at(self, commit):
+        top = self.root(commit)
+        self.need([top])
+        listed = os.fsdecode(git(self.clone, 'ls-tree', '-r', '-t', '-z', '--full-tree', top)).split('\0')[:-1]
+        self.need(row.split(None, 3)[2] for row in listed if row.startswith(FOLDER))
+
+    def difference(self, a, b):
+        tops = [self.root(a), self.root(b)]
+        self.need(tops)
+        listed = raw_rows(git(self.clone, 'diff-tree', '-r', '-t', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
+                              '--ignore-submodules=none', *tops))
+        self.need(name for (old_mode, mode, old, new, status), _ in listed for m, name in ((old_mode, old), (mode, new))
+                  if m == FOLDER or status in 'AD' and m != SUBMODULE)
+
+
+copy_of = functools.lru_cache(maxsize=8)(Copy)
+
+
 def repositories(ws, item):
     # the git folder dispatch recorded outlives the item's worktree
     bound = [b['git'][1] for b in common.bindings() if b.get('item') == item and isinstance(b.get('git'), list) and len(b['git']) == 2
              and os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws)]
     return [r for r in dict.fromkeys([*bound, *learning.clones(ws)]) if os.path.isdir(r)]
+
+
+def holds(clone, *commits):
+    try:
+        return all(words(clone, 'cat-file', '-t', c) == ['commit'] for c in commits)
+    except Unread:
+        return False
 
 
 def objects(repo, said):
@@ -68,10 +161,20 @@ def main_of(repo):
     raise Unread(f'{repo} names no main branch')
 
 
+def merge_bases(repo, a, b):
+    found = words(repo, 'merge-base', '--all', a, b)
+    # what a shallow clone lacks could join the two again, unless both hold the commit where it is cut
+    if repo.cuts and found not in ([a], [b]) and repo.cuts & set(words(repo, 'rev-list', f'{a}...{b}')):
+        raise Unread(f'{repo.clone} is a shallow clone that does not show where {a[:12]} and {b[:12]} parted')
+    return found
+
+
 def left_main(repo, main, commit):
     try:
-        found = words(repo, 'merge-base', '--all', main, commit)
+        found = merge_bases(repo, main, commit)
     except Unread:
+        if repo.cuts:
+            raise
         found = []
     if len(found) > 1:
         raise SeveralBases(f'{commit[:12]} has more than one merge base with the main branch')
@@ -81,7 +184,7 @@ def left_main(repo, main, commit):
 
 
 def main_before(repo, main, head):
-    if words(repo, 'merge-base', '--all', main, head) != [head]:
+    if merge_bases(repo, main, head) != [head]:
         return main
     holds = set(words(repo, 'rev-list', '--ancestry-path', f'{head}..{main}'))
     brought = [c for c in words(repo, 'rev-list', '--first-parent', f'{head}..{main}') if c in holds]
@@ -92,6 +195,7 @@ def main_before(repo, main, head):
 
 
 def files(repo, a, b):
+    repo.difference(a, b)
     out = os.fsdecode(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M50%', '-l1000', '--ignore-submodules=none', a, b))
     parts, found = iter(out.split('\0')), {}
     for row in parts:
@@ -131,6 +235,11 @@ def same_file(repo, seen, now):
 def unshared(repo, main, seen, head):
     paths, found = set(), []
     for commit in words(repo, 'rev-list', '--no-merges', f'{seen}...{head}', f'^{main}'):
+        parents = words(repo, 'rev-list', '--no-walk', '--parents', commit)[1:]
+        if parents:
+            repo.difference(parents[0], commit)
+        else:
+            repo.files_at(commit)
         out = git(repo, 'diff-tree', '-r', '-z', '--root', '--no-commit-id', '--name-only', '--no-renames', '--ignore-submodules=none', commit)
         touched = [p for p in os.fsdecode(out).split('\0') if p]
         paths.update(touched)
@@ -138,9 +247,8 @@ def unshared(repo, main, seen, head):
     return paths, found
 
 
-def differing(repo, seen, head):
-    ref = main_of(repo)
-    main = main_before(repo, words(repo, 'rev-parse', '--verify', f'{ref}^{{commit}}')[0], head)
+def compared(repo, ref, main, seen, head):
+    main = main_before(repo, main, head)
     try:
         bases = [left_main(repo, main, c) for c in (seen, head)]
     except SeveralBases as why:
@@ -151,10 +259,27 @@ def differing(repo, seen, head):
     renamed = {f.source: path for path, f in files(repo, *bases).items() if f.status == 'R'}
     before = {renamed.get(p, p): f._replace(source=renamed.get(f.source, f.source)) for p, f in files(repo, bases[0], seen).items()}
     after = files(repo, bases[1], head)
+    repo.need(name for p in {*before} & {*after} if before[p] != after[p] for f in (before[p], after[p]) for name in (f.old, f.blob))
     return Found(sorted(p for p in {*before, *after} if p not in before or p not in after or not same_file(repo, before[p], after[p])), ref, [])
 
 
-def since(ws, item, seen, head):
+def differing(ws, clone, seen, head, base=None, sure=False):
+    ref, repo = main_of(clone), copy_of(clone, ws)
+    main = words(clone, 'rev-parse', '--verify', f'{ref}^{{commit}}')[0]
+    repo.commits(main, seen, head)
+    found = compared(repo, ref, main, seen, head)
+    known = base and holds(clone, base)
+    # a branch of a clone can be moved: the commit the code host compares against has to say the same
+    if not found.files and (known or sure):
+        if not known:
+            raise Unread(f'{clone} does not hold {str(base)[:12]}, which the code host compares against: fetch')
+        repo.commits(base)
+        if compared(repo, base, base, seen, head).files:
+            raise Unread(f'{ref} here and {base[:12]}, which the code host compares against, do not show the same change: fetch')
+    return found
+
+
+def since(ws, item, seen, head, base=None, sure=False):
     # a stale clone shows too much, so one that shows no difference settles it
     here = repositories(ws, item)
     if not here:
@@ -170,7 +295,7 @@ def since(ws, item, seen, head):
                 if len(found) > 1:
                     raise Unread(f'{c} is short for more than one commit')
             if all(ids.values()):
-                results.append(differing(repo, ids[seen][0], ids[head][0]))
+                results.append(differing(ws, repo, ids[seen][0], ids[head][0], base, sure))
         except Unread as e:
             why = why or e
     if results:

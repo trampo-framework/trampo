@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+
+- A merge under a grant and the comparison of a QA pass with the head read the commits from a copy in which git names
+  each object by its content. What cannot be read that way needs an approver's typed yes, or is said to be not
+  compared. `run.py confirm` also compares against the `base` the code host gives, when the clone holds it.
+  **Upgrade:** nothing to do. On a large repository either step takes a second or two longer.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

@@ -316,14 +316,6 @@ def holds_data(path, patterns):
     return False
 
 
-def holds(clone, *commits):
-    import own_change
-    try:
-        return all(own_change.words(clone, 'cat-file', '-t', c) == ['commit'] for c in commits)
-    except own_change.Unread:
-        return False
-
-
 def main_of(ws, item, repo):
     # asked of the repository's origin, since a worker can move any branch of a clone
     import own_change
@@ -355,28 +347,30 @@ def changed(ws, item, base, head, repo=None):
         tip, clones = main_of(ws, item, repo)
     except Unknown as e:
         return None, str(e)
-    clone = next((c for c in clones if holds(c, base, head, tip)), None)
+    clone = next((c for c in clones if own_change.holds(c, base, head, tip)), None)
     if not clone:
         return None, (f"no clone of the team's repositories here holds all of {base[:12]}, {head[:12]} and {tip[:12]}, the main branch of {repo} now: "
                       'fetch, so that the changed files can be read')
     try:
-        if own_change.words(clone, 'merge-base', '--all', base, tip) != [base]:
+        copy = own_change.copy_of(clone, ws)
+        copy.commits(base, head, tip)
+    except own_change.Unread as e:
+        return None, f'the commits of {head[:12]} cannot be read: {e}'
+    try:
+        if own_change.merge_bases(copy, base, tip) != [base]:
             raise own_change.Unread
     except own_change.Unread:
         return None, f'{base[:12]}, which the code host compares against, is no commit of the main branch of {repo} as its origin has it now'
     files = {}
     try:
-        for start in dict.fromkeys([base, *own_change.words(clone, 'merge-base', '--all', tip, head)]):
-            out = os.fsdecode(own_change.git(clone, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
-                                             '--ignore-submodules=none', start, head))
-            parts = out.split('\0')[:-1]
-            rows = [(meta[1:].split(' '), path) for meta, path in zip(parts[::2], parts[1::2])]
-            if len(parts) % 2 or any(len(meta) != 5 for meta, _ in rows):
-                raise own_change.Unread
+        for start in dict.fromkeys([base, *own_change.merge_bases(copy, tip, head)]):
+            copy.difference(start, head)
+            rows = own_change.raw_rows(own_change.git(copy, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
+                                                      '--ignore-submodules=none', start, head))
             for meta, path in rows:
                 files[path] = files.get(path, False) or SUBMODULE in meta[:2]
-    except own_change.Unread:
-        return None, f'what git says of the changed files between {base[:12]} and {head[:12]} cannot be read'
+    except own_change.Unread as e:
+        return None, f'what git says of the changed files between {base[:12]} and {head[:12]} cannot be read{f": {e}" if str(e) else ""}'
     return (sorted(files.items()), None) if files else (None, f'{head[:12]} shows no changed file against {base[:12]}')
 
 
@@ -387,10 +381,12 @@ def unmatched(ws, item, repo, g):
     for name in dict.fromkeys([repo, *g['scope']]) if left else ():
         try:
             tip, clones = main_of(ws, item, name)
-            clone = next((c for c in clones if holds(c, tip)), None)
+            clone = next((c for c in clones if own_change.holds(c, tip)), None)
             if not clone:
                 raise Unknown(f'no clone here holds {tip[:12]}, the main branch of {name} now: fetch')
-            names = os.fsdecode(own_change.git(clone, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0')[:-1]
+            copy = own_change.copy_of(clone, ws)
+            copy.files_at(tip)
+            names = os.fsdecode(own_change.git(copy, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0')[:-1]
         except (Unknown, own_change.Unread) as e:
             unread.append(str(e))
             continue

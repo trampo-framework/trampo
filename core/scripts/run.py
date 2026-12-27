@@ -2623,14 +2623,15 @@ QA_HEADING = ('The QA helper gives its heading the commit it checked: '
               '"## Pass <n>, <time UTC>, base <commit> head <full commit hash>"')
 
 
-def qa_outdated(run, item, review, seen, head):
+def qa_outdated(run, item, review, seen, head, base=None, sure=False):
     import own_change
     if head and head.startswith(seen):
         return None, None
     try:
         if not head:
             raise own_change.Unread('the code-host slot gives no head')
-        differ, main, commits = own_change.since(run.ws, item, seen, head)
+        differ, main, commits = own_change.since(
+            run.ws, item, seen, head, base if own_change.OBJECT.fullmatch(str(base)) else None, sure)
     except own_change.NoCommit as why:
         return f'the last QA pass in sessions/{item}/qa-report.md names no commit: {why}. {QA_HEADING}', None
     except own_change.Unread as why:
@@ -2719,7 +2720,8 @@ def confirm(run, item, at=None):
             lacks += [f"{', '.join(odd)} cannot be read or names no kind, so whether a review agent must review the head is unknown"] if odd else []
             lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if keeps and not release_gate.reviewed_at(run.ws, review, head) else []
         if rows is not None and verdict == 'PASS' and qa_saw:
-            unseen, untold = qa_outdated(run, item, row['review'], qa_saw, str(rows and rows[0].get('head') or '').lower())
+            unseen, untold = qa_outdated(run, item, row['review'], qa_saw, str(rows and rows[0].get('head') or '').lower(),
+                                        rows[0].get('base') if rows else None, bool(at))
             lacks += [unseen] if unseen else []
             if untold and at:
                 lacks.append(untold)
