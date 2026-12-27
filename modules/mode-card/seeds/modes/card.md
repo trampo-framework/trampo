@@ -67,10 +67,17 @@ Verify every claim the card makes against the code and the data, then write into
 - **Path table for the card's central rule:** state the rule in one sentence, then list every path that can break it
   (each caller, job, retry and error path; search for them), each with its test or the line that shows it cannot be
   reached.
-- **Misuse table**, beside the path table, when the card touches a gate, an approval, a sandbox, a path check or input
-  nobody trusted: set the record's `Touches` field to those it touches (`none` otherwise). The table lists who could
-  misuse the rule, the input they control and what the code must refuse, each row with its test. Before it is written,
-  survey the inputs the code reads from real data (logs, transcripts, payloads); an input shape not listed is refused.
+- **Misuse table**, beside the path table, when the card touches a security area: set the record's `Touches` field to
+  those it touches (`none` otherwise). The table lists who could misuse the rule, the input they control and what the
+  code must refuse, each row with its test. Before it is written, survey the inputs the code reads from real data (logs,
+  transcripts, payloads); an input shape not listed is refused.
+- **Security level.** The card check works it out from `Touches`, so nobody chooses it: **full** for `gate`, `approval`,
+  `sandbox`, `path-check`, `sign-in`, `access`, `public-endpoint`, `money`, and **light** for `untrusted-input`,
+  `signed-in-endpoint`, `personal-data`. One full area makes the whole card full, and `none` asks for nothing. Light
+  needs one complete row in the misuse table. Full also needs a row whose Area cell names each of `sign-in`, `access`,
+  `public-endpoint` and `money` that the card touches. `public-endpoint` is an endpoint that answers a caller who is not
+  signed in, a sign-in page or an incoming webhook included; `signed-in-endpoint` is one that refuses such a caller,
+  and its row says which test proves that. `access` is who may see or do what, the separation of customers included.
 - **Plan check:** a read-only helper, briefed to break the plan and not to confirm it, reads the goal list, the
   requirement-to-test map, the path table and the misuse table against the card and the code: a requirement with no
   slice, a slice that cannot be checked alone, a path the table misses. It lists every input the item reads, and flags
@@ -78,7 +85,8 @@ Verify every claim the card makes against the code and the data, then write into
 - **Card check**, before slice one: `python3 core/scripts/card_check.py <card>` reads the record's tables and returns
   PASS, or at most three gaps ranked by how surely each would stop the build, each with the table and row, who must
   answer (the card's author, the approver or the implementer) and the one question to ask. It reads the slice
-  criteria and size, the requirement-to-test map and, from the `Touches` field, whether a misuse table is required.
+  criteria and size, the requirement-to-test map and, from the `Touches` field, the security level and what the misuse
+  table has to hold.
   Write its verdict line under `Card check:` in the Readiness block, and add each gap's question to the open
   questions so readiness asks them in one ask. `hooks: card-check` in `workspace.yaml` sets what a gap stops: `log`
   (the default) writes a line to the card's push log when a push goes out with the check not PASS, `block` refuses
@@ -245,8 +253,8 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   it, even when the line only reads; a write program outside the list, the path spelled another way (quoted inside, a
   doubled slash, `./`, braces, a variable or `state/*`), a `$'...'`-escaped or run-time program name, a `cd` into
   `.trampo/state` or a link made earlier gets past it, and the sandbox is the hard stop for all of these.
-- **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
-  approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
+- **Mutation proof.** When the record's `Touches` field names any security area, `money` and
+  `personal-data` included, or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
   carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
   behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The card check takes a snapshot of the record where work on the item starts (`card_check.snapshot`, kept in `.trampo/state/proof/card-check/<item>.json`, which a worker's sandbox makes unwritable), so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. Every word in the `Touches` and `Kind` rows counts, a parenthetical included, and once read the reason stays, so keep both rows to plain words. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
   proof treats the pass as no passing check.

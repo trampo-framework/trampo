@@ -13,8 +13,11 @@ from untrusted import DATA, shown
 
 MAX_GAPS = 3
 MIN_CRITERIA, MAX_CRITERIA, MAX_SIZE = 3, 5, 200
-SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input')
+SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input', 'sign-in', 'access', 'public-endpoint', 'signed-in-endpoint')
 PROVED = ('money', 'personal-data')
+FULL = ('gate', 'approval', 'sandbox', 'path-check', 'sign-in', 'access', 'public-endpoint', 'money')
+# the older surfaces are left out: a record written before the Area column must still pass
+NAMED = ('sign-in', 'access', 'public-endpoint', 'money')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
 CLOSED_COMMENT = re.compile(r'<!--.*?-->')
@@ -35,10 +38,14 @@ class Unreadable(Exception):
 
 
 class Result:
-    def __init__(self, code, gaps=(), reason=''):
+    def __init__(self, code, gaps=(), reason='', security=(None, ())):
         self.code, self.gaps, self.reason = code, list(gaps), reason
+        self.level, self.areas = security
 
     def lines(self):
+        return self.verdict() + ([f'Security check: {self.level} ({", ".join(self.areas)})'] if self.areas else [])
+
+    def verdict(self):
         if self.code == 0:
             return ['PASS']
         if self.code == 2:
@@ -47,7 +54,7 @@ class Result:
                                                  for n, g in enumerate(self.gaps, 1)]
 
     def data(self):
-        out = {'verdict': ('PASS', 'GAPS', 'UNREADABLE')[self.code], 'gaps': self.gaps}
+        out = {'verdict': ('PASS', 'GAPS', 'UNREADABLE')[self.code], 'gaps': self.gaps, 'security': self.level}
         return {**out, 'reason': self.reason} if self.code == 2 else out
 
 
@@ -137,12 +144,12 @@ def touch_words(secs):
     return words if seen else None
 
 
-def touches(secs):
-    # money and personal data need no misuse table, so they are no surface here
-    words = touch_words(secs)
+def security(words):
     if words is None or any(w not in KNOWN for w in words):
-        return None
-    return any(w in SURFACES for w in words)
+        return None, ()
+    areas = [w for w in dict.fromkeys(words) if w != 'none']
+    full = [w for w in areas if w in FULL]
+    return ('full', full) if full else ('light', areas) if areas else ('none', ())
 
 
 def facts(ws, card):
@@ -256,6 +263,13 @@ def mutation_reason(ws, card):
     return reason_of(*got) if got else None
 
 
+def covered(misuse):
+    if 'area' not in [c.lower() for c in misuse[0]]:
+        return set()
+    rows = table(misuse, 'Misuse table', ['Area', 'Who', 'Input they control', 'What the code must refuse', 'Test'])
+    return {w for r in rows if all(r.values()) for w in words_of(r['Area'])}
+
+
 def gaps_of(text):
     secs, twice = sections(text)
     for key, title in READ.items():
@@ -297,12 +311,13 @@ def gaps_of(text):
     for req in dict.fromkeys(wanted):
         if re.sub(r'\s+', ' ', req.lower()) not in proved:
             gap('no-test', f'Requirement-to-test map, requirement "{q(req, 40)}"', f'Which test proves requirement "{q(req)}"?')
-    needs, words = touches(secs), touch_words(secs)
-    if needs is None:
-        gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check, untrusted input, money or personal data? '
+    words = touch_words(secs)
+    level = security(words)[0]
+    if level is None:
+        gap('touches-unknown', 'Field table, row Touches', 'Which of these does the item touch, if any? '
             + (f'{unknown(words)}. ' if words else '') +
             f'Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}, {", ".join(PROVED)}).')
-    elif needs:
+    elif level != 'none':
         misuse = secs.get('misuse table')
         rows = table(misuse, 'Misuse table', ['Who', 'Input they control', 'What the code must refuse', 'Test']) if misuse else []
         if not rows:
@@ -312,6 +327,11 @@ def gaps_of(text):
             if not all(row.values()):
                 gap('misuse', f'Misuse table, row {n}', f'Row {n} lacks its who, its input, what the code must refuse or its test: '
                                                        'which are they?')
+        named = covered(misuse) if rows else ()
+        left = [w for w in dict.fromkeys(words) if w in NAMED and w not in named]
+        if rows and left:
+            gap('misuse', 'Misuse table, column Area', f'No complete row names {", ".join(left)} in its Area cell: who could misuse '
+                                                       'it, with which input, and what must the code refuse?')
     found.sort(key=lambda g: RANK.index(g['kind']))
     return found[:MAX_GAPS]
 
@@ -341,7 +361,7 @@ def _check(ws, card):
             gaps = gaps_of(text)
         except Unreadable as e:
             raise Unreadable(f'{rel}: {e}')
-        return Result(1 if gaps else 0, gaps)
+        return Result(1 if gaps else 0, gaps, security=security(touch_words(sections(text)[0])))
     except Unreadable as e:
         return Result(2, reason=str(e))
 

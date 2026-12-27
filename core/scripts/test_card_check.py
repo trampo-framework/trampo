@@ -77,7 +77,7 @@ class Verdict(Case):
 
     def test_json_of_a_pass_has_no_gaps(self):
         self.put(record())
-        self.assertEqual({'verdict': 'PASS', 'gaps': []}, json.loads(self.cli('X-1', '--json')[1]))
+        self.assertEqual({'verdict': 'PASS', 'gaps': [], 'security': 'none'}, json.loads(self.cli('X-1', '--json')[1]))
 
 
 class EachGap(Case):
@@ -217,9 +217,9 @@ class Round2(Case):
     def test_the_touches_field_keeps_none_as_its_value(self):
         self.assertEqual([], self.gaps(record('none')))
 
-    def test_money_and_personal_data_are_known_answers_that_need_no_misuse_table(self):
+    def test_money_and_personal_data_are_known_answers_that_need_a_misuse_table(self):
         for word in ('money', 'personal-data', 'money, personal-data'):
-            self.assertEqual([], self.gaps(record(word)), word)
+            self.assertEqual(['misuse'], self.gaps(record(word)), word)
 
     def test_a_security_surface_beside_money_still_needs_its_table(self):
         self.assertEqual(['misuse'], self.gaps(record('money, gate')))
@@ -256,7 +256,7 @@ class Round2(Case):
 
     def test_the_spellings_are_known_words_for_the_card_check_too(self):
         for touches in ('personal data', 'personal_data', '`money`', 'money?'):
-            self.assertEqual([], self.gaps(record(touches)), touches)
+            self.assertEqual(['misuse'], self.gaps(record(touches)), touches)
 
     def test_an_unknown_touches_word_is_a_reason(self):
         self.assertEqual(f'Touches: pii is not a known word ({", ".join(card_check.KNOWN)})', self.reason('pii'))
@@ -309,7 +309,7 @@ class Round2(Case):
         self.put(record('money', kind=None) if False else record('money').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | task |'))
         snap = card_check.snapshot(self.ws, 'X-1')
         self.assertEqual({'code', 'reasons', 'touches', 'kind', 'at'}, set(snap))
-        self.assertEqual((0, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
+        self.assertEqual((1, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
         self.assertEqual({**snap, 'firm': 'Touches: money'}, json.loads((self.ws / '.trampo/state/proof/card-check/X-1.json').read_text()))
         self.put(record('none'))
         self.assertEqual(snap, {k: v for k, v in card_check.snapshot(self.ws, 'X-1').items() if k in snap})
@@ -567,6 +567,92 @@ class Unreadable(Case):
         data = json.loads(self.cli('X-1', '--json')[1])
         self.assertEqual('UNREADABLE', data['verdict'])
         self.assertTrue(data['reason'])
+
+
+class SecurityLevel(Case):
+    AREA = '| Area | Who | Input they control | What the code must refuse | Test |\n| --- | --- | --- | --- | --- |\n'
+
+    def covered(self, touches, *areas):
+        rows = [f'| {a} | a stranger | a request with no sign-in | the call | test_{n} |' for n, a in enumerate(areas)]
+        return record(touches, misuse=rows).replace(MISUSE, self.AREA)
+
+    def test_a_public_endpoint_and_what_guards_access_get_the_full_check(self):
+        for word in ('public-endpoint', 'sign-in', 'access', 'money', 'gate', 'approval', 'sandbox', 'path-check',
+                     'personal-data, public-endpoint'):
+            self.put(record(word))
+            self.assertEqual('full', self.run_check().level, word)
+
+    def test_other_areas_get_the_light_check(self):
+        for word in ('signed-in-endpoint', 'untrusted-input', 'personal-data', 'untrusted-input, signed-in-endpoint'):
+            self.assertEqual('light', self.run_check(record(word)).level, word)
+
+    def test_an_item_that_touches_nothing_gets_no_check_and_no_extra_line(self):
+        self.put(record())
+        self.assertEqual('none', self.run_check().level)
+        self.assertEqual((0, 'PASS\n'), self.cli('X-1'))
+
+    def test_a_field_that_cannot_be_read_has_no_level_and_is_never_none(self):
+        for word in (None, 'maybe', 'gate, maybe', ''):
+            self.assertIsNone(self.run_check(record(word)).level, word)
+        self.put('no tables')
+        self.assertIsNone(self.run_check().level)
+
+    def test_the_level_and_what_decided_it_are_printed_and_in_the_json(self):
+        self.put(self.covered('personal-data, public-endpoint', 'personal-data', 'public-endpoint'))
+        self.assertEqual((0, 'PASS\nSecurity check: full (public-endpoint)\n'), self.cli('X-1'))
+        self.assertEqual('full', json.loads(self.cli('X-1', '--json')[1])['security'])
+        self.put(record('untrusted-input', misuse=[REFUSAL]))
+        self.assertEqual((0, 'PASS\nSecurity check: light (untrusted-input)\n'), self.cli('X-1'))
+
+    def test_the_template_and_the_card_mode_name_every_area_and_its_level(self):
+        mode = HERE.parents[1] / 'modules/mode-card'
+        row = next(l for l in (mode / 'templates/session.md').read_text().splitlines() if l.startswith('| Touches |'))
+        text = ' '.join((mode / 'seeds/modes/card.md').read_text().split())
+        for word in card_check.KNOWN:
+            self.assertIn(word, row)
+        self.assertIn('**full** for ' + ', '.join(f'`{w}`' for w in card_check.FULL), text)
+        light = [w for w in card_check.KNOWN if w not in card_check.FULL and w != 'none']
+        self.assertIn('**light** for ' + ', '.join(f'`{w}`' for w in light), text)
+
+    def test_the_template_table_can_name_an_area(self):
+        text = (HERE.parents[1] / 'modules/mode-card/templates/session.md').read_text()
+        self.assertIn('| Area | Who | Input they control | What the code must refuse | Test |', text)
+
+    def test_every_area_needs_a_misuse_table(self):
+        for word in card_check.KNOWN:
+            if word != 'none':
+                self.assertEqual(['misuse'], self.kinds(record(word)), word)
+
+    def test_the_light_check_passes_on_one_complete_row(self):
+        for word in ('signed-in-endpoint', 'untrusted-input', 'personal-data', 'untrusted-input, personal-data'):
+            self.assertEqual(0, self.run_check(record(word, misuse=[REFUSAL])).code, word)
+
+    def test_the_full_check_needs_a_row_that_names_each_newer_area(self):
+        for word in ('public-endpoint', 'sign-in', 'access', 'money'):
+            gaps = self.run_check(record(word, misuse=[REFUSAL])).gaps
+            self.assertEqual(['misuse'], [g['kind'] for g in gaps], word)
+            self.assertIn(word, gaps[0]['question'])
+            self.assertEqual(0, self.run_check(self.covered(word, word)).code, word)
+
+    def test_one_question_names_every_area_left_without_a_row(self):
+        gaps = self.run_check(self.covered('sign-in, access, public-endpoint', 'access')).gaps
+        self.assertEqual(1, len(gaps))
+        self.assertIn('sign-in, public-endpoint', gaps[0]['question'])
+
+    def test_one_row_may_name_several_areas_in_any_case(self):
+        self.assertEqual(0, self.run_check(self.covered('sign-in, access', '`Sign-in`, Access')).code)
+
+    def test_an_area_named_only_inside_another_word_does_not_count(self):
+        self.assertEqual(1, self.run_check(self.covered('access', 'accessory')).code)
+        self.assertEqual(1, self.run_check(self.covered('public-endpoint', 'signed-in-endpoint')).code)
+
+    def test_an_incomplete_row_covers_no_area(self):
+        text = self.covered('access', 'access').replace('test_0', 'tbd')
+        self.assertEqual({'misuse'}, set(self.kinds(text)))
+
+    def test_a_record_in_the_older_form_that_touches_only_the_older_surfaces_still_passes(self):
+        for word in ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input', 'gate, sandbox'):
+            self.assertEqual(0, self.run_check(record(word, misuse=[REFUSAL])).code, word)
 
 
 if __name__ == '__main__':
