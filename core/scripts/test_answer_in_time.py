@@ -128,7 +128,27 @@ class AtTheLimit(Case):
             f.truncate(11 * 2 ** 20)
         err = self.fire('gate', STOPPED)[2]
         listed = subprocess.run(err[err.index('find '):], shell=True, capture_output=True, text=True, timeout=20)
-        self.assertEqual((sorted(listed.stdout.split()), listed.stderr), (sorted(map(str, [*causes, big])), ''))
+        self.assertEqual((sorted(listed.stdout.split()), listed.stderr), (sorted(map(os.path.realpath, [*causes, big])), ''))
+
+    def test_the_command_finds_the_cause_behind_a_link_and_above_the_workspace(self):
+        top = self.ws.parent / 'top'
+        self.ws.rename(top)
+        below = top / 'below'
+        below.mkdir()
+        (top / 'workspace.yaml').rename(below / 'workspace.yaml')
+        self.ws.symlink_to(below)
+        cause, big = top / '.git/refs/heads/held', below / 'big'
+        os.mkfifo(cause)
+        with big.open('wb') as f:
+            f.truncate(11 * 2 ** 20)
+        err = self.fire('gate', STOPPED)[2]
+        listed = subprocess.run(err[err.index('find '):], shell=True, capture_output=True, text=True, timeout=20)
+        self.assertEqual((sorted(listed.stdout.split()), listed.stderr), (sorted(map(str, (cause, big))), ''))
+
+    def test_a_subject_written_after_the_first_look_is_seen(self):
+        self.assertEqual(common.first_subject(self.ws, 'later'), '')
+        common.append(self.ws, 'later', {'ev': 'start', 'kind': 'card', 'subject': 'W-1'})
+        self.assertEqual(common.first_subject(self.ws, 'later'), 'W-1')
 
     def test_a_pipe_in_place_of_a_note_holds_nothing_up(self):
         self.data['last_assistant_message'] = '**Drafted.**\n\n**Needs you:**\n1. Should I send it?\n'

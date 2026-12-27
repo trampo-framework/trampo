@@ -602,7 +602,7 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   Each such answer is a line with `OutOfTime` in `.trampo/state/hook-log.jsonl`, and the end of the turn tells the person once how
   many there were. The time a check takes grows with the length of a command and not with its square, so 200 KB in any shape measured
   is answered in a few seconds. A ledger is searched whole for the lines a check needs, and only those are read closely: 75 MB
-  adds about a third of a second to a call, 900 MB about four. What can still reach the limit: a command of a megabyte or more,
+  of ordinary lines adds about a third of a second to a call, 900 MB about four, and 75 MB of lines that all name a subject about twelve. What can still reach the limit: a command of a megabyte or more,
   a slow pattern of the team's own under `gated_commands`, a very large `workspace.yaml` or transcript, a ledger of several GB or
   with very many approvals, tens of thousands of files in `telemetry/events`, a pipe where `workspace.yaml` or one of git's refs should be, slow git.
 - A session whose every call ends at the limit can't repair the cause itself. A person does, in a terminal of their own. The refusal ends with a

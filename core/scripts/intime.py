@@ -124,14 +124,21 @@ def log(step, data, said):
 def folders(ws):
     import common
     import shlex
-    found = [str(ws)] if ws else []
-    try:
-        # a worktree's .git is a file that names its folder in the shared one
-        shared = common.plain_text(ws / '.git').partition('gitdir:')[2].strip().partition('/worktrees/')[0] if ws else ''
-        found += [shared] if os.path.isabs(shared) else []
-    except (OSError, ValueError):
-        pass
-    return [shlex.quote(f) for f in (*found, str(common.config_dir()))]
+    # find doesn't follow a link it is given, and the repository can start above the workspace
+    here = os.path.realpath(str(ws)) if ws else ''
+    found, top = [here] if ws else [], here
+    while top and not os.path.lexists(os.path.join(top, '.git')):
+        top = os.path.dirname(top) if top != os.path.dirname(top) else ''
+    if top and os.path.isdir(os.path.join(top, '.git')):
+        found += [os.path.join(top, '.git')] if top != here else []
+    elif top:
+        try:
+            # a worktree's .git is a file that names its folder in the shared one
+            shared = common.plain_text(os.path.join(top, '.git')).partition('gitdir:')[2].strip().partition('/worktrees/')[0]
+            found += [os.path.realpath(shared)] if os.path.isabs(shared) else []
+        except (OSError, ValueError):
+            pass
+    return [shlex.quote(f) for f in (*found, os.path.realpath(str(common.config_dir())))]
 
 
 def told(data):
