@@ -8,6 +8,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import checks
 import common
 from untrusted import DATA, shown
 
@@ -20,7 +21,6 @@ FULL = ('gate', 'approval', 'sandbox', 'path-check', 'sign-in', 'access', 'publi
 NAMED = ('sign-in', 'access', 'public-endpoint', 'money')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
-CLOSED_COMMENT = re.compile(r'<!--.*?-->')
 OPEN_COMMENT = re.compile(r'\s*<!--')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SEPARATOR = re.compile(r':?-+:?')
@@ -85,7 +85,7 @@ def sections(text):
             if '-->' not in line:
                 continue
             line, comment = line.split('-->', 1)[1], False
-        line = CLOSED_COMMENT.sub('', line)
+        line = checks.uncommented(line)
         if OPEN_COMMENT.match(line):
             comment = True
             continue

@@ -33,6 +33,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - A known issue that an agent writes down with a long title keeps its reserved number: the title is now cut at a whole
   word. Half a word at its end could read as a secret, and the title was then refused.
+- A self review, a QA report, a card's record or the file of standing grants with a long run of backticks or of `<!--` on
+  one line is read at once (issue #453). Reading it could take minutes, so the push check ran out of time and, with a check
+  on `block`, refused the push. What counts as code, as a comment and as a finding with a verdict is as before.
+  **Upgrade:** nothing to do.
 
 ## [0.19.1] - 2026-12-26
 
