@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-27
+
 ### Changed
 
 - A merge under a grant and the comparison of a QA pass with the head read the commits from a copy in which git names
