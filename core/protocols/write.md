@@ -93,16 +93,18 @@ it by file and line until a person removes it.
 - What a run needed of its owner is of the whole run. A window only picks the runs with a session in it. A stop is each
   row of `blockers.md` that a person owns, open or cleared, however many items it names, and each time an item waited at
   `Owner review`: it is still there, or left more than 1 minute later by the phase log.
-  An owner who is neither a person of the team nor an agent is written `outside: <name>`, in lower case with one space,
-  as in `outside: the parcel service`. Such a row is a stop only when it carries an `ask`, since a person was then asked;
-  without one it needs a `no_ask`, as a person's row does. An outside party written in any other way counts as a person.
+  A party that nobody of the team can answer for is written as the owner `outside: <name>`, in lower case with one space,
+  as in `outside: the parcel service`. Such a row is a stop only when it carries an `ask`, since a person was then asked,
+  or when it names an approver or a person who owns another row of the run. Without an `ask` it needs a `no_ask`, as a
+  person's row does. An outside party written in any other way counts as a person. An `edit` never changes what a row
+  asks: a new ask is a new row.
   A wait that was recorded only after the yes is not seen.
   The first 20 are listed with the items, the kind (the ask class, `not asked` or `owner review`) and what was asked.
   Messages are counted in the run's own sessions and in those of its items: per session the prompts with
   `prompt_origin: human` or the touches a close tagged, whichever are more, divided by the items that reached `Merged` or
-  later. The tagged touches of an item's session are left out when another session started it: a `peer` prompt is on
-  record and none is `human`, and its lines name a `parent` or none has an empty `bound`, which a line written outside a
-  worker's folder has. A number the records cannot give reads `not recorded` with the reason, never 0: a file counts only when every
+  later. The tagged touches of an item's session are left out when the records prove that it is a
+  worker's: a `peer` prompt is on record and none is `human`, and `bound` names an item on every line that has it, with at
+  least one such line. A worker without that proof, as in an older ledger with no `bound`, may count too many. A number the records cannot give reads `not recorded` with the reason, never 0: a file counts only when every
   line in it is one `run.py` writes. A run with no `run-ledger.md`, or whose folder is also named as an item, is not read
   at all. How many questions the decisions file had already answered is the number of different entries the run's
   `readiness.md` cites under `## Kept decisions`, and 0 for `- none`. It reads `not recorded` when the record can't be read,

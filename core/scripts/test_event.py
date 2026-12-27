@@ -2529,7 +2529,7 @@ class RunNeeds(Case):
             '  run billing needed of its owner:',
             '    stops for a person after the start: 4',
             self.NO_RECORD,
-            '    messages typed by a person: 4; merged items: 2; messages per merged item: 2.00',
+            '    messages typed by a person: 5; merged items: 2; messages per merged item: 2.50',
             f'    each stop ({untrusted.DATA}):',
             '      W-1, W-2, access: the test account',
             '      W-2, not asked: the spare host',
@@ -2645,12 +2645,12 @@ class RunNeeds(Case):
     def test_the_tagged_prompts_of_a_worker_another_session_started_are_not_a_persons(self):
         self.records()
         for state, given, origins, tagged, want in (
-                ('no line of its own', {}, ('peer',), 0, 0), ('one line of its own', {}, ('peer',), 1, 0),
-                ('a helper of its own too', {}, ('peer', 'notification'), 2, 0), ('in its folder', {'bound': 'W-1'}, ('peer',), 1, 0),
-                ('opened by another session', {'bound': '', 'parent': 'r1'}, ('peer',), 1, 0),
-                ('a person typed in it', {'bound': 'W-1'}, ('peer', 'human'), 1, 1), ('a person typed in it twice', {}, ('peer', 'human'), 2, 2),
+                ('no line of its own', {'bound': 'W-1'}, ('peer',), 0, 0), ('one line of its own', {'bound': 'W-1'}, ('peer',), 1, 0),
+                ('a helper of its own too', {'bound': 'W-1'}, ('peer', 'notification'), 2, 0), ('an old ledger with no bound', {}, ('peer',), 1, 1),
+                ('a parent and an empty bound', {'bound': '', 'parent': 'r1'}, ('peer',), 1, 1), ('a parent and no bound', {'parent': 'r1'}, ('peer',), 1, 1),
+                ('a person typed in it', {'bound': 'W-1'}, ('peer', 'human'), 1, 1), ('a person typed in it twice', {'bound': 'W-1'}, ('peer', 'human'), 2, 2),
                 ("a person's, one prompt", {'bound': ''}, ('human',), 1, 1), ("a person's, first prompt not on record", {'bound': ''}, ('peer',), 1, 1),
-                ('no message of another session', {}, ('notification', 'loop'), 1, 1), ('no prompt on record', {'bound': 'W-1'}, (), 1, 1)):
+                ('no message of another session', {'bound': 'W-1'}, ('notification', 'loop'), 1, 1), ('no prompt on record', {'bound': 'W-1'}, (), 1, 1)):
             with self.subTest(state):
                 for f in (Path(self.ws) / 'telemetry' / 'events').glob('*.jsonl'):
                     f.unlink()
@@ -2724,6 +2724,27 @@ class RunNeeds(Case):
             with self.subTest(owner=owner, status=status):
                 self.records(rows=(('a working label', 'W-1', owner, 'a label prints', status),))
                 self.assertEqual(self.line('stops'), f'stops for a person after the start: {want}')
+
+    def test_an_outside_owner_that_is_a_person_the_run_knows_is_a_person(self):
+        with (Path(self.ws) / 'workspace.yaml').open('a') as f:
+            f.write('\napprovers:\n  - Robin Vale\n')
+        self.session('r1', 'billing', 'run', ('human',))
+        quiet = 'open 2026-01-05 no_ask: away'
+        for owners, want in ((('outside: Robin Vale',), 1), (('outside: robin vale',), 1), (('outside: the parcel service and Robin Vale',), 1),
+                             (('Kim Reed', 'outside: Kim Reed'), 2), (('outside: Kim Reed', 'Kim Reed'), 2), (('outside: Robin Valerian',), 0),
+                             (('controller', 'outside: the controller maker'), 0), (('outside: the parcel service',) * 2, 0)):
+            with self.subTest(owners=owners):
+                self.records(rows=[(f'key {n}', 'W-1', owner, 'given', quiet) for n, owner in enumerate(owners)])
+                self.assertEqual(self.line('stops'), f'stops for a person after the start: {want}')
+
+    def test_an_asked_row_of_a_person_edited_to_an_outside_owner_is_still_a_stop(self):
+        self.session('r1', 'billing', 'run', ('human',))
+        r = self.records()
+        row = {'op': 'block', 'missing': 'a key', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'given', 'ask': 'access'}
+        r.save(*run.apply(r, {'message': 'm', 'records': [row, {'op': 'edit', 'id': '1', 'owner': 'outside: the parcel service'}]}), 'm')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 1')
+        r.save(*run.apply(r, {'message': 'm', 'records': [{'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'given'}]}), 'm')
+        self.assertEqual(self.line('stops'), 'stops for a person after the start: 1')
 
     def test_the_run_writer_takes_an_outside_owner_as_the_report_reads_it(self):
         self.session('r1', 'billing', 'run', ('human',))

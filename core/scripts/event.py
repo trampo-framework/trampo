@@ -1608,24 +1608,28 @@ def waits_for_owner(moves):
     return waits + [(item, 'owner review', asked) for item, (_, asked) in since.items()]
 
 
+def names_a_person(owner, known):
+    return any(re.search(rf'(?<!\w){re.escape(name)}(?!\w)', owner, re.I) for name in known if name)
+
+
 def run_stops(r, got, why, items):
     import run
     rows = [] if 'run-ledger' in why else got['blockers']
     person = {owner: run.of_a_person(r, owner) for owner in {b['owner'] for b in rows}}
+    known = [*common.listed(approval.approved_config(r.ws), 'approvers'), *(o for o, is_one in person.items() if is_one and not OUTSIDE_OWNER.fullmatch(o))]
     stops = []
     for row in rows:
         ask = ROW_STATUS.match(row['status'])[1]
-        if person[row['owner']] and (ask or not OUTSIDE_OWNER.fullmatch(row['owner'])):
+        if person[row['owner']] and (ask or not OUTSIDE_OWNER.fullmatch(row['owner']) or names_a_person(row['owner'], known)):
             named = dict.fromkeys(i for i in (w.rstrip('.:') for w in run.ITEM_ID.findall(row['items'])) if i in items)
             stops.append((', '.join(named) or row['items'], ask or 'not asked', row['missing']))
     return stops + waits_for_owner(got['phase-log'])
 
 
 def another_started(events):
-    # a person's first prompt often comes before the record opens, so any sign of a person's own session wins
-    if not any(e.get('prompt_origin') == 'peer' for e in events) or any(e.get('prompt_origin') == 'human' or e.get('kind') == 'run' for e in events):
-        return False
-    return any(e.get('parent') for e in events) or all(e.get('bound') != '' for e in events)
+    # a person's first prompt often comes before the record opens, so a prompt from a peer alone proves nothing
+    origins, bounds = [e.get('prompt_origin') for e in events], [e['bound'] for e in events if 'bound' in e]
+    return 'peer' in origins and 'human' not in origins and all(e.get('kind') != 'run' for e in events) and bool(bounds) and all(bounds)
 
 
 def messages_typed(by_sid, sids, subjects, bad):
