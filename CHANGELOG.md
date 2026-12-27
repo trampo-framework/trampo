@@ -6,6 +6,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `run.py write` writes the validation sheet of an item that reaches Ready before it saves the batch. When
+  `sessions/<item>/validation.md` or its folder is a link, or can't be written, the batch is refused with the file's name and
+  nothing of it is saved. The ledgers, the hook log, the notes in `.trampo/state/` and the push log are also written
+  only to a plain file with one name, and a pipe in their place is no longer waited on. `sync.py` removes a file only from its own
+  folder. The notes on a colour and on a signature outside release days are kept in `.trampo/agents/`.
+  **Upgrade:** nothing to do. A ledger that has a second hard link, as some backup tools make, takes no new line: replace it
+  with a copy of itself.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

@@ -99,7 +99,7 @@ import outward
 import reader
 import runtime
 import shellread
-from untrusted import held_text, shown, walked
+from untrusted import held_text, plain_file, shown, state_note, walked
 
 LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build', 'Reading build', 'Waiting review',
           'Triaging findings', 'Deploy to test', 'Waiting test deploy', 'Test checks', 'Evidence on item', 'Ready',
@@ -2202,28 +2202,33 @@ def write(run, batch):
     looked, skipped = sessions_now() if gone else None, []
     with run.writing():
         before, new = run.moves(), apply(run, batch, skipped, looked)
+        phases = {item: to for _, item, _, to, _ in moves_of('\n'.join(new[1]))}
+        ready = [str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] == 'Ready']
+        # before the save: a sheet that cannot be written leaves the item where it was
+        sheets = [write_sheet(run, item, new[0].get(item, {})) for item in ready if phases.get(item) == 'Owner review']
         if not run.save(*new, str(batch['message'])):
             if any(run.text(name) != text for name, text in run.render(*new).items()):
                 raise Refused('the commit was refused, and another call has written the files since: read them with run.py state and '
                               'write again what is missing')
             raise Refused('the files were written but the commit was refused: commit them by path')
         after = run.moves()
-        for r in batch['records']:
-            if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
-                write_sheet(run, str(r['item']))
+        for item, rel in sheets if common.storage_of(run.ws) == 'git' else ():
+            common.git(run.ws, 'add', '--', rel)
+            common.git(run.ws, 'commit', '-q', '-m', f'run {run.name}: {item} validation sheet', '--', rel)
     return skipped, batched(before, after)
 
 
-def write_sheet(run, item):
-    f = run.ws / 'sessions' / item / 'validation.md'
-    if not ITEM_ID.fullmatch(item) or (run.ws / 'sessions').resolve() not in f.resolve().parents:
+def write_sheet(run, item, row):
+    if not ITEM_ID.fullmatch(item):
         raise Refused(f'{shown(item, 60)!r} is not an item name, so no sheet is written for it')
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(validation_sheet(run.ws, item, run.ledger().get(item, {})), encoding='utf-8')
-    if common.storage_of(run.ws) == 'git':
-        rel = str(f.relative_to(run.ws))
-        common.git(run.ws, 'add', '--', rel)
-        common.git(run.ws, 'commit', '-q', '-m', f'run {run.name}: {item} validation sheet', '--', rel)
+    rel = f'sessions/{item}/validation.md'
+    try:
+        state_note(run.ws / 'sessions', 'validation.md', validation_sheet(run.ws, item, row), (item,))
+    except OSError as e:
+        raise Refused(f'{rel} cannot be written ({e.strerror or e}), so nothing of this batch is saved: sessions/{item} must be a plain '
+                      'folder, and the file in it missing or a plain writable file with one name, no link. Look at what stands there, '
+                      'move it aside and write the batch again') from None
+    return item, rel
 
 
 def validate(run, review):
@@ -2514,8 +2519,7 @@ def record_spawns(run, items, closing=False):
 def write_spawns(run, items, closing, out):
     import event
     here, home, listing = claims.copy_of(run.ws), runtime.config_home(), functools.cache(runtime.listing)
-    common.state_dir(run.ws).mkdir(parents=True, exist_ok=True)
-    with (common.state_dir(run.ws) / 'spawns.lock').open('a') as lock:
+    with os.fdopen(plain_file(run.ws, 'spawns.lock', flags=os.O_APPEND), 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         events = common.whole_ledger(run.ws)
         opened = [e for e in events if (e.get('ev'), e.get('kind'), e.get('subject')) == ('start', 'run', run.name)]

@@ -31,6 +31,7 @@ import agent  # noqa: E402
 import approval  # noqa: E402
 import claims  # noqa: E402
 import common  # noqa: E402
+import untrusted  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
@@ -5675,8 +5676,65 @@ class OwnerValidation(Case):
             self.assertIn('a move names its item', said)
             self.assertFalse(stray.exists(), stray)
         with self.assertRaises(run.Refused):
-            run.write_sheet(run.Run(self.ws, 'export'), '..')
+            run.write_sheet(run.Run(self.ws, 'export'), '..', {})
         self.assertFalse((self.ws / 'validation.md').exists())
+
+    def sheet_spots(self):
+        log, record = self.ws / 'sessions/export/phase-log.md', self.ws / 'sessions/W-1'
+        sheet, outside = record / 'validation.md', Path(self.tmp.name) / 'outside'
+        outside.mkdir(exist_ok=True)
+
+        def folder_link():
+            record.rename(self.ws / 'sessions/aside')
+            record.symlink_to(outside)
+
+        def read_only():
+            sheet.write_text('kept\n')
+            sheet.chmod(0o444)
+        return {'a link': lambda: sheet.symlink_to(log), 'a dead link': lambda: sheet.symlink_to(outside / 'new.md'),
+                'a hard link': lambda: os.link(log, sheet), 'a pipe': lambda: os.mkfifo(sheet), 'a folder': sheet.mkdir,
+                'a read-only file': read_only, 'a linked folder': folder_link}
+
+    def test_a_sheet_that_cannot_be_written_in_its_own_place_refuses_the_whole_batch(self):
+        for name in self.sheet_spots():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                (self.ws / 'sessions/W-1').mkdir(exist_ok=True)
+                self.sheet_spots()[name]()
+                records = {f: f.read_bytes() for f in (self.ws / 'sessions/export').glob('*.md')}
+                head = common.git(self.ws, 'rev-parse', 'HEAD')
+                said = self.write({'op': 'item', 'item': 'W-1', 'set': {'next': 'x'}},
+                                  {'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'checked'}, status=1)
+                self.assertIn('sessions/W-1/' if name == 'a linked folder' else 'sessions/W-1/validation.md cannot be written', said)
+                self.assertEqual({f: f.read_bytes() for f in (self.ws / 'sessions/export').glob('*.md')}, records)
+                self.assertEqual(common.git(self.ws, 'rev-parse', 'HEAD'), head)
+                self.assertEqual(list((Path(self.tmp.name) / 'outside').iterdir()), [])
+
+    def test_a_plain_sheet_is_written_over_and_committed(self):
+        (self.ws / 'sessions/W-1').mkdir(exist_ok=True)
+        (self.ws / 'sessions/W-1/validation.md').write_text('an edited sheet, longer than nothing\n' * 200)
+        self.move('Ready')
+        self.assertTrue(self.sheet().startswith('# Validation: W-1'))
+        self.assertNotIn('an edited sheet', self.sheet())
+        self.assertEqual(common.git(self.ws, 'status', '--porcelain', '--', 'sessions')[1], '')
+        self.assertIn('run export: W-1 validation sheet', common.git(self.ws, 'log', '-3', '--format=%s')[1])
+
+    def test_a_record_folder_swapped_while_the_sheet_is_written_leads_it_nowhere_else(self):
+        record, other, real = self.ws / 'sessions/W-1', self.ws / 'sessions/W-3', untrusted.walked
+        record.mkdir(exist_ok=True)
+        other.mkdir()
+        (other / 'validation.md').write_text('of W-3\n')
+
+        def walked(*args, **kw):
+            fd = real(*args, **kw)
+            if record.is_dir() and not record.is_symlink():
+                record.rename(self.ws / 'sessions/aside')
+                record.symlink_to(other)
+            return fd
+        with mock.patch.object(untrusted, 'walked', walked):
+            self.move('Ready')
+        self.assertEqual((other / 'validation.md').read_text(), 'of W-3\n')
 
     def head(self):
         return self.slot('code-host', 'status', self.ref)[0]['head']

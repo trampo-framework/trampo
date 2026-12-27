@@ -30,7 +30,7 @@ import pushcheck
 import python_version
 import shellread
 import slot
-from untrusted import shown
+from untrusted import plain_file, shown, state_line, state_note
 
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
@@ -1000,8 +1000,8 @@ def keep_waiting(store, waiting):
     if READING:
         READING[0].waits[store] = waiting
         return
-    store.parent.mkdir(parents=True, exist_ok=True)
-    store.write_text(json.dumps(waiting), encoding='utf-8')
+    # store is <workspace>/.trampo/state/<name>
+    state_note(store.parents[2], store.name, json.dumps(waiting))
 
 
 SLOT_RUNNER = Path(__file__).resolve().parent / 'slot.py'
@@ -2229,8 +2229,7 @@ def filed(ws, session):
     here = common.active(ws, session)
     if here and here[0] not in sids:
         sids.append(here[0])
-        store.parent.mkdir(parents=True, exist_ok=True)
-        store.write_text('\n'.join(sids), encoding='utf-8')
+        state_note(ws, store.name, '\n'.join(sids))
     return sids
 
 
@@ -2240,8 +2239,7 @@ def gated(ws, session):
     store = common.state_dir(ws) / f'gated.{name}'
     if name and not store.exists():
         try:
-            store.parent.mkdir(parents=True, exist_ok=True)
-            store.touch()
+            state_line(ws, store.name, '')
         except OSError:
             pass
 
@@ -2332,9 +2330,7 @@ def worker_stopped(data):
         every, item = here
 
         def put(ws):
-            mark = common.state_dir(ws) / f'worker-stop.{item}'
-            mark.parent.mkdir(parents=True, exist_ok=True)
-            mark.write_text(json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}), encoding='utf-8')
+            state_note(ws, f'worker-stop.{item}', json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}))
         in_turn(STOP_SECONDS, every[0], every[1:], put)
 
 
@@ -2409,7 +2405,7 @@ def hook_mode(ws, name, default='block', cfg=None):
 
 
 def detach(argv, log):
-    with log.open('ab') as fh:
+    with log as fh:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, start_new_session=True)
 
 
@@ -2555,7 +2551,7 @@ def start(data):
             said.append(f"{python_version.LINE}. Here the gates still work, but no script runs, so this workspace isn't synced. Tell the person.")
         else:
             # detached, so that the session never waits on a fetch
-            detach([sys.executable, '-B', str(SYNC_SCRIPT), str(ws), '--session'], Path(common_dir) / 'trampo-session-sync.log')
+            detach([sys.executable, '-B', str(SYNC_SCRIPT), str(ws), '--session'], (Path(common_dir) / 'trampo-session-sync.log').open('ab'))
     return {'say': '\n'.join(said)} if said else None
 
 
@@ -2661,9 +2657,8 @@ def touch(data):
     except OSError:
         offset = 0
     # the prompt's own line is written only after this hook returns, so a child waits for it
-    common.state_dir(ws).mkdir(parents=True, exist_ok=True)
     detach([sys.executable, '-B', str(Path(__file__).resolve()), 'touch-resolve', str(ws), sid, kind or '', transcript, prompt_id,
-            str(offset), ts], common.state_dir(ws) / 'touch.log')
+            str(offset), ts], os.fdopen(plain_file(ws, 'touch.log', flags=os.O_APPEND), 'ab'))
     return None
 
 

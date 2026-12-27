@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from untrusted import SID_RE, clean, shown
+from untrusted import SID_RE, clean, plain_file, shown, state_line
 
 HERE = Path(__file__).resolve().parent
 TS = '%Y-%m-%dT%H:%M:%SZ'
@@ -728,17 +728,16 @@ def append(ws, sid, event, ts=None):
     why = path_problem(ws, f'telemetry/events/{sid}.jsonl')
     if why:
         raise SystemExit(why)
-    path = Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
-    path.parent.mkdir(parents=True, exist_ok=True)
+    name = f'{sid}.jsonl'
     line = (json.dumps(event, ensure_ascii=False) + '\n').encode('utf-8')
-    with path.open('ab', buffering=0) as fh:
+    with os.fdopen(plain_file(ws, name, ('telemetry', 'events'), os.O_APPEND), 'ab', buffering=0) as fh:
         done = fh.write(line)
         if done != len(line):
             end = fh.tell()
             # a line another session added since then stays
             if fh.seek(0, os.SEEK_END) == end:
                 fh.truncate(end - done)
-            raise OSError(f'{path.name} took only part of a line: is the disk full?')
+            raise OSError(f'{name} took only part of a line: is the disk full?')
     return event
 
 
@@ -753,9 +752,7 @@ def hook_log(ws, row):
             return
         LOGGED.add(check)
     try:
-        state_dir(ws).mkdir(parents=True, exist_ok=True)
-        with (state_dir(ws) / 'hook-log.jsonl').open('a', encoding='utf-8') as fh:
-            fh.write(json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n')
+        state_line(ws, 'hook-log.jsonl', json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n')
     except OSError:
         pass
 

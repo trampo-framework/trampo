@@ -41,7 +41,7 @@ import common
 import hours
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
-from untrusted import DATA, FILE_LINE_CHARS, SID_RE, held_text, lines as file_lines, outlast_reader, shown
+from untrusted import DATA, FILE_LINE_CHARS, SID_RE, held_text, lines as file_lines, outlast_reader, shown, state_note
 
 KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong')
@@ -351,9 +351,7 @@ def open_session(ws, a):
         note = ' '.join(x for x in (f'resumes {last}' if last else '', a.note or '') if x) or None
         emit(ws, emit_args(sid=sid, kind=a.kind, ev='start', subject=a.subject, source=a.source, parent=a.parent, note=note, session=a.session))
         said = f'opened {sid} {a.kind}' + (f' (after {last})' if last else '')
-    f = active_file(ws, a.session)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(f'{sid} {a.kind}\n', encoding='utf-8')
+    state_note(ws, active_file(ws, a.session).name, f'{sid} {a.kind}\n')
     if a.kind == 'card':
         card_check.snapshot(ws, a.subject)
     return said

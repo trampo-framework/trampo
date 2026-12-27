@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import colours  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
-from untrusted import state_note  # noqa: E402
 
 Refused = colours.Refused
 CHECKS = ('tests', 'review', 'proof')
@@ -124,9 +123,10 @@ def outside_days(ws, at):
 
 
 def tell(ws, item, text):
+    import outward
     import run
     try:
-        f = state_note(ws, 'release-note.txt', f'{item}: {text}\n')
+        f = outward.kept_copy(ws, item, 'release', f'{item}: {text}\n')
     except OSError as e:
         raise Refused(f'the note for {item} was not written: {str(e)[:100]}')
     run.slot_rows(ws, 'tracker', 'comment', str(item), f)

@@ -540,7 +540,10 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   files, instruction files, runbooks, `.trampo/agents/` and other items' records (new). The runtime lets a session's shell
   write the whole folder it starts in, whatever its settings say, so this rests on the worker starting in its record
   folder. It was checked with a script in one print-mode session on macOS, and on Linux in a container, where the
-  runtime's own sandbox package ran the same rules. What stays open:
+  runtime's own sandbox package ran the same rules. The hooks and `run.py` write into those folders too: a ledger, the hook
+  log, the state notes, the push log and the validation sheet go only into a plain file with one name, reached through no
+  link below the workspace. Anything else in its place is left as it is and the write is refused. A note that a slot posts
+  is kept in `.trampo/agents/` (new). What stays open:
   - Not tested: a background worker with a login, and whether the rules are still there after a resume or a compaction.
   - The start check compares the command as it was typed with the line dispatch printed. A card agent's worker is started by the team's own program, which
     no check reads: start it in the record folder too, as the example in `docs/agents.md` does.

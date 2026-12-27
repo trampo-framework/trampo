@@ -1139,19 +1139,43 @@ class PutBack(Case):
         for name in ('a.md', 'b.md'):
             (self.ws / name).write_text('mine\n')
             os.utime(self.ws / name, (1, 1))
-        real = shutil.move
+        real = shutil.copy2
 
-        def move(src, dst):
-            if src.endswith('b.md'):
+        def copy(src, dst, **kw):
+            if str(src).endswith('b.md'):
                 raise OSError(28, 'No space left on device')
-            return real(src, dst)
-        with unittest.mock.patch.object(sync.shutil, 'move', move):
+            return real(src, dst, **kw)
+        with unittest.mock.patch.object(sync.shutil, 'copy2', copy):
             code, text = self.sync()
         folder = next((self.ws / '.git' / 'trampo-sync-aside').resolve().iterdir())
         self.assertEqual((code, self.held(), (folder / 'a.md').read_text(), (self.ws / 'b.md').read_text()),
                          (1, self.MINE, 'mine\n', 'mine\n'), text)
         self.assertIn(str(folder), text)
         self.assertIn('No space left on device', text)
+
+    def test_a_folder_that_turns_into_a_link_during_a_sync_costs_no_file_behind_it(self):
+        for name, text, old in (('a file origin holds', 'theirs\n', None), ('a draft', 'mine\n', 1)):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.theirs('records', **{'sessions/W-1/a.md': 'theirs\n'})
+                record, other = self.ws / 'sessions/W-1', self.ws / 'sessions/W-3'
+                for folder, said in ((record, text), (other, 'of W-3\n')):
+                    folder.mkdir(parents=True)
+                    (folder / 'a.md').write_text(said)
+                if old:
+                    os.utime(record / 'a.md', (old, old))
+                real = sync.Sync.aside
+
+                def aside(s, kind):
+                    if not record.is_symlink():
+                        record.rename(self.ws / 'sessions/kept')
+                        record.symlink_to(other)
+                    return real(s, kind)
+                with unittest.mock.patch.object(sync.Sync, 'aside', aside):
+                    code, said = self.sync()
+                self.assertTrue(record.is_symlink())
+                self.assertEqual((code, (other / 'a.md').read_text()), (1, 'of W-3\n'), said)
 
     def test_a_ledger_of_origin_with_no_final_line_break_keeps_one_event_on_a_line(self):
         self.theirs('no break', **{self.LEDGER: '{"n": 1}\n{"theirs": 1}'})

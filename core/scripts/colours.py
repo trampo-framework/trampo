@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
-from untrusted import state_note
 
 COLOURS = ('green', 'amber', 'red')
 SIDES = ('in', 'out')
@@ -158,9 +157,10 @@ def live(ws):
 
 
 def posted(ws, item, text):
+    import outward
     import run
     try:
-        f = state_note(ws, 'colours-note.txt', text + '\n')
+        f = outward.kept_copy(ws, item, 'colour', text + '\n')
     except OSError as e:
         raise Refused(f'the note for {item} was not written: {str(e)[:100]}')
     return run.slot_rows(ws, 'tracker', 'comment', str(item), f) is not None

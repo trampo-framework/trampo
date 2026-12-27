@@ -5,12 +5,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
+import event  # noqa: E402
+import hooks  # noqa: E402
+import pushcheck  # noqa: E402
+import run  # noqa: E402
 import untrusted  # noqa: E402
 
 
@@ -136,6 +141,89 @@ class BadFiles(unittest.TestCase):
             with self.subTest(raw):
                 self.bad.write_bytes(raw)
                 self.assertEqual(common.whole_ledger(self.ws), [self.good])
+
+
+
+class SharedFolders(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
+        self.state = common.state_dir(self.ws)
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.other = Path(self.tmp.name) / 'other.md'
+
+    def writers(self):
+        worker = {'session_id': 's1', 'cwd': str(self.ws)}
+
+        def stopped():
+            with mock.patch.object(hooks, 'worker_of', lambda data: ([self.ws], 'W-1')):
+                hooks.worker_stopped(worker)
+
+        def filed():
+            with mock.patch.object(common, 'active', lambda *a: ('W-1-1', 'card')):
+                hooks.filed(self.ws, 's1')
+
+        def touched():
+            with mock.patch.object(hooks, 'filed_under', lambda data: (self.ws, ('W-1-1', 'card'))), \
+                    mock.patch.object(hooks.subprocess, 'Popen', lambda *a, stdout, **kw: os.write(stdout.fileno(), b'said\n')):
+                hooks.touch({**worker, 'transcript_path': str(self.ws / 'none'), 'prompt_id': 'p1'})
+        opened = SimpleNamespace(subject='W-1', kind='card', session='s1', note=None, source=None, parent=None)
+        events = self.ws / 'telemetry/events'
+        return {self.state / 'hook-log.jsonl': lambda: common.hook_log(self.ws, {'hook': 'x'}),
+                events / 'W-9-1.jsonl': lambda: common.append(self.ws, 'W-9-1', {'ev': 'note'}),
+                self.state / 'waiting.s1.json': lambda: hooks.keep_waiting(self.state / 'waiting.s1.json', {'a': 1}),
+                self.state / 'filed.s1': filed,
+                self.state / 'gated.s1': lambda: hooks.gated(self.ws, 's1'),
+                self.state / 'worker-stop.W-1': stopped,
+                self.state / 'touch.log': touched,
+                self.state / 'spawns.lock': lambda: run.write_spawns(SimpleNamespace(ws=self.ws, name='export'), [], False, []),
+                self.state / 'active-sid.s1': lambda: event.open_session(self.ws, opened),
+                self.ws / 'sessions/W-1/push-log.md': lambda: pushcheck.note(self.ws, 'W-1', 'sessions/W-1/push-log.md', ['Pushed.'], set())}
+
+    def tried(self, write):
+        try:
+            write()
+        except (OSError, SystemExit):
+            pass
+
+    def test_each_file_kept_where_a_worker_writes_is_written_when_it_is_missing_or_plain(self):
+        for place, write in self.writers().items():
+            with self.subTest(place.name):
+                write()
+                self.assertTrue(place.is_file())
+                write()
+                self.assertTrue(place.is_file())
+
+    def test_none_of_them_is_written_through_a_link_or_a_second_name(self):
+        for how in ('link', 'hard link'):
+            for place, write in self.writers().items():
+                with self.subTest(place.name, how=how):
+                    self.other.write_text('W-9-9 card\n')
+                    place.parent.mkdir(parents=True, exist_ok=True)
+                    place.unlink(missing_ok=True)
+                    place.symlink_to(self.other) if how == 'link' else os.link(self.other, place)
+                    self.tried(write)
+                    self.assertEqual(self.other.read_text(), 'W-9-9 card\n')
+                    place.unlink()
+
+    def test_none_of_them_makes_the_file_a_dead_link_names(self):
+        for place, write in self.writers().items():
+            with self.subTest(place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.unlink(missing_ok=True)
+                place.symlink_to(self.other)
+                self.tried(write)
+                self.assertFalse(self.other.exists())
+                place.unlink()
+
+    def test_a_pipe_there_is_refused_and_never_waited_on(self):
+        for name in ('hook-log.jsonl', 'spare.jsonl'):
+            os.mkfifo(self.state / name)
+            with self.assertRaises(OSError):
+                untrusted.state_line(self.ws, name, 'x')
+            with self.assertRaises(OSError):
+                untrusted.state_note(self.ws, name, 'x')
 
 
 if __name__ == '__main__':

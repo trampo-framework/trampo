@@ -706,15 +706,25 @@ class Sync:
                 (self.keep / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(self.ws / path, self.keep / path)
         for path in untracked:
-            (self.ws / path).unlink(missing_ok=True)
+            self.drop(path)
         if superseded:
             aside = self.aside('aside')
             say(f'sets aside {len(superseded)} draft(s) origin landed after they were written: {aside}')
             for path in superseded:
                 (aside / path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(self.ws / path), str(aside / path))
+                shutil.copy2(self.ws / path, aside / path, follow_symlinks=False)
+                self.drop(path)
         if tracked:
             out(self.ws, LITERAL, 'restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked)
+
+    def drop(self, path):
+        *folders, name = Path(path).parts
+        with contextlib.suppress(FileNotFoundError):
+            top = walked(self.ws, folders)
+            try:
+                os.unlink(name, dir_fd=top)
+            finally:
+                os.close(top)
 
     def origin_held(self, path, have):
         if not have:

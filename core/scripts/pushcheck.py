@@ -10,6 +10,7 @@ import card_check
 import common
 import event
 import shellread
+from untrusted import state_line
 
 STUB_WORDS = ['mock', 'fake', 'stub']
 TEST_NAMES = ['test*', '*test', '*tests', '*spec']
@@ -186,9 +187,7 @@ def note(ws, subject, rel, text, said):
         said.add(t)
         if once(t) and f.is_file() and t in f.read_text(encoding='utf-8').splitlines():
             continue
-        f.parent.mkdir(parents=True, exist_ok=True)
-        with f.open('a', encoding='utf-8') as fh:
-            fh.write(t + '\n')
+        state_line(ws, f.name, t + '\n', Path(rel).parent.parts)
         common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
 
 
