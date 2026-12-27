@@ -44,6 +44,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
   On git, add the line `.claude/settings.local.json` to the workspace's `.gitignore`.
 
+## [0.20.2] - 2026-12-28
+
+### Changed
+
+- The gate hook answers by itself before its time is up. When a check could not finish, the call is refused with one line
+  that says to run it again; `Read` and `Grep` go through. The hook log has a line with `OutOfTime` for each, and
+  the end of the turn says once how many there were. The refusal ends with a command that helps a person find the cause. A large ledger is read many times faster.
+  **Upgrade:** nothing to set. On an overloaded machine a call may now be refused once and pass when it is run again.
+
 ## [0.20.1] - 2026-12-27
 
 ### Changed

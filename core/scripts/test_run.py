@@ -6065,7 +6065,7 @@ class OwnerValidation(Case):
         rnd, refused, opened = random.Random(212), 0, 0
         for n in range(150):
             honest, events, merged = n % 3 == 0, [], []
-            with mock.patch.object(event, 'load_events', lambda ws: (events, [])):
+            with mock.patch.object(event, 'load_events', lambda ws, **_: (events, [])):
                 for step in range(12):
                     copied = rnd.choice([e for e in events if e['ev'] == 'approve'] or [None]) if not honest else None
                     word = {'via': 'typed', 'msg_sha': f'{n}-{step}', 'msg_at': f'{step}'} if rnd.random() < .7 else {'via': 'bridge', 'ref': f'{step}'}
