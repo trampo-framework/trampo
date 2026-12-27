@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -95,6 +96,12 @@ class Pushes(Case):
         self.assertIsNone(self.push())
         self.assertIn(f'Pushed feature at {sha} adding stubs in 2 places: app/a.py:2, app/a.py:3', self.log())
 
+    def test_a_stub_in_a_file_that_is_no_code_keeps_its_line_number(self):
+        self.commit('app/a.cfg', 'a = 1\nb = 2\nfake = 3\n')
+        self.proved()
+        self.push()
+        self.assertIn('adding stubs in 1 places: app/a.cfg:3', self.log())
+
     def test_test_files_are_not_stubs(self):
         self.commit('tests/a.py', 'mock = 1\n')
         self.commit('app/b_test.py', 'fake = 1\n')
@@ -137,6 +144,156 @@ class Pushes(Case):
         SH(self.repo, 'git', 'checkout', '-q', 'main')
         self.push('git push')
         self.assertEqual('', self.log())
+
+
+class Endpoints(Case):
+    def touching(self, touches):
+        d = self.ws / 'sessions' / 'refund-letter'
+        d.mkdir(parents=True, exist_ok=True)
+        rows = ['| public-endpoint, signed-in-endpoint | a stranger | a call | the call | test_call |']
+        (d / 'session.md').write_text(record(touches, misuse=rows).replace('| Who |', '| Area | Who |').replace(
+            '| --- | --- | --- | --- |\n| public', '| --- | --- | --- | --- | --- |\n| public'))
+
+    def pushed(self, name, text, touches='none'):
+        self.touching(touches)
+        sha = self.commit(name, text)
+        self.proved()
+        self.assertIsNone(self.push())
+        return sha
+
+    def test_an_endpoint_the_record_does_not_name_is_logged_with_its_place(self):
+        sha = self.pushed('app/a.py', 'x = 1\n@router.post("/orders")\ndef add(): pass\n')
+        self.assertIn(f'Pushed feature at {sha} adding or changing endpoints in 1 places: app/a.py:2. The record names no endpoint under Touches.', self.log())
+
+    def test_a_record_that_names_an_endpoint_of_either_kind_gets_no_line(self):
+        for n, word in enumerate(('public-endpoint', 'signed-in-endpoint')):
+            self.pushed(f'app/a{n}.py', '@router.post("/orders")\n', word)
+            self.assertNotIn('endpoints in', self.log())
+
+    def test_a_missing_or_unreadable_field_counts_as_not_named(self):
+        self.pushed('app/a.py', '@app.get("/a")\n', None)
+        self.assertIn('The record names no endpoint', self.log())
+
+    def test_the_line_never_refuses_a_push(self):
+        (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
+        self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertIn('endpoints in 1 places', self.log())
+
+    UNFINISHED = 'the search for endpoints did not finish'
+
+    def test_the_search_runs_after_every_other_line_is_written(self):
+        self.touching('none')
+        self.commit('app/a.py', 'fake = 1\n@app.get("/a")\n')
+        seen = []
+        with mock.patch.object(pushcheck, 'endpoints', side_effect=lambda *a: seen.append(self.log()) or ([], True)):
+            self.push()
+        self.assertIn('adding stubs in 1 places', seen[0])
+        self.assertIn('no passing check', seen[0])
+
+    def test_an_error_in_the_search_refuses_nothing_and_is_said(self):
+        (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
+        with mock.patch.object(pushcheck, 'endpoints', side_effect=ValueError('broken')):
+            sha = self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertIn(f'Pushed feature at {sha}: {self.UNFINISHED}', self.log())
+
+    def test_a_search_with_too_little_time_left_does_not_start_and_says_so(self):
+        with mock.patch.object(pushcheck, 'time_left', return_value=0.5), mock.patch.object(pushcheck, 'endpoints') as search:
+            self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertFalse(search.called)
+        self.assertIn(self.UNFINISHED, self.log())
+
+    def test_a_search_out_of_its_own_time_says_so_and_keeps_what_it_found(self):
+        rows = [('app/a.py', n, '@app.get("/a")') for n in range(2000)]
+        with mock.patch.object(pushcheck.time, 'monotonic', side_effect=[0, 0, 9, 9, 9]):
+            places, whole = pushcheck.endpoints(rows, pushcheck.TEST_NAMES)
+        self.assertTrue(places)
+        self.assertFalse(whole)
+
+    def test_a_change_over_the_line_limit_is_read_in_part_and_says_so(self):
+        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
+            self.pushed('app/a.py', '@app.get("/a")\n' + 'x = 1\n' * 9)
+        self.assertIn('endpoints in 1 places', self.log())
+        self.assertIn(self.UNFINISHED, self.log())
+
+    def test_a_record_that_names_an_endpoint_is_not_searched_for(self):
+        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
+            self.pushed('app/a.py', '@app.get("/a")\n' * 9, 'public-endpoint')
+        self.assertNotIn('endpoints', self.log())
+
+    def test_a_record_too_large_to_read_in_time_is_not_read_and_the_line_says_so(self):
+        with mock.patch.object(pushcheck, 'RECORD_MOST', 10), mock.patch.object(pushcheck, 'names_endpoint') as read:
+            self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertFalse(read.called)
+        self.assertIn(self.UNFINISHED, self.log())
+
+    def test_a_change_with_no_code_needs_no_search_and_no_line(self):
+        with mock.patch.object(pushcheck, 'time_left', return_value=0.5):
+            self.pushed('app/data.json', '{"a": 1}\n' * 50)
+        self.assertEqual('', self.log())
+
+    def test_the_time_left_is_the_smaller_of_the_check_and_the_alarm(self):
+        with mock.patch.object(pushcheck.signal, 'getitimer', return_value=(0.4, 1)):
+            self.assertEqual(0.4, pushcheck.time_left(time.monotonic() + 5))
+        with mock.patch.object(pushcheck.signal, 'getitimer', return_value=(0.0, 0)):
+            self.assertGreater(pushcheck.time_left(time.monotonic() + 5), 4)
+
+    def test_a_log_that_cannot_be_written_refuses_no_push_for_an_endpoint_line(self):
+        (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
+        self.touching('none')
+        self.commit('app/a.py', '@app.get("/a")\n')
+        self.proved()
+        (self.ws / 'sessions/refund-letter/push-log.md').mkdir()
+        self.assertIsNone(self.push())
+
+    def test_the_reading_loop_asks_no_more_names_than_the_stubs_need(self):
+        self.commit('app/a.py', 'x = 1\n')
+        self.commit('tests/b.py', 'x = 1\n')
+        code = []
+        with mock.patch.object(pushcheck, 'is_test') as asked:
+            pushcheck.added(time.monotonic() + 5, self.repo, 'main', 'feature', ['fake'], pushcheck.TEST_NAMES, code)
+        self.assertFalse(asked.called)
+        self.assertEqual({'app/a.py', 'tests/b.py'}, {name for name, _, _ in code})
+
+    def test_test_files_count_toward_the_line_limit_and_give_no_place(self):
+        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
+            self.pushed('tests/a.py', '@app.get("/a")\n' * 9)
+        self.assertNotIn('endpoints in', self.log())
+        self.assertIn(self.UNFINISHED, self.log())
+
+    def test_only_the_first_part_of_a_long_line_is_read(self):
+        line = '@app.get("/a")'
+        self.pushed('app/a.py', ' ' * (pushcheck.MOST_WIDE - len(line)) + line + '\n' + ' ' * pushcheck.MOST_WIDE + line + '\n')
+        self.assertIn('endpoints in 1 places: app/a.py:1.', self.log())
+
+    def test_a_removed_endpoint_line_is_no_place(self):
+        self.commit('app/a.py', '@app.get("/a")\n')
+        self.push()
+        SH(self.repo, 'git', 'push', '-q', '-u', 'origin', 'feature')
+        (self.repo / 'app/a.py').write_text('')
+        (self.ws / 'sessions/refund-letter/push-log.md').unlink()
+        self.pushed('app/b.py', 'y = 1\n')
+        SH(self.repo, 'git', 'commit', '-qam', 'gone')
+        self.push()
+        self.assertNotIn('endpoints in', self.log())
+
+    def test_tests_and_written_pages_hold_no_endpoints(self):
+        for name in ('tests/a.py', 'app/b_test.py', 'docs/a.md', 'docs/a.rst', 'docs/a.txt', 'app/data.json', 'app/page.html'):
+            self.pushed(name, '@app.get("/a")\n')
+        self.assertNotIn('endpoints in', self.log())
+
+    def test_the_shapes_read_as_an_endpoint(self):
+        for line in ('@app.get("/a")', '@routes.post(', "@bp.route('/a', methods=['POST'])", '@app.websocket("/ws")', '@router.get("")',
+                     'app.include_router(orders)', 'app.add_api_route("/a", a)', "app.add_url_rule('/a')", "router.get('/a', handler)",
+                     'app.post(`/a/${b}`, handler)', "server.use('/api', api)", 'export async function GET(request: Request) {',
+                     'export const POST = handler', '@GetMapping("/a")', '@RequestMapping(value = "/a")', '[HttpPost("a")]', '[HttpGet]',
+                     'http.HandleFunc("/a", a)', 'r.Get("/a", a)', 'path("a/", views.a),', "Route::post('/a', A::class);", '  @Get("a")', '@Post()'):
+            self.assertTrue(pushcheck.ENDPOINT.search(line), line)
+
+    def test_the_shapes_that_are_no_endpoint(self):
+        for line in ('@mock.patch("app.a.b")', '@mock.patch.object(a, "b")', 'requests.get("/a")', 'cache.get("/a")', 'x = d.get("a")',
+                     '@functools.cache', '@property', 'client.post("/a", json=b)', 'export function getOrders() {', 'path = "a/"',
+                     "api.get('/users')", 'const r = await api.post(`/orders/${id}`, body)', 'os.path.join("a", b)', 'export const POSTER = 1', 'Path("a/b")'):
+            self.assertFalse(pushcheck.ENDPOINT.search(line), line)
 
 
 class PushesInGroups(unittest.TestCase):

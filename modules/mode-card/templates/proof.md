@@ -39,4 +39,5 @@ person reviews and merges.
     ### What a person must do
     - Review and merge: <reference>. Merging <is | is not> the production release (<what the pipeline does on merge>).
     - <any manual step after the merge, or "none">
-    - Each line of `sessions/<card>/push-log.md`, if it has any: a push with no passing check or with stubs added.
+    - Each line of `sessions/<card>/push-log.md`, if it has any: a push with no passing check, with stubs added, with
+      endpoints the record does not name, or with a search for them that did not finish.
