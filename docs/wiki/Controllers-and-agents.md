@@ -65,13 +65,13 @@ Setting it up:
    no worker is at work and nothing has changed for 30 minutes (`run: stall_minutes`). Start the next one first on each wake. With no `wait` running, a
    controller that a limit stopped goes on by itself only where the runtime does that.
 
-Before the first worker, each person does the four one-time steps in [Adopting it](Adopting-it.md).
+Before the first worker, each person does the five one-time steps in [Adopting it](Adopting-it.md).
 
 What a person still does in an epic run:
 
 - answers the readiness questions, once
 - gives the word to go after seeing the plan
-- types each printed start command
+- allows the start of workers in their own settings, or types each printed start command: they choose at readiness
 - says yes to every gated action
 - approves on the code host, and says yes to each merge or writes one grant for the run's merges
 

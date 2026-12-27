@@ -160,7 +160,8 @@ flowchart TD
   s1["1. Trust the code folder"] --> s2["2. Accept the bypass notice"]
   s2 --> s3["3. Trust the workspace folder"]
   s3 --> s4["4. Write your areas line"]
-  s4 --> go["Type a printed start command"]
+  s4 --> s5["5. Choose who starts the workers"]
+  s5 --> go["Type a printed start command"]
   go --> check{"Does run.py state<br/>show a worker session?"}
   check -->|"yes"| ok["The worker is running"]
   check -->|"no"| look["Look at the runtime's list of<br/>background sessions for the prompt"]
@@ -182,6 +183,14 @@ see the prompt.
    (`$XDG_CONFIG_HOME/trampo/areas`, or `~/.config/trampo/areas` when that variable is not set) lists, one full
    path per line, the folders where your copies of the team's code live. You write it by hand. A session's write to
    it is refused, because it says where a session may work.
+5. **Choose who starts the workers.** Needed for a run, where a session types the printed start command: the
+   runtime's own permission check may ask about it or refuse it, whatever Trampo's gate says. Either allow the start
+   of workers in your own settings, or type each start line yourself at your own terminal when the run gives it to
+   you. Readiness asks which before the run. No session changes this setting for you. If you allow it, allow the
+   start of background workers and nothing wider: not every shell command, and not every command of the runtime or of
+   the program the line begins with. The runtime's documentation on permissions says how such a rule is written, and
+   that a rule that asks or denies wins over it. The gate still refuses any start that dispatch did not print. An
+   agent started by a timer needs no such choice, since no session types its starts.
 
 After typing a printed start command, run `run.py state`. An item reads "start command printed, no worker session
 has opened for it" until the worker has opened its session.
