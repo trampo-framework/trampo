@@ -316,14 +316,6 @@ def holds_data(path, patterns):
     return False
 
 
-def holds(clone, *commits):
-    import own_change
-    try:
-        return all(own_change.words(clone, 'cat-file', '-t', c) == ['commit'] for c in commits)
-    except own_change.Unread:
-        return False
-
-
 def main_of(ws, item, repo):
     # asked of the repository's origin, since a worker can move any branch of a clone
     import own_change
@@ -347,36 +339,38 @@ def main_of(ws, item, repo):
     raise Unknown(f'the main branch of {shown(repo, 60)} as its origin has it now could not be read')
 
 
-def changed(ws, item, base, head, repo=None):
+def changed(ws, item, base, head, repo=None, main=None):
     # against main too: a base main has since taken back would hide what the merge puts there again
     import own_change
     repo = repo or repository(approval.approved_config(ws), '')
     try:
-        tip, clones = main_of(ws, item, repo)
+        tip, clones = main or main_of(ws, item, repo)
     except Unknown as e:
         return None, str(e)
-    clone = next((c for c in clones if holds(c, base, head, tip)), None)
+    clone = next((c for c in clones if own_change.holds(c, base, head, tip)), None)
     if not clone:
         return None, (f"no clone of the team's repositories here holds all of {base[:12]}, {head[:12]} and {tip[:12]}, the main branch of {repo} now: "
                       'fetch, so that the changed files can be read')
     try:
-        if own_change.words(clone, 'merge-base', '--all', base, tip) != [base]:
+        copy = own_change.copy_of(clone, ws)
+        copy.commits(base, head, tip)
+    except own_change.Unread as e:
+        return None, f'the commits of {head[:12]} cannot be read: {e}'
+    try:
+        if own_change.merge_bases(copy, base, tip) != [base]:
             raise own_change.Unread
     except own_change.Unread:
         return None, f'{base[:12]}, which the code host compares against, is no commit of the main branch of {repo} as its origin has it now'
     files = {}
     try:
-        for start in dict.fromkeys([base, *own_change.words(clone, 'merge-base', '--all', tip, head)]):
-            out = os.fsdecode(own_change.git(clone, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
-                                             '--ignore-submodules=none', start, head))
-            parts = out.split('\0')[:-1]
-            rows = [(meta[1:].split(' '), path) for meta, path in zip(parts[::2], parts[1::2])]
-            if len(parts) % 2 or any(len(meta) != 5 for meta, _ in rows):
-                raise own_change.Unread
+        for start in dict.fromkeys([base, *own_change.merge_bases(copy, tip, head)]):
+            copy.folders(start, head)
+            rows = own_change.raw_rows(own_change.git(copy, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
+                                                      '--ignore-submodules=none', start, head))
             for meta, path in rows:
                 files[path] = files.get(path, False) or SUBMODULE in meta[:2]
-    except own_change.Unread:
-        return None, f'what git says of the changed files between {base[:12]} and {head[:12]} cannot be read'
+    except own_change.Unread as e:
+        return None, f'what git says of the changed files between {base[:12]} and {head[:12]} cannot be read{f": {e}" if str(e) else ""}'
     return (sorted(files.items()), None) if files else (None, f'{head[:12]} shows no changed file against {base[:12]}')
 
 
@@ -387,10 +381,12 @@ def unmatched(ws, item, repo, g):
     for name in dict.fromkeys([repo, *g['scope']]) if left else ():
         try:
             tip, clones = main_of(ws, item, name)
-            clone = next((c for c in clones if holds(c, tip)), None)
+            clone = next((c for c in clones if own_change.holds(c, tip)), None)
             if not clone:
                 raise Unknown(f'no clone here holds {tip[:12]}, the main branch of {name} now: fetch')
-            names = os.fsdecode(own_change.git(clone, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0')[:-1]
+            copy = own_change.copy_of(clone, ws)
+            copy.folders(tip)
+            names = os.fsdecode(own_change.git(copy, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0')[:-1]
         except (Unknown, own_change.Unread) as e:
             unread.append(str(e))
             continue
@@ -450,14 +446,21 @@ def evidence(run, item, review, g):
     lacks += odd
     items, repo = behind(run, item, review), repository(approval.approved_config(run.ws), review)
     whole = row if row and all(isinstance(row.get(k), str) and COMMIT.fullmatch(row[k]) for k in ('head', 'base')) else None
+    main = None
+    if whole and not odd:
+        try:
+            main = main_of(run.ws, item, repo)
+        except Unknown as e:
+            lacks.append(str(e))
+    at = {**(row or {}), 'review': str((row or {}).get('review')), 'main': main and main[0]}
     for its_run, i in items if whole and one_review(approval.approved_config(run.ws), row.get('review'), review) else ():
         where = '' if its_run is run else f' in the run {its_run.name}'
-        lacks += [w if i in w and not where else f'{i}{where}: {w}' for w in closed_out(its_run, i, {**row, 'review': str(row['review'])}) if w not in lacks]
+        lacks += [w if i in w and not where else f'{i}{where}: {w}' for w in closed_out(its_run, i, at) if w not in lacks]
     grades = {i: grade(run.ws, i) for _, i in items}
     lacks += [w for _, w in grades.values() if w]
     owner, why = validated(run, items, review, whole)
     lacks += [why] if why else []
-    files, why = changed(run.ws, item, row['base'], row['head'], repo) if whole and not odd else (None, None)
+    files, why = changed(run.ws, item, row['base'], row['head'], repo, main) if main else (None, None)
     lacks += [why] if why else touched(files or [], g, review)
     lacks += unmatched(run.ws, item, repo, g)
     if lacks:
