@@ -2,6 +2,7 @@
 import contextlib
 import errno
 import fcntl
+import io
 import json
 import os
 import re
@@ -211,14 +212,13 @@ def sitting_workspace(session, ws=None):
         return None
     store = config_dir() / 'sittings' / name
     try:
-        known = store.read_text(encoding='utf-8').strip()
+        known = plain_text(store).strip()
     except OSError:
         known = ''
     if ws is None:
         return Path(known) if known and (Path(known) / 'workspace.yaml').exists() else None
     if known != str(ws):
-        store.parent.mkdir(parents=True, exist_ok=True)
-        store.write_text(str(ws), encoding='utf-8')
+        write_record(store, str(ws), 0o666)
     return Path(ws)
 
 
@@ -229,16 +229,12 @@ def pin_transcript(session, path, replace=False):
         return
     store = config_dir() / 'pinned' / name
     try:
-        held = store.read_text(encoding='utf-8')
+        held = plain_text(store)
     except OSError:
         held = None
     if held == path or (held and not replace and os.path.isfile(held)):
         return
-    try:
-        store.parent.mkdir(parents=True, exist_ok=True)
-        store.write_text(path, encoding='utf-8')
-    except OSError:
-        pass
+    write_record(store, path, 0o666)
 
 
 def transcript_numbers(text):
@@ -292,7 +288,7 @@ def pinned_file(session):
     if len(found) != 1:
         return None
     try:
-        f = Path((config_dir() / 'pinned' / found[0]).read_text(encoding='utf-8').strip())
+        f = Path(plain_text(config_dir() / 'pinned' / found[0]).strip())
         return f if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None
@@ -301,7 +297,7 @@ def pinned_file(session):
 def pinned_transcript(session):
     f = pinned_file(session)
     try:
-        return f and f.read_text(encoding='utf-8', errors='replace')
+        return f and plain_text(f, 'replace')
     except OSError:
         return None
 
@@ -507,7 +503,7 @@ def config_dir():
 
 def areas():
     try:
-        lines = (config_dir() / 'areas').read_text(encoding='utf-8').splitlines()
+        lines = plain_text(config_dir() / 'areas').splitlines()
     except OSError:
         return []
     return [l.strip() for l in lines if os.path.isabs(l.strip())]
@@ -520,7 +516,7 @@ def identity(ws):
     if name:
         return name
     try:
-        lines = (config_dir() / 'user').read_text(encoding='utf-8').splitlines()
+        lines = plain_text(config_dir() / 'user').splitlines()
     except OSError:
         return ''
     return next((l.strip() for l in lines if l.strip()), '')
@@ -557,6 +553,20 @@ def state_dir(ws):
 
 def proof_dir(ws):
     return state_dir(ws) / 'proof'
+
+
+def open_plain(path):
+    # O_NONBLOCK: a pipe or a device in its place must not hold the reader
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    if stat.S_ISREG(os.fstat(fd).st_mode):
+        return os.fdopen(fd, 'rb')
+    os.close(fd)
+    raise OSError(errno.EINVAL, 'it is not a plain file', str(path))
+
+
+def plain_text(path, errors='strict'):
+    with io.TextIOWrapper(open_plain(path), encoding='utf-8', errors=errors) as fh:
+        return fh.read()
 
 
 RECORD_CAP = 65536
@@ -762,23 +772,29 @@ def skipped_files(bad):
 
 # json can write any letter as \\u and four digits, so a line with one is read whatever it names
 SPELLED = b'\\u'
-# many times what a session writes before the line that names its subject, and read in a fraction of a second
-SUBJECT_BYTES, MOST_COPIES = 2 * 2 ** 20, 8
+EVENT_ID = re.compile(rb'"event_id"\s*:\s*"([^"]*)"')
+PIECE = 2 ** 20
 
 
-def ledger_bytes(f, naming=(), most=None):
-    if not naming:
-        return f.read_bytes()
-    with f.open('rb') as fh:
-        lines = fh if most is None else fh.read(most).split(b'\n')
-        return b'\n'.join(line for line in lines if SPELLED in line or any(word in line for word in naming))
+def ledger_bytes(f, naming=(), ids=frozenset()):
+    def holds(part):
+        return SPELLED in part or any(word in part for word in naming) or bool(ids) and not ids.isdisjoint(EVENT_ID.findall(part))
+    with open_plain(f) as fh:
+        if not naming:
+            return fh.read()
+        kept = []
+        while piece := fh.read(PIECE):
+            piece += fh.readline()
+            if holds(piece):
+                kept += [line for line in piece.split(b'\n') if holds(line)]
+        return b'\n'.join(kept)
 
 
-def ledger_text(ws, f, naming=(), most=None):
+def ledger_text(ws, f, naming=(), ids=frozenset()):
     why = 'it is a link, is in a linked folder or is not a file'
     try:
         if not path_problem(ws, f'telemetry/events/{f.name}') and stat.S_ISREG(f.stat().st_mode):
-            return ledger_bytes(f, naming, most).decode('utf-8', 'replace')
+            return ledger_bytes(f, naming, ids).decode('utf-8', 'replace')
     except OSError as e:
         why = f'it could not be read ({e.strerror})'
     return SkippedFile(shown(f'{f.name}: {why}. A person makes it a ledger this account can read again, with all its lines (from git '
@@ -806,11 +822,22 @@ def ledger_event(line):
         return None
 
 
-def load_events(ws, files=None, naming=(), most=None):
+def load_events(ws, files=None, naming=()):
     # with `naming` a line that holds none of the words may be left out, so ask for every word an event of interest has
+    files = ledger_files(ws) if files is None else files
+    events, bad = read_events(ws, files, naming)
+    ids = {e['event_id'] for e in events if e.get('event_id')} if naming else set()
+    if not ids:
+        return events, bad
+    # an earlier line of any kind takes the id from a later one, so those are read too
+    plain = all(map(SID_RE.fullmatch, ids))
+    return read_events(ws, files, naming if plain else (), {i.encode() for i in ids})
+
+
+def read_events(ws, files, naming=(), ids=frozenset()):
     events, bad, seen = [], [], set()
-    for f in (ledger_files(ws) if files is None else files):
-        text = ledger_text(ws, f, naming, most)
+    for f in files:
+        text = ledger_text(ws, f, naming, ids)
         if isinstance(text, SkippedFile):
             bad.append(text)
             continue
@@ -870,11 +897,19 @@ def session_events(ws, sid, naming=()):
     return session_ledger(ws, sid, naming)[0]
 
 
+SUBJECTS = {}
+
+
 def first_subject(ws, sid):
-    # its own file first, and few others, so that no number of copies makes this slow
-    files = sorted(session_files(ws, sid), key=lambda f: f.stem != str(sid))[:MOST_COPIES] if sid else []
-    events = load_events(ws, files, (b'"subject"',), SUBJECT_BYTES // max(len(files), 1))[0]
-    return next((e['subject'] for e in events if e.get('sid') == sid and e.get('subject')), '')
+    # asked several times for one call, and a ledger can be large
+    seen = [str(ws), str(sid)]
+    for f in session_files(ws, sid) if sid else []:
+        with contextlib.suppress(OSError):
+            st = os.lstat(f)
+            seen.append((f.name, st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode))
+    if tuple(seen) not in SUBJECTS:
+        SUBJECTS[tuple(seen)] = next((e['subject'] for e in session_events(ws, sid, (b'"subject"',)) if e.get('subject')), '')
+    return SUBJECTS[tuple(seen)]
 
 
 class Unwritten(OSError):

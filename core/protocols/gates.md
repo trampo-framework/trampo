@@ -601,12 +601,15 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   system stopped, for example for want of memory. `AT_THE_LIMIT` in `core/scripts/intime.py` decides between refusing and letting through.
   Each such answer is a line with `OutOfTime` in `.trampo/state/hook-log.jsonl`, and the end of the turn tells the person once how
   many there were. The time a check takes grows with the length of a command and not with its square, so 200 KB in any shape measured
-  is answered in a few seconds. A ledger is searched for the lines a check needs, and a session's subject is read from the first
-  2 MB of its ledger, so a large ledger holds up no ordinary call. What can still reach the limit: a command of a megabyte or more,
-  a slow pattern of the team's own under `gated_commands`, a very large `workspace.yaml` or transcript, very many approvals, slow git.
-- A session whose every call ends at the limit can't repair the cause itself. A person does, in a terminal of their own: they
-  put back a `workspace.yaml` that grew, or start a new session when the transcript did. Both can still be read meanwhile.
-- What stays open: on a machine so slow that Python needs over a second to start, or to be stopped, the runtime can end the hook first and the call runs unchecked. A
+  is answered in a few seconds. A ledger is searched whole for the lines a check needs, and only those are read closely: 75 MB
+  adds about a third of a second to a call, 900 MB about four. What can still reach the limit: a command of a megabyte or more,
+  a slow pattern of the team's own under `gated_commands`, a very large `workspace.yaml` or transcript, a ledger of several GB or
+  with very many approvals, tens of thousands of files in `telemetry/events`, a pipe where `workspace.yaml` or one of git's refs should be, slow git.
+- A session whose every call ends at the limit can't repair the cause itself. A person does, in a terminal of their own. The refusal ends with a
+  `find` command that lists every pipe, device and file over 10 MB in the workspace, its git folder and the machine's config folder:
+  what doesn't belong there is removed or put back. When the transcript grew, a new session leaves it behind. A call of more than 4 MB is
+  refused at the limit whatever its tool, and its log line names no session.
+- What stays open: whoever can stop the waiting process, with a signal from outside, makes the runtime run the call unchecked. And on a machine so slow that Python needs over a second to start, or to be stopped, the runtime can end the hook first and the call runs unchecked. A
   longer limit in `core/hooks/hooks.json` would leave more room, at the price of a longer wait for each call that reaches it.
 - The session hooks keep their modules compiled, one file per module and Python version, in `core/scripts/__pycache__/` of the
   installed plugin (`<module>.<python>.hooks.pyc`). The first hook that needs a module writes its file. Each file starts with a

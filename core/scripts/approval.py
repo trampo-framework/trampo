@@ -422,7 +422,7 @@ def bridge_events(ws):
     out = []
     for f in bridge_files(ws):
         events = []
-        for line in f.read_text(encoding='utf-8', errors='replace').splitlines():
+        for line in common.plain_text(f, 'replace').splitlines():
             e = json.loads(line) if line.strip() else None
             if isinstance(e, dict) and e.get('ev'):
                 events.append(e)
@@ -664,7 +664,7 @@ def sitting_transcripts(ws, sitting, top=None):
             if name == exact:
                 f = d / name
                 if f.is_file() and not f.is_symlink():
-                    out.append(f.read_text(encoding='utf-8', errors='replace'))
+                    out.append(common.plain_text(f, 'replace'))
     return out
 
 

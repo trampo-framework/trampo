@@ -15,9 +15,27 @@ LOG_SECONDS = 0.7
 AT_THE_LIMIT = 'refuse'
 # no gated action, control file or push goes through one of these
 ONLY_READ = ('Read', 'Grep')
+# a larger call is not parsed here, since that could take longer than is left
+MOST_PARSED = 4 * 2 ** 20
 REFUSAL = ('the check of this call ran out of time or was stopped, so the call did not run. Run the same call again. If it keeps ending like this, '
-           'tell the person, who looks in a terminal of their own: the machine is overloaded, or a file the check reads grew very large '
-           '(workspace.yaml, a ledger in telemetry/events, or the transcript of this session, which a new session leaves behind)\n')
+           'tell the person, who looks in a terminal of their own: the machine is overloaded, or a file or folder the check reads grew very large '
+           '(workspace.yaml, telemetry/events, or the transcript of this session, which a new session leaves behind).')
+FIND = ' What to look for: a pipe or a very large file, which this lists: find %s ! -type d ! -type l \\( ! -type f -o -size +10M \\)'
+
+
+def left(step):
+    return ANSWER_BY[step] - (time.monotonic() - BEGAN)
+
+
+def end(child):
+    # its own group holds what it started: asked first, so that git takes its lock files away
+    for sig, wait in ((signal.SIGTERM, 0.1), (signal.SIGKILL, 0)) if child else ():
+        for kill in (os.killpg, os.kill):
+            try:
+                kill(child, sig)
+            except OSError:
+                pass
+        time.sleep(wait)
 
 
 def answer(step):
@@ -27,53 +45,57 @@ def answer(step):
     given, child = b'', 0
 
     def over(*_):
-        if child:
-            os.kill(child, signal.SIGKILL)
-        said, code = at_the_limit(step, given)
-        signal.signal(signal.SIGALRM, lambda *_: os._exit(code))
-        signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
+        said, code = 'refused', 2 if step == 'gate' else 0
         try:
-            log(step, given, said)
+            end(child)
+            data = payload(given)
+            said, code = at_the_limit(step, data)
+            signal.signal(signal.SIGALRM, lambda *_: os._exit(code))
+            signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
+            log(step, data, said)
         finally:
             os._exit(code)
 
     def stopped(*_):
-        if child:
-            os.kill(child, signal.SIGKILL)
+        end(child)
         os._exit(128 + signal.SIGTERM)
     signal.signal(signal.SIGALRM, over)
-    signal.setitimer(signal.ITIMER_REAL, max(ANSWER_BY[step] - (time.monotonic() - BEGAN), 0.05))
+    signal.setitimer(signal.ITIMER_REAL, max(left(step), 0.05))
     given = sys.stdin.buffer.read()
-    signal.signal(signal.SIGTERM, stopped)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, stopped)
     try:
         child = os.fork()
+        if not child:
+            os.setpgid(0, 0)
     except OSError:
         # the timer stays on, so that this process still ends in time wherever a signal can stop it
         pass
     if not child:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         sys.stdin = io.TextIOWrapper(io.BytesIO(given), encoding=sys.stdin.encoding, errors=sys.stdin.errors)
         return
     status = os.waitpid(child, 0)[1]
     signal.setitimer(signal.ITIMER_REAL, 0)
     if os.WIFSIGNALED(status):
-        child = 0
         over()
     os._exit(os.WEXITSTATUS(status))
 
 
 def payload(given):
     try:
-        data = json.loads(given)
+        data = json.loads(given) if len(given) <= MOST_PARSED else {}
         return data if isinstance(data, dict) else {}
     except (ValueError, RecursionError):
         return {}
 
 
-def at_the_limit(step, given):
+def at_the_limit(step, data):
     if step != 'gate':
         return 'left out', 0
-    if AT_THE_LIMIT != 'refuse' or payload(given).get('tool_name') in ONLY_READ:
+    if AT_THE_LIMIT != 'refuse' or data.get('tool_name') in ONLY_READ:
         return 'let through', 0
     os.write(2, REFUSAL.encode())
     return 'refused', 2
@@ -87,23 +109,38 @@ def place(data):
     return ws, ws and common.state_dir(ws) / ('unchecked.%s' % name)
 
 
-def log(step, given, said):
+def log(step, data, said):
     import common
-    data = payload(given)
     # without a second process a check may have been stopped while it kept its own lines for later
     common.LATER = common.LOGGED = None
     ws, note = place(data)
+    if said == 'refused':
+        os.write(2, (FIND % ' '.join(folders(ws)) + '\n').encode())
     if ws:
         common.hook_log(ws, {'hook': step, 'session': data.get('session_id'), 'tool': data.get('tool_name'), 'error': 'OutOfTime', 'answer': said})
         common.log_line(note, ('%s\n' % said).encode())
 
 
+def folders(ws):
+    import common
+    import shlex
+    found = [str(ws)] if ws else []
+    try:
+        # a worktree's .git is a file that names its folder in the shared one
+        shared = common.plain_text(ws / '.git').partition('gitdir:')[2].strip().partition('/worktrees/')[0] if ws else ''
+        found += [shared] if os.path.isabs(shared) else []
+    except (OSError, ValueError):
+        pass
+    return [shlex.quote(f) for f in (*found, str(common.config_dir()))]
+
+
 def told(data):
     # moved before it is read, so of two checks that end at once one says it
     _, note = place(data)
+    import common
     try:
-        lines = note.replace(note.with_name(note.name + '.said')).read_text(encoding='utf-8').split('\n') if note else []
-    except (OSError, ValueError):
+        lines = (common.read_record(note.replace(note.with_name(note.name + '.said'))) or '').split('\n') if note else []
+    except OSError:
         return None
     parts = [(lines.count('refused'), 'call', 'refused'), (lines.count('let through'), 'call', 'let through unchecked'),
              (lines.count('left out'), 'end-of-turn check', 'left out')]

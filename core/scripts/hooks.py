@@ -201,7 +201,7 @@ def inside(path, top):
 
 def transcript_of(data):
     try:
-        return Path(data.get('transcript_path') or '').read_text(encoding='utf-8', errors='replace')
+        return common.plain_text(data.get('transcript_path') or '', 'replace')
     except OSError:
         return ''
 
@@ -2310,7 +2310,7 @@ def ledger_news(ws, rel):
     ok, theirs = common.git(ws, 'show', f'{common.team_ref(ws)}:{rel}')
     have = set(theirs.splitlines()) if ok else set()
     try:
-        lines = (Path(ws) / rel).read_text(encoding='utf-8', errors='replace').splitlines()
+        lines = common.plain_text(Path(ws) / rel, 'replace').splitlines()
     except OSError:
         return False
     return any(l.strip() and l.strip() not in have and '"ev": "touch"' not in l for l in lines)
@@ -2811,7 +2811,10 @@ def late_ask(text):
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
     said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
-    told = guarded(None, 'told', lambda: intime.told(data))
+    try:
+        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: intime.told(data))
+    except (Exception, OutOfTime):
+        told = None
     return {**(said or {}), 'tell': told} if told else said
 
 

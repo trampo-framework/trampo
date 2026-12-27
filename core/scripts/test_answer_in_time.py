@@ -39,6 +39,14 @@ class Slow:
             time.sleep(60)
 sys.meta_path.insert(0, Slow())
 '''
+AFTER_THE_END = '''
+def late(*given):
+    done = REAPED(*given)
+    if os.getpid() == PARENT:
+        time.sleep(60)
+    return done
+PARENT, REAPED, os.waitpid = os.getpid(), os.waitpid, late
+'''
 NO_FORK = '''
 def fork():
     raise BlockingIOError()
@@ -49,10 +57,10 @@ SLOW_GIT = '''
 import tempfile
 folder = tempfile.mkdtemp(dir={tmp!r})
 with open(folder + '/git', 'w') as f:
-    f.write('#!/bin/sh\\nexec sleep 7\\n')
+    f.write('#!/bin/sh\\necho $$ >> "$0.pids"\\nexec sleep 7\\n')
 os.chmod(folder + '/git', 0o755)
 os.environ['PATH'] = folder + os.pathsep + os.environ['PATH']
-'''.format(tmp=testenv.ROOT)
+'''.replace('{tmp!r}', repr(testenv.ROOT))
 LETS_THROUGH = "\nintime.AT_THE_LIMIT = 'let through'"
 
 
@@ -84,13 +92,62 @@ class Case(unittest.TestCase):
 
 class AtTheLimit(Case):
     def test_a_check_that_hangs_refuses_in_one_line_and_logs_it(self):
-        for name, hangs in (('stopped', STOPPED), ('killed', KILLED), ('import', SLOW_IMPORT), ('no fork', NO_FORK), ('slow git', SLOW_GIT)):
+        for name, hangs in (('stopped', STOPPED), ('killed', KILLED), ('import', SLOW_IMPORT), ('no fork', NO_FORK), ('slow git', SLOW_GIT), ('alarm after the end', AFTER_THE_END)):
             with self.subTest(name):
                 before = len(self.logged())
                 code, out, err = self.fire('gate', hangs)
                 self.assertEqual((code, out, err.count('\n')), (2, '', 1), err)
                 self.assertIn('Run the same call again', err)
                 self.assertEqual(self.logged()[before:], [('gate', 'Bash', 'refused')])
+
+    def test_what_the_check_started_ends_with_it(self):
+        self.fire('gate', SLOW_GIT)
+        started = [int(n) for f in Path(testenv.ROOT).glob('*/git.pids') for n in f.read_text().split()]
+        self.assertTrue(started)
+        for pid in started:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_a_very_large_call_is_refused_without_parsing_it(self):
+        code, _, err = self.fire('gate', STOPPED + '\nintime.MOST_PARSED = 10\nintime.json = None', tool='Read', given={'file_path': 'a.md'})
+        self.assertEqual(code, 2, err)
+        self.assertIn('Run the same call again', err)
+
+    def test_the_refusal_names_a_command_that_finds_the_cause(self):
+        shared = self.ws.parent / 'shared.git'
+        (self.ws / '.git').rename(shared)
+        (shared / 'worktrees/ws').mkdir(parents=True)
+        (self.ws / '.git').write_text(f'gitdir: {shared}/worktrees/ws\n')
+        causes = [shared / 'refs/heads/main', self.ws / '.trampo/state/x', common.config_dir() / 'sittings/zz']
+        for cause in causes:
+            cause.parent.mkdir(parents=True, exist_ok=True)
+            os.mkfifo(cause)
+            self.addCleanup(cause.unlink)
+        big = self.ws / 'big'
+        with big.open('wb') as f:
+            f.truncate(11 * 2 ** 20)
+        err = self.fire('gate', STOPPED)[2]
+        listed = subprocess.run(err[err.index('find '):], shell=True, capture_output=True, text=True, timeout=20)
+        self.assertEqual((sorted(listed.stdout.split()), listed.stderr), (sorted(map(str, [*causes, big])), ''))
+
+    def test_a_pipe_in_place_of_a_note_holds_nothing_up(self):
+        self.data['last_assistant_message'] = '**Drafted.**\n\n**Needs you:**\n1. Should I send it?\n'
+        for place in (common.state_dir(self.ws) / 'unchecked.c1', common.state_dir(self.ws) / 'hook-log.jsonl', common.config_dir() / 'sittings/c1',
+                      common.config_dir() / 'pinned/c1', common.config_dir() / 'areas'):
+            with self.subTest(place.name):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.unlink(missing_ok=True)
+                os.mkfifo(place)
+                self.addCleanup(place.unlink, missing_ok=True)
+                self.assertEqual(json.loads(self.fire('needs-you', seconds=8)[1])['decision'], 'block')
+                self.assertEqual(self.fire('gate', seconds=8), (0, '', ''))
+                place.unlink(missing_ok=True)
+
+    def test_the_block_stands_when_the_message_can_not_be_had(self):
+        self.data['last_assistant_message'] = '**Drafted.**\n\n**Needs you:**\n1. Should I send it?\n'
+        for told in ('time.sleep(60)', '1 / 0'):
+            said = json.loads(self.fire('needs-you', f'intime.told = lambda data: {told}', seconds=5)[1])
+            self.assertEqual((said['decision'], 'systemMessage' in said), ('block', False))
 
     def test_the_constant_lets_the_call_through_and_logs_it(self):
         self.assertEqual(self.fire('gate', STOPPED + LETS_THROUGH), (0, '', ''))
@@ -152,11 +209,28 @@ class ReadsWhatItNeeds(Case):
         self.assertIsNone(why)
         self.assertLess(count, 20)
 
-    def test_a_ledger_of_subjects_is_read_from_its_start_only(self):
-        self.fill({'ev': 'touch', 'subject': 'other'}, 2 * common.SUBJECT_BYTES // 2 ** 20)
-        said, count = self.parsed(lambda: hooks.subject_of(self.ws, self.sid))
-        self.assertEqual(said, 'refund-letter')
-        self.assertLess(count, common.SUBJECT_BYTES // 60)
+    def test_the_subject_is_found_wherever_it_stands(self):
+        start = self.ledger.read_bytes()
+        for before, after in ((0, 3), (3, 0), (2, 2)):
+            self.ledger.write_bytes(b'')
+            self.fill({'ev': 'touch', 'kind': 'card'}, before)
+            with self.ledger.open('ab') as f:
+                f.write(start)
+            self.fill({'ev': 'touch', 'kind': 'card'}, after)
+            said, count = self.parsed(lambda: hooks.subject_of(self.ws, self.sid))
+            self.assertEqual(said, 'refund-letter')
+            self.assertLess(count, 10)
+
+    def test_a_line_whose_id_was_taken_by_another_kind_counts_as_it_did(self):
+        approve = {'sid': self.sid, 'ts': '2026-02-01T00:00:00Z', 'ev': 'approve', 'gate': event.MERGE_GATE, 'key': 'R-1', 'by': 'Robin Vale', 'head': 'abc', 'event_id': 'e1'}
+        spend = {**approve, 'ev': 'spend', 'approval': 'e1', 'event_id': 'e2'}
+        note = lambda name: {'sid': self.sid, 'ts': '1', 'ev': 'note', 'event_id': name}
+        for rows, given in (([approve], 1), ([note('e1'), approve], 0), ([approve, spend], 0), ([approve, note('e2'), spend], 1), ([note('a b'), {**approve, 'event_id': 'a b'}], 0)):
+            with self.subTest(rows=[r['ev'] for r in rows]):
+                self.ledger.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+                self.assertEqual(bool(event.merge_yes(self.ws, 'R-1')), bool(given))
+        self.ledger.write_text(json.dumps(note('s')) + '\n' + json.dumps({'sid': self.sid, 'ts': '2', 'ev': 'start', 'subject': 'x', 'event_id': 's'}) + '\n')
+        self.assertEqual(hooks.subject_of(self.ws, self.sid), '')
 
     def test_the_subject_is_the_first_by_time_and_of_this_session_only(self):
         rows = [{'ts': '2026-01-02T00:00:00Z', 'ns': 1, 'sid': 'card-2', 'subject': 'late'}, {'ts': '2025-01-01T00:00:00Z', 'ns': 1, 'sid': 'another', 'subject': 'other'},
@@ -178,6 +252,20 @@ class ReadsWhatItNeeds(Case):
 
 class ReadsWhatItNeedsInFiles(ReadsWhatItNeeds):
     storage = 'files'
+
+    def test_its_own_ledger_counts_after_many_others(self):
+        for n in range(9):
+            (self.ledger.with_name(f'card-1{n}.jsonl')).write_text(json.dumps({'sid': f'card-1{n}', 'ts': '1', 'subject': 'other'}) + '\n')
+        self.ledger.rename(self.ledger.with_name('card-1x copy.jsonl'))
+        self.assertEqual(hooks.subject_of(self.ws, self.sid), 'refund-letter')
+
+    def test_a_file_removed_after_its_write_has_no_approver(self):
+        (self.ws / 'constitution.md').write_text('rules\n')
+        common.append(self.ws, self.sid, {'ev': 'approve', 'by': 'Robin Vale', 'proposal': 'p', 'text_sha': 'x', 'via': 'typed'})
+        common.append(self.ws, self.sid, {'ev': 'write', 'path': 'constitution.md', 'text': 'rules\n', 'approval': 'p', 'approval_sha': 'x'})
+        common.append(self.ws, self.sid, {'ev': 'remove', 'path': 'constitution.md'})
+        with mock.patch.object(approval, 'proof_problem', return_value=None):
+            self.assertIsNone(approval.approver(self.ws, 'constitution.md'))
 
     def test_a_control_file_keeps_its_approver(self):
         self.fill({'ev': 'touch', 'kind': 'card'}, 1)
