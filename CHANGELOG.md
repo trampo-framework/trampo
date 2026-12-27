@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-27
+
 ### Added
 
 - The card check works out how much security planning a card needs, from its `Touches` field (new, issue #436): `full`
@@ -26,8 +28,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - An open card that already has one of the four new words under `Touches` needs the `Mutation:` line as before, and now
   still needs it when the word is taken out later.
 - A new record gets the new table by itself, but your own `modes/card.md` does not change: take over its new
-  **Security level** point and the changed **Misuse table**, **Card check** and **Mutation proof** points. In the records
-  that are open, add the Area column and fill in the table.
+  **Security level** point and the changed **Misuse table**, **Card check** and **Mutation proof** points. In the
+  open records whose `Touches` names one of these areas, fill in the table, with the Area column where a row has to name
+  the area.
 
 ### Fixed
 

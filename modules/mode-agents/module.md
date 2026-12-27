@@ -1,6 +1,6 @@
 ---
 name: mode-agents
-version: 0.19.1
+version: 0.20.0
 depends:
   - core
   - planning
