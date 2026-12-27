@@ -2,6 +2,7 @@
 import fnmatch
 import os
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -18,12 +19,14 @@ BUDGET = 5
 FIXED_MAX = 20
 PUSH_TAKES = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
 PART = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
-WRITTEN = ('.md', '.rst', '.txt')
+CODE = ('.py', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.go', '.java', '.kt', '.cs', '.php')
+MOST_LINES, MOST_WIDE, RECORD_MOST = 20000, 300, 512 * 1024
+SEARCH_SECONDS, SEARCH_NEEDS = 0.3, 1.0
 # ponytail: common web frameworks only; upgrade path: a team setting for its own shapes
 ENDPOINT = re.compile(r'''(?x)
     @[\w.]+\.(?:get|post|put|patch|delete|route|websocket|api_route)\(\s*(?:$|["']["'/])
     | \b(?:add_api_route|include_router|add_url_rule|HandleFunc)\(
-    | \b(?:app|router|server|api|routes?)\.(?:get|post|put|patch|delete|all|use)\(\s*["'`]/
+    | \b(?:app|router|server|routes?)\.(?:get|post|put|patch|delete|all|use)\(\s*["'`]/
     | \b\w+\.(?:Get|Post|Put|Patch|Delete)\(\s*"/
     | \bRoute::(?:get|post|put|patch|delete|any|match)\(
     | \bexport\s+(?:async\s+)?(?:function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b
@@ -58,35 +61,61 @@ def is_test(path, names):
     return any(fnmatch.fnmatchcase(p.lower(), n.lower()) for p in parts for n in names)
 
 
-def added(deadline, repo, base, sha, names):
+def added(deadline, repo, base, sha, words, names, code):
     ok, diff = git(deadline, repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, sha)
     if not ok:
         raise Unread('git could not read the change')
-    rows, name, line = [], '', 0
+    words, places, name, line, kept = {w.lower() for w in words}, [], '', 0, False
     for row in diff.split('\n'):
         if row.startswith('+++ '):
             name = row[6:] if row.startswith('+++ b/') else ''
+            kept = name.lower().endswith(CODE)
         elif HUNK.match(row):
             line = int(HUNK.match(row).group(1))
         elif row.startswith('+') and name:
-            if not is_test(name, names):
-                rows.append((name, line, row[1:]))
+            if words & {p.lower() for p in PART.findall(row[1:])} and not is_test(name, names):
+                places.append(f'{name}:{line}')
+            if kept and len(code) <= MOST_LINES:
+                code.append((name, line, row[1:MOST_WIDE]))
             line += 1
-    return rows
+    return places
 
 
-def stubs(rows, words):
-    words = {w.lower() for w in words}
-    return [f'{name}:{line}' for name, line, text in rows if words & {p.lower() for p in PART.findall(text)}]
+def time_left(deadline):
+    # the alarm is the limit of a workspace's turn, and running into it refuses the push under block
+    return min(deadline - time.monotonic(), signal.getitimer(signal.ITIMER_REAL)[0] or BUDGET)
 
 
-def endpoints(rows):
-    return [f'{name}:{line}' for name, line, text in rows if not name.lower().endswith(WRITTEN) and ENDPOINT.search(text)]
+def endpoints(rows, names):
+    ends, places, tests = time.monotonic() + SEARCH_SECONDS, [], {}
+    for n, (name, line, text) in enumerate(rows[:MOST_LINES]):
+        if n % 200 == 0 and time.monotonic() > ends:
+            return places, False
+        if ENDPOINT.search(text) and not tests.setdefault(name, is_test(name, names)):
+            places.append(f'{name}:{line}')
+    return places, len(rows) <= MOST_LINES
 
 
 def names_endpoint(ws, subject):
     got = card_check.facts(ws, subject)
     return any(w in ('public-endpoint', 'signed-in-endpoint') for w in (got and got[0]) or ())
+
+
+def endpoint_lines(ws, subject, branch, short, code, deadline):
+    pushed, places, whole = f'Pushed {branch} at {short}', [], False
+    if not code:
+        return []
+    try:
+        record = Path(ws) / 'sessions' / subject / 'session.md'
+        if time_left(deadline) > SEARCH_NEEDS and not (record.is_file() and record.stat().st_size > RECORD_MOST):
+            if names_endpoint(ws, subject):
+                return []
+            places, whole = endpoints(code, settings(ws)[1])
+    except Exception as e:
+        common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
+    out = [f'{pushed} adding or changing endpoints in {len(places)} places: {", ".join(places[:PLACES])}. '
+           'The record names no endpoint under Touches.'] if places else []
+    return out + ([] if whole else [f'{pushed}: the search for endpoints did not finish. Look for them in the change by hand.'])
 
 
 def pushes(cmd, cwd):
@@ -149,6 +178,20 @@ def where(deadline, ws, repo):
     return 'own' if os.path.realpath(top) == os.path.realpath(ws) else 'repo'
 
 
+def note(ws, subject, rel, text, said):
+    f = Path(ws) / rel
+    for t in text:
+        if t in said:
+            continue
+        said.add(t)
+        if once(t) and f.is_file() and t in f.read_text(encoding='utf-8').splitlines():
+            continue
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open('a', encoding='utf-8') as fh:
+            fh.write(t + '\n')
+        common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
+
+
 def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
     # `cmds` are the forms one command is read in, so a push found in two of them counts once
     rel = f'sessions/{subject}/push-log.md'
@@ -156,7 +199,7 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
     refused = []
     if common.path_problem(ws, rel):
         return refused
-    found, said = {}, set()
+    found, said, later = {}, set(), []
     for cmd in cmds:
         try:
             read = pushes(cmd, cwd)
@@ -179,22 +222,14 @@ def run(ws, subject, cmds, cwd, deadline=None, mode='log'):
             try:
                 if unread:
                     raise unread
-                text += review(deadline, ws, subject, repo, remote, specs, mode=mode, refused=refused)
+                text += review(deadline, ws, subject, repo, remote, specs, mode=mode, refused=refused, later=later)
             except Exception as e:
                 if not isinstance(e, Unread):
                     common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
                 text.append(f'Pushed with no check read: {e if isinstance(e, Unread) else type(e).__name__}.')
-        for t in text:
-            f = Path(ws) / rel
-            if t in said:
-                continue
-            said.add(t)
-            if once(t) and f.is_file() and t in f.read_text(encoding='utf-8').splitlines():
-                continue
-            f.parent.mkdir(parents=True, exist_ok=True)
-            with f.open('a', encoding='utf-8') as fh:
-                fh.write(t + '\n')
-            common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
+        note(ws, subject, rel, text, said)
+    for branch, short, code in later:
+        note(ws, subject, rel, endpoint_lines(ws, subject, branch, short, code, deadline), said)
     return list(dict.fromkeys(refused))
 
 
@@ -236,7 +271,7 @@ def logged(problem, short):
     return first[0].lower() + first[1:]
 
 
-def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None):
+def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None, later=None):
     ok, top = git(deadline, repo, 'rev-parse', '--show-toplevel')
     if not ok:
         raise Unread('the push is not from a repository')
@@ -280,12 +315,10 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
         if unreviewed:
             out.append(f'Pushed {branch} at {short} with no self review on record.' if said.startswith('no self review')
                        else f'Pushed {branch} at {short}: {said}.')
-        rows = added(deadline, repo, base, sha, names)
-        found = stubs(rows, words)
-        if found:
-            out.append(f'Pushed {branch} at {short} adding stubs in {len(found)} places: {", ".join(found[:PLACES])}.')
-        found = endpoints(rows)
-        if found and not names_endpoint(ws, subject):
-            out.append(f'Pushed {branch} at {short} adding or changing endpoints in {len(found)} places: {", ".join(found[:PLACES])}. '
-                       'The record names no endpoint under Touches.')
+        code = []
+        stubs = added(deadline, repo, base, sha, words, names, code)
+        if stubs:
+            out.append(f'Pushed {branch} at {short} adding stubs in {len(stubs)} places: {", ".join(stubs[:PLACES])}.')
+        if later is not None:
+            later.append((branch, short, code))
     return out

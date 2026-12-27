@@ -13,7 +13,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   areas, and nothing for a card that touches none. `Touches` takes four new words: `sign-in`, `access`,
   `public-endpoint` and `signed-in-endpoint`. As with the other areas, a QA pass on such a card needs the `Mutation:` line.
 - A push that adds or changes an endpoint is written to the card's push log, with the places, when the card's `Touches`
-  field names no endpoint (new, issue #436). It refuses nothing.
+  field names no endpoint (new, issue #436). It refuses nothing, and it finds only part: known ways to declare one in common
+  web frameworks, on the line that declares it, in code files outside tests. A search cut short by time or size says so.
 
 ### Changed
 
