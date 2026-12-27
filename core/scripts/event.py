@@ -351,9 +351,10 @@ def open_session(ws, a):
         note = ' '.join(x for x in (f'resumes {last}' if last else '', a.note or '') if x) or None
         emit(ws, emit_args(sid=sid, kind=a.kind, ev='start', subject=a.subject, source=a.source, parent=a.parent, note=note, session=a.session))
         said = f'opened {sid} {a.kind}' + (f' (after {last})' if last else '')
-    f = active_file(ws, a.session)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(f'{sid} {a.kind}\n', encoding='utf-8')
+    mark = active_file(ws, a.session).name
+    if not common.keep_note(ws, mark, f'{sid} {a.kind}\n'):
+        sys.exit(f'{said}, but this session is not filed under it: .trampo/state/{mark} cannot be written. Look at what stands there, move it '
+                 'aside and run the same command again')
     if a.kind == 'card':
         card_check.snapshot(ws, a.subject)
     return said
@@ -570,7 +571,8 @@ def note_path(ws, call):
 
 def qa_note(ws, call, card):
     # before a tool call; qa_after, once it ended, compares and takes the note away
-    common.write_record(note_path(ws, call), json.dumps({'card': str(card), 'sha256': report_hash(ws, card)}))
+    text = json.dumps({'card': str(card), 'sha256': report_hash(ws, card)})
+    common.afterwards(lambda: common.write_record(note_path(ws, call), text))
 
 
 def qa_after(ws, call, agent, session):
@@ -1933,4 +1935,7 @@ def main(argv=None):
 
 if __name__ == '__main__':
     outlast_reader()
-    main()
+    try:
+        main()
+    except common.Unwritten as e:
+        sys.exit(f'event.py: {e.strerror}')

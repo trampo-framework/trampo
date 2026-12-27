@@ -331,7 +331,8 @@ def qa_verdicts(ws, since, until):
 def refusals(ws, since, until):
     got = {}
     try:
-        rows = (common.state_dir(ws) / 'hook-log.jsonl').read_text(encoding='utf-8').splitlines()
+        log = common.state_dir(ws) / 'hook-log.jsonl'
+        rows = log.read_text(encoding='utf-8').splitlines() if log.is_file() else []
     except OSError:
         rows = []
     for line in rows:

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -675,30 +676,24 @@ class ReleaseDays(unittest.TestCase):
         self.assertTrue([c for c in comments if 'release days' in c['text']], comments)
         self.assertTrue([n for n in run.slot_rows(self.ws, 'ask', 'sim-notes') if 'release days' in n['text']])
 
-    def plant(self, target):
-        state = self.ws / '.trampo' / 'state'
-        state.parent.mkdir(parents=True, exist_ok=True)
-        return state
-
-    def test_a_note_path_that_is_a_link_is_refused_and_the_file_it_points_at_is_left_alone(self):
-        victim = Path(self.tmp.name) / 'victim.txt'
+    def test_the_warning_is_kept_with_the_agents_files_and_never_in_the_state_folder(self):
+        victim, state = Path(self.tmp.name) / 'victim.txt', self.ws / '.trampo' / 'state'
         victim.write_text('precious\n')
-        state = self.plant(victim)
-        state.mkdir()
+        state.mkdir(parents=True, exist_ok=True)
         os.symlink(victim, state / 'release-note.txt')
-        with self.assertRaises(release_gate.Refused):
+        with mock.patch.object(run, 'slot_rows', wraps=run.slot_rows) as slot:
             self.sign(FRIDAY_NOON)
+        notes = [Path(c.args[-1]) for c in slot.call_args_list if c.args[1:3] == ('tracker', 'comment')]
+        self.assertEqual([n.parent for n in notes], [agent.kept(self.ws)])
+        self.assertIn('release days', notes[0].read_text())
         self.assertEqual(victim.read_text(), 'precious\n')
-        self.assertIsNone(release_gate.load(self.ws, self.item)['signature'])
 
-    def test_a_note_folder_that_is_a_link_is_refused_and_nothing_is_written_through_it(self):
-        outside = Path(self.tmp.name) / 'outside'
-        outside.mkdir()
-        state = self.plant(outside)
-        os.symlink(outside, state)
+    def test_a_warning_that_cannot_be_written_refuses_the_signature(self):
+        (self.ws / '.trampo').mkdir(exist_ok=True)
+        (self.ws / '.trampo' / 'agents').write_text('')
         with self.assertRaises(release_gate.Refused):
             self.sign(FRIDAY_NOON)
-        self.assertEqual(list(outside.iterdir()), [])
+        self.assertIsNone(release_gate.load(self.ws, self.item)['signature'])
 
     def test_a_signature_inside_posts_no_warning_anywhere(self):
         self.sign(TUESDAY_NOON)

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -28,30 +29,26 @@ class NoteFile(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_a_note_path_that_is_a_link_is_refused_and_its_target_is_left_alone(self):
+    def test_a_note_is_kept_with_the_agents_files_and_never_in_the_state_folder(self):
         import os
         state = self.ws / '.trampo' / 'state'
         state.mkdir(parents=True)
         os.symlink(self.victim, state / 'colours-note.txt')
-        with self.assertRaises(colours.Refused):
-            colours.posted(self.ws, 'W-1', 'a note')
+        with mock.patch.object(run, 'slot_rows', return_value=[]) as slot:
+            self.assertTrue(colours.posted(self.ws, 'W-1', 'a note'))
+        note = Path(slot.call_args.args[-1])
+        self.assertEqual((note.parent, note.read_text()), (agent.kept(self.ws), 'a note\n'))
         self.assertEqual(self.victim.read_text(), 'precious\n')
 
-    def test_a_note_folder_that_is_a_link_is_refused(self):
-        import os
-        outside = Path(self.tmp.name) / 'outside'
-        outside.mkdir()
-        (self.ws / '.trampo').mkdir()
-        os.symlink(outside, self.ws / '.trampo' / 'state')
+    def test_a_note_that_cannot_be_written_is_refused(self):
+        (self.ws / '.trampo').mkdir(exist_ok=True)
+        (self.ws / '.trampo' / 'agents').write_text('')
         with self.assertRaises(colours.Refused):
             colours.posted(self.ws, 'W-1', 'a note')
-        self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_sweep_says_the_refusal_for_the_item_and_goes_on(self):
-        import os
-        state = self.ws / '.trampo' / 'state'
-        state.mkdir(parents=True)
-        os.symlink(self.victim, state / 'colours-note.txt')
+        (self.ws / '.trampo').mkdir(exist_ok=True)
+        (self.ws / '.trampo' / 'agents').write_text('')
         mocked(self.ws)
         (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'colours:\n  live: on\n  questions:\n    - q1 | green | green | Is it small?\n')
         d = Path(self.tmp.name) / 'a'
@@ -61,7 +58,6 @@ class NoteFile(unittest.TestCase):
         run.slot_rows(self.ws, 'tracker', 'create', str(draft))
         said = colours.sweep(self.ws, d)
         self.assertTrue([l for l in said if 'refused' in l], said)
-        self.assertEqual(self.victim.read_text(), 'precious\n')
 
 
 class Records(unittest.TestCase):

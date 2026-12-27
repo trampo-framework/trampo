@@ -503,6 +503,8 @@ def main(argv=None, use=None):
     if name == 'code-host' and call[0] == 'merge':
         why, given, head = merge_check(ws, call[1:], use)
         spending = (given, head)
+        lost = given and not why and common.ledger_refusal(ws, given['sid'])
+        why = why or lost and f'{lost}. Nothing was merged'
     fetching, to_run = name == 'tracker' and call[0] == 'fetch', list(call)
     if spending and not why:
         to_run.append(spending[1])
@@ -551,7 +553,10 @@ def main(argv=None, use=None):
         return 2
     if spending and r.returncode == 0:
         import event
-        use.done() if use else event.spend_merge_yes(ws, *spending)
+        try:
+            use.done() if use else event.spend_merge_yes(ws, *spending)
+        except (OSError, SystemExit) as e:
+            print(f'the merge was made, and its yes is not on record as used: {shown(getattr(e, "strerror", None) or e, 500)}', file=sys.stderr)
     said, unranked = r.stdout, set()
     if fetching:
         row, why = fetched_row(ws, call[1:]) if r.returncode == 0 else (None, None)
