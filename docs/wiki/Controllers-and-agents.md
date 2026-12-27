@@ -14,7 +14,7 @@ flowchart TD
   owner["Owner"] -->|"gives the word to go"| controller["Controller<br/>a session of kind run"]
   controller --> readiness["Readiness<br/>every question asked once"]
   readiness -->|"Verdict: READY"| controller
-  controller -->|"prints a start command"| person["Person types it"]
+  controller -->|"prints a start command"| person["The controller or the person types it,<br/>as chosen at readiness"]
   person --> w1["Worker, item 1<br/>own worktree and branch"]
   person --> w2["Worker, item 2<br/>own worktree and branch"]
   w1 -->|"writes"| report["Worker reports<br/>one report file per item"]

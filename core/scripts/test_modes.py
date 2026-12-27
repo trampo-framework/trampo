@@ -16,6 +16,7 @@ import common  # noqa: E402
 import approval  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
+import hooks  # noqa: E402
 import reader  # noqa: E402
 import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
@@ -148,9 +149,24 @@ class Readiness(unittest.TestCase):
         for name, text in (('row', row), ('ask', ask), ('mode', mode)):
             for said in ('allow the start of workers', 'their own settings', 'type each start line themselves'):
                 self.assertIn(said, text, name)
-        for said in ('**Who starts the workers.**', 'Recommended: a', 'With no answer it is b', 'No session changes that setting',
-                     'is not asked again', 'on that machine'):
+        for said in ('**Who starts the workers.**', 'No session changes that setting', 'is not asked again',
+                     'Write "a" as the answer only once the person says that the setting is in place; until then the question '
+                     'stays open and holds every item.',
+                     "It is settled by an answer in this run's record, or by a kept decision for the person whose machine starts "
+                     'the workers, on that machine only.',
+                     '`## Who starts the workers: <person>, <machine> (<date>)`', 'is an entry of its own and replaces nothing'):
             self.assertIn(said, ask)
+        self.assertIn('When the person chose at readiness to type the start lines, or the runtime refuses yours, give them the printed '
+                      'command to type at their own terminal: never change their settings, and never try another form of the line.', mode)
+
+    def test_the_question_who_starts_the_workers_is_short_and_plain(self):
+        lines = [l[2:] for l in (ROOT / 'core/skills/readiness/SKILL.md').read_text().splitlines() if l.startswith('> ')]
+        self.assertLessEqual(len(lines), 6)
+        question = ' '.join(lines)
+        for said in ('a: I do.', 'b: You do.', '`.claude/settings.local.json`', 'I recommend a, because otherwise every start waits for you',
+                     'With no answer it is b'):
+            self.assertIn(said, question)
+        self.assertNotRegex(question, r'(?i)\b(gate|dispatch)')
 
     def test_each_decision_put_to_the_owner_carries_a_worked_example_and_the_ask_stays_one_list(self):
         ask = self.section('One ask')
@@ -439,9 +455,37 @@ class HardenedSeeds(unittest.TestCase):
                           ('docs/wiki/Adopting-it.md', 'One-time steps before a background worker can start')):
             text = self.section(rel, head)
             for said in ('allow the start of workers', 'in your own settings', 'type each start line yourself',
-                         'No session changes this setting for you', 'nothing wider'):
+                         'No session changes this setting for you', 'nothing wider',
+                         'belongs in `.claude/settings.local.json`', 'Keep it out of git'):
                 self.assertIn(said, text, rel)
             self.assertNotIn('Bash(', text, rel)
+
+    def test_what_the_texts_say_the_gate_refuses_of_a_background_start_is_what_it_refuses(self):
+        claim = ('With `gate: block`, Trampo refuses a background start typed plainly in a session of this workspace when dispatch did not '
+                 'print it. It does not see one inside `bash -c`, `eval`, a script or a variable, nor `claude -p`, and it stops nothing '
+                 'outside the workspace or with `gate: log` or `gate: off`.')
+        for rel in ('core/skills/readiness/SKILL.md', 'docs/agents.md', 'docs/wiki/Adopting-it.md', 'docs/decisions.md'):
+            text = ' '.join((ROOT / rel).read_text().split())
+            self.assertIn(claim, text, rel)
+            self.assertNotRegex(text, 'gate still refuses (every|any|a) start', rel)
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, elsewhere = Path(tmp) / 'ws', Path(tmp) / 'elsewhere'
+            ws.mkdir()
+            elsewhere.mkdir()
+
+            def refused(command, cwd=ws, mode='block'):
+                (ws / 'workspace.yaml').write_text(f'storage: files\napprovers:\n  - Someone Else\nhooks:\n  gate: {mode}\n')
+                return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd), 'session_id': 'c1'})
+            start = 'claude --bg "go"'
+            self.assertIn('without the line `run.py dispatch` printed', refused(start) or '')
+            for passed in ("bash -c 'claude --bg go'", "eval 'claude --bg go'", 'sh start.sh', 'c=claude; $c --bg go', 'claude -p go'):
+                self.assertIsNone(refused(passed), passed)
+            for mode in ('log', 'off'):
+                self.assertIsNone(refused(start, mode=mode), mode)
+            self.assertIsNone(refused(start, cwd=elsewhere))
+
+    def test_the_file_for_the_start_permission_is_a_control_file(self):
+        self.assertIn('.claude/settings.local.json', approval.CONTROL_FILES)
 
     def test_only_a_worker_that_starts_in_bypass_mode_is_asked_for_the_bypass_notice(self):
         steps = self.section('docs/agents.md', '7. The findings agent')

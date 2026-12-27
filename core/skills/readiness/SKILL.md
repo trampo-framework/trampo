@@ -79,16 +79,24 @@ fine"). An unattended session never uses a blocking question tool: it posts the 
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.
 
 **Who starts the workers.** Before a run, unless it is settled, this is one of the questions, in these words with the
-run's own items: "May I start the workers of this run myself? a: yes, and before the run you allow the start of workers,
-and nothing more, in your own settings; W-1 and W-2 then start as soon as each is free. b: no, I give you each start
-line and you type it at your own terminal; W-2 then waits until you have. Recommended: a, since the gate still refuses
-every start that dispatch did not print. With no answer it is b, because only you can change that setting."
+run's own items:
 
-So they either allow the start of workers in their own settings or type each start line themselves. No session changes that setting,
-offers to, or shows a rule that opens more than the start of workers: point to step 5 of the one-time steps in
-`docs/agents.md`. Write "a" as the answer only once the person says that the setting is in place; until then the question
-stays open and holds every item. It is settled by an answer in this run's record, or by a kept decision that names the
-person whose machine starts the workers, for runs on that machine only. A settled one is not asked again.
+> Each item of this run is done by a background worker, and somebody has to start each one. Who does that?
+> a: I do. Before the run you allow it once, in your own settings for this workspace (the file `.claude/settings.local.json`;
+> I show you where, and only you change it). W-1 and W-2 then start as soon as it is their turn.
+> b: You do. I give you one line for each worker and you paste it into your terminal. W-2 waits until you have.
+> I recommend a, because otherwise every start waits for you. With no answer it is b, because I can't allow it for you.
+
+So they either allow the start of workers in their own settings or type each start line themselves. No session changes
+that setting, offers to, or shows a rule that opens more than the start of workers: point to step 5 of the one-time
+steps in `docs/agents.md`. Write "a" as the answer only once the person says that the setting is in place; until then the
+question stays open and holds every item. It is settled by an answer in this run's record, or by a kept decision for the
+person whose machine starts the workers, on that machine only. A settled one is not asked again. Keep it under a heading
+that names both, `## Who starts the workers: <person>, <machine> (<date>)`: another person's answer, or one for another
+machine, is an entry of its own and replaces nothing.
+With `gate: block`, Trampo refuses a background start typed plainly in a session of this workspace when dispatch did
+not print it. It does not see one inside `bash -c`, `eval`, a script or a variable, nor `claude -p`, and it stops
+nothing outside the workspace or with `gate: log` or `gate: off`.
 
 Then keep the person's own answers in `memory/shared/decisions.md`, in the form its head shows, for the next run.
 

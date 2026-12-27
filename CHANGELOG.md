@@ -25,9 +25,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - Readiness asks before a run who starts its workers, since the runtime may refuse a session that types the start line:
-  the person allows the start of workers in their own settings, or types each start line themselves (new). It is asked
-  once, with a recommended answer, and no session changes that setting. It is the fifth one-time step in
-  `docs/agents.md` (issue #462).
+  the person allows the start of workers in their own settings for the workspace, or types each start line themselves
+  (new). It is asked once for each person and machine, with a recommended answer, and no session changes that setting.
+  It is the fifth one-time step in `docs/agents.md` (issue #462).
   **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says on who starts the workers into your
   `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
 
