@@ -6,6 +6,24 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `run.py write` drafts the validation sheet of an item that reaches Ready before it saves the batch, and puts it in place after
+  the save. When `sessions/<item>/validation.md` or its folder is a link, or can't be written, the batch is refused with the
+  file's name, nothing of it is saved, and a sheet someone edited stays as it was.
+- What a hook answers no longer depends on its own notes. Whatever stands in place of a note in `.trampo/state/`, the hook
+  log or the push log, a refusal is given as before, and a pipe there is not waited on. The gate, the push check and the checks at the
+  end of a turn write their logs once the answer is known, and leave out what isn't written within a second.
+- A hook log, push log, `touch.log` or `trampo-session-sync.log` that is a link, has a second hard link or can't be opened stays as it is and
+  takes no new line. What runs beside the session, such as the sync at its start, still runs.
+- A ledger that has a second hard link gets a file of its own with all its lines, and the other name is left as it is. A hook spends at
+  most two seconds on this for all ledgers together. After that the line is not recorded.
+  A yes that can't be recorded opens nothing, and a merge on a yes is refused before it is made when the ledger takes no line. The
+  message names the ledger and what to do.
+- `sync.py` removes a file, or sets a draft aside, only in the file's own folder. The notes on a colour and on a signature outside release
+  days are kept in `.trampo/agents/`, where no worker can change them before they are posted.
+  **Upgrade:** nothing to do. A push check on `block` now also refuses where the push log can't be kept, as when `sessions` is a link.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

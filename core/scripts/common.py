@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+import contextlib
+import errno
+import fcntl
 import json
 import os
 import re
@@ -580,13 +583,13 @@ def read_record(path, cap=None):
         return None
 
 
-def write_record(path, text):
+def write_record(path, text, mode=0o600):
     # a new file, so a link in its place is replaced and not written through
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
             fh.write(text)
         os.replace(tmp, path)
@@ -599,16 +602,147 @@ def write_record(path, text):
         return False
 
 
+def keep_note(ws, name, text):
+    # False when it can't be written, never an error: a check must not end on its own bookkeeping
+    return write_record(state_dir(ws) / name, text, 0o666)
+
+
+HEAL_PIECE, HEAL_TAIL, APPEND_TRIES = 2 ** 20, 2 ** 20, 5
+# seconds: all ledgers one process gives a file of their own share them, so that a hook ends in its time
+HEAL_LEFT = 2.0
+
+
+def one_name(path):
+    # a second name may be another file of the machine, so the text moves to a new file and that name is left alone
+    global HEAL_LEFT
+    began = time.monotonic()
+    until = began + HEAL_LEFT
+
+    def in_time():
+        if time.monotonic() >= until:
+            raise OSError(errno.ETIMEDOUT, 'it has a second name, and there was no time to give it a file of its own', str(path))
+
+    def pieces():
+        while piece := held.read(HEAL_PIECE):
+            in_time()
+            yield piece
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb', buffering=0) as held:
+            while True:
+                in_time()
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(.02)
+                except OSError:
+                    # a file system without locks
+                    break
+            st = os.fstat(held.fileno())
+            if st.st_nlink <= 1 or not same_file(path, st):
+                return
+            new = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+            try:
+                with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as out:
+                    out.writelines(pieces())
+                    os.fchmod(out.fileno(), st.st_mode & 0o777)
+                os.replace(new, path)
+            finally:
+                new.unlink(missing_ok=True)
+            # a session that had the file open may have added a line since it was read
+            late = b''.join(pieces())
+    finally:
+        HEAL_LEFT -= time.monotonic() - began
+    if late:
+        append_line(path, late)
+
+
+def same_file(path, st):
+    try:
+        now = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return (now.st_dev, now.st_ino) == (st.st_dev, st.st_ino)
+
+
+def plain_file(path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666), 'ab', buffering=0)
+    if stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+        return fh
+    fh.close()
+    raise OSError(errno.EINVAL, 'it is not a plain file', str(path))
+
+
+def second_name(fh):
+    # some shared folders report 0 names for every file
+    return os.fstat(fh.fileno()).st_nlink > 1
+
+
+def log_file(path):
+    fh = plain_file(path)
+    if not second_name(fh):
+        return fh
+    fh.close()
+    raise OSError(errno.EMLINK, 'it has a second name', str(path))
+
+
+def appendable(path):
+    for _ in range(APPEND_TRIES):
+        fh = plain_file(path)
+        if not second_name(fh):
+            return fh
+        fh.close()
+        one_name(Path(path))
+    raise OSError(errno.EBUSY, 'it keeps getting a second name', str(path))
+
+
+def add(fh, path, line):
+    done = fh.write(line)
+    if done != len(line):
+        end = fh.tell()
+        # a line another session added since then stays
+        if fh.seek(0, os.SEEK_END) == end:
+            fh.truncate(end - done)
+        raise OSError(errno.ENOSPC, 'it took only part of a line: is the disk full?', str(path))
+
+
+def log_line(path, line):
+    # no wait and no copy: a log that can't take the line goes without it
+    with contextlib.suppress(OSError), log_file(path) as fh:
+        add(fh, path, line)
+
+
+def ends_with(path, line):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as fh:
+            size = os.fstat(fh.fileno()).st_size
+            fh.seek(max(0, size - HEAL_TAIL - len(line)))
+            return line in fh.read(HEAL_TAIL + len(line))
+    except FileNotFoundError:
+        return False
+
+
+def append_line(path, line):
+    for _ in range(APPEND_TRIES):
+        with appendable(path) as fh:
+            add(fh, path, line)
+            if same_file(path, os.fstat(fh.fileno())):
+                return
+        # another call may have replaced the file meanwhile, or this file system numbers a file anew at each look
+        if ends_with(path, line):
+            return
+    raise OSError(errno.EBUSY, 'it keeps being replaced', str(path))
+
+
 def active(ws, session=None):
     # one file per assistant session, so two in one checkout never file each other's prompts
     if os.environ.get('TRAMPO_SID'):
         return os.environ['TRAMPO_SID'], None
     own = [f'active-sid.{session}'] if session and SID_RE.fullmatch(str(session)) else []
     for name in [*own, 'active-sid']:
-        try:
-            sid, _, kind = (state_dir(ws) / name).read_text(encoding='utf-8').strip().partition(' ')
-        except OSError:
-            continue
+        sid, _, kind = (read_record(state_dir(ws) / name) or '').strip().partition(' ')
         if sid:
             return sid, kind.strip() or None
     return None
@@ -719,6 +853,26 @@ def session_events(ws, sid):
     return session_ledger(ws, sid)[0]
 
 
+class Unwritten(OSError):
+    pass
+
+
+def ledger_unwritten(ws, sid, e):
+    return Unwritten(e.errno, f'the ledger telemetry/events/{sid}.jsonl takes no new line ({e.strerror or e}), so nothing was recorded. A person '
+                     'makes it a plain file this account can write, with all its lines, and then this can run again')
+
+
+def ledger_refusal(ws, sid):
+    # before an act that can't be taken back, and that has to be on record afterwards
+    try:
+        why = path_problem(ws, f'telemetry/events/{sid}.jsonl')
+        if not why:
+            appendable(Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl').close()
+        return why
+    except OSError as e:
+        return ledger_unwritten(ws, sid, e).strerror
+
+
 def append(ws, sid, event, ts=None):
     if not valid_sid(sid):
         raise SystemExit(f'a sid is a file name: letters, digits, _ . - only, got {sid!r}')
@@ -728,22 +882,23 @@ def append(ws, sid, event, ts=None):
     why = path_problem(ws, f'telemetry/events/{sid}.jsonl')
     if why:
         raise SystemExit(why)
-    path = Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = (json.dumps(event, ensure_ascii=False) + '\n').encode('utf-8')
-    with path.open('ab', buffering=0) as fh:
-        done = fh.write(line)
-        if done != len(line):
-            end = fh.tell()
-            # a line another session added since then stays
-            if fh.seek(0, os.SEEK_END) == end:
-                fh.truncate(end - done)
-            raise OSError(f'{path.name} took only part of a line: is the disk full?')
+    try:
+        append_line(Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl', (json.dumps(event, ensure_ascii=False) + '\n').encode('utf-8'))
+    except OSError as e:
+        raise ledger_unwritten(ws, sid, e) from e
     return event
 
 
 # the checks already logged for a call the gate reads twice, or None
 LOGGED = None
+
+
+# what a check writes once its answer is known, or None where each is written at once
+LATER = None
+
+
+def afterwards(write):
+    write() if LATER is None else LATER.append(write)
 
 
 def hook_log(ws, row):
@@ -752,12 +907,8 @@ def hook_log(ws, row):
         if check in LOGGED:
             return
         LOGGED.add(check)
-    try:
-        state_dir(ws).mkdir(parents=True, exist_ok=True)
-        with (state_dir(ws) / 'hook-log.jsonl').open('a', encoding='utf-8') as fh:
-            fh.write(json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n')
-    except OSError:
-        pass
+    line = json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n'
+    afterwards(lambda: log_line(state_dir(ws) / 'hook-log.jsonl', line.encode('utf-8')))
 
 
 def hook_mode(ws, name, default='block'):

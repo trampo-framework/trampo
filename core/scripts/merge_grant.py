@@ -234,8 +234,8 @@ def controller(run):
     if not SID_RE.fullmatch(session):
         return None, 'no assistant session makes this call'
     try:
-        sid = (common.state_dir(run.ws) / f'active-sid.{session}').read_text(encoding='utf-8').split()[0]
-    except (OSError, ValueError, IndexError):
+        sid = (common.read_record(common.state_dir(run.ws) / f'active-sid.{session}') or '').split()[0]
+    except IndexError:
         return None, 'this session holds no ledger open'
     events, items = ledger(run.ws), set(run.ledger())
     mine = [e for e in events if e.get('sid') == sid]

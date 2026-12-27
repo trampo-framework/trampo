@@ -85,6 +85,7 @@ import tempfile
 import textwrap
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1177,7 +1178,7 @@ def gates_seen(ws, item, worker=None):
     seen, unseen = 'gate hook seen in its session', 'gate hook not seen in its session'
     sids = {e.get('sid') for e in common.load_events(ws)[0] if e.get('ev') == 'start' and e.get('subject') == item}
     for f in common.state_dir(ws).glob('filed.*'):
-        if sids & set(f.read_text(encoding='utf-8').split()):
+        if sids & set((common.read_record(f) or '').split()):
             return seen
     if any((common.state_dir(ws) / f'gated.{session}').exists() for session in marked(ws, item)):
         return seen
@@ -2200,28 +2201,65 @@ def write(run, batch):
     given = batch.get('records') if isinstance(batch, dict) else None
     gone = any(isinstance(r, dict) and isinstance(r.get('set'), dict) and names_gone(r['set']) for r in (given if isinstance(given, list) else ()))
     looked, skipped = sessions_now() if gone else None, []
-    with run.writing():
+    with run.writing(), contextlib.ExitStack() as stack:
         before, new = run.moves(), apply(run, batch, skipped, looked)
+        phases = {item: to for _, item, _, to, _ in moves_of('\n'.join(new[1]))}
+        ready = dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] == 'Ready')
+        # drafted before the save, so that a sheet that cannot be written refuses the batch, and put in place after it
+        sheets = [(item, draft_sheet(stack, run, item, new[0].get(item, {}))) for item in ready if phases.get(item) == 'Owner review']
         if not run.save(*new, str(batch['message'])):
             if any(run.text(name) != text for name, text in run.render(*new).items()):
                 raise Refused('the commit was refused, and another call has written the files since: read them with run.py state and '
                               'write again what is missing')
             raise Refused('the files were written but the commit was refused: commit them by path')
         after = run.moves()
-        for r in batch['records']:
-            if r.get('op') == 'move' and r['to'] == 'Ready' and run.phases().get(str(r['item'])) == 'Owner review':
-                write_sheet(run, str(r['item']))
+        for item, (drafted, fd) in sheets:
+            place_sheet(run, item, drafted, fd)
     return skipped, batched(before, after)
 
 
-def write_sheet(run, item):
-    f = run.ws / 'sessions' / item / 'validation.md'
-    if not ITEM_ID.fullmatch(item) or (run.ws / 'sessions').resolve() not in f.resolve().parents:
+SHEET = 'validation.md'
+
+
+def draft_sheet(stack, run, item, row):
+    if not ITEM_ID.fullmatch(item):
         raise Refused(f'{shown(item, 60)!r} is not an item name, so no sheet is written for it')
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(validation_sheet(run.ws, item, run.ledger().get(item, {})), encoding='utf-8')
+    drafted = f'.{SHEET}.{uuid.uuid4().hex}.tmp'
+    try:
+        fd = walked(os.path.realpath(run.ws / 'sessions'), (item,), make=True)
+        stack.callback(os.close, fd)
+        try:
+            with os.fdopen(os.open(SHEET, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), 'ab') as there:
+                st = os.fstat(there.fileno())
+        except FileNotFoundError:
+            st = None
+        if st and not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
+            raise OSError('it is not a plain file with one name')
+        with os.fdopen(os.open(drafted, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'w', encoding='utf-8') as out:
+            stack.callback(undraft, drafted, fd)
+            out.write(validation_sheet(run.ws, item, row))
+            if st:
+                os.fchmod(out.fileno(), st.st_mode & 0o777)
+    except OSError as e:
+        raise Refused(f'sessions/{item}/{SHEET} cannot be written ({e.strerror or e}), so nothing of this batch is saved: sessions/{item} must be a plain '
+                      'folder, and the file in it missing or a plain writable file with one name, no link. Look at what stands there, '
+                      'move it aside and write the batch again') from None
+    return drafted, fd
+
+
+def undraft(drafted, fd):
+    with contextlib.suppress(OSError):
+        os.unlink(drafted, dir_fd=fd)
+
+
+def place_sheet(run, item, drafted, fd):
+    rel = f'sessions/{item}/{SHEET}'
+    try:
+        os.replace(drafted, SHEET, src_dir_fd=fd, dst_dir_fd=fd)
+    except OSError as e:
+        print(f'run: the batch is saved, but {rel} could not be written ({e.strerror or e}): look at what stands there', file=sys.stderr)
+        return
     if common.storage_of(run.ws) == 'git':
-        rel = str(f.relative_to(run.ws))
         common.git(run.ws, 'add', '--', rel)
         common.git(run.ws, 'commit', '-q', '-m', f'run {run.name}: {item} validation sheet', '--', rel)
 
@@ -2514,8 +2552,7 @@ def record_spawns(run, items, closing=False):
 def write_spawns(run, items, closing, out):
     import event
     here, home, listing = claims.copy_of(run.ws), runtime.config_home(), functools.cache(runtime.listing)
-    common.state_dir(run.ws).mkdir(parents=True, exist_ok=True)
-    with (common.state_dir(run.ws) / 'spawns.lock').open('a') as lock:
+    with common.plain_file(common.state_dir(run.ws) / 'spawns.lock') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         events = common.whole_ledger(run.ws)
         opened = [e for e in events if (e.get('ev'), e.get('kind'), e.get('subject')) == ('start', 'run', run.name)]
@@ -2782,8 +2819,8 @@ def worker_stops(ws, items, since):
     out = []
     for item in items:
         try:
-            mark = json.loads((common.state_dir(ws) / f'worker-stop.{item}').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            mark = json.loads(common.read_record(common.state_dir(ws) / f'worker-stop.{item}') or '')
+        except (ValueError, RecursionError):
             continue
         if not (isinstance(mark, dict) and isinstance(mark.get('at'), str) and STAMP.fullmatch(mark['at'])
                 and isinstance(mark.get('session', ''), str) and SESSION_ID.fullmatch(mark.get('session', ''))):
@@ -2970,6 +3007,9 @@ def main(argv=None):
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
     except Refused as e:
         print(f'run: {e}', file=sys.stderr)
+        return 1
+    except common.Unwritten as e:
+        print(f'run: {e.strerror}', file=sys.stderr)
         return 1
     except OSError as e:
         if a.cmd != 'confirm':
