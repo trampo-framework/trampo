@@ -30,7 +30,7 @@ Then prove each capability the work needs with a check that reads and never writ
 | Every principal can take every action the work takes | permissions simulated as the runtime principal, one action at a time, with any organisation-wide policy read |
 | A resource, a repository or a host exists and answers | the read, list or describe call for it, or its status code |
 | The tracker | whose identity it acts as, and which moves the item allows |
-| A background worker can start (a run, an agent) | the runtime has trusted the workspace folder, each code repository and the folder new worktrees are made in, and accepted the permission-mode notice (`docs/agents.md`, the one-time steps); a missing one is a question now, with the command the person runs, not a blocker at the first dispatch |
+| A background worker can start (a run, an agent) | the runtime has trusted the workspace folder, each code repository and the folder new worktrees are made in, and accepted the permission-mode notice (`docs/agents.md`, the one-time steps); a missing one is a question now, with the command the person runs, not a blocker at the first dispatch. For a run, the person has also chosen who starts the workers, since the runtime may refuse a session that types the start line: they allow the start of workers in their own settings, or type each start line themselves. Not settled, it is a question in the one ask (step 4) |
 | A worker's cloud or service credentials | the probes under `run: probe_must_pass` exit 0 and those under `run: probe_must_fail` exit non-zero, run with `run: credential_env`; dispatch runs them again before every start |
 | Each tool a run's worker uses (a build, a test runner, a deploy or browser command) | one line per tool under `## Probes` in the run's readiness record, `- <item>: <command>`; `run.py probe <item> --worktree <dir>` runs each under that item's worker sandbox and prints every failure as one numbered list with the setting that would fix it. Those lines go in the one ask, before any dispatch; a probe that could not run is a gate, never a pass |
 | The hosts each item's work dials | each is listed under `run: allowed_domains` in `workspace.yaml`, and the health check names no wildcard and no host on `run: forbidden_domains` |
@@ -77,6 +77,28 @@ the defaults that apply unless the owner objects, then the gates: for each gated
 done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it. The owner may answer tersely ("1 yes, 3 b, rest
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.
+
+**Who starts the workers.** Before a run, unless it is settled, this is one of the questions, in these words with the
+run's own items:
+
+> Each item of this run is done by a background worker, and somebody has to start each one. Who does that?
+> a: I do. Before the run you allow it once, in your own settings for this workspace (the file `.claude/settings.local.json`;
+> I show you where, and only you change it). W-1 and W-2 then start as soon as it is their turn.
+> b: You do. I give you one line for each worker and you paste it into your terminal. W-2 waits until you have.
+> I recommend a, because otherwise every start waits for you. With no answer it is b, because I can't allow it for you.
+
+So they either allow the start of workers in their own settings or type each start line themselves. No session changes
+that setting, offers to, or shows a rule that opens more than the start of workers: point to step 5 of the one-time
+steps in `docs/agents.md`. Write "a" as the answer only once the person says that the setting is in place; until then the
+question stays open and holds every item. It is settled by an answer in this run's record, or by a kept decision for the
+person whose machine starts the workers, on that machine only. A settled one is not asked again. Keep it under a heading
+that names both, `## Who starts the workers: <person>, <machine> (<date>)`: another person's answer, or one for another
+machine, is an entry of its own and replaces nothing.
+With `storage: files` everyone works in one folder, so the setting would hold for every person: only b applies there, so
+leave out a and the recommendation, and ask whether they will type the lines.
+With `gate: block`, Trampo refuses a background start typed plainly in a session of this workspace when dispatch did
+not print it. It does not see one inside `bash -c`, `eval`, a script or a variable, nor `claude -p`, and it stops
+nothing outside the workspace or with `gate: log` or `gate: off`.
 
 Then keep the person's own answers in `memory/shared/decisions.md`, in the form its head shows, for the next run.
 

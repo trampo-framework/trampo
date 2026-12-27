@@ -16,6 +16,8 @@ import common  # noqa: E402
 import approval  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
+import hooks  # noqa: E402
+import reader  # noqa: E402
 import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
 
@@ -138,6 +140,37 @@ class Readiness(unittest.TestCase):
         found = re.search(rf'(?ms)^## [^\n]*{head}[^\n]*$(.*?)(?=^## |\Z)', text)
         self.assertIsNotNone(found, f'the readiness skill has no section on {head}')
         return ' '.join(found.group(1).split())
+
+    def test_the_person_is_asked_once_before_a_run_who_starts_the_workers(self):
+        row = next(l for l in (ROOT / 'core/skills/readiness/SKILL.md').read_text().splitlines()
+                   if l.startswith('| A background worker can start'))
+        ask = self.section('One ask')
+        mode = ' '.join((ROOT / 'modules/mode-run/seeds/modes/run.md').read_text().split())
+        for name, text in (('row', row), ('ask', ask), ('mode', mode)):
+            for said in ('allow the start of workers', 'their own settings', 'type each start line themselves'):
+                self.assertIn(said, text, name)
+        for said in ('**Who starts the workers.**', 'No session changes that setting', 'is not asked again',
+                     'Write "a" as the answer only once the person says that the setting is in place; until then the question '
+                     'stays open and holds every item.',
+                     "It is settled by an answer in this run's record, or by a kept decision for the person whose machine starts "
+                     'the workers, on that machine only.',
+                     '`## Who starts the workers: <person>, <machine> (<date>)`', 'is an entry of its own and replaces nothing'):
+            self.assertIn(said, ask)
+        one_folder = 'With `storage: files` everyone works in one folder, so the setting would hold for every person: '
+        self.assertIn(one_folder + 'only b applies there, so leave out a and the recommendation', ask)
+        self.assertIn(one_folder + 'there the person types each line.', mode)
+        self.assertIn('person["The controller or the person types it,', (ROOT / 'docs/wiki/Controllers-and-agents.md').read_text())
+        self.assertIn('When the person chose at readiness to type the start lines, or the runtime refuses yours, give them the printed '
+                      'command to type at their own terminal: never change their settings, and never try another form of the line.', mode)
+
+    def test_the_question_who_starts_the_workers_is_short_and_plain(self):
+        lines = [l[2:] for l in (ROOT / 'core/skills/readiness/SKILL.md').read_text().splitlines() if l.startswith('> ')]
+        self.assertLessEqual(len(lines), 6)
+        question = ' '.join(lines)
+        for said in ('a: I do.', 'b: You do.', '`.claude/settings.local.json`', 'I recommend a, because otherwise every start waits for you',
+                     'With no answer it is b'):
+            self.assertIn(said, question)
+        self.assertNotRegex(question, r'(?i)\b(gate|dispatch)')
 
     def test_each_decision_put_to_the_owner_carries_a_worked_example_and_the_ask_stays_one_list(self):
         ask = self.section('One ask')
@@ -404,12 +437,67 @@ class HardenedSeeds(unittest.TestCase):
         for said in ('accept each trust prompt', '"Workspace not trusted"', '"Added folder not trusted"'):
             self.assertIn(said, steps[:steps.index('Install a timer')])
 
+    def test_every_place_that_counts_the_one_time_steps_counts_the_steps_there_are(self):
+        words = {'four': 4, 'five': 5, 'six': 6}
+        listed = {rel: re.findall(r'(?m)^(\d+)\. \*\*(.+?)\.\*\*', (ROOT / rel).read_text().split(f'\n{head}\n', 1)[1].split('\n## ', 1)[0])
+                  for rel, head in (('docs/agents.md', '### Five one-time steps before a worker can start'),
+                                    ('docs/wiki/Adopting-it.md', '## One-time steps before a background worker can start'))}
+        steps = listed['docs/agents.md']
+        self.assertEqual([n for n, _ in steps], [str(n) for n in range(1, len(steps) + 1)])
+        self.assertEqual(steps, listed['docs/wiki/Adopting-it.md'])
+        chart = re.findall(r'\["(\d+)\. ([^"]+)"\]', (ROOT / 'docs/wiki/Adopting-it.md').read_text())
+        self.assertEqual(steps, [step for step in chart if step in steps])
+        for rel in ('docs/agents.md', 'docs/wiki/Controllers-and-agents.md', 'core/scripts/reader.py'):
+            named = re.findall(r'(?i)\b(\w+) one-time steps (?:before|in)\b', (ROOT / rel).read_text())
+            counts = [words[w.lower()] for w in named if w.lower() in words]
+            self.assertEqual(counts, [len(steps)], rel)
+        for _, step in reader.FIXES:
+            self.assertIn(tuple(step.split(', ', 1)), steps)
+
+    def test_the_one_time_steps_leave_the_start_permission_to_the_person_and_show_no_rule(self):
+        for rel, head in (('docs/agents.md', 'Five one-time steps before a worker can start'),
+                          ('docs/wiki/Adopting-it.md', 'One-time steps before a background worker can start')):
+            text = self.section(rel, head)
+            for said in ('allow the start of workers', 'in your own settings', 'type each start line yourself',
+                         'No session changes this setting for you', 'nothing wider',
+                         'belongs in `.claude/settings.local.json`', 'the line `.claude/settings.local.json` belongs in the `.gitignore`',
+                         'With `storage: files` everyone works in one folder', 'there you type each start line yourself'):
+                self.assertIn(said, text, rel)
+            self.assertNotIn('Bash(', text, rel)
+
+    def test_what_the_texts_say_the_gate_refuses_of_a_background_start_is_what_it_refuses(self):
+        claim = ('With `gate: block`, Trampo refuses a background start typed plainly in a session of this workspace when dispatch did not '
+                 'print it. It does not see one inside `bash -c`, `eval`, a script or a variable, nor `claude -p`, and it stops nothing '
+                 'outside the workspace or with `gate: log` or `gate: off`.')
+        for rel in ('core/skills/readiness/SKILL.md', 'docs/agents.md', 'docs/wiki/Adopting-it.md', 'docs/decisions.md'):
+            text = ' '.join((ROOT / rel).read_text().split())
+            self.assertIn(claim, text, rel)
+            self.assertNotRegex(text, 'gate still refuses (every|any|a) start', rel)
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, elsewhere = Path(tmp) / 'ws', Path(tmp) / 'elsewhere'
+            ws.mkdir()
+            elsewhere.mkdir()
+
+            def refused(command, cwd=ws, mode='block'):
+                (ws / 'workspace.yaml').write_text(f'storage: files\napprovers:\n  - Someone Else\nhooks:\n  gate: {mode}\n')
+                return hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd), 'session_id': 'c1'})
+            start = 'claude --bg "go"'
+            self.assertIn('without the line `run.py dispatch` printed', refused(start) or '')
+            for passed in ("bash -c 'claude --bg go'", "eval 'claude --bg go'", 'sh start.sh', 'c=claude; $c --bg go', 'claude -p go'):
+                self.assertIsNone(refused(passed), passed)
+            for mode in ('log', 'off'):
+                self.assertIsNone(refused(start, mode=mode), mode)
+            self.assertIsNone(refused(start, cwd=elsewhere))
+
+    def test_the_file_for_the_start_permission_is_a_control_file(self):
+        self.assertIn('.claude/settings.local.json', approval.CONTROL_FILES)
+
     def test_only_a_worker_that_starts_in_bypass_mode_is_asked_for_the_bypass_notice(self):
         steps = self.section('docs/agents.md', '7. The findings agent')
         self.assertNotIn('accept the bypass notice', steps.lower())
         self.assertIn('`--permission-mode dontAsk`', steps)
         self.assertIn('needs no bypass notice', steps)
-        once = self.section('docs/agents.md', 'Four one-time steps before a worker can start')
+        once = self.section('docs/agents.md', 'Five one-time steps before a worker can start')
         self.assertIn('**Accept the bypass notice.**', once)
         self.assertIn('A read worker', once)
 

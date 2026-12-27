@@ -34,6 +34,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   only for a party that nobody of the team can answer for. Take that sentence over into your `modes/run.md`.
 - `run.py write` refuses an `edit` that gives a row another `ask` and says to write a new row (issue #459). It took the edit before
   and dropped the ask without a word. **Upgrade:** nothing to do.
+- Readiness asks before a run who starts its workers, since the runtime may refuse a session that types the start line:
+  the person allows the start of workers in their own settings for the workspace, or types each start line themselves
+  (new). It is asked once for each person and machine, with a recommended answer, and no session changes that setting.
+  It is the fifth one-time step in `docs/agents.md` (issue #462).
+  A new workspace's `.gitignore` names `.claude/settings.local.json`, the file that holds the setting. With `storage: files`
+  the person always types the lines.
+  **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says on who starts the workers into your
+  `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
+  On git, add the line `.claude/settings.local.json` to the workspace's `.gitignore`.
 
 ## [0.20.1] - 2026-12-27
 
