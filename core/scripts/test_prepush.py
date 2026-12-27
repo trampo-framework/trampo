@@ -107,8 +107,8 @@ class ControlFiles(ControlFilesWorld):
 
     def test_a_file_the_runtime_starts_or_follows_is_pushed_only_with_the_record_of_a_yes(self):
         for rel, key in (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/launch.json', '.claude/launch.json'),
-                         ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
-                         ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/')):
+                         ('.claude/workflows/tidy.js', '.claude/workflows/tidy.js'), ('.claude/commands/notes.md', '.claude/commands/notes.md'),
+                         ('.claude/rules/tone.md', '.claude/rules/tone.md'), ('.claude/output-styles/brief.md', '.claude/output-styles/brief.md')):
             with self.subTest(rel):
                 self.commit('one more setting', rel, '{}\n')
                 r = self.push()
@@ -868,6 +868,41 @@ class WhatARefusalSaysToDo(CopiedYesWorld):
         self.approve('workspace.yaml')
         self.said.unlink()
         self.refused('pushed from the machine where the yes was typed')
+
+
+class OneYesOneFile(CopiedYesWorld):
+    def test_the_record_for_one_file_of_a_control_folder_covers_no_other(self):
+        for f, other in (('slots/ask', 'slots/code-host'), ('slots/ask', 'slots/ask.yaml'), ('agents/a.yaml', 'agents/b.yaml')):
+            with self.subTest(other):
+                trailer = self.approve(f)
+                self.edit(trailer, other)
+                self.refused(f'is for {f}, not {other}')
+                self.back()
+                self.edit(self.approve(f), f)
+                self.passes()
+
+    def test_one_yes_naming_two_files_covers_a_commit_of_each_and_no_third(self):
+        said = 'Yes, change slots/ask and slots/tracker'
+        first = self.approve('slots/ask', text=said)
+        second = self.copy(first, key='slots/tracker')
+        self.edit(first, 'slots/ask')
+        self.edit(second, 'slots/tracker')
+        self.passes()
+        self.edit(second, 'slots/tracker')
+        self.refused()
+
+    def test_an_older_record_for_the_folder_covers_what_it_did_and_its_yes_no_more(self):
+        old = self.approve('slots/', text='Yes, change slots/ask')
+        self.edit(old, 'slots/code-host')
+        self.passes()
+        self.edit(self.copy(old, key='slots/ask'), 'slots/ask')
+        self.refused()
+        self.back()
+        new = self.approve('slots/ask')
+        self.edit(new, 'slots/ask')
+        self.passes()
+        self.edit(self.copy(new, key='slots/'), 'slots/ask')
+        self.refused()
 
 
 class HistoryWorld(CopiedYesWorld):

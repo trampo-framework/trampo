@@ -261,9 +261,8 @@ something to do, so the exit code stays 0 when nothing else is left.
 The last step is to set `core_version` in `workspace.yaml` to the new version: the command starts from that line,
 so afterwards it no longer shows the steps only a person can see, and lists missing words only in that part. On `storage: files` a session writes no memory file until the line is
 changed: keep a copy of the list, and change the line before the steps a session does.
-That file is a control file, so the change waits for an approver. From 0.4.6 an approver names a control folder by
-its path with the slash ("Yes, change slots/"), or by the path of the file being changed. The word "slots" alone
-no longer opens anything. `doctor` fails while the workspace pins a
+That file is a control file, so the change waits for an approver. An approver names a file in a control folder by its
+path ("Yes, change slots/ask"). The folder's name, with or without the slash, opens nothing. `doctor` fails while the workspace pins a
 `core_version` other than the installed core.
 
 Moving from 0.10.x to 0.11.0, park running workers first, or resume them with `--plugin-dir` set to the install root:

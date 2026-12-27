@@ -30,6 +30,7 @@ if __name__ == '__main__':
     intime.answer(sys.argv[1] if len(sys.argv) > 1 else '')
 
 import approval
+import binding
 import common
 import event
 import intime
@@ -335,13 +336,15 @@ def record(ws, session, **fields):
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
     accept, seen = fields.pop('accept', None), fields.pop('seen', {})
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept)
+    pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
+    fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
     if not why and (proof.get('msg_sha') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
         why = record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-                     **proof, **fields, **seen)
+                     **proof, **fields, **seen, **{binding.MARK: True})
     return why
 
 
@@ -520,10 +523,11 @@ def control_patterns(ws):
     out = []
     for rel in (f for f in approval.CONTROL_FILES if f not in approval.INSTRUCTIONS):
         out.append((approval.control_label(rel), rf'(?i:(?<![\w.-]){re.escape(rel if rel.startswith(".") else Path(rel).name)})'))
+    folders = {}
     for d in approval.CONTROL_DIRS:
         start = r'(?<![\w.-])' if d.startswith('.') else rf'(?:(?<=[\s"\'=<>(])|(?<=\./)|{roots})'
-        out.append((d + '/', rf'(?i:{start}{re.escape(d)}/[^\s;&|<>"\']*)'))
-    return out
+        folders[f'{d}/'] = rf'(?i:{start}{re.escape(d)}/)'
+    return out, folders
 
 
 SKILLS = r'(?i:(?<![\w.-])\.(?:claude|agents)/skills/)'
@@ -594,7 +598,7 @@ def removals(folder, toks):
 def controls_in(ws):
     readable_names = lambda folder: [name for found in next(os.walk(folder), ())[1:] for name in found]
     tops = dict.fromkeys([os.path.abspath(ws), *approval.checkouts(str(ws))])
-    held = [(top, os.path.join(top, rel), approval.control_label(rel + '/x' * (rel in approval.CONTROL_DIRS))) for top in tops for rel in
+    held = [(top, os.path.join(top, rel), f'{rel}/' if rel in approval.CONTROL_DIRS else approval.control_label(rel)) for top in tops for rel in
             (*approval.CONTROL_FILES, *approval.CONTROL_DIRS, *(f'{d}/{name}' for d in approval.SKILL_DIRS for name in readable_names(os.path.join(top, d)))) if os.path.lexists(os.path.join(top, rel))]
     labels_of = lambda path: {approval.control_label(path[len(top) + 1:]) for top in tops if path.casefold().startswith(top.casefold() + '/')} - {None}
     @functools.lru_cache(maxsize=None)
@@ -685,7 +689,10 @@ def removed_controls(ws, cmd, cwd):
 def label_pattern(ws, label):
     if label in approval.INSTRUCTIONS:
         return re.escape(label)
-    return SKILLS + re.escape(label[len('skills/'):]) if label.startswith('skills/') else dict(control_patterns(ws)).get(label)
+    if label.startswith('skills/'):
+        return SKILLS + re.escape(label[len('skills/'):])
+    (patterns, folders), folder = control_patterns(ws), approval.folder_of(label)
+    return folders[folder] + f'(?i:{re.escape(label[len(folder):].strip())})' if folder else dict(patterns).get(label)
 
 
 PYTHON_WORDS = re.compile(r'python[\d.]*(?: -[BEIsSu]+)*')
@@ -725,7 +732,19 @@ def written_controls(ws, cmd, cwd=None):
         return set(), UNPLACED
     removed, taken = guarded(ws, 'removed_controls', lambda: removed_controls(ws, cmd, str(cwd or ws))) or ((), ())
     typed, cmd = cmd, shellread.write_texts(cmd)
-    labels = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
+    patterns, folders = control_patterns(ws)
+    labels = {l for l, pat in patterns if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
+    for folder, start in folders.items():
+        within_it = start + r'[^\s;&|<>"\']*'
+        written = {path.rstrip('),`') for path in shellread.written_among(cmd, {m[0] for m in re.finditer(within_it, cmd)}, start)}
+        up = next((path for path in sorted(written) if '..' in path.split('/')), None)
+        if up:
+            return labels, f'{shown(up, 80)} reaches a file through "..": name the file\'s own path'
+        # a quoted name may go on after a space, where the path read here ends
+        cut = {path for path in written if re.search(rf'''(["'])[^\s"';&|<>]*{re.escape(path)}\s[^"']*\1''', cmd)}
+        labels |= {(folder if path.endswith('/') else approval.control_label(path)) or folder for path in written - cut} | {f'{path} ' for path in cut}
+        if not written and shellread.shell_write(cmd, [within_it], raw=True):
+            labels.add(folder)
     for path in shellread.written_among(cmd, {m.group(0) for m in SKILL_PATH.finditer(cmd)}, SKILLS):
         if '..' in path.split('/'):
             return labels, f'{shown(path, 80)} reaches a skill through "..": name the skill\'s own path'
@@ -739,9 +758,6 @@ def written_controls(ws, cmd, cwd=None):
                         'own yes: one command for each'
                         + (ONE_BY_SCRIPT if any(script_names(ws, typed, labels - set(removed), False)) else ''))
     return labels, None
-
-
-FOLDER_HINT = ' (with its slash, or the path of the file: the folder\'s word alone does not count)'
 
 
 ONE_BY_SCRIPT = ('. An interpreter on this line could write any file the line names, so a file it only reads or compares counts too. '
@@ -785,7 +801,7 @@ def control_why(ws, data, cmd, path):
         if why:
             return why
     why = '\n'.join(filter(None, [label_why(ws, data, cmd, rel, label) for label in sorted(labels)])) or None
-    if why and cmd and 'slots/' in labels and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
+    if why and cmd and any(approval.folder_of(label) == 'slots/' for label in labels) and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
         why += COPY_APART
     if why and cmd and guarded(ws, 'script_names', lambda: one_script(cmd) and all(script_names(ws, cmd, labels, True))):
         why += ONLY_IN_TEXT
@@ -798,13 +814,15 @@ OWN_FILE = "If this is a code repository's own file, write it with the file tool
 def label_why(ws, data, cmd, rel, label):
     if approval.skill_problem(label):
         return approval.skill_problem(label)
-    own = OWN_FILE if cmd and label in approval.COMMON_IN_CODE else ''
+    own = OWN_FILE if cmd and (approval.folder_of(label) or label) in approval.COMMON_IN_CODE else ''
     if common.storage_of(ws) == 'files':
         return (f'{own}{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
                 'proposals/<file>.md`, after an approver said yes to that proposal by name')
+    if approval.folder_problem(ws, label):
+        return own + approval.folder_problem(ws, label)
     why = ask(ws, data, 'control file', label, cmd or '', subject=subject_of_active(ws, data), path=rel or label)
     return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
-                    f'{label}{FOLDER_HINT if label.endswith("/") else ""}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
+                    f'{label}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
                     f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}')
 
@@ -849,7 +867,7 @@ def team_copy_why(ws, data, cmd, path, cwd):
     why = ask(ws, data, TEAM_COPY, TEAM_COPY, cmd or '', subject=subject_of_active(ws, data), path=str(path or ''))
     return why and (f'{did}. What the team agreed (approvers, gates, grants) is read from {common.team_ref(ws)}, origin\'s branch '
                     f'as last fetched, and this changes what that holds or where it comes from. Fetch and push plainly; this runs '
-                    f'on an approver\'s yes naming {TEAM_COPY}.\n{why}')
+                    f'on an approver\'s yes naming {TEAM_COPY}{binding.such_as(TEAM_COPY, TEAM_COPY)}.\n{why}')
 
 
 def subject_of_active(ws, data):
@@ -961,7 +979,7 @@ def skip_close_why(ws, data, cmd):
         why = ask(ws, data, event.SKIP_GATE, subject, cmd, subject=subject)
         if why:
             return (f'QA for {subject} was recorded as skipped, so closing it as done waits for an approver\'s yes naming '
-                    f'{subject} (for example "Yes, close {subject} as done without QA"), or for a QA pass that ends '
+                    f'{subject}{binding.such_as(event.SKIP_GATE, subject)}, or for a QA pass that ends '
                     f'"Verdict: PASS".\n{why}')
     return None
 
@@ -1031,7 +1049,7 @@ def review_yes_why(ws, data, cmd):
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
             why = ask(ws, data, gate, key, cmd, **fields)
         if why:
-            return f'{gate}: {why}'
+            return f'{gate}{binding.such_as(gate, key)}: {why}'
     return None
 
 
@@ -1123,8 +1141,8 @@ def direct_slot_why(ws, data, cmd, places=None, slots=None):
 
 
 def opener(name, words):
-    yes = f'Yes, go ahead with {name}'
-    if approval.verdict(yes, name) == 'yes':
+    yes = binding.line_for('', name)
+    if yes:
         return f'the yes that opens it is "{yes}"'
     return f'a yes sent between turns may use other words ({", ".join(words) or "none here"}): the name {name} reads as a no'
 
@@ -1173,7 +1191,7 @@ def gated_why(ws, cfg, data, cmd):
             how = (f'It is the one gated action waiting in this sitting, so '
                    f'{opener(subject, words)}' if len(waiting) == 1 and words else
                    f'{len(waiting)} gated actions are waiting in this sitting ({"; ".join(sorted(waiting))}), so the yes must '
-                   f'name {subject}')
+                   f'name {subject}{binding.such_as(gate, subject)}')
             return f'"{gate}" is a gated action.\n{why}.\n{how}'
     return None
 
@@ -1211,7 +1229,7 @@ def outside_why(ws, cfg, data, path):
     alone = list(waiting) == [name]
     words = DESCRIBES.findall(Path(path).stem)
     why = ask(ws, data, gate, name, '', also=words if alone else (), since=waiting.get(name, 0),
-              subject=subject_of_active(ws, data), path=str(path))
+              subject=subject_of_active(ws, data), path=str(path), outside=str(path))
     if why:
         waiting.setdefault(name, said)
     else:
@@ -1220,7 +1238,7 @@ def outside_why(ws, cfg, data, path):
     if not why:
         return None
     others = [k for k in waiting if k != name]
-    how = (f'{len(waiting)} writes wait for a yes in this sitting ({", ".join(sorted(waiting))}), so the yes must name the file'
+    how = (f'{len(waiting)} writes wait for a yes in this sitting ({", ".join(sorted(waiting))}), so the yes must name the file{binding.such_as(gate, name)}'
            if others else 'It is the one write waiting in this sitting, so ' + opener(name, words))
     where = (f'"{gate}" is a gated action, and writing {path} is one' if gate != 'outside the workspace' else
              f'{path} is outside the workspace, the temp folder and the working areas a person declared, and this workspace asks '
@@ -1998,7 +2016,7 @@ def gate_why(data, last=lambda *call: None):
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
 
     def read(call):
-        READING[:] = [Reading()] if one or misread else []
+        READING[:] = [Reading()]
         held.extend(READING)
         try:
             return read_call(call)
@@ -2033,7 +2051,7 @@ def gate_why(data, last=lambda *call: None):
 
 
 def settle(why, held):
-    # only a call read more than once holds its yeses: refused, it uses up none, and run, it uses each once
+    # a refused call uses up no yes, and one read more than once uses each once
     for ws, sid, line in [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values():
         lost = None if why else approve(ws, sid, line)
         why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)

@@ -64,6 +64,11 @@ Known limits.
 The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
 line to the ledger with a hash of the message it read. An unanswered ask is a no.
 
+**One yes opens one gate for each subject.** The first gated act that uses a yes decides which gate. Another gate asks again, unless the yes names it by its
+full name. The same gate opens again on the same yes, also with another option or text: that is a limit. So is a lost record: when a ledger file
+can't be read, or its newest lines are gone before they were committed (`git stash`, `git reset --hard`), the same yes can open another gate. See "One yes opens one gate" in
+`core/protocols/gates.md`.
+
 ## What is gated
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
@@ -78,11 +83,11 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   then names the short line to ask for. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
-  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A control folder is named by its path with the slash (`slots/`,
+  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A file in a control folder (`slots/`,
   `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,
-  `.claude/rules/`, `.claude/output-styles/`) or by the path of the file being changed. The folder's word alone
-  does not count. A skill is named as `skills/<name>`.
-  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
+  `.claude/rules/`, `.claude/output-styles/`) is named by its path (`slots/ask`), and the yes opens that one file. The folder's
+  name does not count. A skill is named as `skills/<name>`.
+  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to that program, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
   The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
   For the same reason a script whose text only names a control file, such as a note written from Python, is refused. When the whole
@@ -90,7 +95,7 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   another counts as changing both: change the one with the file tool.
 - **Removing a control file or moving it away** waits for the same yes as writing it: with `rm`, `rmdir`, `unlink`, `mv`,
   `git rm` or `git mv`, by its name, with the folder that holds it (also as `.` inside it) or by a pattern that matches
-  it. Several need one command and one yes each. The same goes for `git clean -f`, `git reset --hard`,
+  it. Several need one command and one yes each, and a person takes a whole control folder away. The same goes for `git clean -f`, `git reset --hard`,
   `git restore`, `git stash` and a forced `git checkout` or `git switch` when git, asked with a dry run or a comparison, says that a
   control file would go. When several would go together, a person runs the command. A plain switch to another branch asks nothing.
 - **Outside the workspace, when the team turns it on.** With `outside: ask-first`, a file tool's write outside the

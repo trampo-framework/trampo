@@ -86,6 +86,17 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   its log line longer than 0.7 seconds, whatever that line needs to read.
   **Upgrade:** nothing to set. When a call is refused this way, a person looks at the named file in a terminal of their own and takes it
   away, or starts a new session.
+- A yes for a file in a control folder (`slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,
+  `.claude/rules/`, `.claude/output-styles/`) opens that one file, at the gate and at the push check. The refusal shows the line to type, such as "Approved slots/ask". The folder's
+  name opens none of its files, and a command that names no single plain path there is refused with how to write it.
+  **Upgrade:** nothing to set. Name each file: "Yes, change slots/ask and slots/ask.yaml" opens both, and a commit that changes both cites the approve
+  record of each. "Approved slots/" opens nothing any more: where your `memory/shared/approval-gates.md` says a folder is named with its slash, take that out. Write `cp x slots/ask`, not `cp x slots/`, and one file per command. Moving a file within a
+  control folder takes a copy and a removal, and a person removes a whole control folder. Approve records from before the upgrade count at the push check as they did.
+- A yes opens, for each subject it names, one gate: the first one that uses it. Another gate on the same subject asks again, unless the yes names that gate too by its full
+  name. Closing without QA needs a yes that says "without QA", "skip QA" or "QA skipped", and owner validation one that says "validate". A yes that gives a path to a file outside the workspace opens that path and
+  no file of the same name elsewhere. The same gate on the same subject still opens again on the same yes. The line a refusal prints also counts as a reply through the ask slot.
+  **Upgrade:** nothing to set. Where one yes used to cover two gates, name both ("Yes, send to client and deploy to production: refund-letter") or type the line the refusal prints.
+  Approve records from before the upgrade bind nothing and open what they did.
 
 ## [0.20.2] - 2026-12-28
 

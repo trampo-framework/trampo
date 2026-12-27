@@ -347,6 +347,10 @@
       "type": "string",
       "description": "on an approve of a proposal, the hash of its text"
     },
+    "one_gate": {
+      "type": "boolean",
+      "description": "on an approve, true when the yes opens this gate only; absent on a grant and on a line written before the rule"
+    },
     "path": {
       "type": "string",
       "description": "on a write, remove or approve"

@@ -38,7 +38,7 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
 - **Removing a control file or moving it away waits for the same yes as writing it.** The gate hook reads the paths of
   `rm`, `rmdir`, `unlink`, `git rm` and `git mv`, and what `mv` moves, in the folder each command runs in. It asks when a
   path is a control file, a folder that holds one (`rm -r slots`, `rm -r memory`, `cd slots && git rm -r .`), or a pattern
-  that matches one of these now (`rm *.md`). A control folder that is a link to a place outside the workspace counts too. A path that isn't there asks nothing. When several would go, each needs a command and a yes of its own,
+  that matches one of these now (`rm *.md`). A control folder that is a link to a place outside the workspace counts too. A path that isn't there asks nothing. When several would go, each needs a command and a yes of its own, and a person takes a whole control folder such as `slots/` away,
   so renaming a skill takes a copy and then a removal. Files of the same names in a code repository or outside the
   workspace pass. "Known ways past" below lists what this misses.
 - **A git command that takes a control file off the disk, where it may be in no branch afterwards, waits for the same yes.**
@@ -130,11 +130,12 @@ Three things open a gate, and the assistant can write none of them.
    For a file change that waits outside the workspace the subject is the file's name. While that write is the only
    one waiting in the sitting, a yes typed after it was refused may also name it by the words of its file name
    (a code such as `acct-77` whole, a word of five letters or more by its start). With two or more
-   waiting, the yes names the file. When the file's path matches one of the team's `gated_commands` patterns, the
+   waiting, the yes names the file. A yes that gives a path to the file (`/data/a/table.csv`, `a/table.csv`) opens that path and no file of the same name
+   elsewhere. One that gives the name alone opens each file of that name. When the file's path matches one of the team's `gated_commands` patterns, the
    approval is recorded under that gate's name.
 2. **A bare yes through the ask-a-person slot.** The command ends with `# ask-yes <reply id>`. The reply must be the
-   approver's latest on an ask for the same subject, not withdrawn, and a bare yes: any other word may carry a
-   condition. A yes with a condition is not recorded; it is a new question once the condition is met.
+   approver's latest on an ask for the same subject, not withdrawn, and a bare yes, or exactly the line the refusal
+   printed: any other word may carry a condition. A yes with a condition is not recorded; it is a new question once the condition is met.
 3. **A standing grant** in `memory/shared/grants.md`: gate, scope and holder required; target, ceiling, expiry and
    review date optional. It must name an approver and where they said yes. One for merging needs more lines and proof
    for each merge: see "Merging under a grant".
@@ -193,6 +194,26 @@ text and time counts. At a push the folder is the one written into git's hook wh
 start step, from the transcript path the runtime gave it), never one the pushing process's environment names. So the yes for a control file is typed in a session opened at the workspace root.
 
 An unanswered ask is a no. The ask goes in "Needs you" with what a yes and a no would each change.
+
+### One yes opens one gate
+
+For each subject it names, a yes opens one gate: the first gated act that uses the yes decides which. It holds for a typed yes and for a reply through the
+ask slot. Another gate on the same subject asks again, unless the yes names that gate too by its full name: "Yes, send to client and deploy to
+production: refund-letter" opens both. The refusal prints a line to type that opens the refused gate. A call that is refused uses up no yes.
+
+Two gates open only on a yes that says so, beside the subject's name: closing without QA needs "without QA", "skip QA" or "QA skipped", and owner validation "validate". The
+word QA alone ("deploy it to QA", "QA passed") doesn't count, and neither does a word inside a subject such as `qa-dashboard`.
+
+**What a yes still opens.** The same gate opens again on the same subject and the same yes, as often as the command is run, also with another option,
+another file of the subject or another text. So one yes to send covers a second send, and one yes to deploy covers a newer build. A later no closes it. A
+merge yes and a control-file commit are used once, by their own rule. On a shared folder a yes to a proposal covers the proposal's text, not the
+text that is written into the file. Two calls that run at the same moment may each take the same yes for another gate.
+
+The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. The gate can't see a use
+that is lost: when a ledger file can't be read, or the line is gone before it was committed (`git stash`, `git reset --hard`, `git checkout -- telemetry`, a last line
+written only half), the same yes can open another gate. A gate whose name is one everyday word (`deploy`) counts as named wherever the agreeing sentence
+holds that word, "the deploy comes later" too, so give a gate a name of several words. It does not see which item those words are about either: "Yes, send W-1, W-2 went
+out without QA" also closes W-1 without QA, so name one item in such a sentence.
 
 ## The never list
 
@@ -284,8 +305,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
 
 ## Changing a control file
 
-- **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A folder is named with its slash (`slots/`, `agents/`,
-  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/`) or by the path of the file in it: the folder's word alone does not count. A path in
+- **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A file in a control folder (`slots/`, `agents/`,
+  `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/`) is named by its path (`slots/ask`, `agents/card.yaml`), and the yes
+  opens that one file, at the gate and at the push check: `slots/ask` is not `slots/ask.yaml`, and the folder's name opens none of its files. One yes may name several files. A command
+  that names no single plain path there (`cp x slots/`, `slots/$name`, a pattern, a name with a space) is refused with a line that says to name the file. A skill stays one subject with all its files, `skills/<name>`.
+  A record an older version wrote for the whole folder (`slots/`) covers at the push check what it covered then, one commit. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. After such a yes the refusal names the line to ask for.
   A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front

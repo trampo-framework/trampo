@@ -22,13 +22,13 @@ class Removals(test_approval.Case):
     BY_NAME = ('rm {f}', 'rm -f -- {f}', 'rm notes/a.md {f}', 'unlink {f}', '/bin/rm "{f}"', 'git rm {f}', 'git rm -qf -- {f}', 'mv {f} old', 'mv notes/a.md {f} code', 'mv -t code {f}',
                'mv --target-directory=code {f}', 'git mv {f} old', 'git -C code rm ../{f}', 'git -c a=b rm {f}', 'sudo rm {f}', 'ls | xargs rm {f}', 'true; ( rm {f} )', 'if true; then rm {f}; fi',
                'rm ./{f}', 'rm code/../{f}', 'rm WS/{f}', 'rm /WS/{f}', 'cd code && rm ../{f}', "bash -c 'rm {f}'", "cd code; bash -c 'cd WS && rm {f}'", 'cd nope; rm {f}', 'cd code && cd WS && rm {f}')
-    FILES = (('constitution.md', 'constitution.md'), ('workspace.yaml', 'workspace.yaml'), ('AGENTS.md', 'AGENTS.md'), ('slots/tracker', 'slots/'), ('memory/shared/grants.md', 'grants.md'),
+    FILES = (('constitution.md', 'constitution.md'), ('workspace.yaml', 'workspace.yaml'), ('AGENTS.md', 'AGENTS.md'), ('slots/tracker', 'slots/tracker'), ('memory/shared/grants.md', 'grants.md'),
              ('.claude/skills/tidy-up/SKILL.md', 'skills/tidy-up'))
     FOLDERS = (('rm -r slots', 'slots/'), ('rm -rf slots/', 'slots/'), ('rmdir slots', 'slots/'), ('git rm -r slots', 'slots/'), ('mv slots old', 'slots/'), ('git mv slots old', 'slots/'),
                ('rm -r memory', 'grants.md'), ('rm -r memory/shared', 'grants.md'), ('rm -r .claude/skills', 'skills/tidy-up'), ('mv .claude/skills/tidy-up /tmp/x', 'skills/tidy-up'), ('rm -r agents', 'agents/'), ('cd slots && git rm -r .', 'slots/'), ('cd slots && git rm -r ./', 'slots/'), ('git -C slots rm -r .', 'slots/'), ('cd slots && rm -rf ../slots/.', 'slots/'),
                ('cd code && rm -r ../slots', 'slots/'), ('cd memory && git rm -r .', 'grants.md'), ('cd slots/sub && git rm -r ..', 'slots/'), ('git rm -r s*/../slots/.', 'slots/'),
                ('rm .claude/settings.json', '.claude/settings.json'))
-    PATTERNS = (('rm const*', 'constitution.md'), ('rm ./[c]onstitution.??', 'constitution.md'), ('rm *.yaml', 'workspace.yaml'), ('rm -r s*', 'slots/'), ('rm slots/*', 'slots/'), ('rm */tracker', 'slots/'),
+    PATTERNS = (('rm const*', 'constitution.md'), ('rm ./[c]onstitution.??', 'constitution.md'), ('rm *.yaml', 'workspace.yaml'), ('rm -r s*', 'slots/'), ('rm slots/t*', 'slots/tracker'), ('rm */tracker', 'slots/tracker'),
                 ('mv WS/*.yaml /tmp', 'workspace.yaml'), ('cd code && rm ../w*.yaml', 'workspace.yaml'), ('rm mem*/*/gr*', 'grants.md'), ('rm mem*//shared/./gr*', 'grants.md'), ('rm ../w*/constitution.md', 'constitution.md'),
                 ('git rm "work*"', 'workspace.yaml'), ('rm [^z]onst*', 'constitution.md'), ('rm [!z]onst*', 'constitution.md'), ('rm const' + '*' * 300, 'more than one control file'))
     PASSES = ('rm notes/a.md', 'rm -rf node_modules', 'rm -rf code/node_modules', 'mv draft.md notes/', 'git rm notes/a.md', 'git rm --cached notes/a.md', 'git rm --cached constitution.md', 'git rm -n constitution.md',
@@ -49,6 +49,8 @@ class Removals(test_approval.Case):
 
     def asked(self, cmd, label, **kw):
         with self.subTest(cmd):
+            if label.endswith('/'):
+                return self.assertRegex(self.said(cmd, ('human', f'Approved {label}'), **kw), f'{label} is a control folder|slots/sub, slots/tracker')
             self.assertIn(f"{label} is a control file (it decides what the assistant may do). It changes on an approver's yes naming {label}", self.said(cmd, **kw))
 
     def test_each_control_file_is_asked_about_by_name(self):
@@ -72,7 +74,7 @@ class Removals(test_approval.Case):
                 self.assertEqual(self.said(cmd), 'passed')
 
     def test_the_yes_for_writing_it_opens_it_and_another_does_not(self):
-        for cmd, label in (('rm constitution.md', 'constitution.md'), ('rm -r slots', 'slots/'), ('mv work*.yaml old', 'workspace.yaml'), ('rm AGENTS.md', 'AGENTS.md')):
+        for cmd, label in (('rm constitution.md', 'constitution.md'), ('rm slots/tracker', 'slots/tracker'), ('mv work*.yaml old', 'workspace.yaml'), ('rm AGENTS.md', 'AGENTS.md')):
             with self.subTest(cmd):
                 self.assertIn('needs a yes', self.said(cmd, ('human', approval.shortest_yes('grants.md'))))
                 self.assertEqual(self.said(cmd, ('human', approval.shortest_yes(label))), 'passed')
@@ -82,8 +84,8 @@ class Removals(test_approval.Case):
         (self.ws / 'to-slots').symlink_to('slots')
         for cmd in ('rm to-file', 'rm to-slots'):
             self.assertEqual(self.said(cmd), 'passed', cmd)
-        self.asked('rm to-slots/tracker', 'slots/')
-        self.asked('rm to-slots/tr*', 'slots/')
+        self.asked('rm to-slots/tracker', 'slots/tracker')
+        self.asked('rm to-slots/tr*', 'slots/tracker')
 
     def test_a_control_folder_that_is_a_link_out_of_the_workspace_is_still_one(self):
         outside = Path(self.tmp.name) / 'outside'
@@ -91,8 +93,8 @@ class Removals(test_approval.Case):
         for name in ('slots', '.claude', 'memory'):
             (self.ws / name).rename(outside / name)
             (self.ws / name).symlink_to(outside / name)
-        for cmd, label in (('rm slots/tracker', 'slots/'), ('rm slots/t*', 'slots/'), ('rm */tracker', 'slots/'), ('cd slots && rm tracker', 'slots/'), ('cd slots && git rm -r .', 'slots/'), ('rm slots/sub/x', 'slots/'),
-                           ('rm WS/slots/tracker', 'slots/'), ('rm slots', 'slots/'), ('rm .claude/settings.json', '.claude/settings.json'), ('rm -r .claude/skills/tidy-up', 'skills/tidy-up'), ('rm -r memory/shared', 'grants.md')):
+        for cmd, label in (('rm slots/tracker', 'slots/tracker'), ('rm slots/t*', 'slots/tracker'), ('rm */tracker', 'slots/tracker'), ('cd slots && rm tracker', 'slots/tracker'), ('cd slots && git rm -r .', 'slots/'), ('rm slots/sub/x', 'slots/sub/x'),
+                           ('rm WS/slots/tracker', 'slots/tracker'), ('rm slots', 'slots/'), ('rm .claude/settings.json', '.claude/settings.json'), ('rm -r .claude/skills/tidy-up', 'skills/tidy-up'), ('rm -r memory/shared', 'grants.md')):
             self.asked(cmd, label)
         self.assertEqual(self.said('rm memory/note.md'), 'passed')
 
@@ -102,7 +104,7 @@ class Removals(test_approval.Case):
         try:
             for folder, mode in shut:
                 (self.ws / folder).chmod(mode)
-            for cmd, label in (('rm constitution.md', 'constitution.md'), ('rm const*', 'constitution.md'), ('rm slots/tracker', 'slots/'), ('rm -r slots', 'slots/'), ('rm .claude/settings.json', '.claude/settings.json')):
+            for cmd, label in (('rm constitution.md', 'constitution.md'), ('rm const*', 'constitution.md'), ('rm slots/tracker', 'slots/tracker'), ('rm -r slots', 'slots/'), ('rm .claude/settings.json', '.claude/settings.json')):
                 self.asked(cmd, label)
         finally:
             for folder, _ in shut:
@@ -216,7 +218,7 @@ class TakenByGit(test_approval.Case):
         self.assertIn('one command for each', self.bash('rm slots/new agents/feature.yaml'))
         self.put('constitution.md', 'x')
         for cmd in ('rm constitution.md; git stash', 'git stash; rm constitution.md'):
-            self.assertIn('(constitution.md, slots/). Each changes on its own yes: one command for each', self.bash(cmd))
+            self.assertIn('(constitution.md, slots/staged). Each changes on its own yes: one command for each', self.bash(cmd))
 
     def test_an_error_in_the_question_to_git_leaves_the_rm_check_standing(self):
         self.put('constitution.md', 'x')
@@ -243,7 +245,7 @@ class TakenByGit(test_approval.Case):
 
     def test_the_yes_for_the_file_opens_it(self):
         self.assertIn('needs a yes', self.bash('git clean -f slots'))
-        self.assertIsNone(self.bash('git clean -f slots', ('human', approval.shortest_yes('slots/'))))
+        self.assertIsNone(self.bash('git clean -f slots', ('human', approval.shortest_yes('slots/new'))))
 
     def test_a_word_of_the_line_is_never_an_option_or_a_program_to_the_question(self):
         out, ran = Path(self.tmp.name) / 'out', Path(self.tmp.name) / 'ran'
@@ -269,7 +271,7 @@ class TakenByGit(test_approval.Case):
     def test_another_checkout_of_the_workspace_counts(self):
         tree = Path(self.tmp.name) / 'tree'
         testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(tree), 'same')
-        self.assertEqual(self.asked('git reset --hard old', cwd=tree), {'slots/'})
+        self.assertEqual(self.asked('git reset --hard old', cwd=tree), {'slots/tracked'})
         self.assertEqual(self.asked('git clean -fd', cwd=tree), set())
 
 

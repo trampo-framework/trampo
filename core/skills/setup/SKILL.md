@@ -95,7 +95,7 @@ for an approver"). Write down the person's words.
    its rules from, which the hooks on one machine only guard.
 10. **Slots:** offer only the slots the chosen parts and the core declare (the summary of `SETUP . show` lists them,
     each needed or optional), and ask whether the team will fill each now. Setup copies a stub for each of those and for
-    no other; the team writes its own program later, on an approver's yes naming `slots/` (the folder with its slash, or the file's path). If the `ask`
+    no other; the team writes its own program later, on an approver's yes naming each file by its path (`slots/tracker`); one yes may name several. If the `ask`
     slot will carry approvals, say what its contract requires: it reports who answered from the tool's own account
     data, and it alone writes its records. A system no core slot covers (a document store, a publishing channel, what
     a release or done means in the team's own process) can become a slot of the team's own later, declared in its own
@@ -112,7 +112,7 @@ for an approver"). Write down the person's words.
     `${CLAUDE_PLUGIN_ROOT}/core/findings/`, security first), ask which ready-made one to start from, or none, and write its
     name under `findings` in the answers. The build writes it on the same yes as the rest of the summary. It starts with
     no source classed: each source the slot lists is unmapped, counted and never touched, until the team classes it
-    under `sources:`, on an approver's yes naming `findings/` or the file. The security setup also needs the packages
+    under `sources:`, on an approver's yes naming the file. The security setup also needs the packages
     slot filled: a finding's worker reaches no host, so the tick reads the package's published versions through it and
     hands them over in the brief. Until it is filled each worker gets none, and a reached finding is escalated.
 11. **Standing grants:** none are written at setup. Say that an approver can add one later, with a scope and a

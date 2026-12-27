@@ -5454,7 +5454,7 @@ class OwnerValidation(Case):
     def test_a_commit_counts_only_where_the_words_tie_it_to_the_validation_of_the_review(self):
         head = slot.head_of(self.ws, self.ref)
         for words in (f'Yes, validate {self.ref} at {"a" * 12}. I have read nothing of {head[:12]}', f'Yes, validate {self.ref}\n\n> {self.ref} is at {head} now',
-                      f'Yes, validate {self.ref}\n```\nHEAD {head}\n```', f'Yes, validate {self.ref}. R2 is at {head}', f'Yes, merge {self.ref} at {head}'):
+                      f'Yes, validate {self.ref}\n```\nHEAD {head}\n```', f'Yes, validate {self.ref}. R2 is at {head}'):
             with self.subTest(words):
                 self.tearDown()
                 self.setUp()
@@ -5462,6 +5462,12 @@ class OwnerValidation(Case):
                 self.assertEqual(self.heads(), [None])
         self.assertIsNone(self.yes(('human', f'Yes, validate R2 at {"a" * 12}, {self.ref} at {head[:12]}')))
         self.assertEqual(self.heads(), [None, head])
+
+    def test_a_validation_takes_a_yes_that_says_validate(self):
+        for words in (f'Yes, merge {self.ref} at {slot.head_of(self.ws, self.ref)}', f'Yes, {self.ref} is fine'):
+            self.assertIn(f'such as "Yes, validate {self.ref}"', self.yes(('human', words)) or 'opened')
+        self.assertEqual(self.heads(), [])
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
 
     def test_a_merge_yes_counts_only_with_the_commit_its_words_tie_to_the_review(self):
         head = self.head()

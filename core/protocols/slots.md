@@ -22,7 +22,7 @@ counts every core slot as needed. A part that calls a verb it does not declare f
 - **Where the team's implementation lives.** `slots/<slot>` in the workspace: one executable file per slot, in any
   language. It holds or finds its own credentials; the framework never sees them. It never puts a credential in a
   program's arguments, where any user of the machine can list it: it passes one on standard input or in a file only it
-  reads. `slots/` is a control path: a change to it waits for an approver's yes naming `slots/` or the file's path (the word "slots" alone does not count), and on git its commit carries the `Approved-by:` line.
+  reads. `slots/` is a control path: a change to it waits for an approver's yes naming the file by its path (`slots/tracker`; the folder's name does not count), and on git its commit carries the `Approved-by:` line.
 - **What it expects back.** JSON on standard output, one object per line (one line for a single thing, a line per
   row for a list, nothing for a verb that prints nothing), with at least the fields its table names, and an exit
   status: `0` done, `3` this verb is not filled in, anything else failed (say why on standard error). The loop
