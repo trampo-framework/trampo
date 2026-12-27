@@ -10,7 +10,7 @@
 | Status | open \| parked on <who or what> \| closed <YYYY-MM-DD> (<outcome>) |
 | Incident | <incidents/<id>/ or none> |
 | Risk | <low\|medium\|high> |
-| Touches | <none, or any of: gate, approval, sandbox, path-check, untrusted-input, money, personal-data, comma separated> |
+| Touches | <none, or any of: gate, approval, sandbox, path-check, untrusted-input, sign-in, access, public-endpoint, signed-in-endpoint, money, personal-data, comma separated> |
 | Kind | <bug, or task> |
 | Deploys | <which branch deploys where, and whether a manual step gates it> |
 | Rollback | <R0\|R1\|R2\|R3>, the procedure or the runbook that holds it. Or `no code, no rollback` |
@@ -64,10 +64,11 @@ outside tests, a number; a slice over about 200 is split before slice one.>
 
 <Required when Touches names anything but none. Who could misuse the rule, the input they control, and what the code must
 refuse, each row with its test. Survey the inputs the code reads from real data first (logs, transcripts, payloads); an
-input shape not listed here is refused.>
+input shape not listed here is refused. Area: the words of Touches the row is about. sign-in, access, public-endpoint and
+money each need a row that names them.>
 
-| Who | Input they control | What the code must refuse | Test |
-| --- | --- | --- | --- |
+| Area | Who | Input they control | What the code must refuse | Test |
+| --- | --- | --- | --- | --- |
 
 ## Gate log
 

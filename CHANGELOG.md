@@ -6,6 +6,25 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- The card check works out how much security planning a card needs, from its `Touches` field (new, issue #436): `full`
+  for a public endpoint, sign-in, access, money, a gate, an approval, a sandbox or a path check, `light` for the other
+  areas, and nothing for a card that touches none. `Touches` takes four new words: `sign-in`, `access`,
+  `public-endpoint` and `signed-in-endpoint`. As with the other areas, a QA pass on such a card needs the `Mutation:` line.
+
+### Changed
+
+- A card that touches `money` or `personal-data` now needs a misuse table, as the other areas did. For `money` and three of
+  the new words, `sign-in`, `access` and `public-endpoint`, a row has to name the area in the table's new Area column.
+  With `card-check: block`, such a card that is open when you upgrade is refused until its table is complete: a run
+  doesn't dispatch it, and no push of its code goes out.
+- An open card that already has one of the four new words under `Touches` needs the `Mutation:` line as before, and now
+  still needs it when the word is taken out later.
+- A new record gets the new table by itself, but your own `modes/card.md` does not change: take over its new
+  **Security level** point and the changed **Misuse table**, **Card check** and **Mutation proof** points. In the records
+  that are open, add the Area column and fill in the table.
+
 ### Fixed
 
 - A known issue that an agent writes down with a long title keeps its reserved number: the title is now cut at a whole
