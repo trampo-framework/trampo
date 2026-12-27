@@ -2308,6 +2308,28 @@ def mark_worker(data, prompted=False):
         in_turn(MARK_SECONDS, every[0], every[1:], put)
 
 
+RESUMED = ('Trampo: this session is a worker that was resumed, and its start settings may be gone (settings file, added folders, plugin folder, '
+           'refused tools). Look once: if AskUserQuestion is among your tools, or TRAMPO_WORKER is empty in your shell, they are. Then stop and '
+           'tell the person: reopen it from the runtime\'s list of background sessions, or dispatch the item again. Otherwise go on.')
+
+
+def resumed(data):
+    import run
+    name = re.sub(r'[^\w-]', '', str(data.get('session_id') or ''))
+    if data.get('source') != 'resume' or os.environ.get(run.WORKER_ENV) or not name:
+        return None
+
+    def is_marked():
+        cwd = data.get('cwd') or os.getcwd()
+        ws = common.sitting_workspace(name) or common.find_workspace(cwd)
+        return in_turn(MARK_SECONDS, ws, also_asked(ws, cwd),
+                       lambda w: any(f.name == name for f in run.worker_marks(w, '').glob('*/[!.]*')))
+    try:
+        return {'say': RESUMED} if limited(MARK_SECONDS, is_marked) else None
+    except OutOfTime:
+        return None
+
+
 def ledger_news(ws, rel):
     # the prompt count is appended at every prompt, so a ledger with nothing else new waits for the next line that is
     ok, theirs = common.git(ws, 'show', f'{common.team_ref(ws)}:{rel}')
@@ -3035,7 +3057,7 @@ def post_tool(data):
 
 
 HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
-         'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index}
+         'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index, 'resumed': resumed}
 
 
 def pin(data):
@@ -3061,7 +3083,8 @@ def main(argv=None):
     except Exception:
         return None
     try:
-        pin(payload)
+        if argv[0] != 'resumed':
+            pin(payload)
         if argv[0] in ('index', 'start'):
             keep_version(payload)
     except Exception:

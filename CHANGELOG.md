@@ -58,6 +58,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   No gate reads this count, so nothing new opens one.
   **Upgrade:** nothing to do. Touches already in a ledger stay as they are, so a run may show more typed messages from now on
   than one before the upgrade.
+- A worker's session resumed without the settings it was started with is told, once per resume, that the settings file, the added folders,
+  the plugin folder and the refused tools may be gone. It looks once, and if they are it stops, and the person reopens it from the runtime's
+  list of background sessions or dispatches the item again (issue #463) (new). It is only told, and only where the plugin is installed for that session.
+  **Upgrade:** nothing to set. Hooks are read when a session starts: one that is open now gets the new hook once a person types
+  `/reload-plugins` in it, or when it is started or resumed again.
 
 ## [0.20.2] - 2026-12-28
 

@@ -2,17 +2,21 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
 import hooks  # noqa: E402
+import run  # noqa: E402
 
 ROOT = HERE.parent
 PLUGIN = ROOT.parent
@@ -118,6 +122,86 @@ class Habits(Case):
         for source in ('startup', 'clear', 'compact'):
             ran = fire('SessionStart', {'cwd': str(self.ws), 'session_id': 'c1', 'source': source}, source)
             self.assertTrue(any('memory/shared/shared.md' in out for _, out, _ in ran), source)
+
+
+class Resumed(Case):
+    def setUp(self):
+        super().setUp()
+        self.record = self.ws / 'sessions/W-1'
+        self.record.mkdir(parents=True)
+        self.mark = run.worker_marks(self.ws, 'W-1') / 'w1-session'
+        common.write_record(self.mark, '{}')
+
+    def said(self, session='w1-session', source='resume', cwd=None, worker=''):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: worker}):
+            ran = fire('SessionStart', {'hook_event_name': 'SessionStart', 'cwd': str(cwd or self.record), 'session_id': session, 'source': source,
+                                        'transcript_path': self.transcript}, source)
+        self.assertEqual({(status, err) for status, _, err in ran}, {(0, '')})
+        return ''.join(out for _, out, _ in ran).count(hooks.RESUMED)
+
+    def test_a_worker_resumed_without_its_variable_is_told_once_at_each_resume(self):
+        self.assertEqual([self.said(), self.said()], [1, 1], 'no resume hook: the worker goes on without its settings')
+        for part in ('settings file', 'added folders', 'plugin folder', 'refused tools', 'stop', 'list of background sessions', 'dispatch the item again'):
+            self.assertIn(part, hooks.RESUMED)
+
+    def test_a_worker_with_its_settings_and_every_other_session_are_told_nothing(self):
+        self.assertEqual(self.said(worker='W-1'), 0)
+        for session in ('robin', 'w1-fork', 'w1', '', '*', '../W-1/w1-session'):
+            self.assertEqual(self.said(session), 0, session)
+        for source in ('startup', 'clear', 'compact', 'fork'):
+            self.assertIsNone(hooks.resumed({'cwd': str(self.ws), 'session_id': 'w1-session', 'source': source}), source)
+            self.assertFalse([c for c in registered('SessionStart', source) if 'hooks.py resumed' in c], source)
+
+    def test_a_worker_is_known_in_its_checkout_and_in_a_folder_outside_the_workspace(self):
+        tree, away = (Path(self.tmp.name) / name for name in ('tree', 'away'))
+        for folder in (tree, away):
+            folder.mkdir()
+        self.assertEqual([self.said(cwd=tree), self.said(cwd=away)], [0, 0])
+        with mock.patch.object(common, 'bindings', lambda: [{'worktree': os.path.realpath(tree), 'workspace': str(self.ws)}]):
+            self.assertTrue(hooks.resumed({'cwd': str(tree), 'session_id': 'w1-session', 'source': 'resume'}))
+        common.sitting_workspace('w1-session', self.ws)
+        self.assertEqual(self.said(cwd=away), 1)
+
+    def test_a_worker_resumed_from_inside_another_workspace_is_known_by_its_sitting(self):
+        other = testenv.workspace(Path(self.tmp.name) / 'other-ws')
+        self.assertEqual(self.said(cwd=other), 0)
+        common.sitting_workspace('w1-session', self.ws)
+        self.assertEqual([self.said(cwd=other), self.said('robin', cwd=other), self.said(cwd=other, worker='W-1')], [1, 0, 0])
+        common.sitting_workspace('w1-session', other)
+        self.assertEqual(self.said(), 1)
+
+    def test_the_message_asks_for_a_look_first_so_that_a_worker_with_its_settings_goes_on(self):
+        for part in ('may be gone', 'AskUserQuestion', run.WORKER_ENV, 'Otherwise go on'):
+            self.assertIn(part, hooks.RESUMED)
+
+    def test_a_mark_counts_by_its_name_whatever_stands_there_as_for_the_controller(self):
+        other = Path(self.tmp.name) / 'other'
+        other.write_text('{}')
+        for how, put in (('broken', lambda: self.mark.write_bytes(b'\xff{')), ('a link', lambda: self.mark.symlink_to(other)),
+                         ('a pipe', lambda: os.mkfifo(self.mark)), ('a folder', self.mark.mkdir)):
+            self.mark.unlink()
+            put()
+            with self.subTest(how):
+                self.assertIn('w1-session', run.marked(self.ws, 'W-1'))
+                self.assertEqual(self.said(), 1)
+
+    def test_what_cannot_be_told_says_nothing_and_ends_in_time(self):
+        given = {'cwd': str(self.record), 'session_id': 'w1-session', 'source': 'resume'}
+        with mock.patch.object(hooks, 'MARK_SECONDS', 0.2), mock.patch.object(run, 'worker_marks', lambda *_: time.sleep(30)):
+            began = time.monotonic()
+            self.assertIsNone(hooks.resumed(given))
+            self.assertLess(time.monotonic() - began, 5)
+        shutil.rmtree(common.proof_dir(self.ws))
+        self.assertEqual(self.said(), 0)
+        (self.ws / '.trampo/state/proof').write_text('no folder')
+        self.assertEqual(self.said(), 0)
+
+    def test_it_changes_no_file(self):
+        def files():
+            return {f: (f.stat().st_mtime_ns, f.read_bytes()) for top in (self.ws, common.config_dir()) for f in top.rglob('*') if f.is_file()}
+        before = files()
+        self.assertEqual(self.said(), 1)
+        self.assertEqual(files(), before)
 
 
 class Gate(Case):

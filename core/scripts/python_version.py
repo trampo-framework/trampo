@@ -9,7 +9,7 @@ HOOKS_LOAD = (3, 11)
 
 
 def tell_once():
-    # at a typed prompt, since a resumed session fires no start hook
+    # at a typed prompt, since a resumed session does not run the start step
     import hashlib
     import tempfile
     try:
