@@ -176,7 +176,7 @@ def approver(ws, rel):
         said = git(ws, 'log', '-1', '--format=%B', common.team_ref(ws), '--', rel)[1]
         return next((a for line in TRAILER.findall(said) for a in approvers
                      if f'{line} '.casefold().startswith(f'{a} '.casefold())), None)
-    events, bad = common.load_events(ws)
+    events, bad = common.load_events(ws, naming=(b'approve', b'write', b'remove'))
     if common.skipped_files(bad):
         return None
     last = next((e for e in reversed(events) if e.get('ev') in ('write', 'remove') and e.get('path') == rel), {})
@@ -422,7 +422,7 @@ def bridge_events(ws):
     out = []
     for f in bridge_files(ws):
         events = []
-        for line in f.read_text(encoding='utf-8', errors='replace').splitlines():
+        for line in common.plain_text(f, 'replace').splitlines():
             e = json.loads(line) if line.strip() else None
             if isinstance(e, dict) and e.get('ev'):
                 events.append(e)
@@ -664,7 +664,7 @@ def sitting_transcripts(ws, sitting, top=None):
             if name == exact:
                 f = d / name
                 if f.is_file() and not f.is_symlink():
-                    out.append(f.read_text(encoding='utf-8', errors='replace'))
+                    out.append(common.plain_text(f, 'replace'))
     return out
 
 
