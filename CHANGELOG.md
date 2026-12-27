@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+
+- The gate hook answers by itself before its time is up. When a check could not finish, the call is refused with one line
+  that says to run it again; `Read` and `Grep` go through. The hook log has a line with `OutOfTime` for each, and
+  the end of the turn says once how many there were. The check of an ordinary call no longer takes longer as a ledger grows.
+  **Upgrade:** nothing to set. On an overloaded machine a call may now be refused once and pass when it is run again.
+
 ## [0.20.1] - 2026-12-27
 
 ### Changed

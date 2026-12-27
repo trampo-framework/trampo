@@ -14,7 +14,7 @@ The diagram answers: what can the assistant reach, what can only a person change
 flowchart TD
   subgraph session["Inside a session: the assistant acts here"]
     assistant["Assistant"]
-    gate["Gate hook<br/>lets a call through when unsure"]
+    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time"]
   end
   subgraph clone["The workspace repository on one machine"]
     control["Control files<br/>approvers, gates, grants, slots"]
@@ -479,17 +479,21 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   neither have four gaps: the whole workspace
   folder by its name, a control file by the real path of a linked folder outside the workspace, the hooks' own memory in
   the machine's config folder, and a damaged file under `.trampo/state/`.
-- A hook that times out or throws lets the call through. Every hook lets the call through when it cannot tell.
-  The gate hook has 15 seconds. The time it takes grows with the
-  length of a command and not with its square, so 200 KB in any shape measured is answered in a few seconds. What can still
-  outlast its limit: a command of a megabyte or more, and a pattern of the team's own under `gated_commands` that is slow on
-  long text.
+- A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with one exception: a gate
+  that ran out of time refuses, since it checked nothing. The gate hook has 15 seconds. After 13.5, counted from when Python has
+  started, it refuses the call with one line that says to run it again, and lets only `Read` and `Grep` through, whose output is then not
+  checked for secrets. The end of the turn tells the person once how many calls this met. A large ledger holds up no ordinary call. What can still
+  reach the limit: a command of a megabyte or more, a slow pattern of the team's own under `gated_commands`, a very large
+  `workspace.yaml` or transcript, very many approvals, and slow git. When every call of a session ends like this, a person puts the file right in a terminal
+  of their own, or starts a new session.
+  What stays open: on a machine so slow that Python needs over a second to start, the runtime can end the hook first, and the call runs unchecked.
   Inside the gate, each check runs on its own: one that throws is skipped, and the checks after it still run and may
   refuse. The skip is logged by name in the workspace's `.trampo/state/hook-log.jsonl` when the call is in a workspace
   the hook can find; outside one, nothing is logged.
-  The one check that refuses when unsure is git's pre-push hook.
-- The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
-  turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in that log. Where several workspaces have a
+  The one check that refuses when unsure is git's pre-push hook, which has no limit: git sends nothing before it answers.
+- The check at the end of a turn for unshared work ends by itself after 15 seconds, or after 18 when a step can't be interrupted,
+  before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
+  turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in that log. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`.
 - A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, each with its
   own settings and records, so a second file adds refusals and removes none. What stays open:
@@ -497,8 +501,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
     side by side. The gated commands of the workspace it left are not asked there.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
-  - A check that needs more than its share of the time beside other files is stopped, as a hook that times out is. A
-    read of a file of several GB cannot be stopped midway, so a few of them can use up the hook's whole time.
+  - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
+    read of a file of several GB cannot be stopped midway, so a few of them can use up the hook's whole time, and the gate then refuses.
   - Beside another file, a `workspace.yaml` over 64 KB is passed over. The health check warns of it.
 - The transcript and the records a yes is read from are ordinary files on the machine, and so is git's hook file.
   The guard on them is a hook that reads commands, so it can be passed the same way.

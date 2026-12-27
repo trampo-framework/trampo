@@ -23,10 +23,13 @@ if __name__ == '__main__':
         compiled.use(sys.path[0])
     except Exception:
         pass
+    import intime
+    intime.answer(sys.argv[1] if len(sys.argv) > 1 else '')
 
 import approval
 import common
 import event
+import intime
 import pushcheck
 import python_version
 import shellread
@@ -298,7 +301,7 @@ def in_turn(seconds, ws, others, ask, missed=None):
 
 
 def subject_of(ws, sid):
-    return next((e['subject'] for e in common.session_events(ws, sid) if e.get('subject')), '')
+    return common.first_subject(ws, sid)
 
 
 class Reading:
@@ -995,7 +998,7 @@ def adopt_why(ws, data, cmd):
         here = common.active(ws, data.get('session_id'))
         if not here:
             return f'{said}: no session is open here, so there is nothing to tie the yes to. Open a session first'
-        if any(e.get('gate') == prepush.ADOPTED and e.get('commit') == full for e in common.session_events(ws, here[0])):
+        if any(e.get('gate') == prepush.ADOPTED and e.get('commit') == full for e in common.session_events(ws, here[0], (b'approve',))):
             continue
         why, by, via, _, proof = approval.decide(ws, key, transcript_of(data))
         if why or via != 'typed':
@@ -2807,7 +2810,9 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    return decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    told = guarded(None, 'told', lambda: intime.told(data))
+    return {**(said or {}), 'tell': told} if told else said
 
 
 def needs_you_in(ws, data):
@@ -2945,7 +2950,7 @@ def main(argv=None):
             keep_version(payload)
     except Exception:
         pass
-    found = {'say': [], 'block': [], 'refuse': []}
+    found = {'say': [], 'block': [], 'refuse': [], 'tell': []}
     for step in steps:
         try:
             res = HOOKS[step](payload) or {}
@@ -2956,8 +2961,11 @@ def main(argv=None):
                 said.append(res[kind])
     if found['say']:
         print('\n\n'.join(found['say']))
-    if found['block']:
-        print(json.dumps({'decision': 'block', 'reason': '\n\n'.join(found['block'])}))
+    decision = {'decision': 'block', 'reason': '\n\n'.join(found['block'])} if found['block'] else {}
+    if found['tell']:
+        decision['systemMessage'] = found['tell'][0]
+    if decision:
+        print(json.dumps(decision))
     if found['refuse']:
         print('\n\n'.join(found['refuse']), file=sys.stderr)
         return 2

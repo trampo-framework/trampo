@@ -20,7 +20,7 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
 - **A hook is registered or it is prose.** Every hook is wired in `core/hooks/hooks.json`, for every shell-capable
   tool the wiring lists, and `core/scripts/test_wiring.py` has a test that fails when it is not.
 - **Do not harden beyond the reference practice without saying so, and do not weaken it.** No signing, no new
-  cryptography. Every hook lets a call through when it cannot tell; the pre-push hook is the one that refuses.
+  cryptography. Every hook lets a call through when it cannot tell; the pre-push hook is the one that refuses, and a gate that ran out of time.
 - **The docs say what the code does.** A change to a script changes the protocol, the skill and the constitution line
   that describe it, in the same commit. Delete what describes a removed feature.
 - **One plugin, one version everywhere.** The repository root is the `trampo` plugin (`.claude-plugin/plugin.json`);

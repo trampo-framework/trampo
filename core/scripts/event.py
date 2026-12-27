@@ -638,7 +638,7 @@ def approvals_of(ws, gate, key):
     # only the gate hook writes approve lines, so this is the same trust as any other approval
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    return [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
+    return [e for e in load_events(ws, naming=(b'approve',))[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
             and any(common.same(e.get('by') or '', a) for a in approvers)]
 
 
@@ -650,7 +650,7 @@ def approver_of(ws, gate, key):
 def merge_yes(ws, review):
     # it holds the head its approver saw: the caller compares that with the head now, and slot.py records the use
     import approval
-    events, bad = load_events(ws)
+    events, bad = load_events(ws, naming=(b'approve', b'spend'))
     if common.skipped_files(bad):
         return None
     events = [e for e in events if common.same(e.get('key'), review)]
@@ -664,7 +664,7 @@ def merge_yes(ws, review):
 
 def spent_merge_approver(ws, review, head):
     # `head` is the one the code host reports now, so a yes for an older head is not named
-    spent = [e for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
+    spent = [e for e in load_events(ws, naming=(b'spend',))[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
     by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
           if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
     return by[-1] if by else None

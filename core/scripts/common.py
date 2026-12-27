@@ -760,11 +760,25 @@ def skipped_files(bad):
     return [b for b in bad if isinstance(b, SkippedFile)]
 
 
-def ledger_text(ws, f):
+# json can write any letter as \\u and four digits, so a line with one is read whatever it names
+SPELLED = b'\\u'
+# many times what a session writes before the line that names its subject, and read in a fraction of a second
+SUBJECT_BYTES, MOST_COPIES = 2 * 2 ** 20, 8
+
+
+def ledger_bytes(f, naming=(), most=None):
+    if not naming:
+        return f.read_bytes()
+    with f.open('rb') as fh:
+        lines = fh if most is None else fh.read(most).split(b'\n')
+        return b'\n'.join(line for line in lines if SPELLED in line or any(word in line for word in naming))
+
+
+def ledger_text(ws, f, naming=(), most=None):
     why = 'it is a link, is in a linked folder or is not a file'
     try:
         if not path_problem(ws, f'telemetry/events/{f.name}') and stat.S_ISREG(f.stat().st_mode):
-            return f.read_bytes().decode('utf-8', 'replace')
+            return ledger_bytes(f, naming, most).decode('utf-8', 'replace')
     except OSError as e:
         why = f'it could not be read ({e.strerror})'
     return SkippedFile(shown(f'{f.name}: {why}. A person makes it a ledger this account can read again, with all its lines (from git '
@@ -792,10 +806,11 @@ def ledger_event(line):
         return None
 
 
-def load_events(ws, files=None):
+def load_events(ws, files=None, naming=(), most=None):
+    # with `naming` a line that holds none of the words may be left out, so ask for every word an event of interest has
     events, bad, seen = [], [], set()
     for f in (ledger_files(ws) if files is None else files):
-        text = ledger_text(ws, f)
+        text = ledger_text(ws, f, naming, most)
         if isinstance(text, SkippedFile):
             bad.append(text)
             continue
@@ -823,15 +838,17 @@ def whole_ledger(ws):
     return events
 
 
-def session_ledger(ws, sid):
-    if not sid:
-        return [], []
+def session_files(ws, sid):
     direct = Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
     if storage_of(ws) != 'files':
-        files = [direct] if os.path.lexists(direct) else []
-    else:
-        files = [f for f in ledger_files(ws) if str(sid) in f.stem]
-    events, bad = load_events(ws, files)
+        return [direct] if os.path.lexists(direct) else []
+    return [f for f in ledger_files(ws) if str(sid) in f.stem]
+
+
+def session_ledger(ws, sid, naming=()):
+    if not sid:
+        return [], []
+    events, bad = load_events(ws, session_files(ws, sid), naming)
     return [e for e in events if e.get('sid') == sid], bad
 
 
@@ -849,8 +866,15 @@ def ledger_kinds(events):
     return {sid: ledger_kind(es) for sid, es in by_sid.items()}
 
 
-def session_events(ws, sid):
-    return session_ledger(ws, sid)[0]
+def session_events(ws, sid, naming=()):
+    return session_ledger(ws, sid, naming)[0]
+
+
+def first_subject(ws, sid):
+    # its own file first, and few others, so that no number of copies makes this slow
+    files = sorted(session_files(ws, sid), key=lambda f: f.stem != str(sid))[:MOST_COPIES] if sid else []
+    events = load_events(ws, files, (b'"subject"',), SUBJECT_BYTES // max(len(files), 1))[0]
+    return next((e['subject'] for e in events if e.get('sid') == sid and e.get('subject')), '')
 
 
 class Unwritten(OSError):

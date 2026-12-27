@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# loads before the check of the version, so it holds no newer syntax
+import io
+import json
+import os
+import signal
+import sys
+import time
+
+BEGAN = time.monotonic()
+# seconds, with LOG_SECONDS inside the limits in hooks.json
+ANSWER_BY = {'gate': 13.5, 'needs-you': 9.0, 'sync-gate': 18.0}
+LOG_SECONDS = 0.7
+# what happens to a call the gate did not finish checking: 'refuse' or 'let through'
+AT_THE_LIMIT = 'refuse'
+# no gated action, control file or push goes through one of these
+ONLY_READ = ('Read', 'Grep')
+REFUSAL = ('the check of this call ran out of time or was stopped, so the call did not run. Run the same call again. If it keeps ending like this, '
+           'tell the person, who looks in a terminal of their own: the machine is overloaded, or a file the check reads grew very large '
+           '(workspace.yaml, a ledger in telemetry/events, or the transcript of this session, which a new session leaves behind)\n')
+
+
+def answer(step):
+    # returns only in the process that does the check: this one waits, since a signal can't stop a long call into C
+    if step not in ANSWER_BY:
+        return
+    given, child = b'', 0
+
+    def over(*_):
+        if child:
+            os.kill(child, signal.SIGKILL)
+        said, code = at_the_limit(step, given)
+        signal.signal(signal.SIGALRM, lambda *_: os._exit(code))
+        signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
+        try:
+            log(step, given, said)
+        finally:
+            os._exit(code)
+
+    def stopped(*_):
+        if child:
+            os.kill(child, signal.SIGKILL)
+        os._exit(128 + signal.SIGTERM)
+    signal.signal(signal.SIGALRM, over)
+    signal.setitimer(signal.ITIMER_REAL, max(ANSWER_BY[step] - (time.monotonic() - BEGAN), 0.05))
+    given = sys.stdin.buffer.read()
+    signal.signal(signal.SIGTERM, stopped)
+    try:
+        child = os.fork()
+    except OSError:
+        # the timer stays on, so that this process still ends in time wherever a signal can stop it
+        pass
+    if not child:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        sys.stdin = io.TextIOWrapper(io.BytesIO(given), encoding=sys.stdin.encoding, errors=sys.stdin.errors)
+        return
+    status = os.waitpid(child, 0)[1]
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    if os.WIFSIGNALED(status):
+        child = 0
+        over()
+    os._exit(os.WEXITSTATUS(status))
+
+
+def payload(given):
+    try:
+        data = json.loads(given)
+        return data if isinstance(data, dict) else {}
+    except (ValueError, RecursionError):
+        return {}
+
+
+def at_the_limit(step, given):
+    if step != 'gate':
+        return 'left out', 0
+    if AT_THE_LIMIT != 'refuse' or payload(given).get('tool_name') in ONLY_READ:
+        return 'let through', 0
+    os.write(2, REFUSAL.encode())
+    return 'refused', 2
+
+
+def place(data):
+    import common
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd) or common.sitting_workspace(data.get('session_id'))
+    name = ''.join(c for c in str(data.get('session_id')) if c.isalnum() or c in '_-')
+    return ws, ws and common.state_dir(ws) / ('unchecked.%s' % name)
+
+
+def log(step, given, said):
+    import common
+    data = payload(given)
+    # without a second process a check may have been stopped while it kept its own lines for later
+    common.LATER = common.LOGGED = None
+    ws, note = place(data)
+    if ws:
+        common.hook_log(ws, {'hook': step, 'session': data.get('session_id'), 'tool': data.get('tool_name'), 'error': 'OutOfTime', 'answer': said})
+        common.log_line(note, ('%s\n' % said).encode())
+
+
+def told(data):
+    # moved before it is read, so of two checks that end at once one says it
+    _, note = place(data)
+    try:
+        lines = note.replace(note.with_name(note.name + '.said')).read_text(encoding='utf-8').split('\n') if note else []
+    except (OSError, ValueError):
+        return None
+    parts = [(lines.count('refused'), 'call', 'refused'), (lines.count('let through'), 'call', 'let through unchecked'),
+             (lines.count('left out'), 'end-of-turn check', 'left out')]
+    counted = ', '.join('%d %s%s %s' % (n, what, '' if n == 1 else 's', how) for n, what, how in parts if n)
+    return counted and ("Trampo's checks ran out of time or were stopped: %s. The machine may be overloaded, or a file they read may have grown "
+                        'very large. The lines with OutOfTime in .trampo/state/hook-log.jsonl name each one.' % counted)

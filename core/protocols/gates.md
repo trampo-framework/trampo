@@ -110,8 +110,8 @@ Three things open a gate, and the assistant can write none of them.
    ("Yes, skip X and send Y"); a taking back in one word ("Approved X. Cancel."); a delay in other words ("Yes, X tomorrow");
    a refusal spelled with look-alike letters of another alphabet; and a name that starts with another subject's name and a
    dot ("Approved v1.2" also names `v1`). To refuse, type "No" or "Do not approve X". The time to read one message is bounded
-   by its length, but the total over many very long messages in one session is not, and a hook that runs out of time lets
-   the call through.
+   by its length, but the total over many very long messages in one session is not, and a gate that runs out of time refuses
+   the call.
    A subject's own whole name that holds one of these words is not read for them, so a yes to
    `stop-loss` can stand, unless the name is only such a word or is all the message says. A refusal about another
    point, in a sentence that does not name the subject, is not read. A message that is neither is ignored, and the
@@ -461,7 +461,8 @@ Each check has a mode under `hooks:` in `workspace.yaml`: `block`, `log` or `off
 writes what it would have refused to `.trampo/state/hook-log.jsonl`, and blocks once its hit rate is known. Every
 hook lets the call through when it cannot tell, because a failing hook must never stop a session. Inside the gate,
 each check runs on its own: one that fails is skipped, logged by name when the call is in a workspace, and the checks
-after it still run. The one check that refuses when unsure is git's pre-push hook.
+after it still run. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
+nothing was checked: the call can be run again.
 
 ## Every hook is a check against a confused assistant
 
@@ -593,10 +594,20 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   recognise is not seen.
 - A yes that names a control file and gives the other folder apart from the name (`yes, change AGENTS.md in code/app`,
   `yes, change code/app/ AGENTS.md`) counts as a yes for the workspace's own file.
-- A hook that times out or throws lets the call through. The gate hook has 15 seconds. The time it takes grows with the
-  length of a command and not with its square, so 200 KB in any shape measured is answered in a few seconds. What can still
-  outlast its limit: a command of a megabyte or more, and a pattern of the team's own under `gated_commands` that is slow on
-  long text.
+- A hook that throws lets the call through, and so does one the runtime itself stops. The gate hook has 15 seconds and answers
+  by itself after 13.5, counted from when Python has started: a second process does the check, and the first stops it and
+  refuses the call with one line that says to run the same call again. `Read` and `Grep` go through instead, since no gated action,
+  control file or push goes through them; what they would print is then not checked for secrets. The same holds for a check the
+  system stopped, for example for want of memory. `AT_THE_LIMIT` in `core/scripts/intime.py` decides between refusing and letting through.
+  Each such answer is a line with `OutOfTime` in `.trampo/state/hook-log.jsonl`, and the end of the turn tells the person once how
+  many there were. The time a check takes grows with the length of a command and not with its square, so 200 KB in any shape measured
+  is answered in a few seconds. A ledger is searched for the lines a check needs, and a session's subject is read from the first
+  2 MB of its ledger, so a large ledger holds up no ordinary call. What can still reach the limit: a command of a megabyte or more,
+  a slow pattern of the team's own under `gated_commands`, a very large `workspace.yaml` or transcript, very many approvals, slow git.
+- A session whose every call ends at the limit can't repair the cause itself. A person does, in a terminal of their own: they
+  put back a `workspace.yaml` that grew, or start a new session when the transcript did. Both can still be read meanwhile.
+- What stays open: on a machine so slow that Python needs over a second to start, or to be stopped, the runtime can end the hook first and the call runs unchecked. A
+  longer limit in `core/hooks/hooks.json` would leave more room, at the price of a longer wait for each call that reaches it.
 - The session hooks keep their modules compiled, one file per module and Python version, in `core/scripts/__pycache__/` of the
   installed plugin (`<module>.<python>.hooks.pyc`). The first hook that needs a module writes its file. Each file starts with a
   check over the module's source, its path and the compiled code, so a changed source, a copied folder or a damaged file is
@@ -616,10 +627,11 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   is named holds for the stall line of `run.py wait` too, and for the line in `run.py state`, except that `state` looks at the
   runtime's session list: it names no item whose worker may still run, and none at all while the worker of an Open or
   parked item, or of one from Intake up to Ready, is seen to run. The worker of an item at Ready or later is not looked at.
-- The check at the end of a turn for unshared work ends by itself after 15 seconds, before the runtime stops it at 20. The
-  turn then ends unchecked, and a `sync-gate` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a
+- The check at the end of a turn for unshared work ends by itself after 15 seconds, or after 18 when a step can't be interrupted,
+  before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
+  turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in `.trampo/state/hook-log.jsonl`. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`. It reads each
-  shell command of the session once, however many files changed.
+  shell command of the session once, however many files changed. Git's pre-push hook has no limit: git waits for it and sends nothing before it answers.
 - Under Python 3.10 and older the gate can't load, so no gate asks and no secret file is guarded. The person is told once a session,
   at their first prompt. A background worker has nobody to tell, so dispatch and an agent's tick start none there.
   The pre-push hook refuses every push under any Python before 3.12
