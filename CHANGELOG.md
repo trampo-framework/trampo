@@ -12,6 +12,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   for a public endpoint, sign-in, access, money, a gate, an approval, a sandbox or a path check, `light` for the other
   areas, and nothing for a card that touches none. `Touches` takes four new words: `sign-in`, `access`,
   `public-endpoint` and `signed-in-endpoint`. As with the other areas, a QA pass on such a card needs the `Mutation:` line.
+- A push that adds or changes an endpoint is written to the card's push log, with the places, when the card's `Touches`
+  field names no endpoint (new, issue #436). It refuses nothing.
 
 ### Changed
 

@@ -18,6 +18,20 @@ BUDGET = 5
 FIXED_MAX = 20
 PUSH_TAKES = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
 PART = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
+WRITTEN = ('.md', '.rst', '.txt')
+# ponytail: common web frameworks only; upgrade path: a team setting for its own shapes
+ENDPOINT = re.compile(r'''(?x)
+    @[\w.]+\.(?:get|post|put|patch|delete|route|websocket|api_route)\(\s*(?:$|["']["'/])
+    | \b(?:add_api_route|include_router|add_url_rule|HandleFunc)\(
+    | \b(?:app|router|server|api|routes?)\.(?:get|post|put|patch|delete|all|use)\(\s*["'`]/
+    | \b\w+\.(?:Get|Post|Put|Patch|Delete)\(\s*"/
+    | \bRoute::(?:get|post|put|patch|delete|any|match)\(
+    | \bexport\s+(?:async\s+)?(?:function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b
+    | @(?:Get|Post|Put|Patch|Delete|Request)Mapping\b
+    | ^\s*@(?:Get|Post|Put|Patch|Delete)\(
+    | \[Http(?:Get|Post|Put|Patch|Delete)\b
+    | (?<![.\w])(?:re_)?path\(\s*r?["'][^"']*["']\s*,
+''')
 HUNK = re.compile(r'^@@ -\S+ \+(\d+)')
 
 
@@ -44,21 +58,35 @@ def is_test(path, names):
     return any(fnmatch.fnmatchcase(p.lower(), n.lower()) for p in parts for n in names)
 
 
-def added(deadline, repo, base, sha, words, names):
+def added(deadline, repo, base, sha, names):
     ok, diff = git(deadline, repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, sha)
     if not ok:
         raise Unread('git could not read the change')
-    words, places, name, line = {w.lower() for w in words}, [], '', 0
+    rows, name, line = [], '', 0
     for row in diff.split('\n'):
         if row.startswith('+++ '):
             name = row[6:] if row.startswith('+++ b/') else ''
         elif HUNK.match(row):
             line = int(HUNK.match(row).group(1))
         elif row.startswith('+') and name:
-            if words & {p.lower() for p in PART.findall(row[1:])} and not is_test(name, names):
-                places.append(f'{name}:{line}')
+            if not is_test(name, names):
+                rows.append((name, line, row[1:]))
             line += 1
-    return places
+    return rows
+
+
+def stubs(rows, words):
+    words = {w.lower() for w in words}
+    return [f'{name}:{line}' for name, line, text in rows if words & {p.lower() for p in PART.findall(text)}]
+
+
+def endpoints(rows):
+    return [f'{name}:{line}' for name, line, text in rows if not name.lower().endswith(WRITTEN) and ENDPOINT.search(text)]
+
+
+def names_endpoint(ws, subject):
+    got = card_check.facts(ws, subject)
+    return any(w in ('public-endpoint', 'signed-in-endpoint') for w in (got and got[0]) or ())
 
 
 def pushes(cmd, cwd):
@@ -252,7 +280,12 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
         if unreviewed:
             out.append(f'Pushed {branch} at {short} with no self review on record.' if said.startswith('no self review')
                        else f'Pushed {branch} at {short}: {said}.')
-        stubs = added(deadline, repo, base, sha, words, names)
-        if stubs:
-            out.append(f'Pushed {branch} at {short} adding stubs in {len(stubs)} places: {", ".join(stubs[:PLACES])}.')
+        rows = added(deadline, repo, base, sha, names)
+        found = stubs(rows, words)
+        if found:
+            out.append(f'Pushed {branch} at {short} adding stubs in {len(found)} places: {", ".join(found[:PLACES])}.')
+        found = endpoints(rows)
+        if found and not names_endpoint(ws, subject):
+            out.append(f'Pushed {branch} at {short} adding or changing endpoints in {len(found)} places: {", ".join(found[:PLACES])}. '
+                       'The record names no endpoint under Touches.')
     return out

@@ -139,6 +139,70 @@ class Pushes(Case):
         self.assertEqual('', self.log())
 
 
+class Endpoints(Case):
+    def touching(self, touches):
+        d = self.ws / 'sessions' / 'refund-letter'
+        d.mkdir(parents=True, exist_ok=True)
+        rows = ['| public-endpoint, signed-in-endpoint | a stranger | a call | the call | test_call |']
+        (d / 'session.md').write_text(record(touches, misuse=rows).replace('| Who |', '| Area | Who |').replace(
+            '| --- | --- | --- | --- |\n| public', '| --- | --- | --- | --- | --- |\n| public'))
+
+    def pushed(self, name, text, touches='none'):
+        self.touching(touches)
+        sha = self.commit(name, text)
+        self.proved()
+        self.assertIsNone(self.push())
+        return sha
+
+    def test_an_endpoint_the_record_does_not_name_is_logged_with_its_place(self):
+        sha = self.pushed('app/a.py', 'x = 1\n@router.post("/orders")\ndef add(): pass\n')
+        self.assertIn(f'Pushed feature at {sha} adding or changing endpoints in 1 places: app/a.py:2. The record names no endpoint under Touches.', self.log())
+
+    def test_a_record_that_names_an_endpoint_of_either_kind_gets_no_line(self):
+        for n, word in enumerate(('public-endpoint', 'signed-in-endpoint')):
+            self.pushed(f'app/a{n}.py', '@router.post("/orders")\n', word)
+            self.assertNotIn('endpoints in', self.log())
+
+    def test_a_missing_or_unreadable_field_counts_as_not_named(self):
+        self.pushed('app/a.py', '@app.get("/a")\n', None)
+        self.assertIn('The record names no endpoint', self.log())
+
+    def test_the_line_never_refuses_a_push(self):
+        (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
+        self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertIn('endpoints in 1 places', self.log())
+
+    def test_a_removed_endpoint_line_is_no_place(self):
+        self.commit('app/a.py', '@app.get("/a")\n')
+        self.push()
+        SH(self.repo, 'git', 'push', '-q', '-u', 'origin', 'feature')
+        (self.repo / 'app/a.py').write_text('')
+        (self.ws / 'sessions/refund-letter/push-log.md').unlink()
+        self.pushed('app/b.py', 'y = 1\n')
+        SH(self.repo, 'git', 'commit', '-qam', 'gone')
+        self.push()
+        self.assertNotIn('endpoints in', self.log())
+
+    def test_tests_and_written_pages_hold_no_endpoints(self):
+        for name in ('tests/a.py', 'app/b_test.py', 'docs/a.md', 'docs/a.rst', 'docs/a.txt'):
+            self.pushed(name, '@app.get("/a")\n')
+        self.assertNotIn('endpoints in', self.log())
+
+    def test_the_shapes_read_as_an_endpoint(self):
+        for line in ('@app.get("/a")', '@routes.post(', "@bp.route('/a', methods=['POST'])", '@app.websocket("/ws")', '@router.get("")',
+                     'app.include_router(orders)', 'app.add_api_route("/a", a)', "app.add_url_rule('/a')", "router.get('/a', handler)",
+                     'app.post(`/a/${b}`, handler)', "server.use('/api', api)", 'export async function GET(request: Request) {',
+                     'export const POST = handler', '@GetMapping("/a")', '@RequestMapping(value = "/a")', '[HttpPost("a")]', '[HttpGet]',
+                     'http.HandleFunc("/a", a)', 'r.Get("/a", a)', 'path("a/", views.a),', "Route::post('/a', A::class);", '  @Get("a")', '@Post()'):
+            self.assertTrue(pushcheck.ENDPOINT.search(line), line)
+
+    def test_the_shapes_that_are_no_endpoint(self):
+        for line in ('@mock.patch("app.a.b")', '@mock.patch.object(a, "b")', 'requests.get("/a")', 'cache.get("/a")', 'x = d.get("a")',
+                     '@functools.cache', '@property', 'client.post("/a", json=b)', 'export function getOrders() {', 'path = "a/"',
+                     'os.path.join("a", b)', 'export const POSTER = 1', 'Path("a/b")'):
+            self.assertFalse(pushcheck.ENDPOINT.search(line), line)
+
+
 class PushesInGroups(unittest.TestCase):
     def test_a_grouped_push_is_read_in_the_folder_it_runs_in(self):
         for cmd, want in (('if true; then git push; fi; cd ../b', ['/w/a']), ('(git push); cd ../b && ls', ['/w/a']), ('(cd ../b && ls); (git push)', ['/w/a']),
