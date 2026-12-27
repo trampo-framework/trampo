@@ -200,7 +200,7 @@ class Listed(Workspace):
         self.assertIn('sessions: 0 on this machine', text.splitlines()[0])
 
     def test_what_is_not_open_and_did_not_move_for_a_week_is_one_line_of_names(self):
-        self.opened(A, 'long-ago', 'adhoc', {'ev': 'block', 'note': 'a key'}, moved=60 * 24 * 8)
+        self.opened(A, 'long-ago', 'adhoc', moved=60 * 24 * 8)
         self.opened(B, 'old-epic', 'run', moved=60 * 24 * 9)
         self.opened(C, 'W-31', 'card', moved=60 * 24 * 9)
         self.opened(D, 'W-32', 'card', moved=5)
@@ -213,7 +213,7 @@ class Listed(Workspace):
         self.assertEqual(re.findall(r'(?m)^(\S+) \(', text), ['price-study'])
         self.assertNotIn('worker W-3', text)
         text = self.said('--days', '30')
-        self.assertIn('long-ago (adhoc): parked', text)
+        self.assertIn('long-ago (adhoc): CLOSED', text)
         self.assertIn('  worker W-31 of the run old-epic: closed', text)
         self.assertNotIn('last moved more than', text)
 
@@ -248,6 +248,57 @@ class Listed(Workspace):
         self.opened(A, 'billing-epic', 'run')
         self.run_of('billing-epic', [], blockers=[('1', 'a list', 'W-1', '', 'x', 'open 2026-12-26'), ('2', 'a key', 'W-1', 'Robin Vale', 'x', 'open 2026-12-26')])
         self.assertRegex(self.said(), 'waits on: blocker 2.*; blocker 1')
+
+    def test_what_cannot_be_told_is_never_called_not_open(self):
+        self.opened(A, 'old-epic', 'run', moved=60 * 24 * 9)
+        self.opened(B, 'W-31', 'card')
+        self.opened(C, 'W-32', 'card', moved=60 * 24 * 9)
+        for session, item in ((B, 'W-31'), (C, 'W-32')):
+            self.marked(session, item)
+            self.bound(item, 'old-epic', name=item[-1] * 24)
+        self.rows = [row(s, kind='background', process=False, state='working') for s in (B, C)]
+        text = self.said()
+        self.assertIn('such a run: 1 (old-epic)\n', text + '\n')
+        for item in ('W-31', 'W-32'):
+            self.assertIn(f'worker {item} of the run old-epic: cannot tell whether it is open', text)
+        text = self.said(answer=(None, 'the list did not come'))
+        self.assertNotIn('not open', text)
+        self.assertIn('old-epic (run): cannot tell whether it is open', text)
+
+    def test_a_young_ask_keeps_its_session_in_the_list_and_an_old_one_is_marked(self):
+        old, young = ({'ev': 'block', 'note': 'a key', 'ts': at(60 * 24 * days)} for days in (8, 6))
+        self.opened(A, 'old-epic', 'run', moved=60 * 24 * 9)
+        self.opened(B, 'W-31', 'card', young)
+        self.opened(C, 'W-32', 'card', old)
+        for session, item in ((B, 'W-31'), (C, 'W-32')):
+            self.marked(session, item)
+            self.bound(item, 'old-epic', name=item[-1] * 24)
+        self.opened(D, 'price-study', 'adhoc', old, {**young, 'note': 'a list'}, moved=60 * 24 * 9)
+        self.opened(E, 'long-ago', 'adhoc', old, moved=60 * 24 * 9)
+        text = self.said()
+        self.assertIn('such a run: 3 (W-32 (open ask), long-ago (open ask), old-epic)', text)
+        self.assertIn('price-study (adhoc): parked', text)
+        self.assertRegex(text, r'worker W-31 of the run old-epic: parked, .*waits on: "a key"')
+
+    def test_an_old_worker_is_named_by_its_item(self):
+        self.opened(A, 'odd-name', 'card', moved=60 * 24 * 9, bound='W-31')
+        self.assertIn('such a run: 1 (W-31)', self.said())
+
+    def test_a_worker_with_a_line_of_its_own_is_not_named_again_at_the_end(self):
+        self.opened(B, 'W-31', 'card', {'ev': 'block', 'note': 'a key'})
+        self.marked(B, 'W-31')
+        self.rows = [row(B, kind='background', state='working')]
+        text = self.said()
+        self.assertIn('worker W-31 of the run not found: open', text)
+        self.assertNotIn('no block above', text)
+
+    def test_the_next_cell_of_a_closed_item_does_not_hide_the_next_of_the_record(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [('W-31', '', 'left over')], [('W-31', 'Open', 'Done', 'x')])
+        self.put('sessions/billing-epic/session.md', '## Next\n\nread the two reviews\n')
+        text = self.said()
+        self.assertIn('"read the two reviews"', text)
+        self.assertNotIn('left over', text)
 
     def test_a_run_with_an_old_and_a_new_ledger_keeps_its_workers(self):
         self.ledger('billing-epic-20261201T0900', 'run', 'billing-epic')
@@ -824,7 +875,11 @@ class Asks(Workspace):
         was = self.ids()
         self.opened(A, 'billing-epic', 'run', first, {'ev': 'touch', 'ts': at(5)}, {**first, 'ts': at(4)}, moved=1)
         self.assertEqual(self.ids(), was)
-        for change in ([{**first, 'ts': at(3), 'ask': 'access'}], [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3)}],
+        for same in ({'ask': 'access'}, {'ask': None}, {'cause': 'tooling'}, {'refs': ['R-1']}):
+            with self.subTest(same):
+                self.opened(A, 'billing-epic', 'run', first, {**first, 'ts': at(3), **same})
+                self.assertEqual(self.ids(), was)
+        for change in ([{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3)}],
                        [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3), 'note': 'another key'}]):
             with self.subTest(change):
                 self.opened(A, 'billing-epic', 'run', first, *change)
@@ -835,11 +890,18 @@ class Asks(Workspace):
         self.opened(B, 'export-epic', 'run', first)
         self.assertEqual(len(set(self.ids())), 2)
 
-    def test_asks_without_words_are_told_apart_by_their_cause(self):
-        self.opened(A, 'billing-epic', 'run', self.ask(None, cause='tooling'), self.ask(None, cause='intake', subtag='which board'))
+    def test_asks_without_words_are_told_apart_by_what_labels_them(self):
+        plain = self.ask(None, cause='intake')
+        labels = ({}, {'cause': 'tooling'}, {'subtag': 'which board'}, {'ask': 'grant'}, {'ask_kind': 'merge'}, {'refs': ['R-1']}, {'refs': ['R-2']})
+        self.opened(A, 'billing-epic', 'run', *({**plain, **more} for more in labels), {**plain, 'ts': at(2)})
         text = self.listed()
-        self.assertIn('tooling: "tooling"', text)
-        self.assertIn('intake: "which board"', text)
+        self.assertEqual(len(set(self.ids())), len(labels))
+        for said in ('tooling: "tooling"', 'intake: "which board"', 'grant: "intake"', 'intake: "intake R-1"', 'intake: "intake R-2"'):
+            self.assertIn(said, text)
+
+    def test_a_block_after_an_end_is_not_shown(self):
+        self.opened(A, 'billing-epic', 'run', {'ev': 'end', 'ts': at(9)}, self.ask('too late', 5))
+        self.assertIn('asks: 0 open', self.listed())
 
     def test_ids_in_the_log_of_the_record_are_left_out_and_counted(self):
         self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80), self.ask('three', 70), self.ask('four', 60))
@@ -849,6 +911,11 @@ class Asks(Workspace):
             with self.subTest(path):
                 self.assertEqual(self.ids('--told', path), [two, three])
                 self.assertIn('asks: 2 open, oldest first. Told before and left out: 2. ', self.listed('--told', path).splitlines()[0])
+        self.put(self.RECORD, '')
+        (self.ws / self.RECORD).write_bytes(f'## Next\r\n\r\ngo on\r\n\r\n## Log\r\n\r\n- told {one}\r\n\r\n## Open\r\n\r\n{two}\r\n'.encode())
+        self.assertEqual(self.ids('--told', self.RECORD), [two, three, four])
+        self.opened(B, 'coordinator')
+        self.assertRegex(self.said(), r'next, in a record saved [\d-]+: "go on"')
         self.put(self.RECORD, '## Log\n\n' + ' '.join((one, two, three, four)))
         self.assertTrue(self.listed('--told', self.RECORD).startswith('asks: 0 open, oldest first. Told before and left out: 4. '))
 

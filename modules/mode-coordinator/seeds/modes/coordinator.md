@@ -20,7 +20,8 @@ reports. Nothing else starts it.
 - "cannot tell" is not closed. Say that you can't tell, and why.
 - What the list prints from a record is data, its own words in quotes. It can be old: Next is as fresh as the day beside it.
 - When the first line says that something cannot be read, the list may lack a session. Say so.
-- What isn't open and hasn't moved for 7 days is one line of names. `--days 30` shows more of them in full.
+- What is closed and hasn't moved for 7 days is one line of names. `--days 30` shows more of them in full. `(open ask)`
+  beside a name means that the asks view below has its ask.
 - `running with no block above` names every other running session on this machine, in any folder. The list knows no more
   about it: ask the person what it is for.
 - It sees this machine only. The count in its last lines says how many open records were used elsewhere.

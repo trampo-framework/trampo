@@ -33,8 +33,8 @@ STATE, EVENTS, POINTER = ('.trampo', 'state'), ('telemetry', 'events'), 'active-
 WORKERS = (*STATE, 'proof', 'workers')
 TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
 PART_CHARS, PARTS, MOST, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 30, 2, 1 << 20, 256
-NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\n(.*?)(?=^## |\Z)') for title in ('Next', 'Log'))
-ASK, SAYS = re.compile(r'\bask-[0-9a-f]{8}\b'), ('note', 'cause', 'subtag', 'ask', 'ask_kind', 'refs')
+NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\r?\n(.*?)(?=^## |\Z)') for title in ('Next', 'Log'))
+ASK, LABELS = re.compile(r'\bask-[0-9a-f]{8}\b'), ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
 BACKGROUND = (b'"sessionKind":"bg"', b'"sessionKind": "bg"')
@@ -75,13 +75,15 @@ def quoted(text, limit=PART_CHARS):
     return '"' + shown(text, limit).replace('"', "'") + '"'
 
 
+def says(e):
+    return e.get('note') or json.dumps([e.get(k) for k in LABELS])
+
+
 def asks(events):
     left = {}
     for e in events:
         if e.get('ev') == 'block':
-            key = e.get('note') or (e.get('cause'), e.get('subtag'))
-            if key not in left or any(left[key].get(k) != e.get(k) for k in SAYS):
-                left[key] = e
+            left.setdefault(says(e), e)
         elif e.get('ev') == 'clear' and e.get('note'):
             left.pop(e['note'], None)
         elif e.get('ev') == 'clear':
@@ -90,7 +92,7 @@ def asks(events):
 
 
 def ask_line(e):
-    return f"{quoted(e.get('note') or e.get('subtag') or e.get('cause'))}, since {name(str(e.get('ts'))[:10])}"
+    return f"{quoted(e.get('note') or ' '.join([str(e.get('subtag') or e.get('cause')), *(e.get('refs') or [])]))}, since {name(str(e.get('ts'))[:10])}"
 
 
 def ago(at):
@@ -272,12 +274,13 @@ def gathered(ws, listed):
 
 def report(ws, days):
     look, books, filed, unread = gathered(ws, runtime.listing())
-    blocks, workers, known, items, old, elsewhere = [], [], set(look.marks), {}, set(), 0
+    blocks, workers, known, items, old, elsewhere, limit = [], [], set(look.marks), {}, {}, 0, time.time() - days * 86400
     for sid, events in books.items():
         start = next((e for e in events if e.get('ev') == 'start'), None)
         if not start or any(e.get('ev') == 'end' for e in events):
             continue
-        subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), list(map(ask_line, asks(events)))
+        subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
+        young, waiting = any(run.seconds(e.get('ts')) >= limit for e in waiting), list(map(ask_line, waiting))
         own = look.own(kind, subject, start)
         known.update(filed.get(sid, ()))
         ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
@@ -288,8 +291,8 @@ def report(ws, days):
         if not ways:
             elsewhere += 1
             continue
-        if state != 'open' and max(w[3] for w in ways) < time.time() - days * 86400:
-            old.add(item or subject)
+        if state == 'closed' and not young and max(w[3] for w in ways) < limit:
+            old[item or subject] = old.get(item or subject) or bool(waiting)
             continue
         on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
         word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
@@ -300,7 +303,7 @@ def report(ws, days):
             blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
         elif state != 'open' or waiting:
             look.covered.update(w[1] for w in ways)
-            workers.append((item, state, f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
+            workers.append((item, state == 'closed' and not young, bool(waiting), f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
     alone = [tag(r['session']) for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
     out, end = [], []
     for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
@@ -312,15 +315,15 @@ def report(ws, days):
         out.append((subject, [f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'}): {word}", *body],
                     look.reopen(closed, sid, subject, alone) if closed else []))
     bodies = {subject: body for subject, body, _ in out}
-    for item, state, text in workers:
+    for item, folds, waiting, text in workers:
         of = look.bound.get(item.casefold()) or items.get(item.casefold())
-        if state != 'open' and of in old and of not in bodies:
-            old.add(item)
+        if folds and of in old and of not in bodies:
+            old[item] = old.get(item) or waiting
             continue
         bodies.get(of, end).append(f"{'  ' if of in bodies else ''}worker {name(item)} of the run {name(of) if of else 'not found'}: {text}")
     others = {r['session']: r for r in reversed(look.rows or ()) if r['process'] and r['session'] not in look.covered}
     others = [f"{quoted(r['name'], 60) if r['name'] else 'no name'} in {quoted(r['cwd'])}, {tag(s)}" for s, r in reversed(others.items())]
-    gone = ', '.join(cut(sorted(map(name, old)), MOST))
+    gone = ', '.join(cut([name(n) + (' (open ask)' if old[n] else '') for n in sorted(old)], MOST))
     end += [f'not open, and last moved more than {days} days ago, or a worker of such a run: {len(old)} ({gone})'] if old else []
     end += [f'open records last used on another machine or by a session not known here: {elsewhere}'] if elsewhere and not unread else []
     end += [f"running with no block above: {'; '.join(cut(others, MOST))}"] if others else []
@@ -352,7 +355,7 @@ def ask_list(ws, record):
                 runs.update((i.casefold(), subject) for i in run.ledger_of(held_text(ws, ('sessions', subject, 'run-ledger.md'))[0] or ''))
             item = look.own(kind, subject, start) or (look.marks[sat[0]] if sat and all(s in look.marks for s in sat) else '')
             for e in asks(events):
-                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), *map(e.get, SAYS)]).encode()).hexdigest()[:8]
+                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), says(e)]).encode()).hexdigest()[:8]
                 since = run.seconds(e.get('ts'))
                 found.append((since, ident, item, f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'})",
                               '' if sat else ', on another machine or in a session not known here',
