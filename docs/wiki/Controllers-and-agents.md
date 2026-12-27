@@ -139,6 +139,8 @@ ask-c0a7712e  billing-epic (run), its worker W-31  direction: "round per line or
   its class changed, and a `block` after an `end` isn't shown.
 - `--told sessions/coordinator/session.md` leaves out the ids that stand under `## Log` there, outside "quotes", and says how
   many. It reads only a plain file inside the workspace. When it can't, it says so and shows every ask.
+- A line `settled <id> by <file>` in that Log leaves the ask out of both lists, which say how many. It counts only when the
+  file is a plain one inside the workspace: otherwise the ask is shown, with the reason. It changes no state and is no yes.
 - A worker's ask stands under its run, since the controller passes the answer on. An ask of a session last used on another
   machine is shown and says so.
 - An old ask may be settled already: its session never cleared it. The coordinator asks that session, and never clears it

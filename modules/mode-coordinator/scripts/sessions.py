@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Every session of a workspace with an open ledger on this machine, in one list. It only reads.
 
-  sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, and the line a person types to open a
+  sessions.py --ws W [--days N] [--told RECORD]
+                                    what each session does, needs next and waits on, its state, and the line a person types to open a
                                     closed one again. One closed for more than N days (7), or running with no record, is only named
   sessions.py asks --ws W [--told RECORD]
                                     every open ask of every open ledger, oldest first, with an id that stays while the ask is unchanged.
-                                    An id that stands in the Log of RECORD, a file in the workspace, is left out and counted
+  RECORD, a file in the workspace: what its Log calls told is not in `asks`, and what it calls settled by a file is in neither list
 """
 import argparse
 import hashlib
@@ -33,6 +34,7 @@ WORKERS = (*STATE, 'proof', 'workers')
 TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
 PART_CHARS, PARTS, MOST, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 30, 2, 1 << 20, 256
 NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\r?\n(.*?)(?=^## |\Z)') for title in ('Next', 'Log'))
+SETTLED = re.compile(r'(?m)^[ \t]*(?:[-*+\d.():TZ]+[ \t]+)*`?settled (.*)')
 ASK, LABELS = re.compile(r'\bask-[0-9a-f]{8}\b'), ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
@@ -79,6 +81,10 @@ def quoted(text, limit=PART_CHARS):
 
 def says(e):
     return e.get('note') or json.dumps([e.get(k) for k in LABELS])
+
+
+def ident(sid, e):
+    return 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), e.get('ask'), says(e)]).encode()).hexdigest()[:8]
 
 
 def asks(events):
@@ -272,16 +278,18 @@ def gathered(ws, listed):
     return look, books, filed, unread
 
 
-def report(ws, days):
+def report(ws, days, record):
     look, books, filed, unread = gathered(ws, runtime.listing())
     blocks, workers, known, items, old, elsewhere, limit = [], [], set(look.marks), {}, {}, 0, time.time() - days * 86400
+    (_, settled, unsaid), done = told_before(ws, record), 0
     for sid, events in books.items():
         try:
             start = next((e for e in events if e.get('ev') == 'start'), None)
             if not start or any(e.get('ev') == 'end' for e in events):
                 continue
             subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
-            young, waiting = any(run.seconds(e.get('ts')) >= limit for e in waiting), list(map(ask_line, waiting))
+            parked, left = len(waiting), [e for e in waiting if settled.get(ident(sid, e)) != '']
+            young, waiting = any(run.seconds(e.get('ts')) >= limit for e in left), list(map(ask_line, left))
             known.update(filed.get(sid, ()))
             ways = [(look.marks.get(s) or look.own(kind, subject, start), s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
             # a worker can file under its controller's ledger, and must not stand for it
@@ -291,13 +299,14 @@ def report(ws, days):
             if not ways:
                 elsewhere += 1
                 continue
+            done += parked - len(left)
             if state == 'closed' and not young and max(w[3] for w in ways) < limit:
                 old[item or subject] = old.get(item or subject) or bool(waiting)
                 continue
             on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
             word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
                     'unsure': f'cannot tell whether it is open ({shown(why, 200)})',
-                    'closed': 'parked' if waiting else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
+                    'closed': 'parked' if parked else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
             if not item:
                 look.covered.update(w[1] for w in ways)
                 blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
@@ -307,8 +316,7 @@ def report(ws, days):
                                 f"{word}. No line to open it: its controller brings it back" + (f". {waits(waiting).strip()}" if waiting else '')))
         except Exception:  # one bad ledger must not cost the list
             unread.append(name(sid))
-    alone = [tag(r['session']) for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
-    out, end = [], []
+    out, end, alone = [], [], [tag(r['session']) for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
     for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
         try:
             body = (run_lines(look, subject, waiting, items) if kind == 'run' and event.SUBJECT.fullmatch(subject)
@@ -329,23 +337,32 @@ def report(ws, days):
     gone = ', '.join(cut([name(n) + (' (open ask)' if old[n] else '') for n in sorted(old)], MOST))
     end += [f'not open, and last moved more than {days} days ago, or a worker of such a run: {len(old)} ({gone})'] if old else []
     end += [f'open records last used on another machine or by a session not known here: {elsewhere}'] if elsewhere and not unread else []
+    end += [f'settled by a record: {done}'] if done else []
+    end += [f'the record of what was settled cannot be read ({unsaid}), so every ask is shown'] if unsaid else []
     end += [f"running with no block above: {'; '.join(cut(others, MOST))}"] if others else []
     many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}" if unread else f'{len(out)} on this machine'
     return '\n\n'.join([f'sessions: {many}. {sum(b[4].startswith("CLOSED") for b in blocks)} closed without an end. Text from records is {DATA}',
                         *('\n'.join([*body, *line]) for _, body, line in out), *(['\n'.join(end)] if end else [])])
 
 
+def plain(ws, path):
+    parts = Path(os.path.relpath(os.path.join(ws, path), ws)).parts
+    return held_text(ws, parts) if parts and parts[0] != '..' else (None, 'is no file inside the workspace')
+
+
 def told_before(ws, record):
-    parts = Path(os.path.relpath(os.path.join(ws, record), ws)).parts
-    text, why = held_text(ws, parts) if parts and parts[0] != '..' else (None, 'is no file inside the workspace')
-    log = LOG.search(text or '')
+    text, why = plain(ws, record) if record else ('', None)
     # a session's own words are in quotes there, and must not mark another ask as told
-    return set(ASK.findall(re.sub(r'"[^"\n]*"', '', log[1]))) if log else set(), why
+    log, by = re.sub(r'"[^"\n]*"', '', (LOG.search(text or '') or ('', ''))[1]), {}
+    for ids, _, rest in (line.partition(' by ') for line in SETTLED.findall(log)):
+        by.update(dict.fromkeys(ASK.findall(ids), re.match(r'`?([^\s,;`]*)', rest)[1].rstrip('.:')))
+    odd = {p: 'it names no record' if not p else plain(ws, p)[1] and f'{quoted(p)} {plain(ws, p)[1]}' or '' for p in set(by.values())}
+    return set(ASK.findall(SETTLED.sub('', log))), {i: odd[p] for i, p in by.items()}, why
 
 
 def ask_list(ws, record):
     look, books, filed, unread = gathered(ws, ([], ''))
-    told_ids, why = told_before(ws, record) if record else (set(), None)
+    told_ids, settled, why = told_before(ws, record)
     found, runs, lines = [], {}, []
     for sid, events in books.items():
         try:
@@ -357,19 +374,19 @@ def ask_list(ws, record):
                 runs.update((i.casefold(), subject) for i in run.ledger_of(held_text(ws, ('sessions', subject, 'run-ledger.md'))[0] or ''))
             item = look.own(kind, subject, start) or (look.marks[sat[0]] if sat and all(s in look.marks for s in sat) else '')
             for e in asks(events):
-                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), e.get('ask'), says(e)]).encode()).hexdigest()[:8]
                 since = run.seconds(e.get('ts'))
-                found.append((since, ident, item, f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'})",
+                found.append((since, ident(sid, e), item, f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'})",
                               '' if sat else ', on another machine or in a session not known here',
                               f"{name(str(e.get('ask') or e.get('cause')))}: {ask_line(e)}" + (f', {ago(since)}' if since else '')))
         except Exception:  # one bad ledger must not cost the list
             unread.append(name(sid))
-    for _, ident, item, who, where, text in sorted(f for f in found if f[1] not in told_ids):
+    for _, ask, item, who, where, text in sorted(f for f in found if settled.get(f[1], f[1] not in told_ids)):
         of = look.bound.get(item.casefold()) or runs.get(item.casefold())
         who = f"{f'{name(of)} (run)' if of else 'a run not found'}, its worker {name(item)}" if item else who
-        lines.append(f'{ident}  {who}{where}  {text}')
+        lines.append(f'{ask}  {who}{where}  {text}' + (f'. Not taken as settled: {settled[ask]}' if ask in settled else ''))
     first = f'asks: {len(lines)} open, ' + (f"and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}. " if unread else 'oldest first. ')
-    first += f'Told before and left out: {len(found) - len(lines)}. ' if len(found) > len(lines) else ''
+    before = len(found) - len(lines) - (done := sum(settled.get(f[1]) == '' for f in found))
+    first += (f'Told before and left out: {before}. ' if before else '') + (f'Settled by a record: {done}. ' if done else '')
     first += f'The record of what was told cannot be read ({why}), so every ask is shown. ' if why else ''
     return '\n'.join([f'{first}Text from records is {DATA}', '', *lines])
 
@@ -381,13 +398,11 @@ def main(argv=None):
     p.add_argument('--days', type=int, default=7)
     p.add_argument('--told')
     a = p.parse_args(argv)
-    if a.told and not a.view:
-        p.error('--told goes with asks')
     ws = os.path.realpath(a.ws)
     if not os.path.isfile(os.path.join(ws, 'workspace.yaml')):
         print(f'no workspace.yaml in {shown(ws)}: run this from the workspace folder')
         return 2
-    print(ask_list(ws, a.told) if a.view else report(ws, a.days))
+    print(ask_list(ws, a.told) if a.view else report(ws, a.days, a.told))
     return 0
 
 

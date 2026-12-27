@@ -18,7 +18,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   approves. The skill works without a `modes/coordinator.md`: copy the part's seed only to change it.
 - `sessions.py asks` in `mode-coordinator` (new, issue #398): every open ask of every session, oldest first, with the session
   that acts on it, its words, its class and its age. Each has an id that stays while the ask is unchanged. `--told` leaves out
-  the ids the coordinator wrote under Log in its record, so the person hears each ask once. The mode file says what a
+  the ids the coordinator wrote under Log in its record, so the person hears each ask once. With
+  `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
   coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
   more than for the part itself.
 

@@ -1044,10 +1044,81 @@ class Asks(Workspace):
         self.assertIn('"a key"', text)
         self.assertRegex(text.splitlines()[0], r'^asks: 1 open, and there may be more, since these cannot be read: 1 of the ledgers\. ')
 
-    def test_told_without_the_view_is_refused(self):
-        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
-            self.said('--told', self.RECORD)
-        self.assertIn('--told goes with asks', err.getvalue())
+    def test_an_ask_settled_by_a_record_is_left_out_and_counted(self):
+        self.opened(A, 'billing-epic', 'run', *(self.ask(f'ask {n}.', 90 - n) for n in range(7)))
+        ids = self.ids()
+        self.put('sessions/price-study/session.md', 'x')
+        by = 'by sessions/price-study/session.md, decision 9'
+        self.put(self.RECORD, f'## Log\n\n- 2026-12-26 told {ids[0]}, {ids[5]}\n- 2026-12-27 settled {ids[0]} {by}\nsettled {ids[1]} {by}\n'
+                              f'`settled {ids[2]} {by}`\n- settled {ids[3]}, {ids[4]} by `sessions/price-study/session.md`, not {ids[6]}\n')
+        text = self.listed('--told', self.RECORD)
+        self.assertTrue(text.startswith('asks: 1 open, oldest first. Told before and left out: 1. Settled by a record: 5. Text from'), text[:200])
+        self.assertEqual(self.ids('--told', self.RECORD), [ids[6]])
+        self.opened(A, 'billing-epic', 'run', self.ask('ask 0.', 90), self.ask('ask 0.', 1, ask='grant'))
+        self.assertIn('grant: "ask 0."', self.listed('--told', self.RECORD))
+
+    def test_the_settled_line_takes_a_list_mark_a_time_and_any_words_after_the_name(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one'))
+        ident = self.ids()[0]
+        self.put('sessions/price-study/session.md', 'x')
+        for before in ('', '- ', '* ', '3. ', '  - ', '09:12 ', '- 2026-12-27 09:12 ', '- 2026-12-27T09:12Z: ', '- (09:12) '):
+            for after in ('', '.', ',', ', decision 9', ' decisions 3 and 4', '. Decision 9.', ' (decision 9)', '; by the owner', '\r'):
+                with self.subTest(before=before, after=after):
+                    self.put(self.RECORD, f'## Log\n\n{before}settled {ident} by sessions/price-study/session.md{after}\n')
+                    self.assertIn('asks: 0 open, oldest first. Settled by a record: 1. ', self.listed('--told', self.RECORD))
+        for line in (f'- not settled {ident} by', f'- unsettled {ident} by', f'- is this settled? {ident} by'):
+            with self.subTest(line):
+                self.put(self.RECORD, f'## Log\n\n{line} sessions/price-study/session.md\n')
+                self.assertNotIn('Settled by', self.listed('--told', self.RECORD))
+
+    def test_an_ask_settled_by_no_plain_file_of_the_workspace_is_shown_with_the_reason(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one'))
+        ident = self.ids()[0]
+        (self.top / 'outside.md').write_text('x')
+        good = self.put('sessions/price-study/session.md', 'x')
+        (good.parent / 'link.md').symlink_to(self.top / 'outside.md')
+        os.mkfifo(good.parent / 'pipe.md')
+        for by, why in ((' by sessions/none.md', '"sessions/none.md" not there'), (' by ../outside.md', '"../outside.md" is no file inside the workspace'),
+                        (f' by {self.top}/outside.md', 'is no file inside the workspace'), (' by sessions/price-study/link.md', 'is a link'),
+                        (' by sessions/price-study/pipe.md', 'is not a regular file'), (' by sessions/price-study', 'is not a regular file'),
+                        ('', 'it names no record'), (', it looks old', 'it names no record'), (' by "sessions/price-study/session.md"', 'it names no record')):
+            with self.subTest(by):
+                self.put(self.RECORD, f'## Log\n\n- told {ident}\n- settled {ident}{by}\n')
+                text = self.listed('--told', self.RECORD)
+                self.assertRegex(text, rf'(?m)^{ident}  .*"one".* ago\. Not taken as settled: .*{re.escape(why)}$')
+                self.assertNotIn('Settled by', text)
+                self.assertIn('waits on: "one"', self.said('--told', self.RECORD))
+        self.put(self.RECORD, f'## Log\n\n- settled {ident} by sessions/none.md\n- settled {ident} by sessions/price-study/session.md\n')
+        self.assertIn('Settled by a record: 1. ', self.listed('--told', self.RECORD))
+        self.put(self.RECORD, f'## Log\n\n- nothing\n\n## Open\n\n- settled {ident} by sessions/price-study/session.md\n')
+        self.assertEqual(self.ids('--told', self.RECORD), [ident])
+
+    def test_the_list_counts_a_settled_ask_at_its_end_and_keeps_the_state(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80))
+        self.opened(B, 'price-study', 'adhoc', self.ask('three', 70))
+        self.opened(C, 'long-ago', 'adhoc', self.ask('four', 60), moved=60 * 24 * 9)
+        self.opened(D, 'W-31', 'card', self.ask('five', 50))
+        self.marked(D, 'W-31')
+        self.ledger('elsewhere-1', 'adhoc', 'elsewhere', self.ask('six', 40))
+        one, two, three, four, five, six = self.ids()
+        self.put('sessions/other/session.md', 'x')
+        plain = self.said()
+        self.put(self.RECORD, '## Log\n\n' + ''.join(f'- settled {i} by sessions/other/session.md\n' for i in (one, three, four, five, six)) + f'- told {two}\n')
+        text = self.said('--told', self.RECORD)
+        self.assertIn('waits on: "two", since', self.block(text, 'billing-epic'))
+        self.assertRegex(self.block(text, 'price-study'), r'^price-study \(adhoc\): parked, .*\n.*\n  waits on: nothing recorded')
+        self.assertIn('such a run: 1 (long-ago)\n', text)
+        self.assertRegex(text, r'worker W-31 of the run not found: parked, last moved .*brings it back\n')
+        self.assertIn('\nsettled by a record: 4', text)
+        self.assertNotIn('settled', plain)
+        self.assertIn('long-ago (adhoc)', plain)
+        self.assertEqual(plain, self.said())
+
+    def test_the_list_says_when_the_record_cannot_be_read(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one'))
+        text = self.said('--told', '../outside.md')
+        self.assertIn('waits on: "one"', text)
+        self.assertIn('the record of what was settled cannot be read (is no file inside the workspace), so every ask is shown', text)
 
     def test_thousands_of_asks_take_no_quadratic_time_and_nothing_changes(self):
         self.opened(A, 'billing-epic', 'run', *(self.ask(f'ask {n}.') for n in range(8000)))
