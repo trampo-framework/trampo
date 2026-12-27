@@ -1062,14 +1062,54 @@ class Asks(Workspace):
         ident = self.ids()[0]
         self.put('sessions/price-study/session.md', 'x')
         for before in ('', '- ', '* ', '3. ', '  - ', '09:12 ', '- 2026-12-27 09:12 ', '- 2026-12-27T09:12Z: ', '- (09:12) '):
-            for after in ('', '.', ',', ', decision 9', ' decisions 3 and 4', '. Decision 9.', ' (decision 9)', '; by the owner', '\r'):
+            for after in ('', '.', ',', ', decision 9', ', decisions 3 and 4', ', by the owner', ' ', '\r'):
                 with self.subTest(before=before, after=after):
                     self.put(self.RECORD, f'## Log\n\n{before}settled {ident} by sessions/price-study/session.md{after}\n')
                     self.assertIn('asks: 0 open, oldest first. Settled by a record: 1. ', self.listed('--told', self.RECORD))
-        for line in (f'- not settled {ident} by', f'- unsettled {ident} by', f'- is this settled? {ident} by'):
+
+    def test_a_line_in_any_other_form_settles_and_tells_nothing(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80))
+        one, two = self.ids()
+        by = 'by sessions/price-study/session.md'
+        self.put('sessions/price-study/session.md', 'x')
+        for line in (f'- not settled {one} {by}', f'- unsettled {one} {by}', f'- settled not yet: {one} {by}', f'- settled if {one} {by}',
+                     f'- settled {one}, not {two} {by}', f'- settled {one} or {two} {by}', f'- settled {one}: {by}', f'- settled {one} {by}? no',
+                     f'- settled {one} {by} not yet', f'- settled {one}', f'- settled {one}, it looks old', f'- Settled {one} {by}', f'- "x" settled {one} {by}',
+                     f'- settled {one} by "sessions/price-study/session.md"', f'> settled {one} {by}', f'    settled {one} {by}',
+                     f'- settled my-{one}-old {by}', f'- settled {one}\u2028- settled {two} {by}'):
             with self.subTest(line):
-                self.put(self.RECORD, f'## Log\n\n{line} sessions/price-study/session.md\n')
-                self.assertNotIn('Settled by', self.listed('--told', self.RECORD))
+                self.put(self.RECORD, f'## Log\n\n{line}\n')
+                self.assertTrue(self.listed('--told', self.RECORD).startswith('asks: 2 open, oldest first. Text'))
+                self.assertNotIn('settled', self.said('--told', self.RECORD))
+        for ids in (f'{one}, {two}', f'{one} and {two}', f'{one}, and {two}', f'{one},{two}'):
+            with self.subTest(ids):
+                self.put(self.RECORD, f'## Log\n\n- settled {ids} {by}\n')
+                self.assertIn('asks: 0 open, oldest first. Settled by a record: 2. ', self.listed('--told', self.RECORD))
+
+    def test_what_is_set_aside_in_the_log_settles_and_tells_nothing(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80))
+        one, two = self.ids()
+        self.put('sessions/price-study/session.md', 'x')
+        for said in (f'settled {one} by sessions/price-study/session.md', f'- told {one}'):
+            for text in (f'```\n{said}\n```', f'- ~~~ text\n{said}\n~~~', f'````\n```\n{said}\n````', f'<!--\n{said}\n-->', f'<!-- {said} -->',
+                         f'- it says "go\n{said}\nnow"', f'- it says "go\n"x"\n{said}\nnow"', f'- "{said}"'):
+                with self.subTest(text):
+                    self.put(self.RECORD, f'## Log\n\n{text}\n- told {two}\n')
+                    self.assertEqual(self.ids('--told', self.RECORD), [one])
+            for text in (f'```\n{said}', f'<!--\n{said}', f'- it says "go\n{said}'):
+                with self.subTest(text):
+                    self.put(self.RECORD, f'## Log\n\n- told {two}\n{text}\n')
+                    self.assertEqual(self.ids('--told', self.RECORD), [one])
+        self.put(self.RECORD, f'```\n## Log\n- told {one}\n```\n\n## Log\n\n- told {two}, my-{one}, {one}-old, {one}9\n')
+        self.assertEqual(self.ids('--told', self.RECORD), [one])
+
+    def test_the_record_itself_settles_nothing(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one'))
+        ident = self.ids()[0]
+        for path in (self.RECORD, './' + self.RECORD, str(self.ws / self.RECORD)):
+            with self.subTest(path):
+                self.put(self.RECORD, f'## Log\n\n- settled {ident} by {path}\n')
+                self.assertRegex(self.listed('--told', self.RECORD), r'Not taken as settled: ".*" is the record that says so')
 
     def test_an_ask_settled_by_no_plain_file_of_the_workspace_is_shown_with_the_reason(self):
         self.opened(A, 'billing-epic', 'run', self.ask('one'))
@@ -1080,8 +1120,7 @@ class Asks(Workspace):
         os.mkfifo(good.parent / 'pipe.md')
         for by, why in ((' by sessions/none.md', '"sessions/none.md" not there'), (' by ../outside.md', '"../outside.md" is no file inside the workspace'),
                         (f' by {self.top}/outside.md', 'is no file inside the workspace'), (' by sessions/price-study/link.md', 'is a link'),
-                        (' by sessions/price-study/pipe.md', 'is not a regular file'), (' by sessions/price-study', 'is not a regular file'),
-                        ('', 'it names no record'), (', it looks old', 'it names no record'), (' by "sessions/price-study/session.md"', 'it names no record')):
+                        (' by sessions/price-study/pipe.md', 'is not a regular file'), (' by sessions/price-study', 'is not a regular file')):
             with self.subTest(by):
                 self.put(self.RECORD, f'## Log\n\n- told {ident}\n- settled {ident}{by}\n')
                 text = self.listed('--told', self.RECORD)

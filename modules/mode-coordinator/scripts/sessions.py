@@ -34,8 +34,10 @@ WORKERS = (*STATE, 'proof', 'workers')
 TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
 PART_CHARS, PARTS, MOST, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 30, 2, 1 << 20, 256
 NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\r?\n(.*?)(?=^## |\Z)') for title in ('Next', 'Log'))
-SETTLED = re.compile(r'(?m)^[ \t]*(?:[-*+\d.():TZ]+[ \t]+)*`?settled (.*)')
-ASK, LABELS = re.compile(r'\bask-[0-9a-f]{8}\b'), ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
+ID = r'(?<![\w-])ask-[0-9a-f]{8}(?![\w-])'
+SETTLED = re.compile(rf'(?m)^ {{0,3}}(?:[-*+\d.():TZ]+[ \t]+)*`?settled ({ID}(?:(?:, ?(?:and )?| and ){ID})*) by `?([^\s,`\0]+?)`?\.?`?[ \t\r]*(?:,.*)?$')
+ASIDE = re.compile(r'(?ms)^[ \t>*+-]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)|<!--.*?(?:-->|\Z)')
+ASK, LABELS = re.compile(ID), ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
 BACKGROUND = (b'"sessionKind":"bg"', b'"sessionKind": "bg"')
@@ -353,11 +355,12 @@ def plain(ws, path):
 def told_before(ws, record):
     text, why = plain(ws, record) if record else ('', None)
     # a session's own words are in quotes there, and must not mark another ask as told
-    log, by = re.sub(r'"[^"\n]*"', '', (LOG.search(text or '') or ('', ''))[1]), {}
-    for ids, _, rest in (line.partition(' by ') for line in SETTLED.findall(log)):
-        by.update(dict.fromkeys(ASK.findall(ids), re.match(r'`?([^\s,;`]*)', rest)[1].rstrip('.:')))
-    odd = {p: 'it names no record' if not p else plain(ws, p)[1] and f'{quoted(p)} {plain(ws, p)[1]}' or '' for p in set(by.values())}
-    return set(ASK.findall(SETTLED.sub('', log))), {i: odd[p] for i, p in by.items()}, why
+    log = (LOG.search(ASIDE.sub('\0', text or '')) or ('', ''))[1]
+    for quotes in (r'"[^"\n]*"', r'"[^"]*(?:"|\Z)'):
+        log = re.sub(quotes, '\0', log)
+    by = {i: p for ids, p in SETTLED.findall(log) for i in ASK.findall(ids)}
+    odd = {p: plain(ws, p)[1] or ('is the record that says so' if os.path.samefile(*(os.path.join(ws, f) for f in (p, record))) else '') for p in set(by.values())}
+    return set(ASK.findall(re.sub('(?i)settled.*', '', log))), {i: odd[p] and f'{quoted(p)} {odd[p]}' for i, p in by.items()}, why
 
 
 def ask_list(ws, record):
