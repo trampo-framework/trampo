@@ -4,8 +4,13 @@
   sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, an item with two sessions, and the line a
                                     person types to open a closed one again. Words in "quotes" are a record's own. A session that is not
                                     open and last moved more than N days ago (7) is only named, and so is a running one with no record
+  sessions.py asks --ws W [--told RECORD]
+                                    every open ask of every open ledger, oldest first, with an id that stays while the ask is unchanged.
+                                    An id that stands in the Log of RECORD, a file in the workspace, is left out and counted
 """
 import argparse
+import hashlib
+import json
 import os
 import re
 import shlex
@@ -28,7 +33,8 @@ STATE, EVENTS, POINTER = ('.trampo', 'state'), ('telemetry', 'events'), 'active-
 WORKERS = (*STATE, 'proof', 'workers')
 TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
 PART_CHARS, PARTS, MOST, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 30, 2, 1 << 20, 256
-NEXT = re.compile(r'(?ms)^## Next[ \t]*\n(.*?)(?=^## |\Z)')
+NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\n(.*?)(?=^## |\Z)') for title in ('Next', 'Log'))
+ASK, SAYS = re.compile(r'\bask-[0-9a-f]{8}\b'), ('note', 'cause', 'subtag', 'ask', 'ask_kind', 'refs')
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
 BACKGROUND = (b'"sessionKind":"bg"', b'"sessionKind": "bg"')
@@ -73,12 +79,18 @@ def asks(events):
     left = {}
     for e in events:
         if e.get('ev') == 'block':
-            left.setdefault(e.get('note'), e)
+            key = e.get('note') or (e.get('cause'), e.get('subtag'))
+            if key not in left or any(left[key].get(k) != e.get(k) for k in SAYS):
+                left[key] = e
         elif e.get('ev') == 'clear' and e.get('note'):
             left.pop(e['note'], None)
         elif e.get('ev') == 'clear':
             left = {}
-    return [f"{quoted(e.get('note') or e.get('cause'))}, since {name(str(e.get('ts'))[:10])}" for e in left.values()]
+    return list(left.values())
+
+
+def ask_line(e):
+    return f"{quoted(e.get('note') or e.get('subtag') or e.get('cause'))}, since {name(str(e.get('ts'))[:10])}"
 
 
 def ago(at):
@@ -104,8 +116,8 @@ def tag(session):
 
 
 class Look:
-    def __init__(self, ws):
-        self.ws, (self.rows, self.why), self.running, self.covered, self.until = ws, runtime.listing(), {}, set(), None
+    def __init__(self, ws, listed):
+        self.ws, (self.rows, self.why), self.running, self.covered, self.until = ws, listed, {}, set(), None
         self.rows = self.rows and [{**r, 'cwd': os.path.realpath(r['cwd'].replace('\0', '?') or '/')} for r in self.rows]
         items = names_in(ws, WORKERS)
         marks = {item: names_in(ws, (*WORKERS, item)) for item in items or ()}
@@ -122,6 +134,9 @@ class Look:
             item = self.marks.get(r['session']) or (not folder.startswith('/') and folder.split('/')[0])
             if r['process'] and item:
                 self.running.setdefault(item.casefold(), []).append(r)
+
+    def own(self, kind, subject, start):
+        return str(start.get('bound') or (subject if subject.casefold() in (self.items if kind == 'run' else self.bound) else ''))
 
     def transcript(self, session):
         pin = common.read_record(common.config_dir() / 'pinned' / session) if runtime.FULL.fullmatch(session) else None
@@ -247,18 +262,23 @@ def record_lines(ws, kind, subject, asked):
     return [next_of(ws, parts) or told('next', []), waits(asked)]
 
 
-def report(ws, days):
-    look, (books, skipped) = Look(ws), ledgers(ws)
+def gathered(ws, listed):
+    look, (books, skipped) = Look(ws, listed), ledgers(ws)
     filed, unread = look.pointers()
     unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *([f'{skipped} of the ledgers'] if skipped else []),
                *(['the list of running sessions'] if look.rows is None else [])]
+    return look, books, filed, unread
+
+
+def report(ws, days):
+    look, books, filed, unread = gathered(ws, runtime.listing())
     blocks, workers, known, items, old, elsewhere = [], [], set(look.marks), {}, set(), 0
     for sid, events in books.items():
         start = next((e for e in events if e.get('ev') == 'start'), None)
         if not start or any(e.get('ev') == 'end' for e in events):
             continue
-        subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
-        own = str(start.get('bound') or (subject if subject.casefold() in (look.items if kind == 'run' else look.bound) else ''))
+        subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), list(map(ask_line, asks(events)))
+        own = look.own(kind, subject, start)
         known.update(filed.get(sid, ()))
         ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
         # a worker can file under its controller's ledger, and must not stand for it
@@ -310,16 +330,60 @@ def report(ws, days):
                         *('\n'.join([*body, *line]) for _, body, line in out), *(['\n'.join(end)] if end else [])])
 
 
+def told_before(ws, record):
+    parts = Path(os.path.relpath(os.path.join(ws, record), ws)).parts
+    text, why = held_text(ws, parts) if parts and parts[0] != '..' else (None, 'is no file inside the workspace')
+    log = LOG.search(text or '')
+    # a session's own words are in quotes there, and must not mark another ask as told
+    return set(ASK.findall(re.sub(r'"[^"\n]*"', '', log[1]))) if log else set(), why
+
+
+def ask_list(ws, record):
+    look, books, filed, unread = gathered(ws, ([], ''))
+    told_ids, why = told_before(ws, record) if record else (set(), None)
+    found, runs = [], {}
+    for sid, events in books.items():
+        try:
+            if any(e.get('ev') == 'end' for e in events):
+                continue
+            start = next((e for e in events if e.get('ev') == 'start'), {})
+            subject, kind, sat = str(start.get('subject') or sid), str(common.ledger_kind(events)), filed.get(sid, [])
+            if kind == 'run' and event.SUBJECT.fullmatch(subject):
+                runs.update((i.casefold(), subject) for i in run.ledger_of(held_text(ws, ('sessions', subject, 'run-ledger.md'))[0] or ''))
+            item = look.own(kind, subject, start) or (look.marks[sat[0]] if sat and all(s in look.marks for s in sat) else '')
+            for e in asks(events):
+                ident = 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), *map(e.get, SAYS)]).encode()).hexdigest()[:8]
+                since = run.seconds(e.get('ts'))
+                found.append((since, ident, item, f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'})",
+                              '' if sat else ', on another machine or in a session not known here',
+                              f"{name(str(e.get('ask') or e.get('cause')))}: {ask_line(e)}" + (f', {ago(since)}' if since else '')))
+        except Exception:  # one bad ledger must not cost the list
+            unread.append(name(sid))
+    lines = []
+    for _, ident, item, who, where, text in sorted(f for f in found if f[1] not in told_ids):
+        of = look.bound.get(item.casefold()) or runs.get(item.casefold())
+        who = f"{f'{name(of)} (run)' if of else 'a run not found'}, its worker {name(item)}" if item else who
+        lines.append(f'{ident}  {who}{where}  {text}')
+    first = f'asks: {len(lines)} open, ' + (f"and there may be more, since these cannot be read: {', '.join(unread)}. " if unread else 'oldest first. ')
+    first += f'Told before and left out: {len(found) - len(lines)}. ' if len(found) > len(lines) else ''
+    first += f'The record of what was told cannot be read ({why}), so every ask is shown. ' if why else ''
+    return '\n'.join([f'{first}Text from records is {DATA}', '', *lines])
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('view', nargs='?', choices=['asks'])
     p.add_argument('--ws', default='.')
     p.add_argument('--days', type=int, default=7)
+    p.add_argument('--told')
     a = p.parse_args(argv)
+    if a.told and not a.view:
+        p.error('--told goes with asks')
     ws = os.path.realpath(a.ws)
     if not os.path.isfile(os.path.join(ws, 'workspace.yaml')):
         print(f'no workspace.yaml in {shown(ws)}: run this from the workspace folder')
         return 2
-    print(report(ws, a.days))
+    print(ask_list(ws, a.told) if a.view else report(ws, a.days))
     return 0
 
 

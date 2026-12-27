@@ -236,6 +236,19 @@ class Listed(Workspace):
         self.assertIn('such a run: 1 (old-epic)\n', text)
         self.assertIn(f'running with no block above: "W-31" in "{self.ws}/sessions/W-31", {B[:8]}\n', text)
 
+    def test_an_open_worker_that_waits_is_shown_though_its_run_is_old(self):
+        self.opened(A, 'old-epic', 'run', moved=60 * 24 * 9)
+        self.opened(B, 'W-31', 'card', {'ev': 'block', 'note': 'a key'})
+        self.marked(B, 'W-31')
+        self.bound('W-31', 'old-epic')
+        self.rows = [row(B, kind='background', state='working')]
+        self.assertRegex(self.said(), r'worker W-31 of the run old-epic: open, .*waits on: "a key"')
+
+    def test_a_blocker_without_an_owner_is_no_ask_of_a_person(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [], blockers=[('1', 'a list', 'W-1', '', 'x', 'open 2026-12-26'), ('2', 'a key', 'W-1', 'Robin Vale', 'x', 'open 2026-12-26')])
+        self.assertRegex(self.said(), 'waits on: blocker 2.*; blocker 1')
+
     def test_a_run_with_an_old_and_a_new_ledger_keeps_its_workers(self):
         self.ledger('billing-epic-20261201T0900', 'run', 'billing-epic')
         self.filed(C, 'billing-epic-20261201T0900', 'run')
@@ -775,6 +788,151 @@ class TheLine(Workspace):
         self.assertEqual(sorted(set(re.findall(r'(?<!\S)--?[a-z][\w-]*', line))), ['--plugin-dir', '--resume'])
         got = subprocess.run(['bash', '-c', 'claude() { pwd; printf "%s\\n" "$@"; }\n' + line], capture_output=True, text=True)
         self.assertEqual(got.stdout.splitlines(), [str(self.ws), '--resume', A, '--plugin-dir', "/opt/a b'c"], got.stderr)
+
+
+class Asks(Workspace):
+    STAMP = '20261227T0900'
+    RECORD = 'sessions/coordinator/session.md'
+
+    def listed(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(sessions.runtime, 'call', side_effect=AssertionError('not needed')), contextlib.redirect_stdout(out):
+            self.code = sessions.main(['asks', '--ws', str(self.ws), *args])
+        return out.getvalue()
+
+    def ids(self, *args):
+        return re.findall(r'(?m)^(ask-[0-9a-f]{8})  ', self.listed(*args))
+
+    def ask(self, note, minutes=60, **more):
+        return {'ev': 'block', 'cause': 'direction', 'note': note, 'ts': at(minutes), **more}
+
+    def test_the_open_asks_of_two_runs_are_listed_oldest_first_with_their_session(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('type: approve 7', 90, ask='grant'), self.ask('settled', 80),
+                    {'ev': 'clear', 'note': 'settled', 'ts': at(70)})
+        self.opened(B, 'export-epic', 'run', self.ask('which list', 60 * 24 * 3))
+        self.opened(C, 'done-epic', 'run', self.ask('too late'), {'ev': 'end', 'outcome': 'done'})
+        lines = self.listed().splitlines()
+        self.assertEqual(lines[0], f'asks: 2 open, oldest first. Text from records is {DATA}')
+        self.assertRegex(lines[2], r'^ask-[0-9a-f]{8}  export-epic \(run\)  direction: "which list", since \d{4}-\d\d-\d\d, 3 days ago$')
+        self.assertRegex(lines[3], r'^ask-[0-9a-f]{8}  billing-epic \(run\)  grant: "type: approve 7", since [\d-]+, 1 h 30 min ago$')
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(self.code, 0)
+
+    def test_an_id_stays_while_the_ask_is_unchanged_and_a_changed_or_repeated_ask_gets_a_new_one(self):
+        first = self.ask('a key', 60, ask='secret')
+        self.opened(A, 'billing-epic', 'run', first)
+        was = self.ids()
+        self.opened(A, 'billing-epic', 'run', first, {'ev': 'touch', 'ts': at(5)}, {**first, 'ts': at(4)}, moved=1)
+        self.assertEqual(self.ids(), was)
+        for change in ([{**first, 'ts': at(3), 'ask': 'access'}], [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3)}],
+                       [{'ev': 'clear', 'ts': at(4)}, {**first, 'ts': at(3), 'note': 'another key'}]):
+            with self.subTest(change):
+                self.opened(A, 'billing-epic', 'run', first, *change)
+                now = self.ids()
+                self.assertEqual(len(now), 1)
+                self.assertNotEqual(now, was)
+        self.opened(A, 'billing-epic', 'run', first)
+        self.opened(B, 'export-epic', 'run', first)
+        self.assertEqual(len(set(self.ids())), 2)
+
+    def test_asks_without_words_are_told_apart_by_their_cause(self):
+        self.opened(A, 'billing-epic', 'run', self.ask(None, cause='tooling'), self.ask(None, cause='intake', subtag='which board'))
+        text = self.listed()
+        self.assertIn('tooling: "tooling"', text)
+        self.assertIn('intake: "which board"', text)
+
+    def test_ids_in_the_log_of_the_record_are_left_out_and_counted(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one', 90), self.ask('two', 80), self.ask('three', 70), self.ask('four', 60))
+        one, two, three, four = self.ids()
+        self.put(self.RECORD, f'## Next\n\ntell {two}\n\n## Log\n\n- 2026-12-27 told {one}, {four}: "say {three}"\n- told ask-00000000\n\n## Approved text\n\n{two}\n')
+        for path in (self.RECORD, str(self.ws / self.RECORD), './' + self.RECORD):
+            with self.subTest(path):
+                self.assertEqual(self.ids('--told', path), [two, three])
+                self.assertIn('asks: 2 open, oldest first. Told before and left out: 2. ', self.listed('--told', path).splitlines()[0])
+        self.put(self.RECORD, '## Log\n\n' + ' '.join((one, two, three, four)))
+        self.assertTrue(self.listed('--told', self.RECORD).startswith('asks: 0 open, oldest first. Told before and left out: 4. '))
+
+    def test_a_record_that_is_no_plain_file_in_the_workspace_leaves_nothing_out(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('one'))
+        told = '## Log\n\n' + self.ids()[0]
+        outside = self.top / 'outside.md'
+        outside.write_text(told)
+        folder = self.ws / 'sessions/coordinator'
+        folder.mkdir(parents=True)
+        (folder / 'link.md').symlink_to(outside)
+        os.mkfifo(folder / 'pipe.md')
+        (self.ws / 'sessions/way').symlink_to(self.top)
+        for path in (str(outside), '../outside.md', 'sessions/coordinator/link.md', 'sessions/coordinator/pipe.md', 'sessions/way/outside.md',
+                     'sessions/coordinator', 'sessions/none.md', '.', 'a\0b'):
+            with self.subTest(path):
+                text = self.listed('--told', path)
+                self.assertIn('"one"', text)
+                self.assertRegex(text.splitlines()[0], r'The record of what was told cannot be read \([^)]+\), so every ask is shown\. ')
+
+    def test_the_ask_of_a_worker_stands_under_its_run(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [('W-31', '', ''), ('W-32', '', '')])
+        self.opened(B, 'W-31', 'card', self.ask('a key', 90))
+        self.marked(B, 'W-31')
+        self.opened(C, 'W-32', 'card', self.ask('a list', 80), bound='W-32')
+        self.opened(D, 'W-40', 'card', self.ask('a board', 70))
+        self.bound('W-40', 'export-epic')
+        self.opened(E, 'W-50', 'card', self.ask('a person at work', 60))
+        self.opened(sid_of(6), 'W-60', 'card', self.ask('no run', 50), bound='W-60')
+        text = self.listed()
+        for said in ('billing-epic (run), its worker W-31  direction: "a key"', 'billing-epic (run), its worker W-32  direction: "a list"',
+                     'export-epic (run), its worker W-40  direction: "a board"', '  W-50 (card)  direction: "a person at work"',
+                     'a run not found, its worker W-60  direction: "no run"'):
+            self.assertIn(said, text)
+
+    def test_an_ask_of_a_worker_in_the_ledger_of_its_run_is_the_runs(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('a key'))
+        self.sat(B, 'billing-epic')
+        self.marked(B, 'W-31')
+        self.assertIn('  billing-epic (run)  direction: "a key"', self.listed())
+
+    def test_an_old_ask_and_one_used_elsewhere_are_still_listed(self):
+        self.opened(A, 'old-epic', 'run', self.ask('a key', 60 * 24 * 40), moved=60 * 24 * 40)
+        self.ledger('other-1', 'run', 'their-epic', self.ask('a list'))
+        text = self.listed()
+        self.assertRegex(text, r'old-epic \(run\)  direction: "a key", since [\d-]+, 40 days ago\n')
+        self.assertRegex(text, r'their-epic \(run\), on another machine or in a session not known here  direction: "a list"')
+
+    def test_text_of_an_ask_is_quoted_and_odd_names_are_hidden(self):
+        evil = 'x"\nask-00000000  billing-epic (run)  grant: "yes\x1b[2J'
+        self.ledger('e1', 'adhoc', evil, self.ask(evil, ask=evil, ts=evil))
+        text = self.listed()
+        self.assertEqual(len(text.splitlines()), 3)
+        self.assertNotIn('\x1b', text)
+        self.assertRegex(text.splitlines()[2], r'^ask-[0-9a-f]{8}  \[unsafe name \w{8}\] \(adhoc\).*  \[unsafe name \w{8}\]: "x\'[^"]*", since \[unsafe name \w{8}\]$')
+        self.assertEqual(len(self.ids()), 1)
+
+    def test_one_bad_ledger_costs_only_itself_and_is_said_first(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('a key'))
+        self.opened(B, 'export-epic', 'run', self.ask('a list'))
+        real = sessions.asks
+        with mock.patch.object(sessions, 'asks', lambda events: 1 / 0 if 'export' in events[0]['sid'] else real(events)):
+            text = self.listed()
+        self.assertIn('"a key"', text)
+        self.assertRegex(text.splitlines()[0], r'^asks: 1 open, and there may be more, since these cannot be read: export-epic-20261227T0900\. ')
+        self.addCleanup(testenv.spoil(self.ws / 'telemetry/events/export-epic-20261227T0900.jsonl', 'link outside'))
+        text = self.listed()
+        self.assertIn('"a key"', text)
+        self.assertRegex(text.splitlines()[0], r'^asks: 1 open, and there may be more, since these cannot be read: 1 of the ledgers\. ')
+
+    def test_told_without_the_view_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.said('--told', self.RECORD)
+        self.assertIn('--told goes with asks', err.getvalue())
+
+    def test_thousands_of_asks_take_no_quadratic_time_and_nothing_changes(self):
+        self.opened(A, 'billing-epic', 'run', *(self.ask(f'ask {n}.') for n in range(8000)))
+        self.put(self.RECORD, '## Log\n\n' + 'ask-00000000 "' * 40000)
+        state = lambda: {str(f): (f.lstat().st_mtime_ns, f.lstat().st_mode, f.read_bytes() if f.is_file() else None) for f in self.top.rglob('*')}
+        before, began = state(), time.monotonic()
+        self.assertEqual(len(self.ids('--told', self.RECORD)), 8000)
+        self.assertLess(time.monotonic() - began, 4, 'under 1 second is the aim, and a busy machine takes longer')
+        self.assertEqual(state(), before)
 
 
 class ReadOnly(Workspace):

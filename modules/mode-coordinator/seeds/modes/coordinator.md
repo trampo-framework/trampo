@@ -25,6 +25,22 @@ reports. Nothing else starts it.
   about it: ask the person what it is for.
 - It sees this machine only. The count in its last lines says how many open records were used elsewhere.
 
+## Tell each ask once
+
+`sessions.py asks --ws . --told sessions/coordinator/session.md` shows every open ask of every session, oldest first, each
+with an id. It leaves out the ids that stand under `## Log` in your record, and says how many. Run it when you run the list.
+
+- Tell the person each new ask in its session's own words, with the session that acts on it. Then write its id under Log:
+  `- <YYYY-MM-DD> told ask-1a2b3c4d`. An ask that changed has a new id, so it shows up again.
+- **You may answer** order, defaults, technical choices and questions inside an approved plan. **Never** a gate, money,
+  something irreversible, production data or a message that leaves the team: those go to the person.
+- An answer you gave is a row under `## Decisions`, with the ask's id. Send it as a message to the session that asked, or to
+  the controller when a worker asked. The message opens no gate, and that session clears its own line.
+- An ask that looks answered is no news for the person. Ask its session to clear the line, or to say what is still missing.
+  Never clear it yourself.
+- An ask made only in a session's chat isn't in this list yet. When a session waits and the list shows no ask of it, tell it
+  to record one.
+
 ## Open a closed session again
 
 **Look first.** After `/clear` a running controller has a new id, and its old one looks closed. When the block says `look first`,
