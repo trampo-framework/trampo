@@ -139,7 +139,7 @@ def joined_call(data):
 
 def misread_calls(data):
     said = (said for text in shell_texts(str(data.get('tool_name') or ''), data.get('tool_input') or {}) for said in shellread.as_shells_read(text))
-    return [{**data, 'tool_input': {'command': text}} for text in dict.fromkeys(said)]
+    return [{**data, 'tool_input': {'command': text, 'reread': True}} for text in dict.fromkeys(said)]
 
 
 class Place:
@@ -496,7 +496,16 @@ def script_note(named):
             f'it and the command that names {named} as separate calls')
 
 
-def ledger_why(ws, cmd, path):
+# any other field, or another tool, may join texts or bring a shell with quotes of its own
+ONE_COMMAND = {'command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox'}
+
+
+def one_command(tool, given):
+    return tool.lower() == 'bash' and set(given) <= ONE_COMMAND and isinstance(given.get('command'), str)
+
+
+def ledger_why(ws, cmd, path, one=False):
+    cmd = shellread.messages_apart(cmd) if cmd and one else cmd
     if (path and inside(path, Path(ws) / 'telemetry' / 'events')) or (cmd and shellread.shell_write(cmd, [LEDGER_FILE], raw=True)):
         why = ('the session ledger is written only by event.py and by the hooks that read a person\'s yes: a line a session '
                'wrote itself, an approve line most of all, would be a yes it gave itself. Read it, never write it')
@@ -673,13 +682,49 @@ def removed_controls(ws, cmd, cwd):
     return labels, sorted(taken)
 
 
+def label_pattern(ws, label):
+    if label in approval.INSTRUCTIONS:
+        return re.escape(label)
+    return SKILLS + re.escape(label[len('skills/'):]) if label.startswith('skills/') else dict(control_patterns(ws)).get(label)
+
+
+PYTHON_WORDS = re.compile(r'python[\d.]*(?: -[BEIsSu]+)*')
+WHOLE_STRING = re.compile(r""" *(?:"[^"$`]*"|'[^']*')""")
+QUOTED_DELIMITER = re.compile(r"""-?[ \t]*(["'])(\w+)\1 *""")
+
+
+def one_script(cmd):
+    if len(cmd) > COPY_APART_LIMIT:
+        return False
+    cmd = cmd.strip()
+    head, _, body = cmd.partition('\n')
+    before, _, delimiter = head.partition('<<')
+    m = QUOTED_DELIMITER.fullmatch(delimiter)
+    if m:
+        *lines, last = body.split('\n')
+        whole = lines and last == m[2] and m[2] not in map(str.strip, lines)
+        before = before.rstrip().removesuffix('-')
+    else:
+        before, _, given = cmd.partition(' -c ')
+        whole = '\n' not in before and WHOLE_STRING.fullmatch(given)
+    return bool(whole and PYTHON_WORDS.fullmatch(' '.join(before.split())))
+
+
+def script_names(ws, cmd, labels, only_in_text):
+    if len(cmd) > COPY_APART_LIMIT:
+        return [False]
+    texts, patterns = shellread.write_texts(cmd), [label_pattern(ws, label) for label in labels]
+    read = shellread.text_only if only_in_text else lambda *call, **kw: shellread.write_rules(*call, **kw) == (False, True)
+    return [bool(p) and read(texts, [p], raw=True) for p in patterns]
+
+
 def written_controls(ws, cmd, cwd=None):
     instructions = instruction_writes(ws, cmd, cwd or ws)
     stayed = instruction_writes(ws, cmd, cwd or ws, shellread.placed_if_cd_fails)
     if any(UNPLACED in labels for labels in instructions + stayed):
         return set(), UNPLACED
     removed, taken = guarded(ws, 'removed_controls', lambda: removed_controls(ws, cmd, str(cwd or ws))) or ((), ())
-    cmd = shellread.write_texts(cmd)
+    typed, cmd = cmd, shellread.write_texts(cmd)
     labels = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
     for path in shellread.written_among(cmd, {m.group(0) for m in SKILL_PATH.finditer(cmd)}, SKILLS):
         if '..' in path.split('/'):
@@ -691,13 +736,17 @@ def written_controls(ws, cmd, cwd=None):
         return labels, f'git would take these control files off the disk together: {shown(", ".join(sorted({path for _, path in taken})), 600)}. A yes covers one, so a person runs this command'
     if len(labels) > 1 and labels not in instructions:
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
-                        'own yes: one command for each')
+                        'own yes: one command for each'
+                        + (ONE_BY_SCRIPT if any(script_names(ws, typed, labels - set(removed), False)) else ''))
     return labels, None
 
 
 FOLDER_HINT = ' (with its slash, or the path of the file: the folder\'s word alone does not count)'
 
 
+ONE_BY_SCRIPT = ('. An interpreter on this line could write any file the line names, so a file it only reads or compares counts too. '
+                 'If it changes one of them, change that one with the file tool')
+ONLY_IN_TEXT = '\nOnly the text of a script on this line names it. If the script writes another file, no yes is needed: write that text with the file tool.'
 COPY_APART = '\nIf you only change a copy of a program from slots/, no yes is needed: copy it in a call of its own, then edit the copy.'
 # the sentence must never cost the refusal its time: a longer command goes without it
 COPY_APART_LIMIT = 10000
@@ -738,6 +787,8 @@ def control_why(ws, data, cmd, path):
     why = '\n'.join(filter(None, [label_why(ws, data, cmd, rel, label) for label in sorted(labels)])) or None
     if why and cmd and 'slots/' in labels and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
         why += COPY_APART
+    if why and cmd and guarded(ws, 'script_names', lambda: one_script(cmd) and all(script_names(ws, cmd, labels, True))):
+        why += ONLY_IN_TEXT
     return why
 
 
@@ -1399,10 +1450,18 @@ OPTION = rf"""(?:-[EFGHhinrlcovwxsI]+|-[ABCm] ?\d+|--include=(?:{GLOB}|'{GLOB}'|
 PATTERN = rf"""(?:'[^'\n-][^'\n]*'|"(?!-)(?:[^"$`\\!\n]|\\[^"$`\\\n])+"|{PLAIN})"""
 QUIET_ERRORS = r'(?: +2>(?: ?/dev/null|&1))?'
 SEARCH = rf'[ef]?grep(?: +{OPTION})* +{PATTERN}(?: +(?:{OPTION}|{PLAIN}))*'
-SHORTENS = r'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[nrufbh]+)?|uniq(?: -[cdiu]+)?)'
+# a word more in either would be a file it reads in place of the pipe
+CUTS = r'''cut(?: +(?:-[bcf] ?[\d,-]+|-d ?(?:'[^'\n]'|"[^"$`\\!\n]"|[:,./@+-](?= ))|-s))+'''
+FILTERS = rf'[ef]?grep(?: +-[EFHhinowvxc]+)* +{PATTERN}'
+SHORTENS = rf'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[nrufbh]+)?|uniq(?: -[cdiu]+)?|{CUTS}|{FILTERS})'
+ECHO = rf'''echo(?: +(?:{PLAIN}|'[^'\n]*'|"[^"$`\\!\n]*"))*+'''
 TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
-ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
-                        rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
+CD = rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
+ONE_SEARCH = re.compile(rf'(?:{ECHO} *(?:&&|[;\n]) *)*+{CD}'
+                        rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*(?: *(?:&&|\|\||[;\n]) *{ECHO})*')
+INCLUDE_COUNTS = ('; `--include` counts in a call that is one plain `grep -rn`, with patterns such as `*.py` that match no secret file '
+                  'and no path that leads to one')
+SEARCHED_TEXT = re.compile(rf'(?:git +grep|[ef]?grep)(?: +{OPTION})* +{PATTERN}(?: +(?:--|{OPTION}|{PLAIN}))*{QUIET_ERRORS}')
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
@@ -1555,6 +1614,11 @@ def search_reaches_secret(toks, cwd):
     return None
 
 
+def without_words_searched_for(stage):
+    # `process\.env` is a word in code, while a pattern that starts at the dot may stand for the file's own name
+    return re.sub(r'(?<=\w)\\\.env(?![\w-])', '_', stage) if SEARCHED_TEXT.fullmatch(stage) else stage
+
+
 def names_secret_file(text, toks, cwd):
     return bool(SECRET_FILE.search(text)) or any(secret_path(normal_path(t, cwd) or '') for t in dict.fromkeys(toks) if not t.startswith('-'))
 
@@ -1599,7 +1663,7 @@ def stage_leak(stage, cwd, listings=True):
         return SECRET_READ
     if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
         return None
-    if names_secret_file(stage, toks[1:], cwd):
+    if names_secret_file(without_words_searched_for(stage), toks[1:], cwd):
         return SECRET_READ
     return search_reaches_secret(toks, cwd)
 
@@ -1809,7 +1873,7 @@ def one_clean_search(cmd, cwd):
             return False
     toks = shellread.split_words(m['search'])
     opts, args = grep_options(toks)
-    if SECRET_FILE.search(m['search']) or takes_a_secret(toks, SECRET_NAMES):
+    if SECRET_FILE.search(without_words_searched_for(m['search'])) or takes_a_secret(toks, SECRET_NAMES):
         return False
     for path in args[1:] or ['.']:
         real = os.path.realpath(os.path.join(here, path))
@@ -1913,7 +1977,8 @@ def secret_why(data, cwd):
     ws = common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
     mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
-    note = f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
+    note = INCLUDE_COUNTS if tracked and '--include' in (shell_text(tool, given) or '') else ''
+    note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
             f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
@@ -2181,7 +2246,7 @@ def answer_of(ws, data, cmd, path, cwd, unreadable, away):
     why = first(ws, [
         ('unreadable', lambda: unreadable),
         ('records_why', lambda: records_why(ws, cmd, path, tool)),
-        ('ledger_why', lambda: ledger_why(ws, cmd, path)),
+        ('ledger_why', lambda: ledger_why(ws, cmd, path, one_command(tool, data.get('tool_input') or {}))),
         runtime,
         ('stub_why', lambda: stub_why(ws, cmd, path, cwd)),
         ('spawn_why', lambda: cmd and spawn_why(cmd, ws)),

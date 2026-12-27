@@ -343,21 +343,32 @@ PATH_IN_TEXT = re.compile(rf"""(?<!{IN_WORD}){IN_WORD}*/{IN_WORD}*""")
 CONTROL_KEYS = {control_label(p) for p in (*CONTROL_FILES, *(f'{d}/x' for d in CONTROL_DIRS))}
 
 
-def read_yes(ws, text, key, also=(), action=()):
-    said = verdict(text, key, also, action)
-    if said != 'yes' or not (key in CONTROL_KEYS or key.startswith('skills/')):
-        return said
-
-    def own(m):
-        word = re.split('[#\u2026\u2014\u2019\u201d]', m[0].lstrip('@\u201c\u2018'))[0].rstrip('.!?')
-        path = os.path.join(ws, os.path.expanduser(word))
-        return m[0] if word.casefold().startswith(key.casefold()) or control_at(ws, path + 'x' * path.endswith('/')) == key else '_'
+def own_paths_short(ws, text):
     # the workspace's own path is read first: a space in it would cut it in two
     tops, home = {str(ws), *checkouts(str(ws))}, os.path.expanduser('~')
     tops |= {'~' + top[len(h):] for top in tops for h in (home, os.path.realpath(home)) if top.startswith(h + '/')}
     spelled = '|'.join(re.escape(top).replace('\\ ', r'\\?\ ') for top in tops)
-    text = re.sub(rf"""(?<![^\s"'`(\[<*:,;@\u201c\u2018])(?:{spelled})/""", './', text, flags=re.I)
-    return said if verdict(PATH_IN_TEXT.sub(own, text), key, also, action) == 'yes' else None
+    return re.sub(rf"""(?<![^\s"'`(\[<*:,;@\u201c\u2018])(?:{spelled})/""", './', text, flags=re.I)
+
+
+def names_own(ws, said, key):
+    word = re.split('[#\u2026\u2014\u2019\u201d]', said.lstrip('@\u201c\u2018'))[0].rstrip('.!?')
+    path = os.path.join(ws, os.path.expanduser(word))
+    return word.casefold().startswith(key.casefold()) or control_at(ws, path + 'x' * path.endswith('/')) == key
+
+
+def read_yes(ws, text, key, also=(), action=()):
+    said = verdict(text, key, also, action)
+    if said != 'yes' or not (key in CONTROL_KEYS or key.startswith('skills/')):
+        return said
+    own = PATH_IN_TEXT.sub(lambda m: m[0] if names_own(ws, m[0], key) else '_', own_paths_short(ws, text))
+    return said if verdict(own, key, also, action) == 'yes' else None
+
+
+def names_another_file(ws, text, key, action=()):
+    if not (key in CONTROL_KEYS or key.startswith('skills/')) or verdict(text, key, (), action) != 'yes':
+        return False
+    return any(names(m[0], key) and not names_own(ws, m[0], key) for m in PATH_IN_TEXT.finditer(own_paths_short(ws, text)))
 
 
 def queued_message(e):
@@ -533,6 +544,8 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
                'over any earlier yes')
     if unnamed and not why:
         why = f'a yes typed while the assistant was working counts only when it names {key}'
+    if mine and not why and any(names_another_file(ws, t['text'], key, action) for t, v in read if not v):
+        why = f'a typed yes here {ANOTHER_FILE.format(key)}: if it was meant for this change, ask for the line "{shortest_yes(key)}"'
     who = ', '.join(shown(a, 60) for a in approvers) or NOBODY
     if handed:
         why = (f"{shown(me, 60) or 'The person here'} is not an approver, so their yes does not open this gate. Hand over the "
@@ -771,6 +784,9 @@ def unapproved_control_writes(ws, events):
             and (e.get('sid'), control_label(e.get('path'))) not in before]
 
 
+ANOTHER_FILE = "names {0} by a path that is not this workspace's own {0}, so it opens nothing"
+
+
 def shortest_yes(key):
     # shown on a line of its own: an explanation beside it that holds a refusal or condition word reads as a no
     return f'Approved {key}'
@@ -793,6 +809,8 @@ def check(key, text):
     if said == 'no':
         return 1, (f'no: the gate reads this as a refusal or a condition on {key}, because a sentence naming it, or the one '
                    f'after it on its line, holds a refusal or condition word{tail}')
+    if names_another_file(os.getcwd(), text, key):
+        return 1, f'none: this text {ANOTHER_FILE.format(key)}{tail}'
     if names(text.translate(LEVEL), key.translate(LEVEL)):
         return 1, f'none: this text names {key}, but no sentence of its own opens with a yes to it, so it opens nothing{tail}'
     return 1, f'none: nothing in this text names {key}, so it opens nothing{tail}'

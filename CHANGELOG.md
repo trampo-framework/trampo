@@ -63,6 +63,23 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   list of background sessions or dispatches the item again (issue #463) (new). It is only told, and only where the plugin is installed for that session.
   **Upgrade:** nothing to set. Hooks are read when a session starts: one that is open now gets the new hook once a person types
   `/reload-plugins` in it, or when it is started or resumed again.
+- Ordinary searches beside a secret file are no longer refused: `grep -rn x --include=*.py .` followed by `| cut -c1-160` or
+  `| grep -v test`, one with an `echo` of plain words on the line, and `git grep 'process\.env' -- src`. The refusal of a search
+  with an `--include` now says when one counts.
+  **Upgrade:** nothing to do.
+- A script whose text only names a control file, such as a note written from Python, is still refused, and the refusal now says to
+  write that text with the file tool. A script that changes one control file and only compares a value with the path of
+  another is told to change that one file with the file tool.
+  **Upgrade:** nothing to do.
+- `git commit -m 'main install moved' -- <record> <ledger>` is no longer refused as a write to the session ledger because a word of
+  its message (`install`, `cp`, `tee`, `mv`, `ln`, `dd`, `rsync`) is also a program's name.
+  **Upgrade:** nothing to do.
+- After a typed yes that names a control file by the path of another file, such as `~/.claude/settings.json`, the refusal and
+  `approval.py check` say so and give the short line to ask for. Such a yes still opens nothing.
+  **Upgrade:** nothing to do.
+- The brief of a worker says how to compare the output of two commands, since `diff <(a) <(b)` fails in its sandbox, and to
+  keep a command's error text in a check.
+  **Upgrade:** a team with a brief of its own adds the two lines from the run mode's `templates/brief.md`.
 
 ## [0.20.2] - 2026-12-28
 

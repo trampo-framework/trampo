@@ -74,7 +74,8 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/` and `.claude/skills/`.
   They decide what the assistant may do, what every session is told, or what the runtime starts. A shell write that names
   one of the added files (`.mcp.json`, `.claude/rules/` and the like) also waits in a code repository, where the file tool writes it freely. These four instruction files anywhere else, such as in a code repository, are ordinary files, and a yes naming
-  one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file. `modes/` is
+  one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file, and the refusal
+  then names the short line to ask for. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
   files are named as `.claude/settings.json` and `.claude/settings.local.json`. A control folder is named by its path with the slash (`slots/`,
@@ -84,6 +85,9 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
   The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
+  For the same reason a script whose text only names a control file, such as a note written from Python, is refused. When the whole
+  call is one Python script of at most 10,000 characters, the refusal says to write that text with the file tool. A script that changes one control file and compares a value with the path of
+  another counts as changing both: change the one with the file tool.
 - **Removing a control file or moving it away** waits for the same yes as writing it: with `rm`, `rmdir`, `unlink`, `mv`,
   `git rm` or `git mv`, by its name, with the folder that holds it (also as `.` inside it) or by a pattern that matches
   it. Several need one command and one yes each. The same goes for `git clean -f`, `git reset --hard`,
@@ -166,7 +170,8 @@ since the history does not say which side was the team's.
 The gate hook also refuses a session's write to: the declared name and working areas in the machine's config
 folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts (the one the
 hook was handed, and the runtime's transcript folder), the pin that ties a sitting to its transcript, and git's
-installed hooks. A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`,
+installed hooks. A word such as `install` in the plain quoted message of a `git commit -m` that names the ledger is not read as a
+program that writes it, in one command of the Bash tool. A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`,
 `~`, a `file://` URL) before any of these checks.
 
 ## Standing grants
@@ -279,7 +284,9 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
   search on a line with more than 16 folders or 1000 commands to judge. A refusal of a search is lifted for one shape only,
   matched whole: one `grep`, `egrep` or `fgrep` with literal words, after nothing, after `cd <existing folder> &&` or after
   `cd "$(git rev-parse --show-toplevel)" &&` spelled exactly so, then nothing
-  or `head`, `tail`, `wc`, `sort` or `uniq`, with no redirect but `2>/dev/null` and `2>&1`. For the second `cd` the check
+  or `head`, `tail`, `wc`, `sort`, `uniq`, `cut` or `grep`, none with a file of its own, with no redirect but `2>/dev/null` and
+  `2>&1`. An `echo` of plain or quoted words with nothing for the shell to work out may stand before or after it. The refusal of a
+  search with an `--include` says when one counts. For the second `cd` the check
   asks git itself for the top folder, waits at most 2 seconds, and never runs text from the line; with no answer, as
   outside a repository, the search stays refused. One pair of brackets around the whole line, `(cd <folder> && <search>)`,
   changes nothing: it is judged as the line inside. After the `cd`, it runs when no
@@ -352,7 +359,8 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. The same holds for a text with a line that would list the environment, such as `set` alone on a line of a page or a
+  read. In the quoted pattern of `git grep`, `grep`, `egrep` or `fgrep`, a name right before the escaped dot, as in `'process\.env'`,
+  makes it a word in code and no file, when every path of the search is a plain name with no pattern, brace, `~` or variable. The same holds for a text with a line that would list the environment, such as `set` alone on a line of a page or a
   script. It does tell two calls: Trampo's own check of a yes, described above, and a note, which is
   the body of a closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
   - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,

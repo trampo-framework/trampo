@@ -384,6 +384,31 @@ def moves_team_copy(cmd):
     return None
 
 
+PLAIN_ARGUMENT = r"""(?:[\w./@%+,:=~-]++|'[^']*+'|"[^"$`\\!]*+")++"""
+REST_OF_A_PART = rf'(?:[ \t]++{PLAIN_ARGUMENT})*+[ \t]*+(?:;|&&|\n)'
+BEFORE_A_COMMIT = re.compile(rf'[ \t\n]*+(?:cd|git[ \t]++add){REST_OF_A_PART}')
+AFTER_A_MESSAGE = re.compile(REST_OF_A_PART)
+PLAIN_MESSAGE = re.compile(r"""[ \t\n]*+git[ \t]++commit(?:[ \t]++(?:-[qas]|--quiet|--signoff|--allow-empty)(?=[ \t]))*+"""
+                           r"""(?:[ \t]++(?:-[qas]*+m[ \t]*+|--message(?:=|[ \t]++))(?:'[^']*+'|"[^"$`\\!]*+")(?=[ \t\n;&]|\Z))++""")
+
+
+def messages_apart(cmd):
+    # the message stays on a line of its own and not away, since what follows may still run it
+    if 'commit' not in cmd or re.search(r'[^\t\n -~]|[$`\\]|<<', cmd) or HANDS_ON.search(cmd) or PIPED_TO_A_RUNNER.search(cmd):
+        return cmd
+    out, at = [], 0
+    while True:
+        before, message = BEFORE_A_COMMIT.match(cmd, at), PLAIN_MESSAGE.match(cmd, at)
+        after = AFTER_A_MESSAGE.match(cmd, message.end()) if message else before
+        if message:
+            out += [cmd[at:message.end()], '\n']
+            at = message.end()
+        if not after:
+            return ''.join([*out, cmd[at:]])
+        out.append(cmd[at:after.end()])
+        at = after.end()
+
+
 def shell_write(cmd, names, raw=False, by_target=False):
     # `by_target` is for saying who wrote a file, never for a gate: a script has to hold the name as a string of its own
     return any(write_rules(cmd, names, raw, by_target))

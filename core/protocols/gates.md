@@ -287,7 +287,8 @@ merges, and the address of origin is the one in the clone's own settings. When m
 - **storage: git.** The edit waits for an approver's yes naming the file (`workspace.yaml`, `.claude/settings.json`). A folder is named with its slash (`slots/`, `agents/`,
   `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/`) or by the path of the file in it: the folder's word alone does not count. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
-  here; the file's path from the top of the workspace, or in full, does. The workspace folder's name alone in front
+  here; the file's path from the top of the workspace, or in full, does. After such a yes the refusal names the line to ask for.
+  A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
   commit carries `Approved-by: <approver> <reference>`, where the reference is the id `event.py approvals` shows. A
   line that holds anything else, or no space between the two, covers nothing. The pre-push hook refuses a push to the
@@ -309,6 +310,9 @@ merges, and the address of origin is the one in the clone's own settings. When m
   One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
   The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
+  For the same reason a script whose text only names a control file, such as a note written from Python, is refused. When the whole
+  call is one Python script of at most 10,000 characters, the refusal says to write that text with the file tool. A script that changes one control file and compares a value with the path of
+  another counts as changing both: change the one with the file tool.
   **Downloads this check does not cover.** Each of these can pass:
   - a program, option or file name built at run time or by a brace or glob (`$c`, `{curl,-o<name>}`, `cur?`), and a file
     name with a space in it;
@@ -433,6 +437,9 @@ the runtime's own transcripts (`.jsonl` files under its `projects/` folder, in a
 relative to the command's working folder), the transcript the hook was handed and the `.jsonl` files beside it
 wherever the runtime keeps them; the pins of each sitting's
 transcript in the machine's config folder; git's installed hooks, in any repository and wherever this one keeps them.
+In one command of the Bash tool that commits the ledger, a word of the message such as `install` or `cp` is not read as a program that writes it. That
+holds for `git commit` with a closed, quoted `-m` message, after nothing but `cd`, `git add` and other such commits, on a line with
+nothing but plain ASCII, no `$`, backtick, backslash or heredoc and no shell, `eval`, `xargs`, `ssh` or `-c`. A message that itself writes the ledger is refused.
 A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`, `~`, a `file://`
 URL, unusual spaces, a path relative to the folder it runs in) before any of these checks, and a path that reads as no one file is refused. These checks run
 with or without a workspace, because setup runs before there is one. It refuses a
