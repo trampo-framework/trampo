@@ -11,7 +11,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A merge under a grant and the comparison of a QA pass with the head read the commits from a copy in which git names
   each object by its content. What cannot be read that way needs an approver's typed yes, or is said to be not
   compared. Under a grant the QA pass is compared against the main branch as origin has it. `run.py confirm` holds an
-  item when a clone has an object whose content is not what its name says.
+  item when a clone has a folder or file whose content is not what its name says; for a commit it says that it could
+  not compare.
   **Upgrade:** nothing to do. With 100,000 commits and 50,000 files the comparison takes about two seconds longer.
 
 ## [0.20.0] - 2026-12-27

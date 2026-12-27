@@ -219,7 +219,7 @@ def files(repo, a, b):
     repo.folders(a, b)
     rows = raw_rows(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative', '--ignore-submodules=none', a, b))
     gone, come = {m[2] for m, _ in rows if m[4] == 'D'}, {m[3] for m, _ in rows if m[4] == 'A'}
-    if gone and come - gone:
+    if gone and come:
         repo.need(gone | come)
     out = os.fsdecode(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M50%', '-l1000', '--ignore-submodules=none', a, b))
     parts, found = iter(out.split('\0')), {}

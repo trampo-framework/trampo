@@ -259,7 +259,8 @@ command ends, and one that a stopped command left goes at the next use after a d
 are compared. A commit or folder the clone lacks, a shallow clone cut between the item and main, a copy that cannot be written or a
 git call over 60 seconds means that the change cannot be read, so an approver's typed yes is needed. Under a grant the QA pass is
 compared against the main branch as origin has it; `confirm` alone asks origin nothing and reads the main branch of the clone.
-An object whose content is not what its name says counts as missing in `confirm` too, and a person checks that clone.
+A folder or file whose content is not what its name says counts as missing in `confirm` too, and a person checks that clone. For a
+commit like that, the head included, `confirm` only says that it could not compare; under a grant that still needs the typed yes.
 
 **A typed yes stays needed** for a change to a control file (the list above, at the top of the repository) and for these at any depth:
 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `SKILL.md`, `workspace.yaml`, `constitution.md`, `grants.md`, `approval-gates.md`,

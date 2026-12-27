@@ -122,6 +122,20 @@ def swap_graph(tree, commit, other):
     write(f, kept)
 
 
+class ReadsClone:
+    def __init__(self, clone):
+        self.clone = str(clone)
+
+    def __str__(self):
+        return self.clone
+
+    def folders(self, *commits):
+        pass
+
+    def need(self, names):
+        pass
+
+
 class QaComparison(test_own_change.Repository):
     def since(self, head, main=None):
         return own_change.since(self.ws, 'W-1', self.seen, head, *([main] if main else []))
@@ -295,6 +309,62 @@ class QaComparison(test_own_change.Repository):
         own_change.copy_of.cache_clear()
         own_change.copy_of(str(self.code), self.ws)
         self.assertEqual((old.exists(), fresh.exists()), (False, True))
+
+    def shape(self, files):
+        self.git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '.')
+        for name, (mode, body) in files.items():
+            made = body if mode == '160000' else subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=self.tree, input=body.encode(), check=True,
+                                                                 capture_output=True).stdout.decode().strip()
+            self.git('update-index', '--add', '--cacheinfo', f'{mode},{made},{name}')
+        self.git('commit', '-q', '--allow-empty', '-m', 'shape')
+        return self.git('rev-parse', 'HEAD')
+
+    def test_every_shape_of_moved_files_is_read_as_git_reads_it_from_the_clone(self):
+        one, two, near = text(), text(l3='x', l9='y', **{f'l{n}': 'z' for n in range(20, 38)}), text(l5='near')
+        plain, runs, link = ((lambda body, mode=mode: (mode, body)) for mode in ('100644', '100755', '120000'))
+        part = ('160000', self.seen)
+        shapes = {
+            'one content for two gone': ({'a/i': plain(one), 'b': plain(two)}, {'c/i': plain(one), 'd/i': plain(one)}),
+            'one content for three gone': ({'a/i': plain(one), 'b': plain(two), 'e': plain(two)}, {n: plain(one) for n in ('c/i', 'd/i', 'f/i')}),
+            'one content twice for one gone': ({'a/i': plain(one)}, {'c/i': plain(one), 'd/i': plain(one)}),
+            'the same content gone twice and there once': ({'a/i': plain(one), 'b/i': plain(one)}, {'c/i': plain(one)}),
+            'the same content gone and there twice': ({'a/i': plain(one), 'b/i': plain(one)}, {'c/i': plain(one), 'd/i': plain(one)}),
+            'a copy next to a move': ({'a': plain(one), 'b': plain(two)}, {'a': plain(one), 'c': plain(one), 'd': plain(near), 'e': plain(two)}),
+            'a copy of a changed file next to a move': ({'a': plain(one), 'b': plain(two)}, {'a': plain(near), 'c': plain(one), 'd': plain(two)}),
+            'a move with an edit': ({'a': plain(one), 'b': plain(two)}, {'c': plain(near), 'd': plain(near)}),
+            'a move with a mode': ({'a': plain(one), 'b': plain(two)}, {'c': runs(one), 'd': plain(one)}),
+            'only a mode': ({'a': plain(one), 'b': plain(two)}, {'a': runs(one), 'c': plain(near)}),
+            'a file turned into a link': ({'a': plain('b'), 'b': plain(two)}, {'a': link('b'), 'c': plain('b')}),
+            'a file moved to a link of its content': ({'a': plain('b')}, {'c': link('b')}),
+            'links and files of one content': ({'a': link('b'), 'e': plain('b')}, {'c': plain('b'), 'd': link('b'), 'f': plain('b')}),
+            'a file turned into a submodule': ({'a': plain(one), 'b': plain(two)}, {'a': part, 'c': plain(one)}),
+            'a submodule moved next to a file': ({'a': part, 'b': plain(one)}, {'c': part, 'd': part, 'e': plain(near)}),
+            'a file turned into a folder': ({'a': plain(one), 'b': plain(two)}, {'a/x': plain(one), 'a/y': plain(one)}),
+            'empty files': ({'a': plain(''), 'b': plain(one)}, {'c': plain(''), 'd': plain('')}),
+            'only gone': ({'a': plain(one), 'b': plain(two)}, {'a': plain(one)}),
+            'only come': ({'a': plain(one)}, {'a': plain(one), 'b': plain(one), 'c': plain(two)}),
+        }
+        for name, (before, after) in shapes.items():
+            for a, b in ((before, after), (after, before)):
+                with self.subTest(name, back=a is after):
+                    start, end = self.shape(a), self.shape(b)
+                    own_change.copy_of.cache_clear()
+                    copy = own_change.copy_of(str(self.code), self.ws)
+                    copy.commits(start, end)
+                    self.assertEqual(own_change.files(copy, start, end), own_change.files(ReadsClone(self.code), start, end))
+
+    def test_a_change_after_a_pass_is_seen_when_one_content_replaced_two_files(self):
+        for name, body in (('a/i', 'import os\n'), ('b', 'other\n' * 9)):
+            self.put(self.code, name, body)
+        self.commit(self.code)
+        self.git('reset', '-q', '--hard', 'main')
+        self.git('rm', '-q', 'a/i', 'b')
+        for name in ('c/i', 'd/i'):
+            self.put(self.tree, name, 'import os\n')
+        self.seen = self.commit(self.tree)
+        self.qa(self.seen)
+        self.change('app.py', text(l30='changed after QA'))
+        self.held('app.py')
 
     def test_file_contents_are_copied_only_where_they_are_compared(self):
         self.put(self.tree, 'big.bin', b'\0\1' * 5000)
