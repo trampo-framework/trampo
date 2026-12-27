@@ -26,7 +26,7 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SEPARATOR = re.compile(r':?-+:?')
 SIZE = re.compile(r'(\d{1,3}(?:,\d{3})+|\d+)(?:\s*lines?)?', re.I)
 PLACEHOLDER = re.compile(r'<[^<>]*>')
-PLACEHOLDER_PART = re.compile(r'<[^<>]*>?')
+PLACEHOLDER_PART = re.compile(r'<\s*/?[^\W\d][^<>]*>|<[^\W\d][^<>]*')
 EMPTY_WORDS = {'-', 'n/a', 'na', 'tbd', 'todo', 'none', '?'}
 READ = {'goal list': 'Goal list', 'requirement-to-test map': 'Requirement-to-test map', 'misuse table': 'Misuse table'}
 RANK = ('no-slice', 'no-requirement', 'no-test', 'misuse', 'oversize', 'criteria-count', 'no-size', 'touches-unknown')
@@ -329,7 +329,7 @@ def gaps_of(text):
         left = ', '.join(w for w in dict.fromkeys(words) if w in NAMED and w not in named)
         if not rows:
             gap('misuse', 'Misuse table', 'List who could misuse the rule, the input they control and what the code must refuse, '
-                                          'one row each with its test.' + (f' Add an Area column, with a complete row that names {left}.' if left else ''))
+                                          'one row each with its test.' + (f' It needs an Area column, with a complete row that names {left}.' if left else ''))
         elif left:
             gap('misuse', 'Misuse table, column Area', ('' if has_area(misuse) else 'The table has no Area column: add it. ') +
                 f'No complete row names {left} in its Area cell: who could misuse it, with which input, what must the code refuse, '

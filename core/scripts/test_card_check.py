@@ -655,6 +655,15 @@ class SecurityLevel(Case):
             self.assertEqual(['misuse'], self.kinds(self.covered('sign-in', area)), area)
         self.assertEqual(0, self.run_check(self.covered('sign-in', '<area> sign-in')).code)
 
+    def test_a_less_than_sign_in_an_area_cell_hides_no_area(self):
+        for area in ('sign-in (users < 5), access', 'amounts < 100, sign-in, access', 'size <5, sign-in, access', 'users < limit, sign-in, access',
+                     '<b>sign-in</b>, access', 'sign-in<br>access'):
+            self.assertEqual(0, self.run_check(self.covered('sign-in, access', area)).code, area)
+
+    def test_an_empty_table_that_has_the_column_is_not_told_to_add_it(self):
+        text = record('money', misuse=[]).replace(MISUSE, self.AREA)
+        self.assertNotIn('Add an Area column', self.run_check(text).gaps[0]['question'])
+
     def test_the_first_refusal_says_all_a_missing_table_needs(self):
         gaps = self.run_check(record('money, untrusted-input')).gaps
         self.assertEqual(1, len(gaps))

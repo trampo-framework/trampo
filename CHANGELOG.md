@@ -19,10 +19,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the new words, `sign-in`, `access` and `public-endpoint`, a row has to name the area in the table's new Area column.
   With `card-check: block`, such a card that is open when you upgrade is refused until its table is complete: a run
   doesn't dispatch it, and no push of its code goes out.
-- Before you upgrade, note two things. An open card that already had one of the four new words under `Touches` now needs
-  the `Mutation:` line too, also when the word is taken out later. And a new record gets the new table by itself, but
-  your own `modes/card.md` does not change: take over its new **Security level** point and the changed **Misuse table**,
-  **Card check** and **Mutation proof** points. In the records that are open, add the Area column and fill in the table.
+- An open card that already has one of the four new words under `Touches` needs the `Mutation:` line as before, and now
+  still needs it when the word is taken out later.
+- A new record gets the new table by itself, but your own `modes/card.md` does not change: take over its new
+  **Security level** point and the changed **Misuse table**, **Card check** and **Mutation proof** points. In the records
+  that are open, add the Area column and fill in the table.
 
 ### Fixed
 
