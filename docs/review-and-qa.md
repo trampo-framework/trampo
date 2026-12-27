@@ -65,6 +65,6 @@ The report is the instrument. It prints:
 - the label agreement from the label check, at the cadence the team chose;
 - the split of real findings into criterion gaps and build misses;
 - escapes per stage: a failed watch, or a fix within 14 days that touches the lines a change touched, counted against the stages that passed that change, with the number of changes not scanned;
-- the measured cost per review against the estimate.
+- the median worker cost per item on the "green delivery:" line, when prices are set.
 
 A person can run the share command (`telemetry.py . share`, with telemetry on or off) to write an anonymous export (precision band, ignored share, label agreement, QA verdicts, gate refusals per check, escapes as a band of the rate per stage, rounds, minutes and cost per review) and open a prefilled issue form. The person reads all of it and submits it by hand, and nothing is sent unless they open that form. With telemetry off the export is the same, telemetry stays off, and the one file is all that is written (issue #177).
