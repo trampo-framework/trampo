@@ -331,7 +331,7 @@ def report(ws, days):
     end += [f'open records last used on another machine or by a session not known here: {elsewhere}'] if elsewhere and not unread else []
     end += [f"running with no block above: {'; '.join(cut(others, MOST))}"] if others else []
     many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}" if unread else f'{len(out)} on this machine'
-    return '\n\n'.join([f'sessions: {many}. {sum(b[4].startswith('CLOSED') for b in blocks)} closed without an end. Text from records is {DATA}',
+    return '\n\n'.join([f'sessions: {many}. {sum(b[4].startswith("CLOSED") for b in blocks)} closed without an end. Text from records is {DATA}',
                         *('\n'.join([*body, *line]) for _, body, line in out), *(['\n'.join(end)] if end else [])])
 
 

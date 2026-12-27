@@ -118,7 +118,7 @@ billing-epic (run): CLOSED without an end, last moved 2 h 20 min ago
 - After `/clear` a running session has a new id and no record, and its old one looks closed. The list then says
   `look first` above the line. Look at the session it names before you type the line, or the controller runs twice.
 - What stays open: a worker can write ledgers and the files that say which session uses which, so it can make a session
-  look open, parked, gone or older than it is. When a session reads a worker's text that holds the words `opened <ledger
+  look open, parked, gone or older than it is, or stand under another name. When a session reads a worker's text that holds the words `opened <ledger
   id>`, its transcript holds them too, and its line could then stand under that ledger. It is still a session a person
   started in this folder, never the worker.
 - It sees one machine and one runtime folder, and counts the open records last used elsewhere.
