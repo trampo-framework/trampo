@@ -237,6 +237,33 @@ class Endpoints(Case):
         with mock.patch.object(pushcheck.signal, 'getitimer', return_value=(0.0, 0)):
             self.assertGreater(pushcheck.time_left(time.monotonic() + 5), 4)
 
+    def test_a_log_that_cannot_be_written_refuses_no_push_for_an_endpoint_line(self):
+        (self.ws / 'workspace.yaml').open('a').write('hooks:\n  card-check: block\n  push-proof: block\n')
+        self.touching('none')
+        self.commit('app/a.py', '@app.get("/a")\n')
+        self.proved()
+        (self.ws / 'sessions/refund-letter/push-log.md').mkdir()
+        self.assertIsNone(self.push())
+
+    def test_test_files_do_not_count_toward_the_line_limit(self):
+        with mock.patch.object(pushcheck, 'MOST_LINES', 3):
+            self.pushed('tests/a.py', 'x = 1\n' * 9)
+            self.assertEqual('', self.log())
+            self.pushed('app/a.py', '@app.get("/a")\n')
+        self.assertIn('endpoints in 1 places', self.log())
+        self.assertNotIn(self.UNFINISHED, self.log())
+
+    def test_past_the_file_limit_no_more_names_are_asked_and_tests_still_give_no_place(self):
+        with mock.patch.object(pushcheck, 'MOST_FILES', 0), mock.patch.object(pushcheck, 'MOST_LINES', 3):
+            self.pushed('tests/a.py', '@app.get("/a")\n' * 9)
+        self.assertNotIn('endpoints in', self.log())
+        self.assertIn(self.UNFINISHED, self.log())
+
+    def test_only_the_first_part_of_a_long_line_is_read(self):
+        line = '@app.get("/a")'
+        self.pushed('app/a.py', ' ' * (pushcheck.MOST_WIDE - len(line)) + line + '\n' + ' ' * pushcheck.MOST_WIDE + line + '\n')
+        self.assertIn('endpoints in 1 places: app/a.py:1.', self.log())
+
     def test_a_removed_endpoint_line_is_no_place(self):
         self.commit('app/a.py', '@app.get("/a")\n')
         self.push()
