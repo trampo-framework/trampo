@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Every session of a workspace with an open ledger on this machine, in one list. It only reads.
 
-  sessions.py --ws W [--days N]     what each session does, needs next and waits on, whether it is open, parked, closed or cannot be told,
-                                    an item with two sessions, and the line a person types to open a closed session again.
-                                    One that is not open and last moved more than N days ago (14) is only counted
+  sessions.py --ws W [--days N]     what each session does, needs next and waits on, its state, an item with two sessions, and the line a
+                                    person types to open a closed one again. Words in "quotes" are a record's own. A session that is not
+                                    open and last moved more than N days ago (14) is only counted
 """
 import argparse
 import os
@@ -11,7 +11,6 @@ import re
 import shlex
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'core' / 'scripts'))
@@ -20,15 +19,18 @@ import common  # noqa: E402
 import event  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
-from untrusted import DATA, held_text, shown, walked  # noqa: E402
+from untrusted import DATA, held_text, shown, unsafe, walked  # noqa: E402
 
 # links stay as they are, so the printed line goes on working after the plugin folder's link is switched
 PLUGIN = Path(os.path.abspath(__file__)).parents[3]
-STATE, POINTER = ('.trampo', 'state'), 'active-sid.'
+STATE, EVENTS, POINTER = ('.trampo', 'state'), ('telemetry', 'events'), 'active-sid.'
 WORKERS = (*STATE, 'proof', 'workers')
-TOLD = re.compile('"(?:start|end|block|clear)"')
-PART_CHARS, PARTS, HELD_CHARS = 160, 8, 2000
+TOLD, STAMPED = re.compile('"(?:start|end|block|clear)"'), re.compile(r'-\d{8}T\d{4}x*')
+PART_CHARS, PARTS, SEARCH_SECONDS, CHUNK, OVERLAP = 160, 8, 2, 1 << 20, 256
 NEXT = re.compile(r'(?ms)^## Next[ \t]*\n(.*?)(?=^## |\Z)')
+# the runtime writes these keys itself: in a message's own text the quotes would be escaped
+TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
+BACKGROUND = (b'"sessionKind":"bg"', b'"sessionKind": "bg"')
 
 
 def names_in(ws, parts):
@@ -44,194 +46,230 @@ def names_in(ws, parts):
 
 def ledgers(ws):
     # most lines of a long ledger are touches, so only the lines that can matter here are parsed
-    out, skipped, seen = {}, 0, set()
+    out, skipped = {}, 0
     for f in common.ledger_files(ws):
         text = common.ledger_text(ws, f)
         if isinstance(text, common.SkippedFile):
             skipped += 1
             continue
         lines = text.splitlines()
-        for line in [*(l for l in lines[:-1] if TOLD.search(l)), *lines[-1:]]:
-            e = common.ledger_event(line)
-            if e and (not e.get('event_id') or e['event_id'] not in seen):
-                seen.add(e.get('event_id'))
-                out.setdefault(e['sid'], []).append(e)
+        for e in filter(None, map(common.ledger_event, [*(l for l in lines[:-1] if TOLD.search(l)), *lines[-1:]])):
+            out.setdefault(e['sid'], []).append(e)
     for events in out.values():
         events.sort(key=lambda e: (e.get('ts', ''), e.get('ns', 0)))
     return out, skipped
 
 
+def name(value):
+    return value if event.SUBJECT.fullmatch(value) else unsafe(value)
+
+
+def quoted(text, limit=PART_CHARS):
+    return '"' + shown(text, limit).replace('"', "'") + '"'
+
+
 def asks(events):
-    left = []
+    left = {}
     for e in events:
         if e.get('ev') == 'block':
-            left.append(e)
+            left.setdefault(e.get('note'), e)
+        elif e.get('ev') == 'clear' and e.get('note'):
+            left.pop(e['note'], None)
         elif e.get('ev') == 'clear':
-            left = [b for b in left if e.get('note') and b.get('note') != e['note']]
-    return [f"{e.get('note') or e.get('cause')}, since {str(e.get('ts'))[:10]}" for e in left]
+            left = {}
+    return [f"{quoted(e.get('note') or e.get('cause'))}, since {name(str(e.get('ts'))[:10])}" for e in left.values()]
 
 
 def ago(at):
     minutes = max(0, int((time.time() - at) // 60))
-    if minutes < 60:
-        return f'{minutes} min ago'
-    return f'{minutes // 60} h {minutes % 60} min ago' if minutes < 48 * 60 else f'{minutes // 1440} days ago'
+    return (f'{minutes} min ago' if minutes < 60 else f'{minutes // 60} h {minutes % 60} min ago' if minutes < 48 * 60
+            else f'{minutes // 1440} days ago')
 
 
 def told(label, parts):
     more = f'; and {len(parts) - PARTS} more' if len(parts) > PARTS else ''
-    return f'  {label}: ' + ('; '.join(shown(p[:HELD_CHARS], PART_CHARS) for p in parts[:PARTS]) + more or 'nothing recorded')
-
-
-class Records(run.Run):
-    def __init__(self, ws, name):
-        super().__init__(ws, name)
-        # `Run.text` follows a link, and a worker can put one here
-        self.held = {n: held_text(ws, ('sessions', name, f'{n}.md')) for n in self.files}
-        rows, phases, blockers = self.ledger(), self.phases(), self.blockers()
-        self.ledger, self.phases, self.blockers = (lambda: rows), (lambda: phases), (lambda: blockers)
-
-    def text(self, name):
-        return self.held[name][0] or ''
+    return f'  {label}: ' + ('; '.join(parts[:PARTS]) + more or 'nothing recorded')
 
 
 class Look:
     def __init__(self, ws):
-        self.ws, (self.rows, self.why), self.running = ws, runtime.listing(), {}
+        self.ws, (self.rows, self.why), self.running, self.until = ws, runtime.listing(), {}, None
         items = names_in(ws, WORKERS)
         marks = {item: names_in(ws, (*WORKERS, item)) for item in items or ()}
-        self.unsure = items is None or None in marks.values() or bool(common.unread_bindings())
         self.marks = {session: item for item, names in marks.items() for session in names or ()}
-        self.bound = {str(b.get('item')): str(b.get('run')) for b in common.bindings() if os.path.realpath(str(b.get('workspace'))) == ws}
+        self.unread = ['the marks of workers'] if items is None or None in marks.values() else []
+        shut = os.path.isdir(common.config_dir() / 'bound') and not os.access(common.config_dir() / 'bound', os.R_OK | os.X_OK)
+        held = [] if shut else [b for b in common.bindings() if os.path.realpath(str(b.get('workspace'))) == ws]
+        self.unread += ['a dispatch record'] if shut or common.unread_bindings() else []
+        self.bound = {str(b.get('item')).casefold(): str(b.get('run')) for b in held}
+        # a file system may ignore case, and a worker writes in the folder of its item
+        self.items = {i.casefold() for i in marks} | set(self.bound)
         for r in self.rows or ():
             folder = os.path.realpath(r['cwd'] or '/').removeprefix(f'{ws}/sessions/')
             item = self.marks.get(r['session']) or (not folder.startswith('/') and folder.split('/')[0])
             if r['process'] and item:
-                self.running.setdefault(item, []).append(r)
+                self.running.setdefault(item.casefold(), []).append(r)
 
     def transcript(self, session):
         pin = common.read_record(common.config_dir() / 'pinned' / session) if runtime.FULL.fullmatch(session) else None
-        folder, name = os.path.split((pin or '').strip())
-        return Path(os.path.realpath(folder)) / name if name else None
+        folder, file = os.path.split((pin or '').strip())
+        return Path(os.path.realpath(folder)) / file if file else None
 
     def state(self, session):
-        rows, f = [r for r in self.rows or () if runtime.named(r, session)], self.transcript(session)
+        rows, f, full = [r for r in self.rows or () if runtime.named(r, session)], self.transcript(session), runtime.FULL.fullmatch(session)
         if any(r['process'] and r['session'] == session for r in rows):
             return 'open', ''
-        if not f:
-            why = 'this machine has no transcript on record for it' if runtime.FULL.fullmatch(session) else 'its session id is not a full one'
-        elif approval.transcripts_dirs()[0] not in f.parents:
-            why = 'it ran under another runtime folder'
-        else:
-            why = any(r['session'] != session or r['state'] not in runtime.ENDED for r in rows) and 'the session list does not say that it ended'
-        why = self.why if self.rows is None else why
+        why = (self.why if self.rows is None else 'its session id is not a full one' if not full
+               else 'this machine has no transcript on record for it' if not f
+               else 'it ran under another runtime folder' if approval.transcripts_dirs()[0] not in f.parents
+               else 'the session list does not say that it ended'
+               if any(r['session'] != session or r['state'] not in runtime.ENDED for r in rows) else '')
         return ('unsure', why) if why else ('closed', '')
 
-    def reopen(self, session):
-        f, why = self.transcript(session), ''
-        if self.unsure:
-            why = 'the records of dispatched workers cannot be read'
-        elif f.parent != approval.project_dirs(self.ws)[0]:
-            why = 'it was not started in this workspace folder'
-        elif f.name != f'{session}.jsonl':
-            why = 'its transcript goes by another name'
-        elif f.is_symlink() or not f.is_file():
-            why = 'its transcript is not there'
-        elif any(r['session'] == session and r['kind'] != 'interactive' for r in self.rows):
-            why = 'it was started in the background, with settings that a typed line would leave out'
-        elif not f'{self.ws}{PLUGIN}'.isprintable():
-            why = 'a folder on the way has a name that cannot be printed'
-        line = f"( {shlex.join(['cd', self.ws])} && {shlex.join(['claude', '--resume', session, '--plugin-dir', str(PLUGIN)])} )"
-        return f'  no line to open it: {why}' if why else f'  a person opens it again: {line}'
+    def searched(self, f, sid):
+        words = {'typed': TYPED, 'background': BACKGROUND, 'opened': [f'{w} {sid} '.encode() for w in ('opened', 'resumed', 'open')]}
+        found, text = set(), b''
+        self.until = self.until or time.monotonic() + SEARCH_SECONDS
+        with open(f, 'rb') as held:
+            while chunk := held.read(CHUNK):
+                if time.monotonic() > self.until:
+                    return None
+                text = text[-OVERLAP:] + chunk
+                found |= {k for k, any_of in words.items() if k not in found and any(w in text for w in any_of)}
+        return found
+
+    def refusal(self, session, sid, subject):
+        f = self.transcript(session)
+        if self.unread:
+            return 'the records of dispatched workers cannot be read'
+        if f != approval.project_dirs(self.ws)[0] / f'{session}.jsonl':
+            return 'its transcript is not the one of a session started in this workspace folder'
+        if f.is_symlink() or not f.is_file() or not os.access(f, os.R_OK):
+            return 'its transcript is not there or cannot be read'
+        if not f'{self.ws}{PLUGIN}'.isprintable():
+            return 'a folder on the way has a name that cannot be printed'
+        found = self.searched(f, sid)
+        if found is None:
+            return f'the {SEARCH_SECONDS} seconds for searching transcripts were used up'
+        if any(r['session'] == session and r['kind'] != 'interactive' for r in self.rows) or 'background' in found or 'typed' not in found:
+            return 'it was started in the background, or nothing shows that a person started it'
+        # an id of the form Trampo gives is no everyday word that a transcript holds by chance
+        if 'opened' not in found or not sid.startswith(subject) or not STAMPED.fullmatch(sid.removeprefix(subject)):
+            return 'its transcript does not show that it opened this ledger'
+        return ''
+
+    def reopen(self, closed, sid, subject, alone):
+        whys = [(self.refusal(session, sid, subject), session) for session in closed]
+        why, good = next((w for w in whys if not w[0]), whys[0])
+        line = f"( {shlex.join(['cd', self.ws])} && {shlex.join(['claude', '--resume', good, '--plugin-dir', str(PLUGIN)])} )"
+        look = [f"  look first: a session without a record runs in this folder: {', '.join(alone[:PARTS])}. It may be this one"] if alone else []
+        return [*look, f'  no line to open it: {why}' if why else f'  a person opens it again: {line}']
+
+    def pointers(self):
+        shared, filed, unread, names = common.storage_of(self.ws) == 'files', {}, [], names_in(self.ws, STATE)
+        for session in (n.removeprefix(POINTER) for n in names or () if n.startswith(POINTER)):
+            text, why = held_text(self.ws, (*STATE, POINTER + session), 4096)
+            unread += ['a pointer in .trampo/state'] if why else []
+            # a shared folder carries the state of every machine, and only a pin says that a session ran on this one
+            if (text or '').split() and (not shared or self.transcript(session)):
+                filed.setdefault(text.split()[0], []).append(session)
+        return filed, ['.trampo/state'] if names is None else unread[:1]
 
     def moved(self, session, events):
-        try:
-            return self.transcript(session).lstat().st_mtime
-        except (AttributeError, OSError):
-            return run.seconds(events[-1].get('ts'))
+        f = self.transcript(session)
+        return f.stat().st_mtime if f and f.is_file() else run.seconds(events[-1].get('ts'))
 
 
-def run_lines(look, records, waiting):
-    phases, now, then, notes = records.phases(), [], [], []
-    reasons = {item: why for _, item, _, _, why in records.moves()}
-    for item, cells in records.ledger().items():
-        phase, rows = phases.get(item, 'Open'), look.running.get(item, [])
+def run_lines(look, subject, waiting, items):
+    held = {n: held_text(look.ws, ('sessions', subject, f'{n}.md')) for n in ('run-ledger', 'phase-log', 'blockers')}
+    ledger, log, register = (text or '' for text, _ in held.values())
+    rows, moves, blockers = run.ledger_of(ledger), run.moves_of(log), run.register_of(register)
+    odd = [f'{n}.md {why}' for n, (_, why) in held.items() if why not in (None, 'not there')]
+    whole, piped = [b for b in blockers if 'status' in b], lambda text: sum(line.startswith('|') for line in text.splitlines()) - 2
+    odd += [f'{n}.md has a damaged line' for n, damaged in (
+        ('run-ledger', piped(ledger) not in (-2, len(rows))), ('blockers', piped(register) not in (-2, len(whole))),
+        ('phase-log', any(line[:1].isdigit() and not run.MOVE.match(line) for line in log.splitlines()))) if damaged]
+    phases, reasons = {i: to for _, i, _, to, _ in moves}, {i: why for _, i, _, _, why in moves}
+    now, then, notes, opened = [], [], [], [b for b in whole if b['status'].startswith('open')]
+    stuck, ready = {i for b in opened for i in re.split(r'[\s,;]+', b['items'])}, run.LADDER[run.LADDER.index('Ready'):]
+    for item, cells in rows.items():
+        phase, on = phases.get(item, 'Open'), look.running.get(item.casefold(), [])
         if phase == 'parked':
-            waiting.append(f'{item} parked: {reasons[item]}')
-        elif phase not in run.CLOSED and (phase != 'Open' or rows):
-            now.append(f'{item} {phase}' + (' (its worker still runs)' if rows else ''))
-        elif phase == 'Open' and not records.waiting_on(item):
-            then.append(f'{item} could start')
-        then += [f"{item}: {cells['next']}"] if cells['next'] and phase not in run.CLOSED else []
-        typed = ', one at a terminal, where its sandbox may be missing' if any(r['kind'] != 'background' for r in rows) else ''
-        if typed or len(rows) > 1:
-            notes.append(f"  {shown(item, 60)}: sessions running for this item: {len(rows)}{typed}. Its controller settles it")
-    waiting += [f"blocker {b['id']}: {b['missing']} ({b['items']}; owner {b['owner']}), since {b['status'][5:15]}"
-                for b in records.blockers() if b.get('status', '').startswith('open')]
-    odd = '; '.join(f'{n}.md {why}' for n, (_, why) in records.held.items() if why not in (None, 'not there'))
-    return [*([f'  its records cannot be read: {shown(odd)}'] if odd else []), told('now', now), told('next', then), told('waits on', waiting), *notes]
+            waiting.append(f'{name(item)} parked: {quoted(reasons[item])}')
+        elif phase not in run.CLOSED and (phase != 'Open' or on):
+            at = phase if phase in (*run.LADDER, 'Open') else 'at a phase not known here'
+            now.append(f'{name(item)} {at}' + (' (its worker still runs)' if on else ''))
+        elif phase == 'Open' and not odd and item not in stuck and all(n in rows and phases.get(n) in ready for n in cells['needs'].split()):
+            then.append(f'{name(item)} could start')
+        then += [f"{name(item)}: {quoted(cells['next'])}"] if cells['next'] and phase not in run.CLOSED else []
+        typed = any(r['kind'] != 'background' for r in on)
+        if typed or len(on) > 1:
+            notes.append(f"{name(item)} has {len(on)} running{', one at a terminal, where its sandbox may be missing' if typed else ''}. Its controller settles it")
+    waiting += [f"blocker {b['id']}: {quoted(b['missing'])} (items {quoted(b['items'])}, owner {quoted(b['owner'])}), "
+                f"since {name(b['status'][5:15])}" for b in opened]
+    items.update(dict.fromkeys(map(str.casefold, rows), subject))
+    return [*([f"  its records cannot be read: {'; '.join(odd)}"] if odd else []), told('now', now), told('next', then), told('waits on', waiting),
+            *([told('sessions of one item', notes)] if notes else [])]
 
 
 def record_lines(ws, kind, subject, waiting):
     parts = ('incidents', subject, 'README.md') if kind == 'triage' else ('sessions', subject, 'session.md')
-    text, why = held_text(ws, parts) if event.SUBJECT.fullmatch(subject) else (None, 'has no folder name')
-    found = NEXT.search(text or '')
-    words = found[1].strip()[:HELD_CHARS] if found else ''
-    if why not in (None, 'not there'):
-        then = f'  next: its record cannot be read ({shown(why)})'
-    elif not words or re.fullmatch(r'<[^>]*>', words):
-        then = told('next', [])
-    else:
-        then = f"  next, in a record saved {datetime.fromtimestamp(os.lstat(Path(ws, *parts)).st_mtime, timezone.utc):%Y-%m-%d}: {shown(words)}"
+    text, why = held_text(ws, parts) if event.SUBJECT.fullmatch(subject) else (None, 'is under a subject that is no folder name')
+    words = (NEXT.search(text or '') or ('', ''))[1].strip()
+    then = (f'  its records cannot be read: {parts[-1]} {shown(why)}' if why not in (None, 'not there')
+            else told('next', []) if not words or re.fullmatch(r'<[^>]*>', words)
+            else f"  next, in a record saved {time.strftime('%Y-%m-%d', time.gmtime(os.lstat(Path(ws, *parts)).st_mtime))}: {quoted(words, 300)}")
     return [then, told('waits on', waiting)]
 
 
 def report(ws, days):
-    look, (books, skipped), filed, shared = Look(ws), ledgers(ws), {}, common.storage_of(ws) == 'files'
-    for name in names_in(ws, STATE) or ():
-        sid = (held_text(ws, (*STATE, name), 4096)[0] or '').split() if name.startswith(POINTER) else ()
-        # a shared folder carries the state of every machine, and only a pin says that a session ran on this one
-        if sid and (not shared or look.transcript(name.removeprefix(POINTER))):
-            filed.setdefault(sid[0], []).append(name.removeprefix(POINTER))
-    blocks, workers, known, elsewhere, closed = [], [], {common.runtime_session_id(), *look.marks}, 0, 0
+    look, (books, skipped) = Look(ws), ledgers(ws)
+    filed, unread = look.pointers()
+    unread += [*look.unread, *(['telemetry/events'] if names_in(ws, EVENTS) is None else []), *([f'{skipped} of the ledgers'] if skipped else [])]
+    blocks, workers, known, items, elsewhere = [], [], set(look.marks), {}, 0
     for sid, events in books.items():
         start = next((e for e in events if e.get('ev') == 'start'), None)
         if not start or any(e.get('ev') == 'end' for e in events):
             continue
         subject, kind, waiting = str(start.get('subject') or sid), str(common.ledger_kind(events)), asks(events)
-        own = str(start.get('bound') or (subject if subject in look.bound else ''))
-        ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
+        own = str(start.get('bound') or (subject if subject.casefold() in (look.items if kind == 'run' else look.bound) else ''))
         known.update(filed.get(sid, ()))
+        ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
         # a worker can file under its controller's ledger, and must not stand for it
-        item, session, (state, why), moved = max(ways, key=lambda w: (not w[0], w[2][0] == 'open', w[3]), default=('', '', ('', ''), 0))
+        ways = sorted([w for w in ways if not w[0]] or ways, key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[3]), reverse=True)
+        item, _, (state, why), moved = ways[0] if ways else ('', '', ('', ''), 0)
         if not ways or state != 'open' and moved < time.time() - days * 86400:
             elsewhere += 1
             continue
-        word = {'open': 'open', 'unsure': f'cannot tell whether it is open ({shown(why, 200)})'}.get(state) or (
-            'parked' if waiting else 'closed' if item else 'CLOSED without an end')
+        on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
+        word = {'open': f"open in {len(on)} sessions at once ({', '.join(on[:PARTS])})" if len(on) > 1 else 'open',
+                'unsure': f'cannot tell whether it is open ({shown(why, 200)})',
+                'closed': 'parked' if waiting else 'closed' if item else 'CLOSED without an end'}[state] + f', last moved {ago(moved)}'
         if not item:
-            closed += word.startswith('CLOSED')
-            blocks.append((kind != 'run', -moved, subject, kind, word, waiting, [look.reopen(session)] if state == 'closed' else []))
+            blocks.append((kind != 'run', -moved, subject, kind, word, waiting, sid, [w[1] for w in ways if w[2][0] == state == 'closed']))
         elif state != 'open' or waiting:
-            workers.append((item, f"{shown(item, 60)}: its worker is {word}, last moved {ago(moved)}, no line to open it: its controller brings it back"
-                            + (f". It waits on: {shown('; '.join(waiting), PART_CHARS)}" if waiting else '')))
-    out = [f'{len(blocks)} on this machine, {closed} closed without an end. Text from records is {DATA}']
-    for _, moved, subject, kind, word, waiting, line in sorted(blocks, key=lambda b: b[:3]):
-        mine = []
-        if kind == 'run' and event.SUBJECT.fullmatch(subject) and subject[0] not in '_-':
-            records = Records(ws, subject)
-            body = run_lines(look, records, waiting)
-            mine = [w for w in workers if look.bound.get(w[0], subject if w[0] in records.ledger() else '') == subject]
-        else:
-            body = record_lines(ws, kind, subject, waiting)
-        workers = [w for w in workers if w not in mine]
-        out.append('\n'.join([f'{shown(subject, 60)} ({shown(kind, 20)}): {word}, last moved {ago(-moved)}', *body, *(f'  {w[1]}' for w in mine), *line]))
-    alone = [r['session'][:8] for r in look.rows or () if r['process'] and os.path.realpath(r['cwd'] or '/') == ws and r['session'] not in known]
-    end = [f"run {shown(look.bound.get(item, 'not found'), 60)}, {text}" for item, text in workers]
-    end += [f"open in this folder with no open record: {shown(', '.join(alone))}"] if alone else []
-    end += [f'open records last used on another machine, by a session not known here, or more than {days} days ago: {elsewhere}'] if elsewhere else []
-    end += [f'ledgers that could not be read, so a session may be missing here: {skipped}'] if skipped else []
-    return '\n\n'.join(['sessions: ' + out[0], *out[1:], *(['\n'.join(end)] if end else [])])
+            workers.append((item, f"{word}. No line to open it: its controller brings it back" + (f". {told('waits on', waiting).strip()}" if waiting else '')))
+    alone = [shown(r['session'], 60)[:8] + (' (the one that asks)' if r['session'] == common.runtime_session_id() else '')
+             for r in look.rows or () if r['process'] and os.path.realpath(r['cwd'] or '/') == ws and r['session'] not in known]
+    out, end = [], []
+    for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
+        try:
+            body = (run_lines(look, subject, waiting, items) if kind == 'run' and event.SUBJECT.fullmatch(subject)
+                    else record_lines(ws, kind, subject, waiting))
+        except Exception as e:  # one bad record must not cost the list
+            body = [f'  its records cannot be read: {type(e).__name__}']
+        out.append((subject, [f"{name(subject)} ({kind if kind in event.KINDS else 'kind not known'}): {word}", *body],
+                    look.reopen(closed, sid, subject, alone) if closed else []))
+    bodies = {subject: body for subject, body, _ in out}
+    for item, text in workers:
+        of = look.bound.get(item.casefold()) or items.get(item.casefold())
+        bodies.get(of, end).append(f"{'  ' if of in bodies else ''}worker {name(item)} of the run {name(of) if of else 'not found'}: {text}")
+    end += [f"open in this folder with no open record: {', '.join(alone[:PARTS])}" + (f' and {len(alone) - PARTS} more' if len(alone) > PARTS else '')] if alone else []
+    end += [f'open records last used on another machine, by a session not known here, or more than {days} days ago: {elsewhere}'] if elsewhere and not unread else []
+    many = f"{len(out)} found, and there may be more, since these cannot be read: {', '.join(unread)}" if unread else f'{len(out)} on this machine'
+    shut = sum(b[4].startswith('CLOSED') for b in blocks)
+    return '\n\n'.join([f'sessions: {many}. {shut} closed without an end. Text from records is {DATA}',
+                        *('\n'.join([*body, *line]) for _, body, line in out), *(['\n'.join(end)] if end else [])])
 
 
 def main(argv=None):

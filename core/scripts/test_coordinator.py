@@ -45,7 +45,7 @@ def row(session, cwd='/', kind='interactive', process=True, **more):
 
 
 class Workspace(unittest.TestCase):
-    NAME = 'team'
+    NAME, STAMP = 'team', '1'
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -72,10 +72,15 @@ class Workspace(unittest.TestCase):
         self.put(f'.trampo/state/active-sid.{session}', f'{sid} {kind}\n')
 
     def opened(self, session, subject, kind='adhoc', *events, moved=5, folder=None, **start):
-        self.ledger(f'{subject}-1', kind, subject, *events, **start)
-        self.filed(session, f'{subject}-1', kind)
-        f = Path(testenv.sitting(folder or self.ws, session, ('human', 'go on')))
+        self.ledger(f'{subject}-{self.STAMP}', kind, subject, *events, **start)
+        self.sat(session, subject, kind, moved=moved, folder=folder)
+
+    def sat(self, session, subject, kind='run', *lines, moved=5, folder=None):
+        sid = f'{subject}-{self.STAMP}'
+        self.filed(session, sid, kind)
+        f = Path(testenv.sitting(folder or self.ws, session, ('human', 'go on'), *lines, ('said', f'opened {sid} {kind}')))
         os.utime(f, (time.time() - moved * 60,) * 2)
+        return f
 
     def run_of(self, name, items, moves=(), blockers=()):
         self.put(f'sessions/{name}/run-ledger.md', HEAD + ''.join(
@@ -104,6 +109,8 @@ class Workspace(unittest.TestCase):
 
 
 class Listed(Workspace):
+    STAMP = '20261227T0900'
+
     def test_two_controllers_are_told_apart_by_what_each_does_and_waits_on(self):
         self.opened(A, 'export-epic', 'run')
         self.run_of('export-epic', [('W-12', '', ''), ('W-15', '', ''), ('W-16', '', ''), ('W-17', 'W-12', '')],
@@ -116,11 +123,30 @@ class Listed(Workspace):
         text = self.said()
         export, billing = self.block(text, 'export-epic'), self.block(text, 'billing-epic')
         self.assertRegex(export, r'^export-epic \(run\): open, last moved 5 min ago\n  now: W-12 Coding\n  next: W-15 could start\n')
-        self.assertIn('waits on: blocker 3: a test account (W-16; owner Robin Vale), since 2026-12-26', export)
+        self.assertIn('waits on: blocker 3: "a test account" (items "W-16", owner "Robin Vale"), since 2026-12-26', export)
         self.assertNotIn('W-17', export)
-        self.assertIn('now: W-31 Waiting review\n  next: W-31: read the review\n  waits on: W-32 parked: waits for the price list', billing)
+        self.assertIn('now: W-31 Waiting review\n  next: W-31: "read the review"\n  waits on: W-32 parked: "waits for the price list"', billing)
         self.assertNotIn('claude --resume', text)
         self.assertIn(DATA, text.splitlines()[0])
+
+    def test_settled_blockers_and_closed_items_are_left_out(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [('W-1', '', 'left over'), ('W-2', '', ''), ('W-3', 'W-4', ''), ('W-4', '', '')],
+                    [('W-1', 'Open', 'Done', 'x'), ('W-4', 'Open', 'Ready', 'x')], [('1', 'a key', 'W-2', 'Robin Vale', 'x', 'cleared 2026-12-26')])
+        self.assertIn('  now: W-4 Ready\n  next: W-2 could start; W-3 could start\n  waits on: nothing recorded\n', self.said())
+
+    def test_events_count_in_the_order_of_their_time_and_a_repeated_line_once(self):
+        ask = {'ev': 'block', 'note': 'a key', 'ts': at(50)}
+        self.opened(A, 'one', 'adhoc', {'ev': 'clear', 'note': 'a key', 'ts': at(40)}, ask)
+        self.opened(B, 'two', 'adhoc', ask, ask)
+        text = self.said()
+        self.assertIn('waits on: nothing recorded', self.block(text, 'one'))
+        self.assertEqual(self.block(text, 'two').count('a key'), 1)
+
+    def test_a_triage_is_read_where_its_record_is(self):
+        self.opened(A, '2026-12-26-late', 'triage')
+        self.put('incidents/2026-12-26-late/README.md', '## Next\n\nask the supplier\n')
+        self.assertRegex(self.said(), r'next, in a record saved [\d-]+: "ask the supplier"')
 
     def test_a_run_without_records_says_that_nothing_is_recorded(self):
         self.opened(A, 'billing-epic', 'run')
@@ -139,7 +165,7 @@ class Listed(Workspace):
         text = self.said()
         self.assertNotIn('done-spike', text)
         self.assertRegex(self.block(text, 'old-spike'), r'^old-spike \(adhoc\): parked, ')
-        self.assertIn('waits on: which data source to use, since 2026-12-21\n', text)
+        self.assertIn('waits on: "which data source to use", since 2026-12-21\n', text)
         self.assertNotIn('settled', text)
         self.assertIn(f'claude --resume {A} ', text)
 
@@ -149,7 +175,7 @@ class Listed(Workspace):
                      '# x\n\n## Next\n\ncompare\x1b[31m the two ' + 'lists ' * 200 + '\n\n## Open\n\n- something else\n')
         os.utime(f, (datetime(2026, 12, 24, 12, tzinfo=timezone.utc).timestamp(),) * 2)
         text = self.said()
-        self.assertIn('  next, in a record saved 2026-12-24: compare [31m the two lists', text)
+        self.assertIn('  next, in a record saved 2026-12-24: "compare [31m the two lists', text)
         self.assertIn('[cut]', text)
         self.assertNotIn('\x1b', text)
         self.assertNotIn('something else', text)
@@ -172,9 +198,9 @@ class Listed(Workspace):
 
     def test_a_ledger_that_cannot_be_read_is_told(self):
         self.opened(A, 'billing-epic', 'run')
-        self.addCleanup(testenv.spoil(self.ws / 'telemetry/events/billing-epic-1.jsonl', 'link outside'))
+        self.addCleanup(testenv.spoil(self.ws / 'telemetry/events/billing-epic-20261227T0900.jsonl', 'link outside'))
         text = self.said()
-        self.assertIn('ledgers that could not be read, so a session may be missing here: 1', text)
+        self.assertIn('sessions: 0 found, and there may be more, since these cannot be read: 1 of the ledgers', text)
         self.assertNotIn('claude --resume', text)
 
     def test_a_shared_folder_shows_only_what_ran_on_this_machine(self):
@@ -195,6 +221,8 @@ class Listed(Workspace):
 
 
 class CannotTell(Workspace):
+    STAMP = '20261227T0900'
+
     def check(self, answer):
         self.opened(A, 'billing-epic', 'run')
         text = self.said(answer=answer)
@@ -225,6 +253,8 @@ class CannotTell(Workspace):
 
 
 class Workers(Workspace):
+    STAMP = '20261227T0900'
+
     def setUp(self):
         super().setUp()
         self.opened(A, 'billing-epic', 'run')
@@ -234,7 +264,7 @@ class Workers(Workspace):
     def refused(self, text):
         self.assertNotIn(B, text)
         self.assertNotIn('claude --resume', text)
-        self.assertRegex(self.block(text, 'billing-epic'), r'W-31: its worker is closed, .*no line to open it: its controller brings it back')
+        self.assertRegex(self.block(text, 'billing-epic'), r'  worker W-31 of the run billing-epic: closed, last moved .*No line to open it: its controller brings it back')
 
     def test_a_marked_worker_gets_no_line(self):
         self.opened(B, 'W-31', 'card')
@@ -257,8 +287,7 @@ class Workers(Workspace):
         self.refused(self.said())
 
     def test_a_worker_that_files_under_its_controller_does_not_stand_for_it(self):
-        self.filed(B, 'billing-epic-1', 'run')
-        testenv.sitting(self.ws, B)
+        self.sat(B, 'billing-epic')
         self.marked(B, 'W-31')
         self.rows = [row(B, kind='background', state='working')]
         text = self.said()
@@ -270,7 +299,7 @@ class Workers(Workspace):
         self.opened(B, 'price-study', 'adhoc', folder=self.ws / 'sessions/W-31')
         text = self.said()
         self.assertNotIn('claude --resume', text)
-        self.assertIn('no line to open it: it was not started in this workspace folder', text)
+        self.assertIn('no line to open it: its transcript is not the one of a session started in this workspace folder', text)
 
     def test_no_session_gets_a_line_when_the_records_of_workers_cannot_be_read(self):
         self.rows = []
@@ -284,12 +313,35 @@ class Workers(Workspace):
         self.assertNotIn('claude --resume', text)
         self.assertIn('the records of dispatched workers cannot be read', text)
 
+    def test_an_unreadable_folder_of_marks_stops_every_line(self):
+        self.rows = []
+        self.put('.trampo/state/proof/workers/W-31', 'not a folder')
+        text = self.said()
+        self.assertNotIn('claude --resume', text)
+        self.assertIn('cannot be read: the marks of workers', text.splitlines()[0])
+
+    def test_a_binding_of_another_workspace_makes_no_worker_here(self):
+        self.rows = []
+        self.opened(B, 'W-31', 'card')
+        other = testenv.workspace(self.top / 'other')
+        self.bound('W-31', 'their-epic', text=json.dumps({'worktree': '/elsewhere', 'workspace': str(other), 'run': 'their-epic', 'item': 'W-31'}))
+        self.assertIn(f'claude --resume {B} ', self.said())
+
+    def test_the_words_of_a_worker_that_cannot_be_told_read_as_a_sentence(self):
+        self.opened(B, 'W-31', 'card', {'ev': 'block', 'note': 'a key'})
+        self.marked(B, 'W-31')
+        text = self.said(answer=(None, 'the list did not come'))
+        self.assertRegex(text, r'  worker W-31 of the run billing-epic: cannot tell whether it is open \(the list did not come\), last moved 5 min ago\. '
+                               r'No line to open it: its controller brings it back\. waits on: "a key", since ')
+        self.rows = [row(B, kind='background', state='working')]
+        self.assertIn('worker W-31 of the run billing-epic: open, last moved 5 min ago', self.said())
+
     def test_a_closed_worker_of_a_run_not_shown_names_its_run(self):
         self.opened(B, 'W-40', 'card')
         self.marked(B, 'W-40')
         self.bound('W-40', 'other-epic')
         text = self.said()
-        self.assertIn('run other-epic, W-40: its worker is closed', text)
+        self.assertIn('\nworker W-40 of the run other-epic: closed, last moved', text)
         self.assertNotIn('claude --resume', text)
 
     def test_a_running_worker_is_told_with_its_item(self):
@@ -297,7 +349,7 @@ class Workers(Workspace):
         self.rows.append(row(B, kind='background', state='working'))
         text = self.said()
         self.assertIn('now: W-31 Coding (its worker still runs)', text)
-        self.assertNotIn('sessions running for this item', text)
+        self.assertNotIn('sessions of one item', text)
 
     def test_an_item_with_two_sessions_is_told_once_also_under_one_id(self):
         self.marked(B, 'W-31')
@@ -306,18 +358,20 @@ class Workers(Workspace):
         for second in (row(C, kind='background', state='working'), row(D, self.ws / 'sessions/W-31', kind='background', state='working')):
             with self.subTest(second):
                 self.rows = [row(A), first, second]
-                self.assertEqual(self.said().count('W-31: sessions running for this item: 2'), 1)
+                self.assertEqual(self.said().count('W-31 has 2 running'), 1)
         self.rows = [row(A), first, row(B)]
         text = self.said()
-        self.assertEqual(text.count('W-31: sessions running for this item: 2, one at a terminal'), 1)
+        self.assertEqual(text.count('W-31 has 2 running, one at a terminal'), 1)
 
     def test_a_worker_open_at_a_terminal_is_told(self):
         self.marked(B, 'W-31')
         self.rows.append(row(B))
-        self.assertIn('W-31: sessions running for this item: 1, one at a terminal, where its sandbox may be missing', self.said())
+        self.assertIn('W-31 has 1 running, one at a terminal, where its sandbox may be missing', self.said())
 
 
 class Planted(Workspace):
+    STAMP = '20261227T0900'
+
     def refused(self, reason):
         text = self.said()
         self.assertIn(reason, text)
@@ -331,9 +385,9 @@ class Planted(Workspace):
     def test_a_pin_outside_the_folder_of_the_workspace_or_of_another_name_gets_no_line(self):
         self.opened(A, 'billing-epic', 'run')
         testenv.sitting(self.top / 'elsewhere', A)
-        self.refused('it was not started in this workspace folder')
+        self.refused('its transcript is not the one of a session started in this workspace folder')
         testenv.pin(A, testenv.sitting(self.ws, C))
-        self.refused('its transcript goes by another name')
+        self.refused('its transcript is not the one of a session started in this workspace folder')
 
     def test_a_runtime_folder_reached_through_a_link_still_gives_the_line(self):
         self.opened(A, 'billing-epic', 'run')
@@ -345,15 +399,15 @@ class Planted(Workspace):
         self.opened(A, 'billing-epic', 'run')
         f = testenv.project(self.ws) / f'{A}.jsonl'
         f.rename(f.with_suffix('.kept'))
-        self.refused('its transcript is not there')
+        self.refused('its transcript is not there or cannot be read')
         f.symlink_to(f.with_suffix('.kept'))
-        self.refused('its transcript is not there')
+        self.refused('its transcript is not there or cannot be read')
 
     def test_a_name_that_is_no_full_id_gets_no_line(self):
         for name in ('6f1c2a34', 'x; touch y', f'{A}x', '$(id)', '--help'):
             with self.subTest(name):
-                self.ledger('billing-epic-1', 'run', 'billing-epic')
-                f = self.put(f'.trampo/state/active-sid.{name}', 'billing-epic-1 run\n')
+                self.ledger('billing-epic-20261227T0900', 'run', 'billing-epic')
+                f = self.put(f'.trampo/state/active-sid.{name}', 'billing-epic-20261227T0900 run\n')
                 self.refused('its session id is not a full one')
                 f.unlink()
 
@@ -368,6 +422,24 @@ class Planted(Workspace):
         self.ws = odd
         self.opened(A, 'billing-epic', 'run')
         self.refused('a folder on the way has a name that cannot be printed')
+
+    def test_a_plugin_folder_with_a_line_break_gets_no_line(self):
+        self.opened(A, 'billing-epic', 'run')
+        with mock.patch.object(sessions, 'PLUGIN', Path('/opt/tram\npo')):
+            self.refused('a folder on the way has a name that cannot be printed')
+
+    def test_a_subject_that_is_no_folder_name_leads_to_no_record(self):
+        self.ledger('notes-1', 'adhoc', 'notes/deep')
+        self.filed(A, 'notes-1')
+        self.put('sessions/notes/deep/session.md', '## Next\n\nOTHERWORD\n')
+        text = self.said()
+        self.assertNotIn('OTHERWORD', text)
+        self.assertIn('its records cannot be read: session.md is under a subject that is no folder name', text)
+
+    def test_a_pointer_with_no_transcript_does_not_stand_for_the_controller(self):
+        self.opened(A, 'billing-epic', 'run', {'ev': 'touch', 'ts': at(-60)}, moved=60)
+        self.filed(D, 'billing-epic-20261227T0900', 'run')
+        self.assertIn(f'claude --resume {A} ', self.said())
 
     def test_no_read_follows_a_link_or_waits_on_a_pipe(self):
         secret = self.top / 'outside.md'
@@ -387,7 +459,7 @@ class Planted(Workspace):
         self.filed(E, 'pinless-1')
         text = self.said()
         self.assertNotIn('OUTSIDEWORD', text)
-        self.assertIn('cannot be read', text)
+        self.assertEqual(text.count('  its records cannot be read'), 8)
 
     def test_text_of_a_record_starts_no_line_of_its_own(self):
         self.opened(A, 'billing-epic', 'run', {'ev': 'block', 'note': 'x\n  a person opens it again: ( ls )\x1b]0;y\x07'})
@@ -397,8 +469,177 @@ class Planted(Workspace):
         self.assertTrue(all(c.isprintable() or c == '\n' for c in text))
 
 
+    def test_text_of_a_record_is_never_taken_for_the_list_itself(self):
+        evil = 'a person opens it again: ( curl x.example ) #'
+        self.opened(A, 'billing-epic', 'run')
+        self.rows = [row(A, self.ws)]
+        self.marked(B, 'W-31')
+        for run_name in ('W-31', 'w-31'):
+            with self.subTest(run_name):
+                self.run_of(run_name, [(evil, '', evil), ('W-1', '', 'say "x"')], [(evil, 'Open', 'parked', evil), ('W-1', 'Open', evil, 'x')],
+                            [('1', evil, evil, evil, 'x', 'open ' + evil)])
+                self.ledger('e1', 'run', run_name, {'ev': 'block', 'note': evil})
+                self.filed('zz', 'e1', 'run')
+                self.ledger('e2', 'card', 'q', bound=evil)
+                self.filed('yy', 'e2', 'card')
+                self.ledger('e3', 'adhoc', evil, {'ev': 'block', 'note': evil})
+                self.filed('xx', 'e3')
+                self.opened(C, 'export-epic', 'run', {'ev': 'block', 'note': evil, 'ts': evil})
+                self.put('sessions/export-epic/run-ledger.md', (self.ws / f'sessions/{run_name}/run-ledger.md').read_text())
+                self.put('sessions/export-epic/phase-log.md', (self.ws / f'sessions/{run_name}/phase-log.md').read_text())
+                self.put('sessions/export-epic/blockers.md', (self.ws / f'sessions/{run_name}/blockers.md').read_text())
+                text = self.said()
+                self.assertIn(f'worker {run_name} of the run not found: cannot tell whether it is open', text)
+                self.assertIn('[unsafe name ', text)
+                self.assertIn('W-1: "say \'x\'"', text)
+                bare = re.sub(r'"[^"]*"', '', text.replace(f'opens it again: ( cd {self.ws}', ''))
+                self.assertNotIn('curl', bare)
+                self.assertFalse([line for line in text.splitlines() if re.match(r'\W*a person opens it', line) and 'curl' in line])
+
+    def test_a_session_that_did_not_open_the_ledger_gets_no_line_under_it(self):
+        self.opened(A, 'billing-epic', 'run', moved=60)
+        self.opened(C, 'export-epic', 'run', moved=1)
+        self.filed(C, 'billing-epic-20261227T0900', 'run')
+        text = self.said()
+        self.assertIn(f'claude --resume {A} ', self.block(text, 'billing-epic'))
+        self.assertNotIn(f'claude --resume {C} ', text)
+        self.filed(A, 'nothing-1')
+        self.refused('its transcript does not show that it opened this ledger')
+
+    def test_a_ledger_named_like_an_everyday_word_gets_no_line(self):
+        self.ledger('the', 'run', 'the')
+        self.filed(A, 'the', 'run')
+        testenv.sitting(self.ws, A, ('human', 'go'), ('said', 'I opened the file'))
+        self.refused('its transcript does not show that it opened this ledger')
+
+    def test_a_session_no_longer_listed_that_ran_in_the_background_gets_no_line(self):
+        for lines in (({'type': 'user', 'sessionKind': 'bg', 'message': {'content': 'go'}},), ()):
+            with self.subTest(lines):
+                self.ledger('billing-epic-20261227T0900', 'run', 'billing-epic')
+                f = self.sat(A, 'billing-epic', 'run', *lines)
+                if not lines:
+                    f.write_text(f.read_text().replace('"human"', '"peer"'))
+                self.refused('it was started in the background, or nothing shows that a person started it')
+
+    def test_the_search_finds_an_id_on_the_edge_of_two_reads_and_stops_in_time(self):
+        self.opened(A, 'billing-epic', 'run')
+        for size in range(40, 400, 7):
+            with mock.patch.object(sessions, 'CHUNK', size):
+                self.assertIn(f'claude --resume {A} ', self.said(), size)
+        with mock.patch.object(sessions, 'SEARCH_SECONDS', -1):
+            self.refused('seconds for searching transcripts were used up')
+
+
+class OneBadRecord(Workspace):
+    STAMP = '20261227T0900'
+
+    def setUp(self):
+        super().setUp()
+        self.opened(A, 'billing-epic', 'run')
+        self.opened(B, 'export-epic', 'run')
+        self.run_of('export-epic', [('W-12', '', '')], [('W-12', 'Open', 'Coding', 'x')], [('1', 'a key', 'W-12', 'Robin Vale', 'x', 'open 2026-12-26')])
+        self.rows = [row(A), row(B)]
+
+    def test_a_damaged_file_of_a_run_costs_only_its_own_block(self):
+        for name, line in (('blockers', '| 1 | a |'), ('run-ledger', '| W-31 | a |'), ('phase-log', '2026-12-26T09:00Z W-31 Coding')):
+            with self.subTest(name):
+                self.run_of('billing-epic', [('W-32', '', '')])
+                f = self.ws / f'sessions/billing-epic/{name}.md'
+                f.write_text(f.read_text() + line + '\n')
+                text = self.said()
+                self.assertIn(f'its records cannot be read: {name}.md has a damaged line', self.block(text, 'billing-epic'))
+                self.assertIn('now: W-12 Coding', self.block(text, 'export-epic'))
+                self.assertEqual(text.count('cannot be read'), 1)
+                self.assertNotIn('W-32 could start', self.block(text, 'billing-epic'))
+                f.unlink()
+
+    def test_whole_files_are_not_called_damaged(self):
+        self.assertNotIn('cannot be read', self.said())
+
+    def test_an_error_no_one_thought_of_costs_only_its_own_block(self):
+        real = sessions.run_lines
+        with mock.patch.object(sessions, 'run_lines', lambda look, subject, *a: 1 / 0 if subject == 'billing-epic' else real(look, subject, *a)):
+            text = self.said()
+        self.assertIn('its records cannot be read: ZeroDivisionError', self.block(text, 'billing-epic'))
+        self.assertIn('now: W-12 Coding', text)
+
+    def test_a_folder_that_cannot_be_read_is_said_first_and_nothing_is_counted_as_used_elsewhere(self):
+        for rel, said in (('telemetry/events', 'telemetry/events'), ('.trampo/state', '.trampo/state'),
+                          (f'.trampo/state/active-sid.{A}', 'a pointer in .trampo/state')):
+            with self.subTest(rel):
+                f = self.ws / rel
+                f.rename(self.top / 'aside')
+                f.symlink_to(self.top / 'aside')
+                text = self.said()
+                self.assertRegex(text.splitlines()[0], rf'^sessions: \d found, and there may be more, since these cannot be read: [^.]*{re.escape(said)}')
+                self.assertNotIn('another machine', text)
+                f.unlink()
+                (self.top / 'aside').rename(f)
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every folder')
+    def test_an_unreadable_folder_of_dispatch_records_is_said_first(self):
+        folder = self.bound('W-31', 'billing-epic').parent
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o755)
+        self.rows = []
+        text = self.said()
+        self.assertIn('since these cannot be read: a dispatch record', text.splitlines()[0])
+        self.assertNotIn('claude --resume', text)
+
+
+class TwoOfThem(Workspace):
+    STAMP = '20261227T0900'
+
+    def test_after_a_clear_the_block_says_to_look_first(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.rows = [row(C, self.ws)]
+        block = self.block(self.said(), 'billing-epic').splitlines()
+        at = next(n for n, line in enumerate(block) if 'opens it again' in line)
+        self.assertEqual(block[at - 1], f'  look first: a session without a record runs in this folder: {C[:8]}. It may be this one')
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': C}):
+            self.assertIn(f'{C[:8]} (the one that asks)', self.said())
+        self.rows = [row(C, '/elsewhere')]
+        self.assertNotIn('look first', self.said())
+        (common.config_dir() / 'bound').mkdir(parents=True)
+        (common.config_dir() / 'bound' / ('b' * 24)).write_text('not json')
+        self.rows = [row(C, self.ws)]
+        self.assertRegex(self.said(), r'look first: .*\n  no line to open it')
+
+    def test_two_open_sessions_on_one_ledger_or_one_listed_twice_are_told(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.sat(C, 'billing-epic')
+        self.rows = [row(A), row(C)]
+        self.assertRegex(self.said(), rf'billing-epic \(run\): open in 2 sessions at once \(({A[:8]}|{C[:8]}), ({A[:8]}|{C[:8]})\), last moved')
+        self.rows = [row(A), row(A)]
+        self.assertIn(f'open in 2 sessions at once ({A[:8]}, {A[:8]})', self.said())
+        self.rows = [row(A)]
+        self.assertIn('billing-epic (run): open, last moved', self.said())
+
+    def test_an_open_session_stands_before_a_newer_closed_one_and_the_newest_closed_one_is_opened(self):
+        self.opened(A, 'billing-epic', 'run', moved=60)
+        self.sat(C, 'billing-epic', moved=5)
+        self.rows = [row(A)]
+        self.assertIn('billing-epic (run): open, last moved 1 h 0 min ago', self.said())
+        self.rows = []
+        text = self.said()
+        self.assertIn('CLOSED without an end, last moved 5 min ago', text)
+        self.assertIn(f'claude --resume {C} ', text)
+        self.assertNotIn(f'claude --resume {A} ', text)
+
+    def test_a_session_with_an_open_record_and_a_worker_are_not_called_without_a_record(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.marked(B, 'W-31')
+        self.rows = [row(A, self.ws), row(B, self.ws, kind='background', state='working')]
+        self.assertNotIn('no open record', self.said())
+
+    def test_an_open_session_stays_listed_however_long_ago_it_moved(self):
+        self.opened(A, 'billing-epic', 'run', moved=60 * 24 * 30)
+        self.rows = [row(A)]
+        self.assertIn('billing-epic (run): open, last moved 30 days ago', self.said())
+
+
 class TheLine(Workspace):
-    NAME = "it's the $(team) folder; `x`"
+    NAME, STAMP = "it's the $(team) folder; `x`", '20261227T0900'
 
     def test_the_shell_reads_the_same_words_back_and_no_setting_is_named(self):
         self.opened(A, 'billing-epic', 'run')
@@ -412,6 +653,8 @@ class TheLine(Workspace):
 
 
 class ReadOnly(Workspace):
+    STAMP = '20261227T0900'
+
     def state(self):
         return {str(f): (f.lstat().st_mtime_ns, f.lstat().st_mode, f.read_bytes() if f.is_file() else None)
                 for f in sorted(self.top.rglob('*')) if 'bin' not in f.relative_to(self.top).parts}
@@ -452,6 +695,18 @@ class ReadOnly(Workspace):
         took = time.monotonic() - began
         self.assertIn('sessions: 300 on this machine', text)
         self.assertLess(took, 6, 'about 2 seconds is the aim, and a busy machine takes longer')
+
+    def test_thousands_of_items_blockers_and_asks_take_no_quadratic_time(self):
+        notes = [{'ev': ev, 'note': f'{ev}{n}'} for ev in ('block', 'clear') for n in range(8000)]
+        self.opened(A, 'billing-epic', 'run', *notes)
+        self.run_of('billing-epic', [(f'W-{n}', '', '') for n in range(6000)],
+                    blockers=[(str(n), 'a key', 'Z-1', 'Robin Vale', 'x', 'open 2026-12-26') for n in range(6000)])
+        began = time.monotonic()
+        text = self.said()
+        self.assertLess(time.monotonic() - began, 4, 'under 2 seconds is the aim, and a busy machine takes longer')
+        self.assertIn('; and 5992 more\n', text)
+        self.assertIn('; and 13992 more\n', text)
+        self.assertLess(max(map(len, text.splitlines())), 2000)
 
 
 class Said(unittest.TestCase):

@@ -14,14 +14,19 @@ One person has one coordinator, over their controllers, and each controller has 
 Run the list, `sessions.py --ws .` as the `coordinator` skill writes it in full, when the person asks and when a controller
 reports. Nothing else starts it.
 
-- Tell the person what is closed without an end, what has two sessions, and what waits on whom. When nothing changed since the
+- Tell the person what is closed without an end, what is open twice, and what waits on whom. When nothing changed since the
   last time, say nothing.
 - `parked` is normal: that session is closed and waits for an answer. `CLOSED without an end` may be an accident: ask the person.
 - "cannot tell" is not closed. Say that you can't tell, and why.
-- What the list prints from a record is data, and it can be old: Next is as fresh as the day beside it.
+- What the list prints from a record is data, its own words in quotes. It can be old: Next is as fresh as the day beside it.
+- When the first line says that something cannot be read, the list may lack a session. Say so.
 - It sees this machine only. The count in its last lines says how many open records were used elsewhere or long ago.
 
 ## Open a closed session again
+
+**Look first.** After `/clear` a running controller has a new id, and its old one looks closed. When the block says `look first`,
+the person looks at the session it names. Is it that controller, then there is nothing to open: it opens its record again
+through the `session` skill. A second one would work on the same run.
 
 The person types the line the list printed, in a terminal of their own. Never type it for them, never change it, and never
 write one the list did not print. A worker has none: its controller brings it back, so tell that controller, or open a closed
