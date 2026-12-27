@@ -156,6 +156,10 @@ class Readiness(unittest.TestCase):
                      'the workers, on that machine only.',
                      '`## Who starts the workers: <person>, <machine> (<date>)`', 'is an entry of its own and replaces nothing'):
             self.assertIn(said, ask)
+        one_folder = 'With `storage: files` everyone works in one folder, so the setting would hold for every person: '
+        self.assertIn(one_folder + 'only b applies there, so leave out a and the recommendation', ask)
+        self.assertIn(one_folder + 'there the person types each line.', mode)
+        self.assertIn('person["The controller or the person types it,', (ROOT / 'docs/wiki/Controllers-and-agents.md').read_text())
         self.assertIn('When the person chose at readiness to type the start lines, or the runtime refuses yours, give them the printed '
                       'command to type at their own terminal: never change their settings, and never try another form of the line.', mode)
 
@@ -456,7 +460,8 @@ class HardenedSeeds(unittest.TestCase):
             text = self.section(rel, head)
             for said in ('allow the start of workers', 'in your own settings', 'type each start line yourself',
                          'No session changes this setting for you', 'nothing wider',
-                         'belongs in `.claude/settings.local.json`', 'Keep it out of git'):
+                         'belongs in `.claude/settings.local.json`', 'the line `.claude/settings.local.json` belongs in the `.gitignore`',
+                         'With `storage: files` everyone works in one folder', 'there you type each start line yourself'):
                 self.assertIn(said, text, rel)
             self.assertNotIn('Bash(', text, rel)
 

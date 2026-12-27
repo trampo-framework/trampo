@@ -120,6 +120,26 @@ class ControlFiles(ControlFilesWorld):
                 self.commit(f'one more setting\n\n{trailer}', rel, '{}\n')
                 self.assertEqual(self.push().returncode, 0)
 
+    def test_the_seeds_ignore_list_keeps_a_persons_own_settings_out_and_hides_no_change_to_a_tracked_file(self):
+        rel = '.claude/settings.local.json'
+        mine = self.ws / rel
+        mine.parent.mkdir(exist_ok=True)
+        mine.write_text('{}\n')
+        self.commit('take over the list', '.gitignore', (HERE.parent / 'seeds/.gitignore').read_text())
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        self.assertEqual(testenv.sh(self.ws, 'git', 'ls-files', rel), '')
+        self.assertEqual(self.push().returncode, 0)
+        testenv.sh(self.ws, 'git', 'add', '-f', rel)
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'add it by name')
+        self.assertIn(rel, self.push().stderr)
+        mine.write_text('{"a": 1}\n')
+        self.assertIn(rel, testenv.sh(self.ws, 'git', 'status', '--porcelain'))
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'change it')
+        r = self.push()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(rel, r.stderr)
+
     def test_the_name_must_be_an_approver_in_the_teams_copy_not_one_this_push_adds(self):
         trailer = self.approve('workspace.yaml', by='Sam Okoro')
         self.commit(f'add an approver\n\n{trailer}', 'workspace.yaml', self.more_approvers())

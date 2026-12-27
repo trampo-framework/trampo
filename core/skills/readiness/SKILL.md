@@ -94,6 +94,8 @@ question stays open and holds every item. It is settled by an answer in this run
 person whose machine starts the workers, on that machine only. A settled one is not asked again. Keep it under a heading
 that names both, `## Who starts the workers: <person>, <machine> (<date>)`: another person's answer, or one for another
 machine, is an entry of its own and replaces nothing.
+With `storage: files` everyone works in one folder, so the setting would hold for every person: only b applies there, so
+leave out a and the recommendation, and ask whether they will type the lines.
 With `gate: block`, Trampo refuses a background start typed plainly in a session of this workspace when dispatch did
 not print it. It does not see one inside `bash -c`, `eval`, a script or a variable, nor `claude -p`, and it stops
 nothing outside the workspace or with `gate: log` or `gate: off`.
