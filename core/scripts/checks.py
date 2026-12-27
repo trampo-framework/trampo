@@ -55,9 +55,26 @@ def section(text, title):
     return None
 
 
+def comments(text):
+    # with no end after it, each opening mark would cost a read of the whole rest
+    return COMMENT.finditer(text, 0, text.rfind('-->') + 3)
+
+
+def without(text, spans):
+    out, at = [], 0
+    for start, end in spans:
+        out.append(text[at:start])
+        at = end
+    return ''.join(out) + text[at:]
+
+
+def uncommented(text):
+    return without(text, (m.span() for m in comments(text)))
+
+
 def plain(text):
     # an entry hidden from the page, or shown only as an example, is never a live check
-    return FENCE.sub('', COMMENT.sub('', text))
+    return FENCE.sub('', uncommented(text))
 
 
 def fields(body):

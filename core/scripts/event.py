@@ -416,17 +416,41 @@ READ_LINE = re.compile(r'(?m)^Read:(.*)$')
 FINDINGS_LINE = re.compile(r'(?m)^Findings:(.*)$')
 FINDINGS_END = re.compile(r'(?:Read|Self review):')
 ITEM = re.compile(r'[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$')
-VERDICT = re.compile(r'(?i):\s*(?:pass|(?:not applicable|n/a)\b.*|fixed\s+([0-9a-f]{7,64})|refuted\s*\(\s*\S.*\)|asked)\s*\.?\s*$')
-NO_FINDINGS = re.compile(r'(?i)(?:pass|none|nothing|(?:not applicable|n/a)\b.*?)\s*\.?\s*')
+VERDICT = re.compile(r'(?i):\s*(?:pass|(?:not applicable|n/a)\b.*|fixed\s+([0-9a-f]{7,64})|asked)\s*(?:\.\s*)?$')
+REFUTED = re.compile(r'(?i):\s*refuted\s*\(\s*\S')
+REFUTED_END = re.compile(r'\)\s*(?:\.\s*)?$')
+NO_FINDINGS = re.compile(r'(?i)(?:pass|none|nothing)\s*(?:\.\s*)?|(?:not applicable|n/a)\b.*')
 SELF_REVIEW_CAP = 4 * 1024 * 1024
 SelfReview = collections.namedtuple('SelfReview', 'head unanswered fixed')
 BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
-MUTATION = re.compile(r'(?mi)^(?:[-*] )?Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
+MUTATION = re.compile(r'(?mi)^(?:[-*] )?Mutation:([^|\n]+)\|([^|\n]+)\| *applied: *(yes|no) *\|([^|\n]+)\| *(\w[\w-]*) *$')
 
 
 FENCE_LINE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
-CLOSED_COMMENT = re.compile(r'<!--.*?-->')
-INLINE_CODE = re.compile(r'(`+)(?:(?!\1).)+\1')
+TICKS = re.compile('`+')
+
+
+def without_code(line):
+    # the same spans as (`+)(?:(?!\1).)+\1, which takes cubic time: a run may open with only its last marks
+    runs = [m.span() for m in TICKS.finditer(line)]
+    longest = [0]
+    for start, end in reversed(runs):
+        longest.append(max(longest[-1], end - start))
+    longest.reverse()
+    out, at, n = [], 0, 0
+    while n < len(runs) and longest[n + 1]:
+        (first, last), most = runs[n], longest[n + 1]
+        opening = min(last - max(first, at), 2 * most - 1)
+        size = min(opening, most)
+        n += 1
+        if not size:
+            continue
+        while runs[n][1] - runs[n][0] < size:
+            n += 1
+        start, end = last - opening, runs[n][0] + size
+        out += line[at:start], 'x' * (end - start)
+        at = end
+    return ''.join(out) + line[at:]
 
 
 def visible(text):
@@ -442,9 +466,9 @@ def visible(text):
             if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not line.strip().strip(fence[0]):
                 fence = None
             continue
-        mask = INLINE_CODE.sub(lambda m: 'x' * len(m[0]), line)
-        for m in reversed(list(CLOSED_COMMENT.finditer(mask))):
-            line, mask = line[:m.start()] + line[m.end():], mask[:m.start()] + mask[m.end():]
+        mask = without_code(line)
+        spans = [m.span() for m in checks.comments(mask)]
+        line, mask = checks.without(line, spans), checks.without(mask, spans)
         if '<!--' in mask:
             line, comment = line[:mask.index('<!--')], True
         m = FENCE_LINE.match(line)
@@ -469,6 +493,11 @@ def read_files(section):
     return [f for f in (card_check.cell(i) for i in listed) if f and f.lower() != 'nothing']
 
 
+def verdict_of(item):
+    closed = REFUTED_END.search(item)
+    return VERDICT.search(item) or closed and REFUTED.search(item, 0, closed.start())
+
+
 def findings_of(section):
     # with no `Findings:` line, or an empty block, nothing says what was found: that counts as one with no verdict
     found = FINDINGS_LINE.search(section)
@@ -490,8 +519,8 @@ def findings_of(section):
             items.append(line.strip())
     if not items and not inline:
         return 1, ()
-    verdicts = [VERDICT.search(i) for i in items]
-    fixed = dict.fromkeys(v[1].lower() for v in verdicts if v and v[1])
+    verdicts = [verdict_of(i) for i in items]
+    fixed = dict.fromkeys(v[1].lower() for v in verdicts if v and v.lastindex)
     return sum(1 for v in verdicts if not v), tuple(fixed)
 
 
