@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-28
+
 ### Changed
 
 - The gate hook answers by itself before its time is up. When a check could not finish, the call is refused with one line
