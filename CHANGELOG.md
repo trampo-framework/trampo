@@ -21,6 +21,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
   coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
   more than for the part itself.
+- The card mode and a run's brief say three rules for a fix after a review (new, issue #456). Before its push, the reviewer's
+  cases run on the old head and the new one, and every answer that changed belongs to a named finding. A change that no finding
+  asks for waits or is named first in the report. When a second fix round fails for a fault that a fix brought in, the added
+  part goes out or the owner gets a simpler design. Nothing checks them. **Upgrade:** take over point 4 of section 3 of
+  `modules/mode-card/seeds/modes/card.md` into your `modes/card.md`. The brief comes with the plugin: change a copy your team
+  keeps the same way.
 
 ### Fixed
 
