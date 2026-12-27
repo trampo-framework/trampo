@@ -143,6 +143,11 @@ class Listed(Workspace):
         self.assertIn('waits on: nothing recorded', self.block(text, 'one'))
         self.assertEqual(self.block(text, 'two').count('a key'), 1)
 
+    def test_a_very_long_blocker_id_is_cut_like_any_name(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.run_of('billing-epic', [], blockers=[('9' * 5000, 'a key', 'W-1', 'Robin Vale', 'x', 'open 2026-12-26')])
+        self.assertRegex(self.said(), r'waits on: blocker \[unsafe name [0-9a-f]{8}\]: "a key"')
+
     def test_a_triage_is_read_where_its_record_is(self):
         self.opened(A, '2026-12-26-late', 'triage')
         self.put('incidents/2026-12-26-late/README.md', '## Next\n\nask the supplier\n')
@@ -564,7 +569,7 @@ class OneBadRecord(Workspace):
         self.assertIn('now: W-12 Coding', text)
 
     def test_a_folder_that_cannot_be_read_is_said_first_and_nothing_is_counted_as_used_elsewhere(self):
-        for rel, said in (('telemetry/events', 'telemetry/events'), ('.trampo/state', '.trampo/state'),
+        for rel, said in (('telemetry/events', 'telemetry/events'), ('.trampo/state', '.trampo/state'), ('sessions', 'sessions'),
                           (f'.trampo/state/active-sid.{A}', 'a pointer in .trampo/state')):
             with self.subTest(rel):
                 f = self.ws / rel
@@ -631,6 +636,31 @@ class TwoOfThem(Workspace):
         self.marked(B, 'W-31')
         self.rows = [row(A, self.ws), row(B, self.ws, kind='background', state='working')]
         self.assertNotIn('no open record', self.said())
+
+    def test_a_ledger_with_a_session_that_cannot_be_told_is_not_closed_and_gets_no_line(self):
+        self.opened(A, 'billing-epic', 'run', moved=1)
+        twin = self.sat(B, 'billing-epic', moved=60 * 24 * 30)
+        self.rows = [row(B, self.ws, process=False)]
+        for why in ('the session list does not say that it ended', 'it ran under another runtime folder'):
+            with self.subTest(why):
+                text = self.said()
+                self.assertIn(f'billing-epic (run): cannot tell whether it is open ({why})', text)
+                self.assertNotRegex(text, r'CLOSED|claude --resume')
+            self.rows = []
+            testenv.pin(B, self.top / 'other/projects/x' / twin.name)
+
+    def test_a_session_that_resumed_the_ledger_gets_its_line(self):
+        self.opened(A, 'billing-epic', 'run')
+        f = testenv.project(self.ws) / f'{A}.jsonl'
+        f.write_text(f.read_text().replace('opened billing-epic', 'resumed billing-epic'))
+        self.assertIn(f'claude --resume {A} ', self.said())
+
+    def test_a_folder_name_the_system_refuses_costs_only_its_own_row(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.rows = [row(C, '/a\x00b'), row(D, self.ws)]
+        text = self.said()
+        self.assertIn(f'claude --resume {A} ', text)
+        self.assertIn(f'open in this folder with no open record: {D[:8]}', text)
 
     def test_an_open_session_stays_listed_however_long_ago_it_moved(self):
         self.opened(A, 'billing-epic', 'run', moved=60 * 24 * 30)

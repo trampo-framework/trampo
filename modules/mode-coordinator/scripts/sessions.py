@@ -94,6 +94,7 @@ def told(label, parts):
 class Look:
     def __init__(self, ws):
         self.ws, (self.rows, self.why), self.running, self.until = ws, runtime.listing(), {}, None
+        self.rows = self.rows and [{**r, 'cwd': os.path.realpath(r['cwd'].replace('\0', '?') or '/')} for r in self.rows]
         items = names_in(ws, WORKERS)
         marks = {item: names_in(ws, (*WORKERS, item)) for item in items or ()}
         self.marks = {session: item for item, names in marks.items() for session in names or ()}
@@ -105,7 +106,7 @@ class Look:
         # a file system may ignore case, and a worker writes in the folder of its item
         self.items = {i.casefold() for i in marks} | set(self.bound)
         for r in self.rows or ():
-            folder = os.path.realpath(r['cwd'] or '/').removeprefix(f'{ws}/sessions/')
+            folder = r['cwd'].removeprefix(f'{ws}/sessions/')
             item = self.marks.get(r['session']) or (not folder.startswith('/') and folder.split('/')[0])
             if r['process'] and item:
                 self.running.setdefault(item.casefold(), []).append(r)
@@ -122,8 +123,7 @@ class Look:
         why = (self.why if self.rows is None else 'its session id is not a full one' if not full
                else 'this machine has no transcript on record for it' if not f
                else 'it ran under another runtime folder' if approval.transcripts_dirs()[0] not in f.parents
-               else 'the session list does not say that it ended'
-               if any(r['session'] != session or r['state'] not in runtime.ENDED for r in rows) else '')
+               else 'the session list does not say that it ended' if any(r['session'] != session or r['state'] not in runtime.ENDED for r in rows) else '')
         return ('unsure', why) if why else ('closed', '')
 
     def searched(self, f, sid):
@@ -205,7 +205,7 @@ def run_lines(look, subject, waiting, items):
         typed = any(r['kind'] != 'background' for r in on)
         if typed or len(on) > 1:
             notes.append(f"{name(item)} has {len(on)} running{', one at a terminal, where its sandbox may be missing' if typed else ''}. Its controller settles it")
-    waiting += [f"blocker {b['id']}: {quoted(b['missing'])} (items {quoted(b['items'])}, owner {quoted(b['owner'])}), "
+    waiting += [f"blocker {name(b['id'])}: {quoted(b['missing'])} (items {quoted(b['items'])}, owner {quoted(b['owner'])}), "
                 f"since {name(b['status'][5:15])}" for b in opened]
     items.update(dict.fromkeys(map(str.casefold, rows), subject))
     return [*([f"  its records cannot be read: {'; '.join(odd)}"] if odd else []), told('now', now), told('next', then), told('waits on', waiting),
@@ -225,7 +225,7 @@ def record_lines(ws, kind, subject, waiting):
 def report(ws, days):
     look, (books, skipped) = Look(ws), ledgers(ws)
     filed, unread = look.pointers()
-    unread += [*look.unread, *(['telemetry/events'] if names_in(ws, EVENTS) is None else []), *([f'{skipped} of the ledgers'] if skipped else [])]
+    unread += [*look.unread, *('/'.join(p) for p in (EVENTS, ('sessions',)) if names_in(ws, p) is None), *([f'{skipped} of the ledgers'] if skipped else [])]
     blocks, workers, known, items, elsewhere = [], [], set(look.marks), {}, 0
     for sid, events in books.items():
         start = next((e for e in events if e.get('ev') == 'start'), None)
@@ -236,9 +236,10 @@ def report(ws, days):
         known.update(filed.get(sid, ()))
         ways = [(look.marks.get(s) or own, s, look.state(s), look.moved(s, events)) for s in filed.get(sid, ())]
         # a worker can file under its controller's ledger, and must not stand for it
-        ways = sorted([w for w in ways if not w[0]] or ways, key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[3]), reverse=True)
+        ways = sorted([w for w in ways if not w[0]] or ways, reverse=True,
+                      key=lambda w: (w[2][0] == 'open', bool(look.transcript(w[1])), w[2][0] == 'unsure', w[3]))
         item, _, (state, why), moved = ways[0] if ways else ('', '', ('', ''), 0)
-        if not ways or state != 'open' and moved < time.time() - days * 86400:
+        if not ways or state != 'open' and max(w[3] for w in ways) < time.time() - days * 86400:
             elsewhere += 1
             continue
         on = [r['session'][:8] for w in ways for r in look.rows or () if r['process'] and r['session'] == w[1]]
@@ -250,7 +251,7 @@ def report(ws, days):
         elif state != 'open' or waiting:
             workers.append((item, f"{word}. No line to open it: its controller brings it back" + (f". {told('waits on', waiting).strip()}" if waiting else '')))
     alone = [shown(r['session'], 60)[:8] + (' (the one that asks)' if r['session'] == common.runtime_session_id() else '')
-             for r in look.rows or () if r['process'] and os.path.realpath(r['cwd'] or '/') == ws and r['session'] not in known]
+             for r in look.rows or () if r['process'] and r['cwd'] == ws and r['session'] not in known]
     out, end = [], []
     for _, _, subject, kind, word, waiting, sid, closed in sorted(blocks, key=lambda b: b[:3]):
         try:

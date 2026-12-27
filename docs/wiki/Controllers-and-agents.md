@@ -105,7 +105,7 @@ billing-epic (run): CLOSED without an end, last moved 2 h 20 min ago
 - A line stands only under the ledger its session opened: the words `event.py open` printed (`opened <ledger id>`) must be in
   that session's own transcript, which a worker's sandbox can't write. The same search looks for a prompt a person typed and
   for the runtime's mark of a background session. All searches of one list share 2 seconds. What isn't found by then gets no
-  line.
+  line. Nor does a ledger with another session that is open or can't be told, unless this machine has no transcript for it.
 - After `/clear` a running session has a new id and no record, and its old one looks closed. The list then says
   `look first` above the line. Look at the session it names before you type the line, or the controller runs twice.
 - What stays open: a worker can write ledgers and the files that say which session uses which, so it can make a session
