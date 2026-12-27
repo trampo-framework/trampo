@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-28
+
 ### Fixed
 
 - Which branch holds the team's approvers, gates and grants is kept on the machine for each clone and comes from origin. The `branch:` and
