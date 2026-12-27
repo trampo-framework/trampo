@@ -128,13 +128,13 @@ class BadFiles(unittest.TestCase):
 
     def test_a_file_that_disappears_while_the_ledger_is_read_is_skipped_by_name(self):
         self.bad.write_text('')
-        real = Path.read_bytes
+        real = common.open_plain
 
         def gone(f):
             if f.name == self.bad.name:
                 f.unlink()
             return real(f)
-        with mock.patch.object(Path, 'read_bytes', gone):
+        with mock.patch.object(common, 'open_plain', gone):
             events, bad = common.load_events(self.ws)
         self.assertEqual((events, [b.split(': ')[0] for b in bad]), ([self.good], ['bad.jsonl']))
         self.assertEqual(common.load_events(self.ws), ([self.good], []))
