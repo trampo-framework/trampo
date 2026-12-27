@@ -183,8 +183,9 @@ The stop hook holds a turn that leaves its own files, its session ledger or a fi
 uncommitted or unshared, and names each. A session start syncs in the background and installs git's hooks in the workspace
 repository's own `.git/hooks` folder: `pre-push` and `prepare-commit-msg`. A hook already there is renamed to
 `<name>.next` and still runs. A pipe, a device or a folder there is renamed to `<name>.aside`, and the person is told. Nothing outside the repository is written. When it replaces the push check of another install, it
-says which version and folder were there and which are now. The `pre-push` hook is the one check that
-refuses when it cannot tell: a control-file change needs an `Approved-by:` line tied to a recorded yes.
+says which version and folder were there and which are now. The `pre-push` hook
+refuses when it cannot tell: a control-file change needs an `Approved-by:` line tied to a recorded yes. The gate refuses a shell command or a write when its check for
+secrets, the ledger, control files or a gated action fails with an error, and the end of the turn tells the person which check failed.
 
 ## What is checked by code and what is not
 

@@ -125,6 +125,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** with the gate on, an item that stands at Merged or Released without the owner's yes needs one before its next move. A team
   whose code-host slot can't report a merge needs the yes to record it. Your own `modes/run.md` doesn't change: take over
   its new section "The owner's yes". With the gate off, nothing to do.
+- A check of the gate that fails with an error is no longer skipped in silence (new, stricter than before). The end of the turn tells the person once which check failed and how often, outside a
+  workspace too, and the health check lists the failures of the last 7 days. When the check for secrets, the ledger, control files or a gated action fails, or the gate as a whole, a shell
+  command or a write is refused, and the refusal says what a person does. `Read` and `Grep` go on, and any other check that fails lets the call through as before.
+  **Upgrade:** nothing to set. Should every command be refused with "failed with an error", follow "When a check fails" in `docs/wiki/Adopting-it.md` in a terminal of your own.
 
 ## [0.20.2] - 2026-12-28
 

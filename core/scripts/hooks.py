@@ -272,8 +272,8 @@ def also_asked(ws, cwd, path=None):
     return list(others.values())[:MOST_WORKSPACES]
 
 
-def in_turn(seconds, ws, others, ask, missed=None):
-    missed = [] if missed is None else missed
+def in_turn(seconds, ws, others, ask, missed=None, raises=False):
+    missed, failed = [] if missed is None else missed, None
     if not others:
         return ask(ws) if ws else None
     turns = [*([ws] if ws else []), *others]
@@ -291,6 +291,7 @@ def in_turn(seconds, ws, others, ask, missed=None):
                 said = limited(max((ends - time.monotonic()) / (len(turns) - n), least), lambda: turn(w))
             except (Exception, OutOfTime) as e:
                 late += [w] if isinstance(e, OutOfTime) else []
+                failed = failed or (e if isinstance(e, Exception) else None)
                 said, row = None, {'hook': 'workspace', 'skipped': str(w), 'error': type(e).__name__}
                 try:
                     limited(0.2, lambda: common.hook_log(w, row))
@@ -301,6 +302,8 @@ def in_turn(seconds, ws, others, ask, missed=None):
             if said:
                 return said
         turns, least = late, 0
+    if raises and failed:
+        raise failed
     return None
 
 
@@ -2009,7 +2012,7 @@ def secret_why(data, cwd):
     note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
-            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
+            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks, raises=True) else None
 
 
 PENDING = []
@@ -2022,7 +2025,8 @@ def gate(data):
 
 def gate_why(data, last=lambda *call: None):
     PENDING.clear()
-    began, one, held = time.monotonic(), joined_call(data), []
+    FAILED.clear()
+    began, one, held = time.monotonic(), guarded(None, 'as_shells_read', lambda: joined_call(data)), []
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
 
     def read(call):
@@ -2035,8 +2039,8 @@ def gate_why(data, last=lambda *call: None):
 
     def read_again(call):
         try:
-            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: read(call))
-        except (Exception, OutOfTime):
+            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: guarded(None, 'read_again', lambda: read(call)))
+        except OutOfTime:
             return False, None
 
     common.LOGGED = set() if one or misread else None
@@ -2050,6 +2054,7 @@ def gate_why(data, last=lambda *call: None):
         why = read_again(one)[1]
     for call in misread:
         why = why or read_again(call)[1]
+    why = why or fault(data)
     common.LOGGED = None
     if not why and PENDING:
         ws, *others = dict.fromkeys(p[0] for p in PENDING)
@@ -2096,16 +2101,29 @@ def _mode_or_block(ws, name):
         return 'block'
 
 
+# a shell command or a write is refused when one of these fails; any other check that fails lets the call through
+MUST_ANSWER = {'as_shells_read': intime.EVERYTHING, 'read_again': intime.EVERYTHING, 'answer_of': intime.EVERYTHING, 'secret_why': 'secrets',
+               **dict.fromkeys(('records_why', 'ledger_why'), 'writes to the ledger'),
+               **dict.fromkeys(('control_why', 'git_takes', 'removed_controls', 'team_copy_why', 'journal_why', 'adopt_why'), 'control files'),
+               **dict.fromkeys(('gated_why', 'skip_close_why', 'review_yes_why', 'outside_why'), 'gated actions')}
+FAILED = []
+
+
+def fault(data):
+    return intime.FAULT % ' and '.join(dict.fromkeys(FAILED)) if FAILED and data.get('tool_name') not in intime.ONLY_READ else None
+
+
 def guarded(ws, name, check):
     # `ws` may be a callable, looked up only to log: a lookup that raises must not run ahead of a check
     try:
         return check()
     except Exception as e:
+        FAILED.extend([MUST_ANSWER[name]] if name in MUST_ANSWER else [])
         try:
             ws = ws() if callable(ws) else ws
         except Exception:
             ws = None
-        if ws:
+        with contextlib.suppress(Exception):
             common.hook_log(ws, {'hook': 'gate', 'skipped': name, 'error': type(e).__name__})
         return None
 
@@ -2230,11 +2248,15 @@ def read_call(data):
     others = also_asked(ws, cwd, path)
 
     def ask(w):
-        why = answer_of(w, data, cmd, path, cwd, unreadable, away and w == ws)
+        had = len(FAILED)
+        # settings that can't be read are no fault of Trampo, and other tools have a file of this name
+        why = guarded(w, 'answer_of' if common.names_a_workspace(w) else 'settings', lambda: answer_of(w, data, cmd, path, cwd, unreadable, away and w == ws))
+        if FAILED[had:] and hook_mode(w, 'gate', cfg=approval.approved_config(w)) != 'block':
+            del FAILED[had:]
         return why and (why if w == ws else f'{w} is a workspace with a say on this call too, and it answers: {why}')
     if ws or others:
         guarded(ws, 'mark_worker', lambda: mark_worker(data))
-        return in_turn(GATE_SECONDS, ws, others, ask)
+        return in_turn(GATE_SECONDS, ws, others, ask, raises=True)
     return first(None, [('worker_reach_why', lambda: worker_reach_why(None, data, path)), ('unreadable', lambda: unreadable), runtime])
 
 
@@ -3124,11 +3146,16 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    said, told = None, []
     try:
-        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: intime.told(data))
-    except (Exception, OutOfTime):
-        told = None
+        said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    except Exception as e:
+        with contextlib.suppress(Exception):
+            common.hook_log(None, {'hook': 'needs-you', 'error': type(e).__name__})
+    for tell in (lambda: intime.told(data), common.failures_told):
+        with contextlib.suppress(Exception, OutOfTime):
+            told.append(limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), tell))
+    told = '\n'.join(filter(None, told))
     return {**(said or {}), 'tell': told} if told else said
 
 
@@ -3276,8 +3303,11 @@ def main(argv=None):
         if argv[0] == 'touch':
             steps.append('version')
     except Exception:
+        if argv[:1] == ['gate']:
+            raise
         return None
     try:
+        common.SITTING = payload.get('session_id')
         if argv[0] != 'resumed':
             pin(payload)
         if argv[0] in ('index', 'start'):
@@ -3289,6 +3319,8 @@ def main(argv=None):
         try:
             res = HOOKS[step](payload) or {}
         except Exception:
+            if step == 'gate':
+                raise
             continue
         for kind, said in found.items():
             if res.get(kind):

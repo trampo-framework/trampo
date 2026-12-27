@@ -505,10 +505,17 @@ a shell or an interpreter. An entry with no pattern gates nothing, and the healt
 ## How the checks behave
 
 Each check has a mode under `hooks:` in `workspace.yaml`: `block`, `log` or `off`. A new check starts as `log`: it
-writes what it would have refused to `.trampo/state/hook-log.jsonl`, and blocks once its hit rate is known. Every
-hook lets the call through when it cannot tell, because a failing hook must never stop a session. Inside the gate,
-each check runs on its own: one that fails is skipped, logged by name when the call is in a workspace, and the checks
-after it still run. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
+writes what it would have refused to `.trampo/state/hook-log.jsonl`, and blocks once its hit rate is known. Inside the gate each check runs on its own:
+when one fails with an error, the checks after it still run. What happens then depends on the check (new, stricter than the proven practice):
+
+- **The check for secrets, the ledger, control files or a gated action fails:** a shell command or a write is refused. So is every shell command and write when the gate fails as a
+  whole, for example on a module that can't be loaded or a call that can't be read. `Read` and `Grep` go on. The refusal names the check, says that it is a fault of Trampo,
+  and what a person does: run the command in a terminal of their own, put the last version back or switch the plugin off ("When a check fails" in
+  `docs/wiki/Adopting-it.md`), and report it. With `gate: log` or `gate: off` only a failed check for secrets and a failure of the whole gate refuse.
+- **Any other check fails, or a `workspace.yaml` can't be read as settings:** the call goes through without that check, because a failing hook must not stop a session for less.
+
+The end of the turn tells the person once in a session which check failed and how often, outside a workspace too, and the health check lists the failures of the last 7 days. Every
+other hook lets the call through when it cannot tell. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
 nothing was checked: the call can be run again. So does a gate that finds a session's own record in the machine's config folder
 over 64 KB or no plain file: the call stays refused until a person has looked (the list below says which records).
 
@@ -642,7 +649,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   recognise is not seen.
 - A yes that names a control file and gives the other folder apart from the name (`yes, change AGENTS.md in code/app`,
   `yes, change code/app/ AGENTS.md`) counts as a yes for the workspace's own file.
-- A hook that throws lets the call through, and so does one the runtime itself stops. The gate hook has 15 seconds and answers
+- A gate check other than the four above that throws lets the call through, and so does a hook the runtime itself stops. A gate whose own first file (`hooks.py` or `intime.py`) can't be
+  read by Python, or whose Python is older than 3.11, checks nothing. The gate hook has 15 seconds and answers
   by itself after 13.5, counted from when Python has started: a second process does the check, and the first stops it and
   refuses the call with one line that says to run the same call again. `Read` and `Grep` go through instead, since no gated action,
   control file or push goes through them; what they would print is then not checked for secrets. The same holds for a check the

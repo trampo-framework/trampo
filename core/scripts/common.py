@@ -987,12 +987,42 @@ def afterwards(write):
     write() if LATER is None else LATER.append(write)
 
 
+# whose turn a failed check is told at the end of
+SITTING = None
+
+
+def failures(add=None):
+    # kept in the machine's folder, so that a failure outside a workspace is told too
+    name = re.sub(r'[^\w-]', '', str(SITTING or ''))
+    try:
+        held = json.loads(machine_record(f'failed/{name}') or '{}')
+        held = {k: v for k, v in held.items() if isinstance(v, int)}
+    except (ValueError, AttributeError):
+        held = {}
+    # 0 stands for told, and it stays
+    return held, bool(name and add) and write_record(config_dir() / 'failed' / name, json.dumps({**held, **add(held)}), 0o666)
+
+
+def failures_told():
+    held, kept = failures(lambda held: dict.fromkeys(held, 0))
+    new = {k: n for k, n in held.items() if n}
+    after = 'It is not told again in this session.' if kept else f"It is told again at each turn, since {config_dir() / 'failed'} can't be written."
+    return new and ('A check of Trampo failed with an error: ' + ', '.join(f'{shown(k, 60)}, {n} time{"s" * (n != 1)}' for k, n in new.items())
+                    + '. That is a fault of Trampo: /trampo:report-issue writes it up. Where it was one of the checks for secrets, the ledger, control '
+                      'files or a gated action, the call was refused, and any other call ran without that check. ' + after)
+
+
 def hook_log(ws, row):
     if LOGGED is not None:
         check = (str(ws), row.get('hook'), row.get('skipped'))
         if check in LOGGED:
             return
         LOGGED.add(check)
+    failed = row.get('error') not in (None, 'OutOfTime') and (row['skipped'] if row.get('hook') == 'gate' and row.get('skipped') else row.get('hook'))
+    if failed:
+        afterwards(lambda: failures(lambda held: {failed: held.get(failed, 0) + (held.get(failed) != 0)}))
+    if not ws:
+        return
     line = json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n'
     afterwards(lambda: log_line(state_dir(ws) / 'hook-log.jsonl', line.encode('utf-8')))
 

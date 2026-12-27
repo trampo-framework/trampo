@@ -271,6 +271,17 @@ health check after that upgrade reads every runbook, including ones an older ins
 runbooks without a stamp or step label; they are not caused by the upgrade. The
 [CHANGELOG](../../CHANGELOG.md) entry for 0.11.0 gives the full steps.
 
+## When a check fails
+
+A shell command or a write that is refused with "the check for ... failed with an error" met a fault of Trampo. The same call is refused
+each time, and an assistant can't repair it from inside the session. `Read` and `Grep` still work. A person does this in a terminal of their own:
+
+1. Run the command that is needed now by hand.
+2. Go back. Where sessions start through a link, run `upgrade.py <workspace> --switch <link>` from the last version's folder. For an installed
+   plugin, `claude plugin disable trampo@trampo` switches it off until a repaired version is out: no gate asks and no secret file is guarded until then.
+3. Type `/reload-plugins` in the session.
+4. Write it up with `/trampo:report-issue`. The lines with `error` in `.trampo/state/hook-log.jsonl` name the check, and `/trampo:doctor` lists them.
+
 ## Troubleshooting
 
 Run `doctor` first: it names what is wrong and what to fix. If something still fails and you want to report it, ask

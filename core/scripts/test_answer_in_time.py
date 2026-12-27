@@ -23,7 +23,7 @@ DRIVER = '''
 import os, runpy, signal, sys, time
 sys.path.insert(0, {here!r})
 import common, intime
-intime.ANSWER_BY = dict.fromkeys(intime.ANSWER_BY, {seconds})
+intime.ANSWER_BY, intime.LOG_SECONDS = dict.fromkeys(intime.ANSWER_BY, {seconds}), 3
 {more}
 sys.argv = ['hooks.py', {step!r}]
 runpy.run_path({here!r} + '/hooks.py', run_name='__main__')
@@ -351,9 +351,9 @@ class OwnRecord(Case):
             self.assertTrue(place.is_file())
 
     def test_a_folder_name_that_is_no_text_hides_nothing(self):
-        for name in ('\ud800', '\udcff', 'a\0b'):
+        for name, code in (('\ud800', 2), ('\udcff', 0), ('a\0b', 2)):
             cwd = str(self.ws.parent / name)
-            self.assertEqual(self.ask(cwd=cwd), (0, '', ''))
+            self.assertEqual(self.ask(cwd=cwd)[0], code)
             self.places[0].write_bytes(self.LONG)
             self.assertEqual(self.ask(cwd=cwd)[0], 2)
             self.places[0].unlink()

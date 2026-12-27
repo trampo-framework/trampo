@@ -59,10 +59,6 @@ class OneCheckBreaks(Case):
         self.assertEqual(skipped, [{'ts': skipped[0]['ts'], 'hook': 'gate', 'skipped': 'control_why', 'error': 'RuntimeError'}])
         self.assertNotIn('deliver', json.dumps(skipped))
 
-    def test_a_call_nothing_refuses_still_passes_when_a_check_raises(self):
-        with mock.patch.object(hooks, 'records_why', boom):
-            self.assertIsNone(self.bash('ls sessions'))
-
     def test_the_first_refusal_is_the_one_returned(self):
         with mock.patch.object(hooks, 'control_why', boom):
             why = self.bash('echo y > slots/evil; ' + SEND)
@@ -88,7 +84,7 @@ class TheTestListsEveryCheck(unittest.TestCase):
         names = re.findall(r"\(\s*'(\w+)',\s*lambda", order)
         names += re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)
         before = {n for n in names if order.index(f"'{n}'") < order.index("'gated_why'")}
-        before -= {'unreadable', 'above', 'lookup'}
+        before -= {'unreadable', 'above', 'lookup', 'answer_of'}
         self.assertEqual(before - set(BEFORE_GATED) - set(SHELLREAD), set())
 
 

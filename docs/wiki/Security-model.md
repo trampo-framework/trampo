@@ -14,7 +14,7 @@ The diagram answers: what can the assistant reach, what can only a person change
 flowchart TD
   subgraph session["Inside a session: the assistant acts here"]
     assistant["Assistant"]
-    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time"]
+    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time or<br/>when an important check fails"]
   end
   subgraph clone["The workspace repository on one machine"]
     control["Control files<br/>approvers, gates, grants, slots"]
@@ -493,8 +493,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   neither have four gaps: the whole workspace
   folder by its name, a control file by the real path of a linked folder outside the workspace, the hooks' own memory in
   the machine's config folder, and a damaged file under `.trampo/state/`.
-- A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with two exceptions: a gate
-  that ran out of time refuses, since it checked nothing, and so does one that finds a session's own record in a state no hook leaves it in. The gate hook has 15 seconds. After 13.5, counted from when Python has
+- Every hook lets the call through when it cannot tell, with three exceptions in the gate, for a shell command or a write: it refuses when its check for secrets, the ledger, control files or a gated action fails
+  with an error, or when it fails as a whole (new, stricter than the proven practice); when it ran out of time, since it checked nothing; and when it finds a session's own record in a state no hook leaves it in. The gate hook has 15 seconds. After 13.5, counted from when Python has
   started, it refuses the call with one line that says to run it again, and lets only `Read` and `Grep` through, whose output is then not
   checked for secrets. The end of the turn tells the person once how many calls this met. A large ledger is searched only for the lines a check needs. What can still
   reach the limit: a command of a megabyte or more, a slow pattern of the team's own under `gated_commands`, a very large
@@ -504,9 +504,12 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   When every call of a session ends like this, a person finds the cause with the command the refusal ends with, and removes it in a terminal
   of their own, or starts a new session.
   What stays open: whoever can stop the waiting process runs the call unchecked. And on a machine so slow that Python needs over a second to start, the runtime can end the hook first, and the call runs unchecked.
-  Inside the gate, each check runs on its own: one that throws is skipped, and the checks after it still run and may
-  refuse. The skip is logged by name in the workspace's `.trampo/state/hook-log.jsonl` when the call is in a workspace
-  the hook can find; outside one, nothing is logged.
+  Inside the gate, each check runs on its own: when one throws, the checks after it still run and may refuse. Any check but the ones named above that throws lets the call through. The failure is logged by
+  name in the workspace's `.trampo/state/hook-log.jsonl`, the end of the turn tells the person once in a session, outside a workspace too, and the health check lists it for 7 days.
+  What stays open: a gate that can't start at all (`hooks.py` or `intime.py` broken, a Python before 3.11) checks nothing, a session whose `needs-you` hook is broken too is told only by the refusals, and
+  with a full disk nothing is counted. When the count can't be written any more, the person is told at each turn, and the text says so. A git call that fails while
+  the check looks for control files a git command would take away counts as an answer, not as a failure. Two failures are no fault of Trampo and refuse nothing: a folder that can't be read while the workspace is looked up, and a `workspace.yaml` that can't be read
+  as settings. The call then goes through the checks that need neither.
   The one check that refuses when unsure is git's pre-push hook, which has no limit: git sends nothing before it answers.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, or after 18 when a step can't be interrupted,
   before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The

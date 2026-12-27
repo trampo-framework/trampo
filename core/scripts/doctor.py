@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import checks
@@ -24,6 +25,7 @@ from instructions import TEAM_RULES
 from slot import team_names, team_slot, used
 from untrusted import shown, suggest
 
+FAILED_DAYS = 7
 SYNC_ROOT_MARKERS = ('/dropbox', '/onedrive', '/library/cloudstorage/', '/mobile documents/', '/google drive', '/icloud')
 SECRET_PATTERNS = [
     ('a cloud access key', re.compile(r'\bAKIA[0-9A-Z]{16}\b')),
@@ -468,6 +470,24 @@ def check_unshared(ws):
     return out + [f'not shared yet, and the push will not catch it: {line}' for line in said]
 
 
+def check_failed(ws):
+    since, found = (datetime.now(timezone.utc) - timedelta(days=FAILED_DAYS)).strftime(common.TS), {}
+    try:
+        lines = common.plain_text(common.state_dir(ws) / 'hook-log.jsonl', errors='replace').splitlines()
+    except (OSError, ValueError):
+        return []
+    for line in lines:
+        try:
+            row = json.loads(line) if '"error"' in line else {}
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('error') not in (None, 'OutOfTime') and str(row.get('ts', '')) >= since:
+            name = str(row.get('skipped') if row.get('hook') == 'gate' and row.get('skipped') else row.get('hook'))
+            found.setdefault(name, []).append((str(row['ts']), str(row['error'])))
+    return [f'a check of Trampo failed in the last {FAILED_DAYS} days: {shown(name, 60)}, {len(rows)} time{"s" * (len(rows) != 1)}, last at {shown(max(rows)[0], 40)} '
+            f'({shown(max(rows)[1], 40)}). That is a fault of Trampo: /trampo:report-issue writes it up' for name, rows in found.items()]
+
+
 def check(ws, rebuild=False):
     ws = Path(ws).resolve()
     fails, warns = [], []
@@ -491,6 +511,7 @@ def check(ws, rebuild=False):
         warns.append(f'repositories share the short name {name}: a review id {name}#<number> cannot tell them apart, so it '
                      'is refused until a person gives one a distinct name')
     warns += parts_warnings(cfg)
+    warns += check_failed(ws)
     if 'timezone' in cfg and not common.known_zone(cfg['timezone']):
         warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "
                      'person sets it, and the times people read are wrong until then')

@@ -2000,7 +2000,7 @@ class Tripwire(Case):
 
     def test_a_hook_that_cannot_tell_lets_the_call_through(self):
         with mock.patch('sys.stdin', io.StringIO('not json')):
-            self.assertIsNone(hooks.main(['gate']))
+            self.assertIsNone(hooks.main(['needs-you']))
 
 
 
