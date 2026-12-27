@@ -6,6 +6,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
+  stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
+  a stop only when it carries an `ask`. The tagged touches of a worker that another session started are not a person's messages. When the
+  records can't tell who started a session, its tagged touches count as before.
+  **Upgrade:** nothing to do, and old records are read as they are. A run with a row that names several items shows fewer stops than
+  before. To leave a row an outside party owns out of the count, write its owner as `outside: <name>`.
+
 ## [0.20.1] - 2026-12-27
 
 ### Changed

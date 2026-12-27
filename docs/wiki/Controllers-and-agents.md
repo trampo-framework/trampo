@@ -156,7 +156,9 @@ What a person still does with unattended agents:
 ## The shared state
 
 - **Run records.** One run ledger, one phase log and one blocker register per run: `sessions/<run>/run-ledger.md`,
-  `phase-log.md` and `blockers.md`, beside `readiness.md`.
+  `phase-log.md` and `blockers.md`, beside `readiness.md`. The report counts a row of `blockers.md` that a person
+  owns as one stop, whatever number of items it names. An outside party is written as the owner `outside: <name>`, and its
+  row is a stop only when a person was asked. A worker's own tagged touches are not a person's messages.
 - **A worker's report.** The worker writes `sessions/<item>/report.md`. `run.py confirm` reads it. The controller,
   not the worker, writes the run records, through `run.py`.
 - **What a worker hands over.** A worker writes no outward state. It leaves a `Commit:` line in its report, its proof

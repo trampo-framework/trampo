@@ -51,7 +51,8 @@ first (credentials_unproven).
 
 A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record one of:
   {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": ..}   a new blocker row; a
-                                                  person's owns it only with an ask, or a no_ask saying why nobody is asked
+                                                  person's owns it only with an ask, or a no_ask saying why nobody is asked;
+                                                  an outside party is written "outside: <name>"
   {"op": "edit", "id": "3", "status": "cleared", "note": .., "owner": .., ...}       any cell of a row
   {"op": "move", "item": "W-4", "to": "Coding", "why": .., "from": ..}                "from" defaults to the last move
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
