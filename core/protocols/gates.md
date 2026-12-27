@@ -255,9 +255,11 @@ nothing merges until someone fetches, also after each merge of the run. When `ba
 item's branch left it counts as changed too: merge main into the branch.
 What git needs for this, and for comparing the commit QA saw with the head, is first copied into a new repository under
 `.trampo/state/proof/`, where git names each commit, folder and file by its own content, and only that copy is read; it goes when the
-command ends. A commit or folder the clone does not hold under its right name, or a shallow clone cut between the item and main,
-cannot be read, so an approver's typed yes is needed. For the QA pass, the main branch of the clone and the `base` of the row have to show
-the same: where they do not, or under a grant the clone lacks `base`, `confirm` says that it could not compare.
+command ends, and one that a stopped command left goes at the next use after a day. File contents are copied only where two of them
+are compared. A commit or folder the clone lacks, a shallow clone cut between the item and main, a copy that cannot be written or a
+git call over 60 seconds means that the change cannot be read, so an approver's typed yes is needed. Under a grant the QA pass is
+compared against the main branch as origin has it; `confirm` alone asks origin nothing and reads the main branch of the clone.
+An object whose content is not what its name says counts as missing in `confirm` too, and a person checks that clone.
 
 **A typed yes stays needed** for a change to a control file (the list above, at the top of the repository) and for these at any depth:
 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `SKILL.md`, `workspace.yaml`, `constitution.md`, `grants.md`, `approval-gates.md`,

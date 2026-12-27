@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 import atexit
 import collections
+import contextlib
 import functools
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 
 import common
 import learning
 
 OBJECT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HUNK = re.compile(rb'@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@')
-SUBMODULE, FOLDER = '160000', '040000'
+SUBMODULE = '160000'
+LEFT_SECONDS = 24 * 3600
 MAINS = ('refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master')
 # --text keeps every attribute, and so a person's diff driver, out of what git compares
 PLAIN = ('--text', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--inter-hunk-context=0', '--diff-algorithm=myers',
@@ -35,6 +39,10 @@ class SeveralBases(Unread):
     pass
 
 
+class Altered(Unread):
+    pass
+
+
 class NoCommit(Exception):
     pass
 
@@ -52,8 +60,8 @@ def git(repo, *args, data=None):
     return r.stdout
 
 
-def words(repo, *args):
-    return os.fsdecode(git(repo, *args)).split()
+def words(repo, *args, data=None):
+    return os.fsdecode(git(repo, *args, data=data)).split()
 
 
 def raw_rows(out):
@@ -72,6 +80,10 @@ class Copy:
             # a worker may write in the temporary folder, and not in the one its sandbox keeps from it
             if ws:
                 common.proof_dir(ws).mkdir(parents=True, exist_ok=True)
+                for left in common.proof_dir(ws).glob('copy-*'):
+                    with contextlib.suppress(OSError):
+                        if time.time() - left.lstat().st_mtime > LEFT_SECONDS:
+                            shutil.rmtree(left, ignore_errors=True)
             self.folder = tempfile.mkdtemp(prefix='copy-', dir=ws and common.proof_dir(ws))
         except OSError as e:
             raise Unread(f'no folder to read {clone} in could be made ({e.strerror or e})')
@@ -95,39 +107,48 @@ class Copy:
         here = self.held(self.clone, lacking) if lacking else ()
         if here:
             self.take(sorted(here))
+            if self.held(self, here) != here:
+                raise Altered(f'{self.clone} holds an object whose content is not what its name says')
+
+    def shallow(self):
+        named = os.path.join(self.clone, os.fsdecode(git(self.clone, 'rev-parse', '--git-path', 'shallow')).rstrip('\n'))
+        try:
+            # a pipe in its place would hold git, and this read, until a writer comes
+            with open(named, encoding='ascii', errors='replace', opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK)) as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise Unread(f'{named} is no file')
+                return [i for i in f.read().split() if OBJECT.fullmatch(i)]
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            raise Unread(f'{named} cannot be read ({e.strerror or e})')
 
     def commits(self, *ids):
         new = [i for i in dict.fromkeys(ids) if i not in self.walked]
         if not new:
             return
+        cuts = self.shallow()
         self.take([*new, *(f'^{i}' for i in self.walked)], '--revs', '--filter=tree:0')
-        named = os.path.join(self.clone, os.fsdecode(git(self.clone, 'rev-parse', '--git-path', 'shallow')).rstrip('\n'))
-        if os.path.exists(named):
-            with open(named, encoding='ascii', errors='replace') as f:
-                self.cuts = self.held(self, [i for i in f.read().split() if OBJECT.fullmatch(i)])
-            with open(os.path.join(str(self), '.git', 'shallow'), 'w', encoding='ascii') as f:
-                f.writelines(f'{i}\n' for i in sorted(self.cuts))
+        if cuts:
+            self.cuts = self.held(self, cuts)
+            try:
+                with open(os.path.join(str(self), '.git', 'shallow'), 'w', encoding='ascii') as f:
+                    f.writelines(f'{i}\n' for i in sorted(self.cuts))
+            except OSError as e:
+                raise Unread(f'the copy of {self.clone} could not be written ({e.strerror or e})')
         if len(self.held(self, new)) != len(new):
             raise Unread(f'{self.clone} does not hold what its commits name')
         self.walked += new
 
-    def root(self, commit):
-        self.need([commit])
-        return words(self, 'rev-list', '--no-walk', '--format=%T', commit)[2]
+    def roots(self, commits):
+        self.need(commits)
+        return words(self, 'rev-list', '--no-walk=unsorted', '--stdin', '--format=%T', data='\n'.join([*commits, '']).encode())[2::3]
 
-    def files_at(self, commit):
-        top = self.root(commit)
-        self.need([top])
-        listed = os.fsdecode(git(self.clone, 'ls-tree', '-r', '-t', '-z', '--full-tree', top)).split('\0')[:-1]
-        self.need(row.split(None, 3)[2] for row in listed if row.startswith(FOLDER))
-
-    def difference(self, a, b):
-        tops = [self.root(a), self.root(b)]
+    def folders(self, *commits):
+        tops = self.roots(commits)
         self.need(tops)
-        listed = raw_rows(git(self.clone, 'diff-tree', '-r', '-t', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
-                              '--ignore-submodules=none', *tops))
-        self.need(name for (old_mode, mode, old, new, status), _ in listed for m, name in ((old_mode, old), (mode, new))
-                  if m == FOLDER or status in 'AD' and m != SUBMODULE)
+        self.need(words(self.clone, 'rev-list', '--objects', '--no-object-names', '--no-walk', '--filter=blob:none', '--stdin',
+                        data='\n'.join([*tops, '']).encode()))
 
 
 copy_of = functools.lru_cache(maxsize=8)(Copy)
@@ -195,7 +216,11 @@ def main_before(repo, main, head):
 
 
 def files(repo, a, b):
-    repo.difference(a, b)
+    repo.folders(a, b)
+    rows = raw_rows(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative', '--ignore-submodules=none', a, b))
+    gone, come = {m[2] for m, _ in rows if m[4] == 'D'}, {m[3] for m, _ in rows if m[4] == 'A'}
+    if gone and come - gone:
+        repo.need(gone | come)
     out = os.fsdecode(git(repo, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M50%', '-l1000', '--ignore-submodules=none', a, b))
     parts, found = iter(out.split('\0')), {}
     for row in parts:
@@ -234,12 +259,10 @@ def same_file(repo, seen, now):
 
 def unshared(repo, main, seen, head):
     paths, found = set(), []
-    for commit in words(repo, 'rev-list', '--no-merges', f'{seen}...{head}', f'^{main}'):
-        parents = words(repo, 'rev-list', '--no-walk', '--parents', commit)[1:]
-        if parents:
-            repo.difference(parents[0], commit)
-        else:
-            repo.files_at(commit)
+    commits = words(repo, 'rev-list', '--no-merges', f'{seen}...{head}', f'^{main}')
+    if commits:
+        repo.folders(*dict.fromkeys(words(repo, 'rev-list', '--no-walk', '--parents', *commits)))
+    for commit in commits:
         out = git(repo, 'diff-tree', '-r', '-z', '--root', '--no-commit-id', '--name-only', '--no-renames', '--ignore-submodules=none', commit)
         touched = [p for p in os.fsdecode(out).split('\0') if p]
         paths.update(touched)
@@ -259,27 +282,22 @@ def compared(repo, ref, main, seen, head):
     renamed = {f.source: path for path, f in files(repo, *bases).items() if f.status == 'R'}
     before = {renamed.get(p, p): f._replace(source=renamed.get(f.source, f.source)) for p, f in files(repo, bases[0], seen).items()}
     after = files(repo, bases[1], head)
-    repo.need(name for p in {*before} & {*after} if before[p] != after[p] for f in (before[p], after[p]) for name in (f.old, f.blob))
+    repo.need(name for p in {*before} & {*after} if before[p] != after[p] and before[p].status in 'MR' and after[p].status in 'MR'
+              for f in (before[p], after[p]) for name in (f.old, f.blob))
     return Found(sorted(p for p in {*before, *after} if p not in before or p not in after or not same_file(repo, before[p], after[p])), ref, [])
 
 
-def differing(ws, clone, seen, head, base=None, sure=False):
-    ref, repo = main_of(clone), copy_of(clone, ws)
-    main = words(clone, 'rev-parse', '--verify', f'{ref}^{{commit}}')[0]
+def differing(ws, clone, seen, head, main=None):
+    # a branch of a clone can be moved, so the commit origin names is used where the caller has asked for it
+    ref = f'origin at {main[:12]}' if main else main_of(clone)
+    if main and not holds(clone, main):
+        raise Unread(f'{clone} does not hold {main[:12]}, the main branch as its origin has it now: fetch')
+    main, repo = main or words(clone, 'rev-parse', '--verify', ref)[0], copy_of(clone, ws)
     repo.commits(main, seen, head)
-    found = compared(repo, ref, main, seen, head)
-    known = base and holds(clone, base)
-    # a branch of a clone can be moved: the commit the code host compares against has to say the same
-    if not found.files and (known or sure):
-        if not known:
-            raise Unread(f'{clone} does not hold {str(base)[:12]}, which the code host compares against: fetch')
-        repo.commits(base)
-        if compared(repo, base, base, seen, head).files:
-            raise Unread(f'{ref} here and {base[:12]}, which the code host compares against, do not show the same change: fetch')
-    return found
+    return compared(repo, ref, main, seen, head)
 
 
-def since(ws, item, seen, head, base=None, sure=False):
+def since(ws, item, seen, head, main=None):
     # a stale clone shows too much, so one that shows no difference settles it
     here = repositories(ws, item)
     if not here:
@@ -295,9 +313,9 @@ def since(ws, item, seen, head, base=None, sure=False):
                 if len(found) > 1:
                     raise Unread(f'{c} is short for more than one commit')
             if all(ids.values()):
-                results.append(differing(ws, repo, ids[seen][0], ids[head][0], base, sure))
+                results.append(differing(ws, repo, ids[seen][0], ids[head][0], main))
         except Unread as e:
-            why = why or e
+            why = e if isinstance(e, Altered) else why or e
     if results:
         return min(results, key=lambda r: bool(r.files))
     if other and seen in missing:

@@ -339,12 +339,12 @@ def main_of(ws, item, repo):
     raise Unknown(f'the main branch of {shown(repo, 60)} as its origin has it now could not be read')
 
 
-def changed(ws, item, base, head, repo=None):
+def changed(ws, item, base, head, repo=None, main=None):
     # against main too: a base main has since taken back would hide what the merge puts there again
     import own_change
     repo = repo or repository(approval.approved_config(ws), '')
     try:
-        tip, clones = main_of(ws, item, repo)
+        tip, clones = main or main_of(ws, item, repo)
     except Unknown as e:
         return None, str(e)
     clone = next((c for c in clones if own_change.holds(c, base, head, tip)), None)
@@ -364,7 +364,7 @@ def changed(ws, item, base, head, repo=None):
     files = {}
     try:
         for start in dict.fromkeys([base, *own_change.merge_bases(copy, tip, head)]):
-            copy.difference(start, head)
+            copy.folders(start, head)
             rows = own_change.raw_rows(own_change.git(copy, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-relative',
                                                       '--ignore-submodules=none', start, head))
             for meta, path in rows:
@@ -385,7 +385,7 @@ def unmatched(ws, item, repo, g):
             if not clone:
                 raise Unknown(f'no clone here holds {tip[:12]}, the main branch of {name} now: fetch')
             copy = own_change.copy_of(clone, ws)
-            copy.files_at(tip)
+            copy.folders(tip)
             names = os.fsdecode(own_change.git(copy, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tip)).split('\0')[:-1]
         except (Unknown, own_change.Unread) as e:
             unread.append(str(e))
@@ -446,14 +446,21 @@ def evidence(run, item, review, g):
     lacks += odd
     items, repo = behind(run, item, review), repository(approval.approved_config(run.ws), review)
     whole = row if row and all(isinstance(row.get(k), str) and COMMIT.fullmatch(row[k]) for k in ('head', 'base')) else None
+    main = None
+    if whole and not odd:
+        try:
+            main = main_of(run.ws, item, repo)
+        except Unknown as e:
+            lacks.append(str(e))
+    at = {**(row or {}), 'review': str((row or {}).get('review')), 'main': main and main[0]}
     for its_run, i in items if whole and one_review(approval.approved_config(run.ws), row.get('review'), review) else ():
         where = '' if its_run is run else f' in the run {its_run.name}'
-        lacks += [w if i in w and not where else f'{i}{where}: {w}' for w in closed_out(its_run, i, {**row, 'review': str(row['review'])}) if w not in lacks]
+        lacks += [w if i in w and not where else f'{i}{where}: {w}' for w in closed_out(its_run, i, at) if w not in lacks]
     grades = {i: grade(run.ws, i) for _, i in items}
     lacks += [w for _, w in grades.values() if w]
     owner, why = validated(run, items, review, whole)
     lacks += [why] if why else []
-    files, why = changed(run.ws, item, row['base'], row['head'], repo) if whole and not odd else (None, None)
+    files, why = changed(run.ws, item, row['base'], row['head'], repo, main) if main else (None, None)
     lacks += [why] if why else touched(files or [], g, review)
     lacks += unmatched(run.ws, item, repo, g)
     if lacks:
