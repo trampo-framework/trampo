@@ -339,7 +339,7 @@ def ask(ws, data, gate, key, text, **fields):
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
     why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
-    if not why and (proof.get('msg_sha') in used or ref in used):
+    if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
@@ -1006,15 +1006,25 @@ def names_commit(said, key, gate, head):
 def note_validation(ws, data, key, cmd):
     # a validation counts without a commit, so words that name none, or another one, are no reason to refuse
     import event
+    import run
     import slot
-    given, seen = event.approvals_of(ws, event.OWNER_GATE, key), {}
+    given, seen, texts = event.approvals_of(ws, event.OWNER_GATE, key), {}, list(run.other_ledgers(ws))
+    # by its time a message is recorded once, and one typed later again: `run.py` says which of them counts in which run
+    strict, used = not run.plain_request(key, texts), {e[k] for e in given for k in ('msg_at', 'ref') if e.get(k)}
 
     def accept(said):
+        names = approval.validates(said, key)
+        if strict and not (names and all(run.known(n, texts) for n in names if n != key)):
+            return f'a yes that names {key} is no validation of it unless it says so: an approver types "Yes, validate {key}", with nothing else in that sentence'
         head = slot.head_of(ws, key) if approval.commit_named(said, key, event.OWNER_GATE) else None
-        if head and names_commit(said, key, event.OWNER_GATE, head) and head not in {e.get('head') for e in given}:
+        if head and names_commit(said, key, event.OWNER_GATE, head):
             seen['head'] = head
-        return 'it adds nothing to the validation on record' if given and not seen else None
-    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen)
+            if head not in {e.get('head') for e in given}:
+                used.clear()
+        if strict and not head:
+            seen['validates'] = True
+        return None
+    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen, used=used)
     return None if given else why
 
 

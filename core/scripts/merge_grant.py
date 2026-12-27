@@ -194,7 +194,7 @@ def rows_of(run):
     seen = set()
     for n, line in enumerate(run.text('run-ledger').splitlines(), 1):
         cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if not line.strip() or line.startswith('#') or cells in (['item', *runs.LEDGER_CELLS], ['---'] * (len(runs.LEDGER_CELLS) + 1)):
+        if not line.strip() or line.startswith('#') or runs.SINCE.fullmatch(line) or cells in (['item', *runs.LEDGER_CELLS], ['---'] * (len(runs.LEDGER_CELLS) + 1)):
             continue
         if not line.startswith('| ') or not line.rstrip().endswith('|') or len(runs.ledger_of(line)) != 1 or cells[0] in seen:
             raise Unknown(f'line {n} of sessions/{run.name}/run-ledger.md cannot be read as the one row of an item, and that item may be behind the review request')

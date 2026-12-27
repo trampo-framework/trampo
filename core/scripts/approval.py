@@ -219,6 +219,10 @@ def approver(ws, rel):
     return next((a for b in said for a in approvers if same(b, a)), None)
 
 
+# W-1 is not named by W-1.2
+ENDS_NAME = r'(?![\w-]|\.\d)'
+
+
 # lists what may follow a file's path: any other sign makes it the start of another path
 PATH_ENDS = r"""(?=$|\s|'s\b|[#,;!)\]}>"'`*|\u2013\u2014\u2018-\u201d\u2026]|[.:?]+(?:$|[\s)\]}>"'`*|\u2018-\u201d]))"""
 
@@ -226,7 +230,7 @@ PATH_ENDS = r"""(?=$|\s|'s\b|[#,;!)\]}>"'`*|\u2013\u2014\u2018-\u201d\u2026]|[.:
 def spelled(key):
     if key.endswith('/'):
         return re.escape(key)
-    return re.escape(key) + (PATH_ENDS if folder_of(key) else r'(?![\w-])')
+    return re.escape(key) + (PATH_ENDS if folder_of(key) else ENDS_NAME)
 
 
 def names(text, key):
@@ -379,6 +383,18 @@ def commit_named(text, key, gate):
                 found |= set(re.findall(rf'(?<![\w#.:/-]){re.escape(key.lower())}[ \t`,]+at[ \t`,]+([0-9a-f]{{12,64}})(?![\w-])', rest))
     longest = max(found, key=len, default=None)
     return longest if all(longest.startswith(c) for c in found) else None
+
+
+ONE_NAME = r'`?[\w#][\w.#:-]*`?(?:\s+at\s+`?[0-9a-f]{12,64}`?)?'
+VALIDATES = re.compile(rf'(?:yes|approved|go ahead)[\s,:!.-]+(?:(?:i|we)\s+)?validate\s+(?:(?:the\s+)?items?\s+)?({ONE_NAME}(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+){ONE_NAME})*)'
+                       r'(?:\s+as\s+(?:the|its|their)\s+owner)?[\s,]*(?:now|thanks|thank you)?[\s.!]*', re.I)
+
+
+def validates(text, key):
+    # `later` reads as a name too, so the caller checks that the other names are known
+    said = [VALIDATES.fullmatch(s.strip()) for line in own_words(str(text)).split('\n') for s in SENTENCE.split(line)]
+    listed_names = [[n.strip('`').rstrip('.:') for n in re.split(r'\s*,\s*(?:and\s+)?|\s+and\s+|\s+at\s+\S+', m[1]) if n] for m in said if m]
+    return next((names for names in listed_names if key in names), [])
 
 
 PATH_IN_TEXT = re.compile(rf"""(?<!{IN_WORD}){IN_WORD}*/{IN_WORD}*""")

@@ -29,6 +29,7 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import agent  # noqa: E402
 import approval  # noqa: E402
+import binding  # noqa: E402
 import claims  # noqa: E402
 import common  # noqa: E402
 import doctor  # noqa: E402
@@ -111,6 +112,17 @@ class Case(unittest.TestCase):
     def team(self, text):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + text)
+
+    def gate_off(self):
+        self.team('owner_validation: off\ndecisions:\n  owner_validation: made up\n')
+
+    def row_in(self, name, item, review):
+        its = run.Run(self.ws, name)
+        its.save({**its.ledger(), item: {**dict.fromkeys(run.LEDGER_CELLS, ''), 'review': review}}, its.text('phase-log').splitlines()[2:], [], 'made up')
+
+    def came_in(self, at='2026-01-01T00:00:00Z'):
+        its = run.Run(self.ws, 'export')
+        its.save({i: {**r, 'since': at} for i, r in its.ledger().items()}, its.text('phase-log').splitlines()[2:], its.blockers(), 'made up')
 
     def brief(self, text=BRIEF):
         f = Path(self.tmp.name) / 'brief.md'
@@ -246,7 +258,7 @@ class MergeMessage(RunMessages):
 
     def setUp(self):
         super().setUp()
-        self.team('owner_validation: off\ndecisions:\n  owner_validation: made up\n')
+        self.gate_off()
 
     def test_a_recorded_merge_is_one_line_and_one_notice_that_name_the_item_and_what_is_left(self):
         self.assertEqual(self.move('W-1').splitlines()[-1], self.FIRST)
@@ -411,7 +423,7 @@ class OneWriter(RunMessages):
 
     def setUp(self):
         super().setUp()
-        self.team('owner_validation: off\ndecisions:\n  owner_validation: made up\n')
+        self.gate_off()
         self.run = run.Run(self.ws, 'export')
 
     def start(self, *args, stdin=''):
@@ -916,6 +928,7 @@ class WholeFiles(RunMessages):
         self.assertNotIn(('gone', None), seen)
 
     def test_no_item_can_start_between_two_files_in_batches_made_at_random(self):
+        self.gate_off()
         rng = random.Random(410)
         with mock.patch.object(common, 'git', return_value=(True, '')):
             for n in range(150):
@@ -1301,6 +1314,7 @@ class Records(Case):
         self.assertIn('| W-1 | Add the export |  | w-1 | w-1-export |', (self.ws / 'sessions/export/run-ledger.md').read_text())
 
     def test_the_tracker_follows_the_phase_log_and_stops_where_a_person_takes_over(self):
+        self.gate_off()
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Intake', 'why': 'dispatched'})
         self.assertIn('W-1: open -> in progress', self.cmd('follow'))
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Waiting review', 'why': 'R1 opened'})
@@ -4439,6 +4453,10 @@ class UsageLimit(WorkerWorld):
 
 
 class FinishedWorktrees(WorkerWorld):
+    def setUp(self):
+        super().setUp()
+        self.gate_off()
+
     def repo(self, code, tree):
         super().repo(code, tree)
         (code / '.gitignore').write_text('build/\n')
@@ -4770,6 +4788,31 @@ class Confirm(Case):
             f.write('\n## Pass 2\n\nVerdict: FAIL\n')
         self.assertIn('the last QA verdict in sessions/W-1/qa-report.md is FAIL', self.cmd('confirm', 'W-1', status=1))
 
+
+    def test_a_missing_review_request_is_no_failure_only_on_the_owners_own_yes_for_the_item(self):
+        line = 'names no review request'
+
+        def yes(key, minute, **more):
+            common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': key, 'msg_at': f'2026-01-05T09:0{minute}:00Z', **more})
+        self.came_in()
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'a study'})
+        yes('W-1', 0)
+        self.assertIn('"Yes, validate W-1"', self.cmd('confirm', 'W-1', status=1))
+        self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
+        yes('W-1', 1, validates=True)
+        self.assertNotIn(line, self.cmd('confirm', 'W-1', status=1))
+        (self.ws / 'sessions/W-1').mkdir(parents=True, exist_ok=True)
+        (self.ws / 'sessions/W-1/report.md').write_text('Read at 3f9c2ab. Acceptance 1: PROVEN, the table is there.\n')
+        (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1, head 3f9c2ab\n\nVerdict: PASS\n')
+        self.session('w1', 'W-1', kind='card')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        self.row_in('other', 'W-1', 'R7')
+        yes('R7', 2)
+        self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
+        self.row_in('other', 'W-1', '')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        self.gate_off()
+        self.assertEqual(self.cmd('confirm', 'W-1', status=1), 'the run ledger names no review request for this item\n')
 
     def review_finished(self, ref):
         (self.ws / 'agents').mkdir(exist_ok=True)
@@ -5361,6 +5404,7 @@ class OwnerValidation(Case):
         draft.write_text('Add the export\n\nCloses W-1.\n')
         self.ref = self.slot('code-host', 'open-review', 'w-1-export', str(draft))[0]['review']
         self.write({'op': 'item', 'item': 'W-1', 'set': {'review': self.ref}})
+        self.came_in()
         self.sitting = f'{Path(self.tmp.name).name}-owner'
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'adhoc', '--subject', 'owner-check', '--session', self.sitting])
@@ -5696,7 +5740,7 @@ class OwnerValidation(Case):
             self.assertIn('a move names its item', said)
             self.assertFalse(stray.exists(), stray)
         with self.assertRaises(run.Refused):
-            run.draft_sheet(contextlib.ExitStack(), run.Run(self.ws, 'export'), '..', {})
+            run.draft_sheet(contextlib.ExitStack(), run.Run(self.ws, 'export'), '..', {}, [])
         self.assertFalse((self.ws / 'validation.md').exists())
 
     def sheet_spots(self):
@@ -6139,6 +6183,475 @@ class OwnerValidation(Case):
         self.move('Ready for release')
         self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
 
+    PAST = ('Ready for release', 'Merged', 'Released', 'Done')
+
+    def set_review(self, ref, item='W-1', status=0):
+        return self.write(self.review(ref, item), status=status)
+
+    @staticmethod
+    def review(ref, item='W-1'):
+        return {'op': 'item', 'item': item, 'set': {'review': ref}}
+
+    @staticmethod
+    def to(phase, item='W-1', **more):
+        return {'op': 'move', 'item': item, 'to': phase, 'why': 'reopen: checked', **more}
+
+    def at(self, item='W-1'):
+        return run.Run(self.ws, 'export').phases().get(item, 'Open')
+
+    def typed(self, text):
+        return {'type': 'user', 'sessionId': self.sitting, 'origin': {'kind': 'human'}, 'timestamp': datetime.now(timezone.utc).isoformat(), 'message': {'content': text}}
+
+    def record_yes(self, name, text=None):
+        self.assertIsNone(self.yes(self.typed(text or f'Yes, validate {name}'), review=name))
+
+    def test_no_sequence_of_moves_passes_owner_review_without_a_yes(self):
+        self.set_review('')
+        ways = {'straight': [], 'from given': [self.to('Ready', **{'from': 'Merged'})], 'from Coding': [self.to('Coding')], 'parked': [self.to('Ready'), self.to('parked')],
+                'back to Coding': [self.to('Ready'), self.to('Coding')], 'reopened': [self.to('Ready'), self.to('Open')], 'abandoned': [self.to('Abandoned')],
+                'another check': [self.to('Peer review')], 'at Owner review': [self.to('Ready')],
+                'blocker': [{'op': 'block', 'missing': 'x -> Done', 'items': 'W-1', 'owner': 'controller', 'resume': 'y'}]}
+        for way, before in ways.items():
+            self.tearDown()
+            self.setUp()
+            for ref in ('', self.ref):
+                with self.subTest(way=way, ref=ref):
+                    self.set_review(ref)
+                    for past in self.PAST:
+                        self.assertIn(f'"Yes, validate {ref or "W-1"}"', self.write(*before, self.to(past), status=1))
+                    for r in before:
+                        self.write(r)
+                    for past in self.PAST:
+                        self.write(self.to(past, **{'from': 'Merged'}), status=1)
+                    self.assertNotIn(self.at(), self.PAST)
+
+    def test_a_from_that_is_no_phase_forges_no_line(self):
+        self.set_review('')
+        for was in ('Owner review -> Done  x', '2026-01-05T10:00Z', f'Open -> Open  x\n2026-01-05T10:00Z W-1 Ready -> Done  y\n2026-01-05T10:00Z W-1 Open'):
+            self.assertIn('"from" is a phase', self.write(self.to('Coding', **{'from': was}), status=1))
+        self.assertEqual(self.at(), 'Open')
+        self.write(self.to('Coding', **{'from': 'Intake'}))
+
+    def test_an_item_with_no_review_request_passes_on_a_yes_naming_it(self):
+        self.set_review('')
+        self.move('Ready')
+        self.assertIn('"Yes, validate W-1"', self.sheet())
+        self.assertIn('validate W-1', self.move('Ready for release', status=1))
+        self.assertIn('"Yes, validate W-1"', self.cmd('validate', 'W-1', status=1))
+        self.record_yes('W-1')
+        self.assertIn('Robin Vale said yes naming W-1', self.cmd('validate', 'W-1'))
+        for past in self.PAST:
+            self.move(past)
+            self.assertEqual(self.at(), past)
+
+    def test_only_words_that_validate_the_item_are_its_owners_yes(self):
+        self.write(self.review(''), self.review('', 'W-2'))
+        for text in ('Yes, start W-1', 'Yes, dispatch W-1 now', 'Yes, W-1 may wait', 'Yes, park W-1', 'Yes, validate W-2 and start W-1', 'Yes, validate W-2, W-1 may wait',
+                     'Yes, QA can validate W-1', 'Yes, start W-1 and validate it later', 'Yes, validate W-1?', 'Yes, go on with W-1.\n> Yes, validate W-1',
+                     'Yes, W-1 is fine: "Yes, validate W-1"', "Yes, don't validate W-1", 'Yes, validate W-1 and start it', 'Yes, merge W-1',
+                     'Yes, validate W-1, later', 'Yes, validate W-1, tomorrow', 'Yes, validate W-1 and merge', 'Yes, validate W-1, maybe', 'Yes, validate W-1 and QA',
+                     'Yes, validate W-1 and W-2, tomorrow', 'Yes, validate W-2, nothing else, W-1'):
+            with self.subTest(text):
+                self.assertIsNotNone(self.yes(self.typed(text), review='W-1'))
+                self.cmd('validate', 'W-1', status=1)
+        self.assertEqual(self.given(), [])
+        for text in ('Yes, validate W-1', 'yes, I validate W-1 as the owner.', 'Yes, validate `W-1`, thanks', 'Yes, validate W-2, W-3 and W-1.', 'Looks good.\nYes, validate item W-1'):
+            with self.subTest(text):
+                self.assertTrue(approval.validates(text, 'W-1'))
+
+    def test_one_yes_may_validate_two_items_or_two_review_requests(self):
+        self.write(self.review(''), self.review('', 'W-2'))
+        for one, two in (('W-1', 'W-2'), ('R98', 'R99')):
+            for name in (one, two):
+                self.record_yes(name, f'Yes, validate {one} and {two}')
+        self.assertEqual(self.given(), ['W-1', 'W-2', 'R98', 'R99'])
+        self.cmd('validate', 'W-2')
+
+    def test_a_loose_yes_recorded_before_the_item_was_known_does_not_count(self):
+        self.assertIn('a yes to this says "validate"', self.yes(self.typed('Yes, start W-9'), review='W-9'))
+        with mock.patch.dict(binding.SAYS, clear=True):
+            self.record_yes('W-9', 'Yes, start W-9')
+        self.write(self.review('', 'W-9'))
+        self.move('Done', item='W-9', status=1)
+        self.record_yes('W-9')
+        self.move('Done', item='W-9')
+
+    def test_a_name_of_both_an_item_and_a_request_takes_the_stricter_words(self):
+        self.write(self.review('W-3'), self.review('', 'W-3'))
+        self.assertIsNotNone(self.yes(self.typed('Yes, I approve W-3'), review='W-3'))
+        self.assertEqual(self.given(), [])
+
+    def test_an_item_that_lost_its_request_takes_a_new_yes_and_not_the_old_message(self):
+        self.set_review('')
+        old = self.typed('Yes, validate W-1')
+        self.assertIsNone(self.yes(old, review='W-1'))
+        self.set_review(self.ref)
+        self.set_review('')
+        self.assertIsNone(self.yes(old, review='W-1'))
+        self.assertIn('no longer counts', self.cmd('validate', 'W-1', status=1))
+        self.assertEqual(self.given(), ['W-1'])
+        self.assertIsNone(self.yes(old, self.typed('Yes, validate W-1'), review='W-1'))
+        self.assertEqual(self.given(), ['W-1', 'W-1'])
+        self.cmd('validate', 'W-1')
+        self.move('Done')
+
+    def test_words_that_are_no_yes_for_the_item_are_not_recorded(self):
+        self.set_review('')
+        for text in ('Yes, validate W-10', 'Yes, validate W-1.2', 'Yes, validate W-1-b', 'Shall I say yes, validate W-1?', 'No, not W-1', 'looks fine',
+                     'Someone said "Yes, validate W-1"', 'Yes, validate W-1 once QA is done'):
+            with self.subTest(text):
+                self.assertIsNotNone(self.yes(('human', text), review='W-1'))
+        self.assertIn('not an approver', self.yes(('human', 'Yes, validate W-1'), review='W-1', who='Sam Okoro'))
+        self.move('Done', status=1)
+
+    def test_a_yes_for_one_item_never_counts_for_another(self):
+        self.set_review('')
+        self.record_yes('W-1')
+        for other in ('W-10', 'W-3', 'W-1.2', 'w-1'):
+            self.assertIn('owner validation gate', self.move('Done', item=other, status=1), other)
+        self.write(self.review('', 'W-10'), self.review('', 'W-1.2'))
+        self.move('Done')
+
+    def test_a_yes_tells_names_apart_that_differ_only_in_case_or_hold_each_other(self):
+        self.write(self.review(''), self.review('', 'w-1'), self.review('', 'app.W-1'), self.review('web#12', 'W-3'), self.review('', '12'), self.review('', 'study'))
+        self.assertIsNotNone(self.yes(self.typed('Yes, validate w-1'), review='W-1'))
+        self.assertIsNotNone(self.yes(self.typed('Yes, validate app.W-1'), review='W-1'))
+        self.assertIsNotNone(self.yes(self.typed('Yes, validate web#12'), review='12'))
+        self.assertIsNotNone(self.yes(self.typed('Yes, start study'), review='study'))
+        for item in ('W-1', '12', 'study'):
+            self.move('Done', item=item, status=1)
+            self.record_yes(item)
+            self.move('Done', item=item)
+        self.move('Done', item='w-1', status=1)
+
+    def test_an_item_and_a_review_request_of_one_name_share_no_yes(self):
+        self.write(self.review(''), self.review(self.ref, 'W-3'), self.review('', self.ref))
+        head = slot.head_of(self.ws, self.ref)
+        at_head = self.typed(f'Yes, validate {self.ref} at {head}')
+        for _ in range(2):
+            self.assertIsNone(self.yes(at_head, review=self.ref))
+        self.move('Done', item=self.ref, status=1)
+        self.move('Done', item='W-3')
+        self.record_yes(self.ref)
+        self.move('Done', item=self.ref)
+
+    def test_a_yes_for_an_item_opens_no_request_of_the_same_name(self):
+        self.write(self.review(''), self.review(self.ref, 'W-3'), self.review('', self.ref))
+        self.record_yes(self.ref)
+        self.assertIn('its commit', self.move('Done', item='W-3', status=1))
+        self.move('Done', item=self.ref)
+
+    def test_a_request_named_like_an_item_or_a_word_gains_nothing_from_another_yes(self):
+        for name in ('W-1.', 'start', 'w-1'):
+            with self.subTest(name):
+                self.set_review(name)
+                self.assertIsNotNone(self.yes(self.typed('Yes, start W-1.'), review=name))
+                self.move('Done', status=1)
+        self.set_review('draft')
+        common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': 'draft', 'msg_at': '2026-01-05T09:00:00Z'})
+        self.move('Done', status=1)
+        self.record_yes('draft')
+        self.move('Done')
+
+    def in_run(self, name, *records, status=0):
+        return self.cmd('write', '-', stdin=json.dumps({'message': 'm', 'records': list(records)}), run_name=name, status=status)
+
+    def test_a_yes_of_an_old_run_counts_in_no_new_one(self):
+        self.record_yes(self.ref)
+        self.move('Done')
+        for n, ref in enumerate(('', self.ref, 'R55')):
+            with self.subTest(ref=ref):
+                name, key = f'new{n}', ref or 'W-1'
+                self.in_run(name, self.review(ref), self.to('Coding'))
+                self.in_run(name, self.to('Ready'))
+                for past in self.PAST:
+                    self.assertIn(f'"Yes, validate {key}"', self.in_run(name, self.to(past), status=1))
+                self.record_yes(key)
+                self.assertIn(f'naming {key}', self.cmd('validate', key, run_name=name))
+                self.in_run(name, self.to('Done'))
+
+    def test_a_yes_typed_before_the_first_move_counts_for_no_row_without_a_time(self):
+        its = run.Run(self.ws, 'export')
+        row = {k: v for k, v in its.ledger()['W-1'].items() if k != 'since'}
+        its.save({'W-1': row}, ['2026-01-05T10:00Z W-1 Open -> Coding  x'], [], 'made up')
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+        self.assertIn('no longer counts', self.move('Done', status=1))
+        self.record_yes(self.ref)
+        self.move('Done')
+
+    def test_a_row_with_no_time_and_no_move_takes_a_yes_typed_after_the_run_started(self):
+        self.came_in('')
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+        self.cmd('validate', self.ref)
+        common.append(self.ws, 'lead', {'ev': 'start', 'kind': 'run', 'subject': 'other'})
+        self.cmd('validate', self.ref)
+        common.append(self.ws, 'lead', {'ev': 'start', 'kind': 'run', 'subject': 'export'})
+        self.assertIn('no longer counts', self.cmd('validate', self.ref, status=1))
+        self.assertIn('no longer counts', self.move('Done', status=1))
+        self.record_yes(self.ref)
+        self.move('Done')
+
+    def test_a_request_in_a_run_that_goes_on_holds_the_item_until_it_is_abandoned_there(self):
+        for ref in ('', self.ref):
+            self.tearDown()
+            self.setUp()
+            with self.subTest(ref=ref):
+                self.set_review(ref)
+                self.record_yes(ref or 'W-1')
+                self.row_in('other', 'W-1', 'R99')
+                self.move('Ready')
+                for said in (self.move('Done', status=1), self.cmd('validate', ref or 'W-1', status=1), self.sheet()):
+                    self.assertIn('the run other has not ended and has R99 for it', said)
+                self.in_run('other', self.to('Abandoned'))
+                self.move('Done')
+
+    def test_a_run_ends_with_its_last_item_and_one_that_cannot_be_read_goes_on(self):
+        self.set_review('')
+        self.record_yes('W-1')
+        done = ['2026-01-05T10:00Z W-1 Ready -> Done  x']
+        row = {**dict.fromkeys(run.LEDGER_CELLS, ''), 'review': 'R99'}
+        its = run.Run(self.ws, 'other')
+        its.save({'W-1': row, 'W-5': {**row, 'review': ''}}, done, [], 'made up')
+        self.assertIn('has not ended', self.move('Done', status=1))
+        its.save({'W-1': row}, done, [], 'made up')
+        for name in ('phase-log', 'run-ledger'):
+            mend = testenv.spoil(its.files[name], 'folder')
+            self.assertIn(f'sessions/other/{name}.md', self.move('Done', status=1))
+            mend()
+        self.move('Done')
+
+    def test_every_place_names_the_one_line_that_opens_the_item(self):
+        def taken():
+            self.set_review(self.ref)
+            self.set_review('')
+        states = {'no request': lambda: self.set_review(''), 'a request': lambda: None, 'named like an item': lambda: self.write(self.review('', self.ref)),
+                  'a word': lambda: self.set_review('draft'), 'taken away': taken}
+        for state, make in states.items():
+            self.tearDown()
+            self.setUp()
+            with self.subTest(state):
+                make()
+                key = run.Run(self.ws, 'export').ledger()['W-1']['review'] or 'W-1'
+                self.move('Ready')
+                places = [self.sheet(), self.move('Done', status=1), self.cmd('validate', key, status=1), *([self.cmd('confirm', 'W-1', status=1)] if key == 'W-1' else [])]
+                line, = {m for said in places for m in re.findall(r'"(Yes, validate [^"]+)"', said)}
+                self.assertTrue(all(line in said and f'validate {key}' in said for said in places))
+                self.record_yes(key, line)
+                self.move('Done')
+
+    def slot_says(self, text):
+        f = self.ws / 'slots/code-host'
+        f.write_text(text)
+        f.chmod(0o755)
+
+    def as_told(self, said):
+        for command in re.findall(r'`([^`]+)`', said):
+            r = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=self.tmp.name)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        line, name = re.search(r'type "(Yes, validate ([^" ]+)[^"]*)"', said).groups()
+        time.sleep(0.01)
+        self.record_yes(name, line)
+
+    def test_a_number_beside_an_item_of_that_number_passes_as_told_when_the_code_host_gives_no_commit(self):
+        for ref in ('#12', '12'):
+            self.tearDown()
+            self.setUp()
+            with self.subTest(ref):
+                self.slot_says('#!/bin/sh\nexit 3\n')
+                self.write(self.review(ref), self.review('', '12'))
+                self.move('Ready')
+                said = self.move('Ready for release', status=1)
+                self.assertIn('"Yes, validate code#12"', self.sheet())
+                self.as_told(said)
+                self.move('Ready for release')
+                self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], 'code#12')
+
+    def test_a_number_beside_no_such_item_or_with_a_commit_is_asked_for_as_it_is(self):
+        self.slot_says('#!/bin/sh\nexit 3\n')
+        self.set_review('#12')
+        self.assertIn('type "Yes, validate #12"', self.move('Done', status=1))
+        self.write(self.review('', '12'))
+        self.slot_says('#!/bin/sh\necho \'{"review":"#12","state":"open","head":"%s"}\'\n' % ('a' * 40))
+        said = self.move('Done', status=1)
+        self.assertIn(f'type "Yes, validate #12 at {"a" * 12}"', said)
+        self.assertNotIn('code#12', said)
+
+    def test_a_request_that_is_no_number_or_in_no_known_repository_names_what_a_person_does(self):
+        self.slot_says('#!/bin/sh\nexit 3\n')
+        self.write(self.review('R98'), self.review('', 'R98'), self.review('', '12'))
+        self.assertIn('gets slots/code-host to answer `status R98`', self.move('Done', status=1))
+        self.set_review('#12')
+        cfg = self.ws / 'workspace.yaml'
+        line = f'  - {self.code.resolve()}\n'
+        cfg.write_text(cfg.read_text().replace(line, line + '  - git@host.invalid:team/docs.git\n'))
+        self.assertIn('as <repository>#12, the repository one of: code, docs', self.move('Done', status=1))
+
+    def test_an_item_whose_name_the_ledger_cannot_hold_is_told_to_take_another(self):
+        self.write(self.review('', 'item'))
+        said = self.move('Done', item='item', status=1)
+        self.assertIn('gives it another name', said)
+        self.assertNotIn('write its item record', said)
+        self.assertIn('write its item record', self.move('Done', item='items', status=1))
+
+    def test_a_time_still_to_come_is_named_and_no_later_write_sets_it_back(self):
+        for ref in ('', self.ref):
+            with self.subTest(ref):
+                self.set_review(ref)
+                self.came_in('2099-01-05T10:00:00.000+00:00')
+                self.record_yes(ref or 'W-1')
+                self.set_review(ref)
+                said = self.move('Done', status=1)
+                self.assertIn('2099-01-05T10:00:00.000+00:00', said)
+                self.assertIn('planned in a new run', said)
+                self.assertNotIn('typed before', said)
+
+    def test_a_time_that_has_come_stays_when_the_record_is_written_again(self):
+        self.came_in('2026-01-02T00:00:00Z')
+        self.set_review(self.ref)
+        self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['since'], '2026-01-02T00:00:00Z')
+
+    def test_a_request_set_at_owner_review_changes_the_words_on_the_sheet(self):
+        self.set_review('')
+        self.move('Ready')
+        self.set_review(self.ref)
+        self.assertIn(f'"Yes, validate {self.ref}"', self.sheet())
+
+    def test_a_parked_item_keeps_its_reason_when_its_request_is_taken_away(self):
+        self.write({**self.to('parked'), 'why': 'waits for the bank'})
+        self.set_review('')
+        self.assertIn('W-1: parked: waits for the bank\n', self.cmd('state'))
+
+    def test_the_gate_reads_no_phase_log_and_parses_only_ledgers_that_hold_the_name(self):
+        self.set_review('')
+        for n in range(3):
+            self.row_in(f'old{n}', f'X-{n}', f'R5{n}')
+        with mock.patch.object(run, 'held_text', wraps=run.held_text) as read, mock.patch.object(run, 'ledger_of', wraps=run.ledger_of) as parsed:
+            self.record_yes('W-1')
+        self.assertEqual({c.args[1][-1] for c in read.call_args_list}, {'run-ledger.md'})
+        self.assertTrue(all('W-1' in c.args[0] for c in parsed.call_args_list))
+
+    def test_an_item_of_another_run_is_named_in_the_stricter_words_too(self):
+        self.row_in('other', 'R98', '')
+        self.set_review('R98')
+        self.assertIsNotNone(self.yes(self.typed('Yes, start R98'), review='R98'))
+        self.assertIn('its commit', self.move('Done', status=1))
+
+    def published(self, value, commit=None, had=None, publish='', status=0):
+        sent = mock.Mock(return_value=('settled', value, []))
+        with mock.patch.object(outward, 'deliver', sent), mock.patch.object(outward, 'round_over'), \
+                mock.patch.object(outward, 'handed', return_value={'commit': commit, 'proof': None}), mock.patch.object(outward, 'progress', return_value=(None, {'W-1': had or {}})), \
+                mock.patch.object(run, 'worker_config', return_value={'publish': publish}):
+            said = self.cmd('publish', 'W-1', status=status)
+        return sent.called, said, run.Run(self.ws, 'export').ledger()['W-1']['review']
+
+    def test_publish_gives_an_item_past_owner_review_no_unchecked_request(self):
+        self.set_review('')
+        self.record_yes('W-1')
+        self.move('Ready for release')
+        sent, said, review = self.published(self.ref, commit='b' * 40, publish='./share', status=1)
+        self.assertEqual((sent, review), (False, ''))
+        self.assertIn('move it back to Owner review first', said)
+        sent, said, review = self.published(self.ref, had={'review': self.ref}, status=1)
+        self.assertEqual((sent, review), (False, ''))
+        sent, said, review = self.published(self.ref, status=1)
+        self.assertEqual((sent, review), (True, ''))
+        self.assertIn('past Owner review', said)
+        self.assertEqual(self.published(None)[::2], (True, ''))
+        self.write(self.to('Owner review'))
+        self.assertEqual(self.published(self.ref, commit='b' * 40, publish='./share')[::2], (True, self.ref))
+        self.record_yes(self.ref)
+        self.move('Ready for release')
+        self.assertEqual(self.published(self.ref, commit='c' * 40, had={'review': self.ref, 'commit': 'b' * 40}, publish='./share')[::2], (True, self.ref))
+        self.assertEqual(self.published('R99', commit='c' * 40, had={'review': self.ref}, publish='./share', status=1)[::2], (True, self.ref))
+
+    def test_publish_with_the_gate_off_records_every_request(self):
+        self.team_off('the owner reviews every change on the code host, 2026-12-17')
+        self.move('Done')
+        self.assertEqual(self.published('R99', commit='b' * 40, publish='./share')[::2], (True, 'R99'))
+
+    def test_a_review_request_ends_the_yes_for_the_item(self):
+        self.set_review('')
+        self.record_yes('W-1')
+        self.move('Ready')
+        self.set_review(self.ref)
+        self.assertIn(f'"Yes, validate {self.ref}"', self.move('Ready for release', status=1))
+        self.assertIn(f'"Yes, validate {self.ref}"', self.cmd('validate', 'W-1', status=1))
+        self.assertIn('no longer counts', self.write(self.review(''), self.to('Ready for release'), status=1))
+        said = self.set_review('')
+        self.assertNotIn('moved', said)
+        self.assertEqual(self.at(), 'Owner review')
+        self.assertIn('no longer counts', self.move('Done', status=1))
+
+    def test_a_yes_for_the_request_taken_away_or_replaced_does_not_count(self):
+        self.record_yes(self.ref)
+        self.move('Ready')
+        self.assertIn('"Yes, validate W-1"', self.write(self.review(''), self.to('Done'), status=1))
+        self.assertIn('"Yes, validate R99"', self.write(self.review('R99'), self.to('Done'), status=1))
+        self.set_review('')
+        self.assertIn('"Yes, validate W-1"', self.move('Ready for release', status=1))
+        self.record_yes('W-1')
+        self.move('Ready for release')
+
+    def test_an_item_past_the_check_takes_no_unchecked_review_request(self):
+        self.set_review('')
+        self.record_yes('W-1')
+        self.assertIn('past Owner review', self.write(self.to('Done'), self.review(self.ref), status=1))
+        for past in ('Ready for release', 'Done'):
+            self.move(past)
+            self.assertIn('Move it back to Owner review first', self.set_review(self.ref, status=1))
+            self.write({'op': 'item', 'item': 'W-1', 'set': {'next': 'a note'}})
+        self.write(self.to('Ready'), self.review(self.ref))
+        self.assertEqual(self.at(), 'Owner review')
+
+    def test_the_other_commands_move_nothing_past_the_check(self):
+        self.set_review('')
+        for ref in ('', self.ref):
+            self.set_review(ref)
+            self.move('Ready')
+            for args, status in ((('follow',), 0), (('confirm', 'W-1'), 1), (('merge', 'W-1'), 1), (('state',), 0)):
+                self.cmd(*args, status=status)
+                self.assertEqual(self.at(), 'Owner review')
+
+    def test_a_merge_asks_for_the_owners_yes_again(self):
+        its = run.Run(self.ws, 'export')
+        its.save(its.ledger(), ['2026-01-05T10:00Z W-1 Owner review -> Ready for release  x'], [], 'made up')
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        self.assertIn(f'"Yes, validate {self.ref}"', self.cmd('merge', 'W-1', status=1))
+        self.assertEqual(self.state_of(), 'open')
+        self.record_yes(self.ref)
+        self.cmd('merge', 'W-1')
+        self.assertEqual((self.state_of(), self.at()), ('merged', 'Merged'))
+        self.assertNotIn("no owner's yes", (self.ws / 'sessions/export/phase-log.md').read_text())
+
+    def test_a_merge_made_by_hand_is_recorded_and_says_the_yes_is_missing(self):
+        self.slot('code-host', 'sim-merge', self.ref)
+        said = self.move('Merged', status=1)
+        self.assertIn('move the item to Ready, then', said)
+        self.move('Ready')
+        self.assertIn('W-1: Merged', self.cmd('state'))
+        self.assertIn("Owner review -> Merged  merged on the code host, with no yes for it on record; no owner's yes", (self.ws / 'sessions/export/phase-log.md').read_text())
+        self.assertIn('is at Merged already', self.move('Merged'))
+        self.move('Done', status=1)
+        self.record_yes(self.ref)
+        self.move('Done')
+
+    def test_with_the_gate_off_every_move_is_as_before(self):
+        self.set_review('')
+        self.team_off('the owner reviews every change on the code host, 2026-12-17')
+        for past in self.PAST:
+            self.move(past)
+            self.write(self.review(self.ref), self.review(''), self.to('Coding', **{'from': 'an old word'}))
+        self.write(self.review('', 'W-3'))
+        self.assertEqual((self.ws / 'sessions/export/run-ledger.md').read_text().count('<!--'), 1)
+
+    def test_a_record_of_an_older_version_past_the_check_is_read_as_before(self):
+        self.set_review('')
+        its = run.Run(self.ws, 'export')
+        its.save(its.ledger(), ['2026-01-05T10:00Z W-1 Owner review -> Done  x'], [], 'made up')
+        self.cmd('state')
+        self.write(self.to('Coding', 'W-3'), {'op': 'item', 'item': 'W-1', 'set': {'next': 'x'}})
+        self.assertEqual(self.at(), 'Done')
+
 
 class BatchedMoves(Case):
     move = staticmethod(lambda to, why='tick', item='W-1': {'op': 'move', 'item': item, 'to': to, 'why': why})
@@ -6520,6 +7033,7 @@ class GitFolders(Caches):
 class Unbind(DispatchWorld):
     def setUp(self):
         super().setUp()
+        self.gate_off()
         self.ready()
 
     def bound(self):
@@ -6598,6 +7112,7 @@ class Unbind(DispatchWorld):
 class UnreadBinding(DispatchWorld):
     def setUp(self):
         super().setUp()
+        self.gate_off()
         self.ready()
         self.go()
         self.file = next(b for b in common.binding_files() if common.read_binding(b) and common.read_binding(b).get('worktree') == str(self.tree.resolve()))

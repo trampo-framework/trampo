@@ -141,6 +141,7 @@ push, and it can still undo a control-file change that the clone has not fetched
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
 
+While owner validation is on, a run's item moves past Owner review only on an approver's "Yes, validate <review>", or "Yes, validate <item>" when it has no review request. A merge made on the code host is recorded without it, and the record says so.
 A merge yes, and an owner's validation, name a commit only as "merge <review> at <head>" or "validate <review> at <head>", in the sentence with the yes.
 A merge yes is used once for each review it names. It counts as used by the message's hash or the reply's id, the gate
 and the review, in any letter case, so a copy of a used record opens no second merge because its time, session or

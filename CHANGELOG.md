@@ -110,6 +110,21 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   no file of the same name elsewhere. The same gate on the same subject still opens again on the same yes. The line a refusal prints also counts as a reply through the ask slot.
   **Upgrade:** nothing to set. Where one yes used to cover two gates, name both ("Yes, send to client and deploy to production: refund-letter") or type the line the refusal prints.
   Approve records from before the upgrade bind nothing and open what they did.
+- With the owner validation gate on, an item with no review request, such as a study or a check, can move past Owner review
+  (issue #461). An approver types "Yes, validate <item>", and `run.py validate <item>` puts it on record. The validation sheet and the refusal
+  name the words to type, and no other yes that names the item counts, such as "Yes, start <item>". Once the item has a review request
+  in the run's ledger, the yes must name that request. A yes typed before the item came into the run doesn't count, and while another run that
+  goes on holds a different request for the item, the move is refused with that run named. `run.py confirm` asks for no review request once that yes for the item is on record.
+- With that gate on, every move past Owner review asks for the owner's yes, and `run.py publish` gives an item that is past it no
+  review request without one. A merge already made on the code host is still recorded by
+  `run.py state`, which says when the owner's yes is missing. A "from" in a move must be a phase.
+- With that gate on, a review request whose name holds no digit, or is also the name of an item, needs "Yes, validate <review>" as a sentence of
+  its own, and one named like an item also needs its commit there, or its repository in its name when the code host
+  gives no commit. For every other request any yes that names it counts, as before.
+- At every gate, a yes naming `W-1.2` no longer counts for `W-1`, and a no naming only `W-1.2` no longer cancels a yes for `W-1`.
+  **Upgrade:** with the gate on, an item that stands at Merged or Released without the owner's yes needs one before its next move. A team
+  whose code-host slot can't report a merge needs the yes to record it. Your own `modes/run.md` doesn't change: take over
+  its new section "The owner's yes". With the gate off, nothing to do.
 
 ## [0.20.2] - 2026-12-28
 

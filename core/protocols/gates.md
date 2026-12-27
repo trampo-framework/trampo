@@ -395,6 +395,22 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
+  Every move of a run's item past Owner review asks for the owner's validation while that gate is on (new). One question says which yes counts: has the
+  item a review request in this run's ledger? If so, only a yes for that request counts, "Yes, validate <review>". If not, only the item's own yes
+  counts, "Yes, validate <item>". It counts when it was typed after the item came into this run, and an item's own yes also after its last request
+  was taken away. A line under the ledger's table keeps that time; a row of an older version has none, and there the item's first move stands in for it, or
+  the run's `start` line in the event ledger when the item has no move. With neither, a yes of any time counts. A time still to come, from a clock
+  that was ahead, stands as it is: setting it back would let an older yes count again. A
+  request in a run that has ended plays no part. While another run that goes on holds a different request for the item, no yes counts, and the refusal names that
+  run: move the item to Abandoned there if it is worked on here. A run has ended when every item in its ledger is at Merged, Released, Done or
+  Abandoned, and one whose records can't be read counts as going on.
+  A yes for an item is that whole sentence with the item's exact name, or the same for several, "Yes, validate W-1 and W-2", since an item's name stands
+  in many other yeses: "Yes, start W-1" is none. Every other name in it must be an item or a request in some run's ledger, so "Yes, validate W-1, later" is none either. The same goes for a request whose name holds no digit or is also the name of an item in any run, in any case
+  and with any marks at its ends; the one named like an item also needs its commit, or, when it is a number and the
+  code host gives none, to be written with its repository, as `<repository>#<number>`. For every other request any yes that names it counts, as before.
+  Items that share one review request share its yes, save an item that came into the run after it. `confirm` lets an item go without a review request only on the item's own yes: whoever says it
+  vouches that nothing is open for the item, as no script looks for a request the ledger doesn't name.
+  `run.py publish` gives an item past Owner review no request its owner has not validated: move it back to Owner review first.
   A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1
   at <head>". That stands on one line and in one sentence, with the yes: the word merge or validate, then the review's id, `at` and 12 to 64 characters of the commit, with only
   spaces, backticks or a comma between those three. "Yes, merge R1 at <a>, R2 at <b>" names one for each. A question, a quoted line, words in quotation marks, a code block
