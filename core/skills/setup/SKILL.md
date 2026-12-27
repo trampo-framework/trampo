@@ -60,7 +60,7 @@ for an approver"). Write down the person's words.
 4. **Approvers:** the names of the people who may say yes to a gated action, spelled as in step 3. One owner lists one
    name.
 5. **Parts:** which parts to start with, by folder name: the modes (`mode-adhoc`, `mode-card`, `mode-triage`,
-   `mode-review`, `mode-run`, `mode-agents`), `runbooks`, `planning` and `practices`. The core is always on. Setup adds
+   `mode-review`, `mode-run`, `mode-coordinator`, `mode-agents`), `runbooks`, `planning` and `practices`. The core is always on. Setup adds
    every part a chosen one depends on. A mode or the runbooks part left out has its skills stop and say how to turn it
    on; a person adds it to `parts:` in `workspace.yaml` later, on an approver's approval. Planning and practices always
    run: they work without the core and never check the list.
