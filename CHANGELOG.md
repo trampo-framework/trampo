@@ -6,6 +6,21 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- Which branch holds the team's approvers, gates and grants is kept on the machine for each clone and comes from origin. The `branch:` and
+  `storage:` lines of the checkout, committed or not, don't decide it, and neither does the branch that is checked out. The
+  pre-push check goes by the same name, and also checks a push to a branch whose own `workspace.yaml` on the remote names it as
+  the team branch. When the name can't be told, no approver counts, a push is refused, and the text names
+  `prepush.py branch <workspace>`, which asks origin. A push over a remote commit that the clone doesn't hold is refused until it is fetched.
+- The session start and the health check say when `workspace.yaml` in the checkout names another team branch than the one in use, and
+  what to do.
+- A worker can't be given Trampo's own config folder, or one that holds it, under `run: writable_dirs`.
+  **Upgrade:** nothing to do, also on a team branch that isn't `main`. To change the team branch from now on, an approver agrees to the new `branch:` line, that
+  commit is pushed to the present team branch, and then the new branch is pushed with the same line; each clone follows. If origin's main
+  branch holds an old `workspace.yaml` that names itself while the team works on another branch, the session start says so: change its
+  `branch:` line there, or make the team's branch the main one on the code host. A team that lists `~/.config` under `writable_dirs` names the folder a tool needs instead.
+
 ## [0.20.2] - 2026-12-28
 
 ### Changed

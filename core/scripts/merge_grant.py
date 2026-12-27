@@ -134,35 +134,9 @@ def used(ws, g):
     return len(seen)
 
 
-def agreed_branch(ws):
-    # asked of origin itself: this copy's file, or a branch only it names, could say anything
-    def config_at(branch):
-        ref = f'refs/remotes/origin/{branch}'
-        if not common.git(ws, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:{ref}', timeout=FETCH_SECONDS)[0]:
-            raise Unknown("the team's branch could not be fetched, so whether the grant still stands is unknown")
-        ok, text = common.git(ws, 'show', f'{ref}:workspace.yaml', strip=False)
-        return str(common.parse_yaml(text).get('branch') or 'main') if ok else None
-    ok, said = common.git(ws, 'ls-remote', '--symref', 'origin', 'HEAD', timeout=FETCH_SECONDS)
-    first = re.search(r'(?m)^ref: refs/heads/(\S+)\tHEAD$', said) if ok else None
-    if not first:
-        raise Unknown("the team's branch could not be fetched, so whether the grant still stands is unknown")
-    branch = config_at(first[1])
-    if not branch or branch != first[1] and config_at(branch) != branch:
-        raise Unknown(f"which branch is the team's cannot be read from workspace.yaml on {shown(first[1], 60)}, the main branch of origin")
-    return branch
-
-
-@contextlib.contextmanager
-def settled(ws):
-    try:
-        yield
-    finally:
-        common.AGREED_BRANCH.pop(os.path.realpath(ws), None)
-
-
 def settle(ws):
-    if common.storage_of(ws) == 'git':
-        common.AGREED_BRANCH[os.path.realpath(ws)] = agreed_branch(ws)
+    if common.storage_of(ws) == 'git' and not common.ask_origin(ws, FETCH_SECONDS):
+        raise Unknown("the team's branch could not be fetched, so whether the grant still stands is unknown")
 
 
 def of_run(run):
@@ -543,8 +517,7 @@ class Use:
 def proven(run, item, review):
     # the use to merge with, or what to add to the refusal: nothing where no entry names this run
     try:
-        steered = common.storage_of(run.ws) == 'git' and common.branch_of(run.ws) != str(approval.approved_config(run.ws).get('branch') or 'main')
-        if of_run(run) or steered:
+        if of_run(run) or not common.listed(approval.approved_config(run.ws), 'approvers'):
             settle(run.ws)
         reasons = []
         for g in of_run(run):

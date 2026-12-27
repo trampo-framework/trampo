@@ -349,7 +349,7 @@ def declared_why(cmd, path):
         return said
     if cmd and (DECLARES.search(shellread.live(cmd)) or shellread.shell_write(cmd, DECLARED_FILES)
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
-                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions)(?:/[^\s;&|<>"\']*)?'], raw=True)):
+                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches)(?:/[^\s;&|<>"\']*)?'], raw=True)):
         return said
     if cmd and (shellread.sets_git_name(cmd) or shellread.shell_write(cmd, GIT_CONFIG_FILES, raw=True)):
         return ('who is at the keyboard is the git user name, declared by a person: the assistant never changes it, in the '
@@ -752,7 +752,8 @@ def label_why(ws, data, cmd, rel, label):
     return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
                     f'{label}{FOLDER_HINT if label.endswith("/") else ""}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
-                    f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}')
+                    f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}'
+                    + (f'\n{note}' if (note := common.branch_note(ws)) else ''))
 
 
 TEAM_COPY = 'team copy'
@@ -2558,6 +2559,12 @@ def version_changed(data):
         'person types /reload-plugins: if nobody has, ask for it.', *said])}
 
 
+def team_branch_news(ws):
+    moved, note = common.keep_branch(ws), common.branch_note(ws)
+    said = [f'Trampo: the team branch is {shown(moved, 80)} now, as the team agreed in workspace.yaml.'] if moved else []
+    return said + ([f'Trampo: {note}. Tell the person.'] if note else [])
+
+
 def start(data):
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
@@ -2566,6 +2573,7 @@ def start(data):
     said += [not_reached(left)] if left else []
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
+    said += guarded(ws, 'team_branch', lambda: team_branch_news(ws)) or []
     common_dir = _git_main_dir(ws)
     if not common_dir:
         return {'say': '\n'.join(said)} if said else None

@@ -1,5 +1,5 @@
 # The team's settings. A control file: it changes on an approver's yes naming workspace.yaml, and what counts is the
-# copy on the team's branch, never an edit in one working copy.
+# copy on the team's branch, never an edit in one working copy. That goes for branch: and storage: too.
 team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main

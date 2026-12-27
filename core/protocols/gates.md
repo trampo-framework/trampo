@@ -59,7 +59,22 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   for a yes. Off by default; setup turns it on when the team's changes pass no review before they take effect.
 
 Settings, approvers, gates and grants are read from the team's shared copy (origin's branch on git). An edit in one
-working copy, such as adding oneself as an approver, counts for nothing until it has been approved and shared.
+working copy, such as adding oneself as an approver, counts for nothing until it has been approved and shared. That holds
+for the `branch:` and `storage:` lines too, committed or not, and for any branch that is checked out.
+
+- **Which branch is the team branch** (new). The name is kept on this machine, one for each clone, in `branches/` in the
+  machine's config folder. It is taken the first time from what the clone holds of origin: origin's main branch, or the
+  branch that one's `workspace.yaml` names when that branch says the same. With no such word it is the one branch
+  of origin that names itself. The sync asks origin itself once, and so does `prepush.py branch <workspace>`. Before anything is shared, the
+  checkout's own line counts, since there is no other. When the name cannot be told, or this clone has no copy of that
+  branch, no approver counts, a push is refused and the text names the command.
+- **Changing the team branch** (new). An approver agrees to the new `branch:` line in `workspace.yaml`, that commit is pushed to the
+  team branch of today, and then the new branch is pushed with the same line. That first push is checked against today's
+  team branch. Each clone follows at its next session start, sync or `prepush.py branch`, once it has fetched both, and the session start
+  says so. Give the new branch its rule on the code host before the line is changed, and make it the main branch there after. When the old branch is gone from origin
+  before the line was changed, a person removes the clone's file in `branches/`; the health check names it.
+- When `workspace.yaml` in the checkout names another branch than the kept one, the session start and the health check say so.
+
 
 - **The team copy.** On git it is origin's branch as this checkout last fetched it, named in full
   (`refs/remotes/origin/<branch>`) and read with git's replace objects off, so a local branch or tag called
@@ -367,6 +382,9 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
+  A push to another branch is checked the same way, against what that branch is on the remote now, when its `workspace.yaml` there names it as the
+  team branch (new). When this clone does not hold that commit, the push is refused until it is fetched.
+
   A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1
   at <head>". That stands on one line and in one sentence, with the yes: the word merge or validate, then the review's id, `at` and 12 to 64 characters of the commit, with only
   spaces, backticks or a comma between those three. "Yes, merge R1 at <a>, R2 at <b>" names one for each. A question, a quoted line, words in quotation marks, a code block
@@ -427,8 +445,8 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 
 ## What the assistant never writes
 
-The gate hook refuses a session's write to: the declared name and working areas in the machine's config folder; the
-git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
+The gate hook refuses a session's write to: the declared name and working areas in the machine's config folder, and the
+kept name of each clone's team branch there; the git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
 the runtime's own transcripts (`.jsonl` files under its `projects/` folder, in any case, by a full path or one
 relative to the command's working folder), the transcript the hook was handed and the `.jsonl` files beside it
 wherever the runtime keeps them; the pins of each sitting's
@@ -672,8 +690,7 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   any stands, so the order of the session starts does not matter. A refusal by another than the last one says whose it
   is. If that folder is no workspace, a person removes its file and the next push no longer asks it.
 - A file removed on disk alone does not end that while the team branch still holds it, so the workspace's own check stays
-  on. A person removes a file that does not belong from the team branch too. Two gaps stay open: with the file gone the
-  check takes the team branch to be `main`, so it says nothing for a team on another branch, and a folder that is gone or
+  on. A person removes a file that does not belong from the team branch too. One gap stays open: a folder that is gone or
   renamed is not asked until a session starts in it again.
 - The hook is installed only in the workspace repository's own hooks folder. A repository whose own `core.hooksPath`
   a person set to another folder gets no hook until they unset it, and the session start says so.

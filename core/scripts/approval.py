@@ -150,7 +150,7 @@ def sha(text):
 
 
 def approved_text(ws, rel):
-    if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+    if common.team_copy(ws):
         ok, out = git(ws, 'show', f'{common.team_ref(ws)}:{rel}', strip=False)
         # the blank lines on top stay, so that a line number is the file's own
         return '\n' * out[:len(out) - len(out.lstrip())].count('\n') + out.strip() + '\n' if ok else ''
@@ -159,15 +159,22 @@ def approved_text(ws, rel):
 
 
 def approved_names(ws, folder):
-    if storage_of(ws) == 'git' and git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+    if common.team_copy(ws):
         ok, out = git(ws, 'ls-tree', '--name-only', common.team_ref(ws), f'{folder}/')
         return [Path(line).name for line in out.splitlines()] if ok else []
     top = Path(ws) / folder
     return [f.name for f in top.iterdir()] if top.is_dir() else []
 
 
+# what can only hold an action back, so it counts from the checkout too where the team's copy cannot be read
+HOLDS_BACK = ('gated_commands', 'strong_gates', 'outside')
+
+
 def approved_config(ws):
-    return parse_yaml(approved_text(ws, 'workspace.yaml'))
+    text = approved_text(ws, 'workspace.yaml')
+    if not text.strip() and common.team_copy(ws):
+        return {k: v for k, v in common.config(ws).items() if k in HOLDS_BACK}
+    return parse_yaml(text)
 
 
 def approver(ws, rel):

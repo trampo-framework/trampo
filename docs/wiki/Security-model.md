@@ -41,6 +41,10 @@ flowchart TD
 - The team lists its approvers under `approvers:` in `workspace.yaml`.
 - The list is read from the team's shared copy (origin's branch on git). A local edit adding oneself counts for
   nothing until it has been approved and shared.
+- Which branch that is, is kept on each machine for each clone, outside the checkout, and taken the first time from origin. So
+  neither an edit of `branch:` or `storage:` nor a branch someone checks out decides whose list counts. When it can't be told, no
+  approver counts and a push is refused. The team changes its branch by an approver's yes to the new `branch:` line, pushed to
+  the team branch of today before the new branch is pushed (`core/protocols/gates.md`, "Changing the team branch").
 - On git the person at the keyboard is the git user name. On a shared folder it is a name the person declared by
   hand in the machine's config folder. Both are declared, never proven: there are no signatures.
 - An agent is never an approver. The health check fails a name that is both.
@@ -128,6 +132,9 @@ be the same branch to the remote, and the check can't see the remote's disk. A p
 branch is refused. One that updates it is checked as a push to the team branch, against the team's copy as this clone
 last fetched it. So once the team changes a control file, that branch has to take the team branch in before its next
 push, and it can still undo a control-file change that the clone has not fetched.
+
+A push to another branch is checked against what that branch is on the remote now, when its `workspace.yaml` there names it as the team
+branch. When this clone does not hold that commit, the push is refused until it is fetched.
 
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
@@ -531,8 +538,9 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   team branch. The backstop for all of these is the branch rule on the code host.
 - The pre-push check asks every workspace of the repository that a session started in. One besides the last stops
   counting once its `workspace.yaml` is gone, from the team branch too if it was there, or once its folder is gone or
-  renamed. With the file gone from disk the check takes the team branch to be `main`, so a team on another branch has no
-  check from that workspace until the file is back.
+  renamed. A workspace whose file is gone from disk is still checked on the kept team branch.
+- The kept name of the team branch comes from origin, so whoever can change origin's main branch, or write in the machine's config
+  folder outside a session, can change it. While a team moves to a new branch, the new branch is only as safe as its rule on the code host.
 - Identity is declared, never proven. There are no signatures and no cryptography.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the
   assistant writes. The close reads the line. Nothing checks that QA ran, that a separate helper ran it, or that
