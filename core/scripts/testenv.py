@@ -126,6 +126,41 @@ def workspace(path, storage='git', who='Robin Vale', extra=''):
     return path
 
 
+STARTS = {}
+
+
+def _started(build):
+    top = Path(tempfile.mkdtemp(prefix='start-', dir=ROOT))
+    said = build(top)
+    names = [(str(top.resolve()), True), (str(top), False)]
+    trees = [f.parent.relative_to(top) for f in top.rglob('.git')]
+    for tree in trees:
+        if any(name in sh(top / tree, 'git', 'log', '--all', '-p', '--format=%B') for name, _ in names):
+            raise AssertionError(f'a commit names the folder {top} it was made in, so a copy of it would point there')
+    holds = [f.relative_to(top) for f in top.rglob('*') if f.is_file() and not f.is_symlink() and any(n.encode() in f.read_bytes() for n, _ in names)]
+    tracked = [tree for tree in trees if sh(top / tree, 'git', 'ls-files')]
+    return top, names, tracked, holds, said
+
+
+def copied(top, key, build):
+    top = Path(top)
+
+    def here(text):
+        for name, resolved in names:
+            text = text.replace(name, str(top.resolve() if resolved else top))
+        return text
+
+    if key not in STARTS:
+        STARTS[key] = _started(build)
+    start, names, tracked, holds, said = STARTS[key]
+    shutil.copytree(start, top, symlinks=True, dirs_exist_ok=True)
+    for f in holds:
+        (top / f).write_text(here((top / f).read_text()))
+    for tree in tracked:
+        sh(top / tree, 'git', 'update-index', '-q', '--refresh')
+    return said and here(said)
+
+
 def transcript(path, *lines):
     out, sitting = [], Path(path).stem
     for n, line in enumerate(lines):

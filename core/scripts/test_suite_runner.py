@@ -6,6 +6,7 @@ import io
 import itertools
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -268,6 +269,62 @@ class StandIns(unittest.TestCase):
                 self.assertEqual(runner.main(['-j', '2']), 0, out.getvalue())
         made = (self.top / 'inodes').read_text().split()
         self.assertEqual((made[0] == made[1], made[2] == made[3], made[0] == made[2]), (True, True, False))
+
+
+class Copies(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top, self.built = Path(tmp.name), 0
+        self.enterContext(mock.patch.object(testenv, 'STARTS', {}))
+
+    def build(self, top):
+        self.built += 1
+        ws = testenv.workspace(top / 'ws')
+        (ws / 'notes.md').write_text('one\n')
+        testenv.sh(ws, 'git', 'add', '-A')
+        testenv.sh(ws, 'git', 'commit', '-q', '-m', 'start')
+        testenv.sh(top, 'git', 'clone', '-q', '--bare', str(ws), str(top / 'origin.git'))
+        testenv.sh(ws, 'git', 'remote', 'add', 'origin', str(top / 'origin.git'))
+        testenv.sh(ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(top / 'side'))
+        (top / 'where').write_text(f'{top}\n{top.resolve()}\n')
+        return str((top / 'side').resolve())
+
+    def copy(self, name):
+        self.said = testenv.copied(self.top / name, 'made up', self.build)
+        return self.top / name
+
+    def test_it_is_built_once_and_each_copy_names_only_itself(self):
+        one, two = self.copy('one'), self.copy("the team's $HOME (1) ")
+        self.assertEqual((self.built, self.said), (1, str((two / 'side').resolve())))
+        for top in (one, two):
+            self.assertEqual((top / 'where').read_text(), f'{top}\n{top.resolve()}\n')
+            self.assertEqual(testenv.sh(top / 'ws', 'git', 'remote', 'get-url', 'origin'), str(top / 'origin.git'))
+            listed = testenv.sh(top / 'ws', 'git', 'worktree', 'list', '--porcelain')
+            self.assertEqual(re.findall('^worktree (.+)$', listed, re.M), [str((top / n).resolve()) for n in ('ws', 'side')])
+            self.assertEqual(testenv.sh(top / 'side', 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir'), str((top / 'ws/.git').resolve()))
+
+    def test_what_one_copy_does_reaches_no_other(self):
+        one, two = self.copy('one'), self.copy('two')
+        for n, tree in enumerate(('ws', 'side')):
+            (one / tree / 'notes.md').write_text(f'{n}\n')
+            testenv.sh(one / tree, 'git', 'commit', '-qam', f'mine {n}')
+        testenv.sh(one / 'ws', 'git', 'push', '-q', 'origin', 'main', 'side')
+        for top in (two, self.copy('three')):
+            self.assertEqual(testenv.sh(top / 'origin.git', 'git', 'log', '--all', '--format=%s'), 'start')
+            self.assertEqual((top / 'ws/notes.md').read_text() + (top / 'side/notes.md').read_text(), 'one\none\n')
+
+    def test_git_sees_a_copy_as_unchanged_also_where_it_may_not_refresh(self):
+        top = self.copy('one')
+        for tree in ('ws', 'side'):
+            self.assertEqual(testenv.sh(top / tree, 'git', 'diff-files', '--name-only'), '')
+
+    def test_a_start_with_its_path_in_a_commit_is_refused(self):
+        def build(top):
+            self.build(top)
+            testenv.sh(top / 'side', 'git', 'commit', '-q', '--allow-empty', '-m', f'made in {top}')
+        with self.assertRaisesRegex(AssertionError, 'a commit names the folder'):
+            testenv.copied(self.top / 'one', 'other', build)
 
 
 class Bytecode(unittest.TestCase):
