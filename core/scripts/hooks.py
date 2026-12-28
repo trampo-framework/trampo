@@ -1262,8 +1262,10 @@ def session_home(ws, data, cmd):
     session, cwd = data.get('session_id'), data.get('cwd') or os.getcwd()
     if common.active(ws, session):
         return ws
-    near = [common.find_workspace(cwd), *common.seen_in(session), *common.workspaces_named(cmd, [cwd])]
-    held = [w for w in dict.fromkeys(filter(None, near)) if common.active(w, session)]
+    here = common.find_workspace(cwd)
+    near = dict.fromkeys(filter(None, [here, *common.seen_in(session), *common.workspaces_named(cmd, [cwd])]))
+    # a record that names no session counts only from inside its checkout, or a command could borrow it
+    held = [w for w in near if common.active(w, session) and (w == here or common.read_record(common.state_dir(w) / f'active-sid.{session}'))]
     mine, *theirs = [held and common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, *held)]
     return next((w for w, its in zip(held, theirs) if mine[0] and its == mine), ws)
 
