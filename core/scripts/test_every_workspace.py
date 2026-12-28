@@ -276,6 +276,17 @@ class InAWorktree(Case):
             for mark in self.marks:
                 (common.state_dir(two) / mark).unlink(missing_ok=True)
 
+    def test_a_record_that_names_no_session_counts_only_from_inside_its_checkout(self):
+        self.session_in(self.tree, self.ws)
+        states, yes = common.state_dir(self.tree), ('human', 'yes, send refund-letter')
+        text = next(iter(self.marks.values()))
+        for mark in self.marks:
+            (states / mark).unlink()
+        (states / 'active-sid').write_text(text)
+        for cwd in (self.other, self.ws):
+            self.assertIn('no session is open here', self.bash(f'{self.ws}/deliver.sh refund-letter; ls {self.tree}', yes, cwd=cwd) or 'open')
+        self.assertIsNone(self.bash('./deliver.sh refund-letter', yes, cwd=self.tree))
+
     def test_the_first_ones_own_rules_still_hold_there(self):
         self.session_in(self.tree, self.ws)
         (self.tree / 'workspace.yaml').write_text('storage: files\napprovers:\n  - Robin Vale\n')
