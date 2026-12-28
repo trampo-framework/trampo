@@ -81,7 +81,9 @@ def first_gate(ws, yes, key, on_disk, pending=()):
     held = common.read_record(first_record(ws, yes, key))
     if held:
         return held
-    gates = list(dict.fromkeys(on_disk)) or list(pending)[:1]
+    # another workspace this session ran in keeps its own record of the same yes
+    beside = [] if on_disk else filter(None, (common.read_record(first_record(w, yes, key)) for w in common.seen_in(common.SITTING)))
+    gates = list(dict.fromkeys(on_disk)) or list(beside)[:1] or list(pending)[:1]
     return gates[0] if len(gates) == 1 else 'several, with no record of the first' if gates else None
 
 

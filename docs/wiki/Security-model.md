@@ -541,9 +541,9 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   - After a workspace's folder was moved or removed, a session that goes on in an older workspace is judged by that one's rules.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
-  - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
-    read of a file of several GB cannot be stopped midway, so a few of them can use up the hook's whole time, and the gate then refuses.
-  - Beside another file, a `workspace.yaml` over 64 KB is passed over. The health check warns of it.
+  - Each workspace gets a share of the time. When one has given no answer at the end, a command or a write is refused, so a very large
+    transcript or a slow pattern in one of them stops the call for all.
+  - Another tool's `workspace.yaml` that is broken or over 64 KB is passed over. A workspace's own refuses commands and writes.
 - The transcript and the records a yes is read from are ordinary files on the machine, and so is git's hook file.
   The guard on them is a hook that reads commands, so it can be passed the same way.
 - A no typed while a call is running is seen only once the runtime delivers it, when that call ends. It does not stop

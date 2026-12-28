@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -11,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import approval  # noqa: E402
 import common  # noqa: E402
 import hooks  # noqa: E402
 import test_approval  # noqa: E402
@@ -160,6 +163,141 @@ class Planted(Case):
         also.chmod(0)
         self.addCleanup(also.chmod, 0o600)
         self.assertIn(str(also), self.bash('ls', cwd=self.other) or 'open')
+
+
+class OutOfTime(Case):
+    def setUp(self):
+        super().setUp()
+        self.two = self.real('two')
+        self.late = [self.ws]
+        found = approval.approved_config
+
+        def slow(ws):
+            if ws in self.late:
+                time.sleep(9)
+            return found(ws)
+        for thing, name, value in ((approval, 'approved_config', slow), (hooks, 'GATE_SECONDS', 0.4), (hooks, 'SECRET_SECONDS', 0.4), (hooks, 'PUSH_SECONDS', 0.4)):
+            patch = unittest.mock.patch.object(thing, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_workspace_that_gave_no_answer_refuses_wherever_it_stands_in_the_row(self):
+        for cwd, cmd in ((self.ws, f'ls {self.two}; ./deliver.sh refund-letter'), (self.other, f'ls {self.two}; {self.ws}/deliver.sh refund-letter'), (self.two, 'sendmail refund-letter')):
+            with self.assertRaises(hooks.OutOfTime):
+                self.bash(cmd, ('human', 'yes, send refund-letter'), cwd=cwd)
+        self.assertFalse([e for f in (self.ws / 'telemetry/events').glob('*') for e in f.read_text().split('\n') if '"approve"' in e])
+
+    def test_another_ones_refusal_is_still_said(self):
+        self.late = [self.two]
+        self.assertIn('gated action', self.bash(f'ls {self.two}; ./deliver.sh refund-letter'))
+
+    def test_one_that_answers_when_asked_again_is_enough(self):
+        said = []
+
+        def once(w):
+            said.append(w)
+            time.sleep(9 if len(said) == 1 else 0)
+        self.assertIsNone(hooks.in_turn(1, self.ws, [self.two], once, raises=True))
+        self.assertEqual(said, [self.ws, self.two, self.ws])
+
+    def test_a_secret_is_not_shown_when_one_gave_no_answer(self):
+        with unittest.mock.patch.object(hooks, 'hook_mode', lambda ws, name, *a, **k: time.sleep(9) if ws == self.ws and name == 'secret-read' else 'off'):
+            with self.assertRaises(hooks.OutOfTime):
+                self.bash(f'cat {self.two}/{SECRET}')
+
+    def test_a_push_is_refused_when_the_check_gave_no_answer_and_goes_on_where_it_only_logs(self):
+        self.late = []
+        for mode in ('block', 'log'):
+            with unittest.mock.patch.object(hooks, 'subject_of', lambda *a: time.sleep(9)), unittest.mock.patch.object(hooks, '_mode_or_block', lambda *a: mode):
+                self.assertIsNone(hooks.in_turn(0.4, self.ws, [self.two], lambda w: hooks.push_check(w, self.data('ls'), ['ls'], str(self.ws)), raises=True))
+                said = hooks.in_turn(0.4, self.ws, [self.two], lambda w: hooks.push_check(w, self.data('git push'), ['git push'], str(self.ws)), raises=True)
+            self.assertEqual(bool(said), mode == 'block')
+
+    def data(self, cmd):
+        return {'session_id': 'c1', 'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(self.ws)}
+
+    def test_the_program_says_what_it_says_at_its_own_limit(self):
+        prog = ('import sys, time; sys.path.insert(0, sys.argv[1]); import approval, hooks\n'
+                'found, hooks.GATE_SECONDS = approval.approved_config, 0.4\n'
+                'approval.approved_config = lambda ws: time.sleep(9 if str(ws) == sys.argv[2] else 0) or found(ws)\n'
+                'sys.exit(hooks.main(["gate"]))')
+        r = subprocess.run([sys.executable, '-B', '-c', prog, str(HERE), str(self.two)], input=hooks.json.dumps(self.data(f'ls {self.two}')), text=True, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn('ran out of time', r.stderr)
+        self.assertIn(os.path.realpath(self.two), r.stderr)
+
+
+class InAWorktree(Case):
+    def setUp(self):
+        super().setUp()
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'one')
+        self.tree = Path(self.tmp.name) / 'tree'
+        self.git('worktree', 'add', '-q', '-b', 'side', str(self.tree))
+        self.closed = common.state_dir(self.ws) / 'active-sid'
+        self.marks = {f.name: f.read_text() for f in common.state_dir(self.ws).glob('active-sid*')}
+
+    def git(self, *args):
+        ok, said = common.git(self.ws, '-c', 'user.name=Robin Vale', '-c', 'user.email=', *args)
+        self.assertTrue(ok, said)
+
+    def session_in(self, home, away):
+        for name, text in self.marks.items():
+            common.state_dir(home).mkdir(parents=True, exist_ok=True)
+            (common.state_dir(home) / name).write_text(text)
+            (common.state_dir(away) / name).unlink(missing_ok=True)
+        for f in (self.ws / 'telemetry/events').glob('*.jsonl'):
+            (home / 'telemetry/events').mkdir(parents=True, exist_ok=True)
+            if home != self.ws:
+                shutil.copy(f, home / 'telemetry/events')
+
+    def test_the_session_and_the_yes_there_count_for_the_workspace_it_began_in(self):
+        self.session_in(self.tree, self.ws)
+        self.assertIn('gated action', self.bash('./deliver.sh refund-letter', cwd=self.tree))
+        self.assertIsNone(self.bash('./deliver.sh refund-letter', ('human', 'yes, send refund-letter'), cwd=self.tree))
+
+    def test_the_first_ones_own_rules_still_hold_there(self):
+        self.session_in(self.tree, self.ws)
+        (self.tree / 'workspace.yaml').write_text('storage: files\napprovers:\n  - Robin Vale\n')
+        self.assertIn('gated action', self.bash('./deliver.sh refund-letter', cwd=self.tree) or 'open')
+
+    def test_a_repository_of_its_own_lends_no_session(self):
+        two = self.real('two', extra=GLOBAL)
+        self.session_in(two, self.ws)
+        self.assertIn('no session is open here', self.bash('./deliver.sh refund-letter', ('human', 'yes, send refund-letter'), cwd=two) or 'open')
+
+    def test_the_way_out_it_prints_works(self):
+        for mark in self.marks:
+            (common.state_dir(self.ws) / mark).unlink()
+        said = self.bash('./deliver.sh refund-letter')
+        line = said[said.index('(python3') + 1:said.rindex(')')].replace('<kind>', 'card').replace('<subject>', 'refund-letter')
+        self.assertIsNone(self.bash(line))
+        r = subprocess.run(shlex.split(line), capture_output=True, text=True, cwd=self.other, env={**os.environ, 'CLAUDE_CODE_SESSION_ID': 'c1'})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.bash('./deliver.sh refund-letter', ('human', 'yes, send refund-letter')))
+
+
+class OneYesOneGate(Case):
+    def setUp(self):
+        super().setUp()
+        self.two = self.real('two', extra='gated_commands:\n  publish to portal: ship\\.sh|both\\.sh\n')
+        shutil.copytree(self.ws / 'telemetry/events', self.two / 'telemetry/events', dirs_exist_ok=True)
+        shutil.copytree(common.state_dir(self.ws), common.state_dir(self.two), dirs_exist_ok=True)
+        patch = unittest.mock.patch.object(common, 'SITTING', 'c1')
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.assertIsNone(self.bash('ls', cwd=self.two))
+
+    def test_a_yes_used_in_one_workspace_opens_no_other_gate_in_the_next(self):
+        yes = ('human', 'yes, go ahead with refund-letter')
+        self.assertIsNone(self.bash('./deliver.sh refund-letter', yes))
+        self.assertIn('another gate already', self.bash('./ship.sh refund-letter', yes, cwd=self.two) or 'open')
+        self.assertIsNone(self.bash('./deliver.sh refund-letter', yes))
+
+    def test_one_call_under_two_gates_goes_on_with_one_yes_and_so_does_the_same_call_again(self):
+        yes = ('human', 'yes, go ahead with refund-letter')
+        for _ in range(2):
+            self.assertIsNone(self.bash(f'./deliver.sh refund-letter; {self.two}/ship.sh refund-letter', yes))
 
 
 class ApproverOfTheOtherOnly(Case):
@@ -332,7 +470,10 @@ class Honest(Case):
 
     def test_more_than_can_be_asked_is_refused(self):
         many = [self.real(f'w{n}') for n in range(7)]
-        self.assertIn('too many to ask', self.bash('cp x ' + ' '.join(map(str, many)), cwd=self.other))
+        said = self.bash('cp x ' + ' '.join(map(str, many)), cwd=self.other)
+        self.assertIn('too many to ask', said)
+        self.assertIn('Split the command', said)
+        self.assertNotIn('removes', said)
         self.assertIsNone(self.bash('ls ' + ' '.join(map(str, many[:3])), cwd=self.other))
 
     def test_a_long_command_is_read_in_time(self):

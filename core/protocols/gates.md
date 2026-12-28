@@ -237,6 +237,8 @@ word QA alone ("deploy it to QA", "QA passed") doesn't count, and neither does a
 another file of the subject or another text. So one yes to send covers a second send, and one yes to deploy covers a newer build. A later no closes it. A
 merge yes and a control-file commit are used once, by their own rule. On a shared folder a yes to a proposal covers the proposal's text, not the
 text that is written into the file. Two calls that run at the same moment may each take the same yes for another gate.
+That holds across the workspaces the session ran in: a gate of another name in the second asks again. One call that two workspaces gate
+needs one yes. Not covered: a workspace the session only named and never ran in, whose record the others don't look at.
 
 The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. Whoever acts on a line later, the
 push check too, asks the same again of the message it points to: the gate that used the message first counts, and so does each gate the message names; a line of any other gate doesn't.
@@ -504,11 +506,17 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 
 - **A workspace inside another.** Both are asked, so a gated command needs a session open in each. To work in the inner
   one on its own, move it out.
-- **One that fails is passed over by itself.** Beside another, a file that is broken or no plain file gives no answer.
-  One over 64 KB is not opened (the seeded file is about 12 KB), and the health check warns of it. One whose check takes
-  longer than its even share of the time is stopped, and gets what time is left once the others have answered.
-- **More than 5 folders with such a file** above one call, or more than 6 with those it names: the call is refused, and a person removes the ones that do not
-  belong. Leaving some out could leave out the real one.
+- **One that can't be read refuses.** While the `workspace.yaml` of a workspace with a say is broken, over 64 KB or no plain file, every
+  command and write is refused, and the refusal names the file ("How the checks behave"). In a folder with neither `constitution.md` nor
+  `telemetry/events/` such a file is another tool's and is passed over. The seeded file is about 12 KB, and the health check warns of a large one.
+- **One that gives no answer in time refuses.** Each gets an even share of the time, and one that overruns it gets what is left once the others
+  have answered. When it has still not answered, a command or a write is refused with the text of the time limit. A push is refused then where
+  `push-proof` or `card-check` is `block`. The checks at the end of a turn, the notes and a worker's marks go on without it.
+- **More than 5 folders with such a file** above one call, or more than 6 with those it names: the call is refused. Split the command, or name fewer
+  of these folders in it. Leaving some out could leave out the real one.
+- **A git worktree of a workspace.** A session that goes on in one has its record open there. The workspace it began in still asks for its gated
+  commands by its own settings and approvers, and takes the session and the typed yes of the worktree. A reply through the ask slot counts only in the
+  folder it was asked from.
 - **Stop checks, the QA note and the prompt count** go by the folders above the session's folder in the same way. The
   memory index said at the start comes from the nearest one.
 - **A worker's marks** (its session, and that its turn ended) go to the workspace that dispatched it, which the binding
