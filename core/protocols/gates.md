@@ -118,7 +118,7 @@ approver in every state, this one included.
 
 Three things open a gate, and the assistant can write none of them.
 
-1. **A typed yes.** A message a person typed in this session (a transcript line the runtime marks as a person's) that
+1. **A typed yes.** A message a person typed in this session (a transcript line the runtime marks as a person's; with `window_yes: on` also the printed line typed in another window, see "A yes typed in another window") that
    names the subject and agrees. The reader judges the sentence that names the subject and the sentences beside it:
    the message is a yes when a sentence that opens with a yes (yes, approved, approve, I approve, do it, run it, go ahead,
    let's go ahead, you can go ahead), and holds no refusal or condition word, names the subject or is followed on the same
@@ -250,6 +250,49 @@ that is lost: when a ledger file can't be read, or the line is gone before it wa
 written only half), the same yes can open another gate. A gate whose name is one everyday word (`deploy`) counts as named wherever the agreeing sentence
 holds that word, "the deploy comes later" too, so give a gate a name of several words. It does not see which item those words are about either: "Yes, send W-1, W-2 went
 out without QA" also closes W-1 without QA, so name one item in such a sentence.
+
+### A yes typed in another window
+
+Off by default (new). `window_yes: on` in `workspace.yaml`, changed like any control file on an approver's yes and read from the team's shared copy,
+lets an approver answer a refusal from any of their windows of the same workspace on that machine. Without it nothing in this section holds, and no other
+session's conversation is read. The code is `scripts/window.py`.
+
+**What it covers.** The team's gated commands, a merge and the owner's validation. A control file, a proposal, an adopted commit, the team copy, a close without QA,
+a write outside the workspace and setup's founding yes need a yes typed in the session itself, as before.
+
+**The line.** The refusal ends with one line of its own, such as "Yes, go ahead with refund-letter: send to client. Asked by session b2b2b2b2, code 1a2b3c4d". It names
+the subject, the gate and the session in words, for a merge or a validation of a review request the commit too, and a random code stands last. The hook keeps the ask in `open-asks/` in the
+machine's config folder: the line, the time and a hash of the call. The hash covers the tool, its input, the folder it runs in, that commit and the content of each
+plain file the command names. A session's file tool and the plain commands that write or remove are refused there, as for `sittings/`. When the named files hold more than
+16 MB together, or one can't be read, no line is printed. A file behind a pattern, a variable or a folder's name isn't looked at, so a change in it goes unseen.
+
+**What opens the call.** A message that is made of such lines and nothing else, letter for letter apart from case and spaces. A quotation mark, a question or any other word in it, and it
+opens nothing. Two lines in one message answer two asks. All of this has to hold:
+
+- The runtime marks the message as a person's (`origin` human, `promptSource` typed or queued). Another source, or none, opens nothing across windows. The rules for a yes in
+  the asking session hold for its words too.
+- It was typed after the refusal and within 24 hours of it, in a session that ran in this workspace. Another checkout of the workspace's repository counts, a clone or another workspace doesn't.
+- That window has the same person at the keyboard as the session that asks, by the git user name of its checkout. On a shared folder that is the name in the machine's `user` file, never one set in `TRAMPO_USER`.
+- Its conversation is a plain file that the runtime named to the hooks, in the runtime's folder, and no other project folder holds one of the same name.
+- Neither side is a worker or an unattended agent. A worker's refusal prints no line.
+- The call is the same as the refused one. Another command, option or file content asks again with a new line, and the old one opens nothing.
+
+It opens that call once. The same call a second time asks again, and so does a merge that the code host refused. A line opens no other session's ask and not the action of the window it was typed in.
+Typed in the asking window, the line opens its call once too. Any other yes there counts as it does without the setting.
+
+**The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. A tie or a missing time closes it. A no that names nothing counts only in the
+session that asks, or typed while that window's assistant works. While no ask is open, no other window is read.
+
+**When another window can't be read,** the answer is the one without it: no permission, a pipe, a link, or more than 64 MB written there since the ask. A no in such a window isn't seen. When all windows together take more than 2 seconds,
+no yes from another window counts for that call.
+
+**The record.** The `approve` line stands in the ledger of the session that asked, with that session as `asker` and the other as `sitting`. Whoever reads it later holds it to the same line, and to a record that the hook
+wrote beside the asks (`open-asks/ties/`). With the setting on, a line written by hand that cites a yes from another session counts for nothing, when the message is younger than the first call with the setting on.
+
+**Who can approve this way.** A line sent through the runtime's remote control counts like one typed on the computer, and the two can't be told apart. So whoever holds the person's unlocked phone, or can use their account, can approve.
+A message from the phone while that window's assistant works was looked at and counts. One sent to an idle window was not measured: if the runtime marks it otherwise, it is refused, and the person types the line in the window that asks.
+Two people who share one account on one machine can't be told apart either. A program that types into a terminal, or that starts or resumes a session with the line as its first words, may be marked as a person by the runtime, and the hook can't see that.
+A pasted line with nothing beside it counts as typed.
 
 ## The never list
 
@@ -594,8 +637,8 @@ read of a secret file stays refused, also where `secret-read` is `log` or `off`,
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
 
 Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses a session's file tool
-there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`
-and `bound/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
+there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`,
+`bound/` and `open-asks/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
 does it in their own terminal. It isn't a wall: a command that copies or removes a whole folder, and a path in a variable or put
 together by a program, aren't seen (the list in the next section).
 

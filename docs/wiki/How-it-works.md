@@ -42,7 +42,7 @@ The same steps in words:
    hook as one touch.
 5. **Gate.** A command the team listed as gated, or a change to a control file, waits for a person. The rule is:
    draft, show, wait.
-6. **Approval.** The gate opens on an approver's own typed yes naming the subject, on their bare yes through the
+6. **Approval.** The gate opens on an approver's own typed yes naming the subject (in that session, or with `window_yes: on` as the printed line in another window), on their bare yes through the
    ask slot, or on a standing grant. The hook writes the yes to the ledger when the action is tried, and
    from then on that yes opens no other gate for that subject. A yes
    with a condition is a new question. An unanswered ask is a no.

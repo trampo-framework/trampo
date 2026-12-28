@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A yes may be typed in another window (new, issue #398), off until the workspace says `window_yes: on` in `workspace.yaml`. A refused gated command, merge or owner
+  validation then ends with one line that names the subject, the gate and the session, with a code last. An approver types that line, alone in a message, in any window of the same
+  workspace on that machine, and it opens that one call once, within 24 hours. A changed command or file asks again. Control files, workers and unattended agents are left out. A later no in any
+  window closes it. A line sent through the runtime's remote control counts, so whoever holds the unlocked phone or can use the account can approve. The rules are in
+  `core/protocols/gates.md`, "A yes typed in another window". **Upgrade:** nothing to do, and without the setting nothing changes. To switch it on, an approver approves the line `window_yes: on`.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added
