@@ -53,6 +53,10 @@ class Case(unittest.TestCase):
         self.window(A, 'price-list')
         self.window(B, 'refund-letter')
 
+    def tearDown(self):
+        log = common.state_dir(self.ws) / 'hook-log.jsonl'
+        self.assertNotIn('"skipped"', log.read_text() if log.is_file() else '')
+
     def window(self, sid, subject, ws=None, kind='card'):
         ws = ws or self.ws
         with contextlib.redirect_stdout(io.StringIO()):
@@ -751,6 +755,29 @@ class Switch(Case):
             os.utime(f, (1000, 1000))
         self.line(cmd=DEPLOY)
         self.assertEqual(len(list(folder.iterdir())), 1)
+
+
+class Edges(Case):
+    def test_a_no_at_the_same_moment_or_with_no_time_closes(self):
+        line = self.line()
+        at = self.last = time.time() + 1
+        self.say(B, 'No, do not send refund-letter', at=at)
+        self.say(A, line, at=at)
+        self.closed()
+        self.say(A, line)
+        self.put(B, self.person(B, 'No, do not send refund-letter', timestamp=None))
+        self.closed()
+
+    def test_a_pin_on_a_second_transcript_or_on_one_with_another_ids_lines_opens_nothing(self):
+        line = self.line()
+        planted = testenv.project(self.top / 'other') / f'{A}.jsonl'
+        planted.parent.mkdir(parents=True)
+        own = testenv.project(self.ws) / f'{NEW}.jsonl'
+        for sid, f in ((A, planted), (NEW, own)):
+            f.write_text(json.dumps(self.person(A, line)) + '\n')
+            self.hook('touch', {**self.payload(A, prompt=line, prompt_id='p'), 'session_id': sid, 'transcript_path': str(f)})
+            self.assertEqual(common.read_record(common.config_dir() / 'pinned' / sid), str(f))
+            self.closed()
 
 
 class Bridge(Case):
