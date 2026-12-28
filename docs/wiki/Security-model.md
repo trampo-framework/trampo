@@ -477,6 +477,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   file it is, such as `echo x > "$DIR/CLAUDE.md"`; the pre-push check still refuses its commit. After a `cd` whose path has
   4,096 characters or more and stays long without its `./` and `sub/..`, such a write is refused by the file's name. A file
   one of them imports or links to, other than `constitution.md`, changes with no yes: a reviewer reads those.
+- A path in a command is also read in its short spelling: slashes in a row, `/./`, `x/../`, a full path through a link, and other letter case on a
+  disk that ignores it. A gated command of the team in other letter case isn't matched there, unless its pattern says so.
 - A control file can still be removed without a yes by a plain `git switch` or `git checkout` to a commit that lacks it (it stays
   in the branch that was left), by the git forms the check does not read (`git merge`, `git pull`, `git rebase`, `git reset --keep`,
   `git stash pop`, `git checkout --no-overlay` and the others in `core/protocols/gates.md`),

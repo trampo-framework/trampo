@@ -46,6 +46,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   repository outside every workspace. A folder with another tool's `workspace.yaml` is not
   recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
   one gates needs a yes there too: start a new session in the second. A command that names or stands in more than 6 workspaces is refused: split it.
+- A shell command on a protected path is refused in each spelling of the path: with slashes in a row, `/./` or `x/../`, through a link by its full
+  path, and in other letter case on a disk that ignores it. That holds for control files, the ledger, the records under `.trampo/state/`,
+  skills, git's own files, the machine's config folder and gated commands. Addresses with `://` stay as they are. **Upgrade:** nothing to set. A script that
+  joins folder names with a doubled slash now waits for the same yes as with one.
 
 ## [0.20.2] - 2026-12-28
 

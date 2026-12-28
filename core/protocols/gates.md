@@ -526,6 +526,11 @@ unpacks a whole folder over them, such as `cp -R` or `rsync`.
 A hook reads typed text and the session's own records. It stops an assistant that lost track of a rule; it does not
 stop one that is trying. Known ways past, all confirmed on the system these hooks were ported from:
 
+- A path in a command counts in its short spelling too: a run of slashes as one, no `/./`, no `x/../`, a full path through a link
+  into a workspace as where it leads, and, on a disk that ignores letter case, the ledger, `.trampo/state/` and the machine's config folder in
+  small letters. The command is read as written and then once more with these spellings, and either reading can refuse. Nothing in the command that runs
+  changes, and the `://` of an address stays. Not covered: a gated command of the team in other letter case, since a team's pattern reads the
+  case as it says, `x/..` after a name with a variable or a pattern, and a relative path through a link of the session's own.
 - A shell command with a line that ends in a backslash is read both ways: as written, then, when that lets it through, with
   each such line joined to the next. The second reading knows no quotes, comments or heredocs, and it can only add a
   refusal. It may refuse text bash keeps on two lines, such as a quoted note that names a control file. One case passes

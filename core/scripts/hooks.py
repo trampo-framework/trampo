@@ -39,6 +39,7 @@ from untrusted import shown
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
 DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
+MACHINE_RECORDS = ('user', 'areas', 'pinned', 'versions', 'branches', 'sittings', 'bound')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
@@ -126,11 +127,53 @@ def joined_call(data):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     if not SHELL_TOOL.match(tool) or tool.lower() == 'powershell':
         return None
-    def fix(v):
-        return (shellread.joined(v) if isinstance(v, str) else {k: fix(x) for k, x in v.items()} if isinstance(v, dict)
-                else [fix(x) for x in v] if isinstance(v, list) else v)
     shell = str(given.get('language') or 'shell').lower() in JOINS_LINES
-    one = {k: v if k == 'code' and not shell else fix(v) for k, v in given.items()}
+    one = {k: v if k == 'code' and not shell else each_text(v, shellread.joined) for k, v in given.items()}
+    return {**data, 'tool_input': one} if one != given else None
+
+
+def each_text(v, change):
+    return (change(v) if isinstance(v, str) else {k: each_text(x, change) for k, x in v.items()} if isinstance(v, dict)
+            else [each_text(x, change) for x in v] if isinstance(v, list) else v)
+
+
+SPELLED_WORD = re.compile(r'''[^\s;&|<>"'=(),`]+''')
+KEPT_NAMES = re.compile(rf'(?i)(?:telemetry/events|\.trampo/state|trampo/(?:{"|".join(MACHINE_RECORDS)})(?![\w-]))[\w./-]*')
+FOLDS_CASE = os.path.exists(__file__.swapcase())
+
+
+def one_spelling(text):
+    # `a//b`, `a/./b` and `a/x/../b` name one file, and on some disks so do `a` and `A`; the `://` of an address stays
+    led = {}
+
+    def leads_to(folder):
+        # a full path through a link into a workspace, as `/var` is one on a Mac
+        real = os.path.realpath(folder) if len(folder) <= shellread.LONGEST_PATH else folder
+        return real if real != folder and common.find_workspace(real) else folder
+
+    def short(word):
+        address, path = re.match(r'([^/]*:/(?=/))?(.*)', word[0], re.S).groups()
+        names = []
+        if '/' not in path:
+            return word[0]
+        for name in path.split('/'):
+            if name == '..' and names and names[-1] != '..' and not re.match(r'~|.*[$*?{\[]', names[-1]):
+                names.pop()
+            elif name not in ('', '.'):
+                names.append(name)
+        if path[0] == '/' and len(names) > 1:
+            folder = '/' + '/'.join(names[:-1])
+            led[folder] = led[folder] if folder in led else leads_to(folder)
+            names = [*led[folder].split('/')[1:], names[-1]]
+        start = '/' if path[0] == '/' else './' if path.startswith('./') and names[:1] != ['..'] else ''
+        return (address or '') + (start + '/'.join(names) + ('/' if names and path[-1] == '/' else '') or '.')
+    said = SPELLED_WORD.sub(short, text)
+    return KEPT_NAMES.sub(lambda m: m[0].lower(), said) if FOLDS_CASE else said
+
+
+def respelled(data):
+    given = data.get('tool_input') or {}
+    one = each_text(given, one_spelling) if SHELL_TOOL.match(str(data.get('tool_name') or '')) else given
     return {**data, 'tool_input': one} if one != given else None
 
 
@@ -1985,9 +2028,10 @@ def gate_why(data, last=lambda *call: None):
     PENDING.clear()
     began, one, held = time.monotonic(), joined_call(data), []
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
+    same = guarded(None, 'respelled', lambda: [call for call in map(respelled, filter(None, (data, one, *misread))) if call]) or []
 
     def read(call):
-        READING[:] = [Reading()] if one or misread else []
+        READING[:] = [Reading()] if one or misread or same else []
         held.extend(READING)
         try:
             return read_call(call)
@@ -2000,7 +2044,7 @@ def gate_why(data, last=lambda *call: None):
         except (Exception, OutOfTime):
             return False, None
 
-    common.LOGGED = set() if one or misread else None
+    common.LOGGED = set() if one or misread or same else None
     why = read(data)
     # both forms, since joining can make a << and the end of a text is stripped
     exact = one and not shellread.CONFUSES.search('\n'.join(shell_text(call['tool_name'], call['tool_input']) for call in (data, one)))
@@ -2011,6 +2055,8 @@ def gate_why(data, last=lambda *call: None):
         why = read_again(one)[1]
     for call in misread:
         why = why or read_again(call)[1]
+    for call in same:
+        why = why or read(call)
     common.LOGGED = None
     if not why and PENDING:
         ws, *others = dict.fromkeys(p[0] for p in PENDING)
@@ -2381,6 +2427,7 @@ def scripted(ws, transcript, session):
     calls = [{'tool_name': name, 'tool_input': given} for line in transcript.split('\n') for name, given in _tool_calls_in_line(line)
              if isinstance(given, dict)]
     calls += [one for one in map(joined_call, calls) if one]
+    calls += [one for one in map(respelled, calls) if one]
     cmds = [c for c in (shell_text(call['tool_name'], call['tool_input']) for call in calls) if c]
     if cmds:
         ok, ahead = common.git(ws, 'diff', '--name-only', '-z', f'{common.team_ref(ws)}...HEAD')
