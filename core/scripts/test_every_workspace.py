@@ -51,19 +51,12 @@ class Case(test_approval.Case):
         (ws / 'telemetry/events').mkdir(parents=True)
         return ws
 
-    def began(self, at):
-        real = testenv.pin
-        testenv.pin = lambda sid, path: (real(sid, path), os.utime(self.top / 'pinned' / sid, (at, at)))
-        os.utime(self.top / 'sittings/c1', (at, at))
-        self.addCleanup(setattr, testenv, 'pin', real)
-
 
 class Planted(Case):
     def test_a_full_path_from_another_folder_is_judged_by_the_workspace_it_leads_to(self):
         self.all_refused(self.other)
 
     def test_a_file_the_session_wrote_takes_no_judge_away_and_neither_does_its_removal(self):
-        self.began(1000)
         f = self.other / 'workspace.yaml'
         (self.other / 'telemetry/events').mkdir(parents=True)
         for name, text in PLANTED.items():
@@ -73,6 +66,7 @@ class Planted(Case):
                 self.assertTrue(self.bash('sendmail refund-letter', cwd=self.other))
                 f.unlink()
                 self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=self.other) or 'open')
+                self.assertIsNone(self.bash('ls', cwd=self.other))
         self.assertEqual((self.top / 'sittings/c1').read_text(), str(self.ws))
 
     def test_a_workspace_the_session_never_ran_in_judges_what_names_it(self):
@@ -90,11 +84,51 @@ class Planted(Case):
             self.assertIn(f'{self.ws} is a workspace with a say on this call too', self.bash(cmd, cwd=self.other))
         self.assertNotIn('with a say', self.bash('sendmail refund-letter'))
 
-    def test_another_workspace_that_stood_before_takes_no_judge_away_by_being_named(self):
-        two = self.real('two')
-        self.began(time.time() + 9)
-        for cmd in (f'ls {two}; sendmail refund-letter', f'sendmail refund-letter {two}/notes.md'):
-            self.assertIn('gated action', self.bash(cmd, cwd=self.other) or 'open', cmd)
+    def test_no_workspace_takes_the_judge_away_however_old_it_is(self):
+        old = self.other / 'old.yaml'
+        old.write_text('storage: files\n')
+        linked, two = self.other / 'p', self.real('two', extra='gated_commands:\n  other: never\n')
+        (linked / 'telemetry/events').mkdir(parents=True)
+        (linked / 'workspace.yaml').symlink_to(old)
+        for f in (old, two / 'workspace.yaml', two / 'telemetry/events', two):
+            os.utime(f, (1000, 1000))
+        for at in (1000, time.time() + 9):
+            for f in (self.top / 'pinned/c1', self.top / 'sittings/c1'):
+                os.utime(f, (at, at))
+            for cwd in (linked, two, self.other):
+                self.assertIn(f'{self.ws} is a workspace', self.bash('sendmail refund-letter', cwd=cwd) or 'open', cwd)
+                self.assertIn(f'{self.ws} is a workspace', self.bash(f'ls {two}; sendmail refund-letter', cwd=cwd) or 'open', cwd)
+
+    def test_a_linked_spelling_changes_no_answer(self):
+        link = Path(self.tmp.name) / 'link'
+        link.symlink_to(self.ws.parent)
+        kept = self.ws / '.trampo/state/ask'
+        kept.mkdir(parents=True)
+        (kept / 'desk.jsonl').write_text('{}\n')
+        for cwd in (self.ws, link / self.ws.name, os.path.realpath(self.ws)):
+            for cmd in ('rm -rf .tra*', 'cd .trampo && rm -rf *', 'rm AGENTS*', 'echo x > slots/ask', './deliver.sh refund-letter'):
+                said = self.bash(cmd, cwd=cwd) or 'open'
+                self.assertNotEqual(said, 'open', (cwd, cmd))
+                self.assertNotIn('with a say', said, (cwd, cmd))
+
+    def test_a_path_from_the_environment_is_found(self):
+        two = self.real('two', extra=GLOBAL)
+        with unittest.mock.patch.dict(os.environ, {'MADE_UP_PLACE': str(two)}):
+            self.assertIn(f'{two} is a workspace', self.bash('$MADE_UP_PLACE/deliver.sh refund-letter', cwd=self.other) or 'open')
+
+    def test_a_link_into_the_middle_of_a_workspace_is_followed(self):
+        two = self.real('two', extra=GLOBAL)
+        inner = self.other / 'inner'
+        inner.symlink_to(two / 'telemetry')
+        self.assertIn(f'{os.path.realpath(two)} is a workspace', self.bash('inner/deliver.sh refund-letter', cwd=self.other) or 'open')
+
+    def test_a_real_one_stays_recorded_after_its_marks_are_gone(self):
+        shutil.rmtree(self.ws / 'telemetry')
+        for f in ('constitution.md', 'AGENTS.md'):
+            (self.ws / f).unlink(missing_ok=True)
+        self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=self.other) or 'open')
+        (self.ws / 'workspace.yaml').unlink()
+        self.assertIn('it is gone', self.bash('sendmail refund-letter', cwd=self.other) or 'open')
 
     def test_a_relative_path_after_a_change_of_folder_is_followed(self):
         two = self.real('two', extra=GLOBAL)
@@ -116,8 +150,8 @@ class Planted(Case):
                     f'python3 -c "open(\'{two}/AGENTS.md\', \'w\')"', f'dd if=a of={two}/AGENTS.md'):
             self.assertIn(f'{two} is a workspace', self.bash(cmd, cwd=self.other) or 'open', cmd)
 
-    def test_the_session_cannot_change_when_it_began_or_what_it_ran_in(self):
-        for cmd in (f'touch {self.top}/pinned/c1', f'touch -t 203001010000 {self.top}/pinned/c1', f'rm {self.top}/sittings/c1.also', f'echo x > {self.top}/sittings/c1.also'):
+    def test_the_session_cannot_change_what_it_ran_in(self):
+        for cmd in (f'rm {self.top}/sittings/c1.also', f'echo x > {self.top}/sittings/c1.also'):
             self.assertTrue(self.bash(cmd, cwd=self.other), cmd)
 
     def test_a_list_of_later_workspaces_that_cannot_be_read_refuses(self):
@@ -141,10 +175,39 @@ class Honest(Case):
     def test_an_approvers_yes_opens_the_gate_from_another_folder(self):
         self.assertIsNone(self.bash(f'{self.ws}/deliver.sh refund-letter', ('human', 'yes, send refund-letter'), cwd=self.other))
 
-    def test_a_second_real_workspace_speaks_for_itself_and_the_first_is_not_forgotten(self):
+    def test_another_tools_folder_is_no_workspace_of_the_session(self):
+        shutil.rmtree(self.top)
+        made = self.other / 'packages/a'
+        made.mkdir(parents=True)
+        (made / 'workspace.yaml').write_text('packages: x\n')
+        self.assertIsNone(self.gate('Write', {'file_path': str(made / 'a.md'), 'content': 'x'}, cwd=self.other))
+        self.assertIsNone(self.bash('ls', cwd=made))
+        shutil.rmtree(made)
+        self.assertIsNone(self.bash('ls', cwd=self.other))
+        self.assertEqual(common.seen_in('c1'), [])
+
+    def test_a_removed_workspace_names_the_ways_out_and_both_work(self):
+        shutil.rmtree(self.top)
+        made = self.real('made')
+        self.bash('ls', cwd=made)
+        kept = (made / 'workspace.yaml').read_text()
+        shutil.rmtree(made)
+        said = self.bash('ls', cwd=self.other) or 'open'
+        self.assertIn('a new session works', said)
+        self.assertIn('makes the folder again with its workspace.yaml', said)
+        call = {'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.other), 'transcript_path': ''}
+        self.assertIsNone(hooks.gate_why({**call, 'session_id': 'fresh'}))
+        made.mkdir()
+        (made / 'workspace.yaml').write_text(kept)
+        self.assertIsNone(self.bash('ls', cwd=self.other))
+
+    def test_a_second_real_workspace_adds_a_judge_and_the_first_is_not_forgotten(self):
         two = self.real('two', extra='gated_commands:\n  other: never\n')
-        self.began(time.time() + 9)
-        self.assertIsNone(self.bash('sendmail refund-letter', cwd=two))
+        for cmd in ('ls', 'git status', 'echo x >> notes.md', 'python3 -m unittest -q', 'git add notes.md && git commit -m x', f'cat {self.ws}/AGENTS.md', f'cp {self.ws}/notes.md .'):
+            self.assertIsNone(self.bash(cmd, cwd=two), cmd)
+        self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=two))
+        call = {'tool_name': 'Bash', 'tool_input': {'command': 'sendmail refund-letter'}, 'cwd': str(two), 'transcript_path': ''}
+        self.assertIsNone(hooks.gate_why({**call, 'session_id': 'fresh'}))
         self.all_refused(two)
         self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=self.other))
         self.assertIn('gated action', self.bash('sendmail refund-letter'))
@@ -207,7 +270,8 @@ class Honest(Case):
 
     def test_a_record_that_only_grows(self):
         for name in ('one', 'two', 'one'):
-            common.sitting_workspace('g1', Path('/made-up') / name)
+            (self.other / name / 'telemetry/events').mkdir(parents=True, exist_ok=True)
+            common.sitting_workspace('g1', self.other / name)
         self.assertEqual([w.name for w in common.seen_in('g1')], ['one', 'two'])
         self.assertIsNone(common.sitting_workspace('g1'))
 

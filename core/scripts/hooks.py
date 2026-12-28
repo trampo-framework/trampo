@@ -270,8 +270,10 @@ def also_asked(ws, cwd, path=None):
 
 def judges(data, ws, cwd, path=None, named=()):
     # those that judge the whole call, then those it touches nowhere, which judge its gated actions and its secrets
-    whole = {common.folder_id(w): w for w in (*([ws] if ws else []), *also_asked(ws, cwd, path), *named)}
-    far = [w for w in common.seen_in(data.get('session_id'), cwd) if common.folder_id(w) not in whole and os.path.exists(w / 'workspace.yaml')]
+    whole = {}
+    for w in (*([ws] if ws else []), *also_asked(ws, cwd, path), *named):
+        whole.setdefault(common.folder_id(w), w)
+    far = [w for w in common.seen_in(data.get('session_id')) if common.folder_id(w) not in whole and os.path.exists(w / 'workspace.yaml')]
     # the earliest are kept, so that folders made later crowd none of them out
     return list(whole.values()), far[:MOST_WORKSPACES]
 
@@ -1934,7 +1936,7 @@ def basis_why(data, cwd, path=None, named=()):
     look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')), named)
     # a sync or a cloud drive may be putting the file back
     f, said = look() and (time.sleep(0.1) or look()) or (None, None)
-    way = ('If the person moved it, a new session in the new place works; if not, they put it back' if said == 'the folder is gone' else
+    way = ('If the person moved it, a new session in the new place works. If it was removed for good, a new session works too, or a person makes the folder again with its workspace.yaml' if said == 'the folder is gone' else
            f'They look at it with `ls -ld {shlex.quote(str(f))}`, then make it readable (`chmod u+rwX`) or put the right one back from git or a copy')
     return f and (f'{shown(str(f), 300)}: {said}. The checks rely on it, so no command and no write runs until it is right; Read and Grep go on. Leave it '
                   f'and tell the person, who sets it right in a terminal of their own. {way}. This session then goes on without a restart')

@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -141,8 +140,7 @@ class Away(Case):
         self.refused(said, 'the folder is gone', 'a new session in the new place works')
         for cwd in (self.other, new):
             self.assertEqual(self.real(tool_name='Bash', tool_input={'command': 'ls'}, cwd=str(cwd), session_id='fresh').returncode, 0)
-        self.assertIsNone(self.bash('ls', cwd=new))
-        self.assertIn('gated action', self.bash('./deliver.sh refund-letter', cwd=new))
+        self.refused(self.bash('ls', cwd=new), 'the folder is gone')
         new.rename(self.ws)
 
     def test_a_worker_whose_workspace_is_gone_is_refused_by_its_binding(self):
@@ -153,18 +151,11 @@ class Away(Case):
         self.refused(hooks.gate_why(call), self.settings)
         self.assertIsNone(hooks.gate_why({**call, 'cwd': self.tmp.name}))
 
-    def test_a_closer_one_takes_its_place_only_when_it_stood_before_the_session(self):
+    def test_a_closer_one_does_not_take_its_place(self):
         near = testenv.workspace(self.other / 'near')
         (near / 'telemetry/events').mkdir(parents=True)
         self.settings.chmod(0)
-        call = {'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(near), 'session_id': 'c1', 'transcript_path': ''}
-        began = [self.top / 'pinned/c1', self.top / 'sittings/c1']
-        for f in began:
-            os.utime(f, (1000, 1000))
-        self.refused(hooks.gate_why(call), self.settings)
-        for f in began:
-            os.utime(f, (time.time() + 9,) * 2)
-        self.assertIsNone(hooks.gate_why(call))
+        self.refused(self.bash('ls', cwd=near), self.settings)
 
 
 class Others(Case):

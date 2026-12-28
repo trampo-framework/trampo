@@ -436,10 +436,10 @@ folder is in none; then the workspace a worker's folder is bound to. Beside that
   commands, its team copy, the transcripts and the read of secrets, so the files of a code repository outside every workspace stay free.
 
 The machine keeps the list of those per session. It only grows: the first workspace stays the first, and a `workspace.yaml` that is written or
-removed later takes none away. A workspace the call only passes by has no say while the session's folder is in another one that was
-there before the session: with `telemetry/events/`, a `storage:` or `approvers:` line, and a `workspace.yaml` that didn't change since
-the session began, by the time the system keeps and a program can't set back. So two workspaces of one person each ask for their own
-gated commands only. Any other file, such as one a test makes, adds a judge and replaces none.
+removed later takes none away. A folder goes on the list when it holds `constitution.md` or `telemetry/events/` as the session first runs in
+it, so another tool's folder never does, and one on the list stays there when these are removed. In a second workspace, a command
+that the first one gates needs a session and a yes in the first too, however old the second is. A new session that starts in the second
+is asked by the second alone.
 
 Each is judged by its own settings, its own open session and its own records, and a refusal by any one stands. So a file
 put in a session record, in a checkout or above the workspace can add a refusal and never remove one. A file with neither
@@ -461,8 +461,6 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 - **Not covered: a path the text doesn't hold.** A path that a script or a program puts together itself, or that the shell builds
   from a variable set in the same command, a pattern or braces, isn't seen. A workspace the session ran in is then still asked about its gated commands.
 - **Not covered: the later ones of a session that ran in many.** Of those a call doesn't touch, the first 5 it ran in are asked.
-- **Not covered: another workspace that was there before.** From a folder in it, a gated command of the first that names no path of the
-  first is judged by the second alone.
 
 ## What the assistant never writes
 
@@ -509,7 +507,8 @@ and `bound/`. No permission, a folder or a pipe in the file's place, a link into
 `workspace.yaml` so do a file over 65536 bytes, one that isn't UTF-8 and one in which no line is a setting. A file that never was
 there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
 `telemetry/events/`. `workspace.yaml` is one when it is gone while the session's record or a worker's binding names the workspace,
-and so is the workspace's folder: a session opened in its new place works. The refusal names the file, says what is wrong and what a
+and so is the workspace's folder: a new session works, in the new place if it was moved, and so does making the folder again with its
+`workspace.yaml`. That holds also for a clone or a worktree in which the session began and which was removed. The refusal names the file, says what is wrong and what a
 person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.

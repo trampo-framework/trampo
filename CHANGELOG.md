@@ -43,7 +43,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   gated commands also those the session ran in before (new). Before, a full path from another folder passed most checks, and a
   `workspace.yaml` written elsewhere took the place of the session's workspace. The strictest answer counts, the refusal names the
   workspace, and a yes counts with that workspace's approvers. Plain reads by full path go on, and so do the files of a code
-  repository outside every workspace. **Upgrade:** nothing to set. A command that names or stands in more than 6 workspaces is refused: split it.
+  repository outside every workspace. A folder with another tool's `workspace.yaml` is not
+  recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
+  one gates needs a yes there too: start a new session in the second. A command that names or stands in more than 6 workspaces is refused: split it.
 
 ## [0.20.2] - 2026-12-28
 

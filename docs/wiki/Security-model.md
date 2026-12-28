@@ -507,8 +507,6 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
 - A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, to every workspace a path in
   the command lies in, and for its gated commands to those the session ran in before. Each has its
   own settings, approvers and records, so a second file adds refusals and removes none. What stays open:
-  - From a folder in another workspace that was there before the session, a gated command of the first that names no path of the
-    first is judged by the second alone.
   - A path that a script or a program puts together, or that the shell builds from a variable set in the same command, a pattern or
     braces, isn't seen.
   - Of the workspaces a session ran in and a call doesn't touch, only the first 5 are asked.
