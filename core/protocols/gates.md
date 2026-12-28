@@ -263,7 +263,8 @@ name does not say its effect is made strong by listing its name under `strong_ga
 ## Merging under a grant
 
 An entry with `Gate: merge a review request` opens a merge in one place only: `run.py merge <item>`, when no usable typed
-yes is on record. A typed yes is looked at first and works as before. A merge called directly through `slot.py` and
+yes is on record. A typed yes is looked at first and works as before. The gate hook records one at the slot's own call, `slot.py <workspace> code-host merge <review>`,
+never at `run.py merge`, whose refusal names the words and that call, or the owner's validation where that is still missing. A merge called directly through `slot.py` and
 the gate hook never use such an entry. The code is `scripts/merge_grant.py` (new).
 
 **The entry** has every one of these lines, each once, or it opens nothing and the health check says what it lacks:
@@ -325,7 +326,7 @@ need one too. A build definition or instruction file with another name is not kn
 
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
-killed, or a merge the code host refuses, has used one. A second line marks a merge that went through. The count is by the entry's
+killed, or a merge the code host refuses, has used one. When the call fails, the code host may have merged all the same: the text says so, and `run.py state` records it. A second line marks a merge that went through. The count is by the entry's
 heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read in either, such as one cut in the middle,
 makes it unknown, and nothing merges. So does `telemetry/events` on the team's branch when it is a link, or anything but a folder of plain files.
 A gate the team wrote for the call itself stays closed.
@@ -436,7 +437,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
   Every move of a run's item past Owner review asks for the owner's validation while that gate is on (new). One question says which yes counts: has the
   item a review request in this run's ledger? If so, only a yes for that request counts, "Yes, validate <review>". If not, only the item's own yes
   counts, "Yes, validate <item>". It counts when it was typed after the item came into this run, and an item's own yes also after its last request
-  was taken away. A line under the ledger's table keeps that time; a row of an older version has none, and there the item's first move stands in for it, or
+  was taken away. A line under the ledger's table keeps that time, with the gate off too, as the setting can change before the item closes; a row of an older version has none, and there the item's first move stands in for it, or
   the run's `start` line in the event ledger when the item has no move. With neither, a yes of any time counts. A time still to come, from a clock
   that was ahead, stands as it is: setting it back would let an older yes count again. A
   request in a run that has ended plays no part. While another run that goes on holds a different request for the item, no yes counts, and the refusal names that
@@ -446,7 +447,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
   in many other yeses: "Yes, start W-1" is none. Every other name in it must be an item or a request in some run's ledger, so "Yes, validate W-1, later" is none either. The same goes for a request whose name holds no digit or is also the name of an item in any run, in any case
   and with any marks at its ends; the one named like an item also needs its commit, or, when it is a number and the
   code host gives none, to be written with its repository, as `<repository>#<number>`. For every other request any yes that names it counts, as before.
-  Items that share one review request share its yes, save an item that came into the run after it. `confirm` lets an item go without a review request only on the item's own yes: whoever says it
+  Items that share one review request share its yes, save an item that came into the run after it. `confirm` lets an item go without a review request only on the item's own yes, also with owner validation off: whoever says it
   vouches that nothing is open for the item, as no script looks for a request the ledger doesn't name.
   `run.py publish` gives an item past Owner review no request its owner has not validated: move it back to Owner review first.
   A yes to a merge, or an owner's validation, names a commit only as `<action> ... <review> at <commit>` (new), such as "Yes, merge R1 at <head>" or "Yes, validate R1

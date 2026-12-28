@@ -44,6 +44,17 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - The health check and the push check read each conversation once, however many approvals point to it. On a workspace with long conversations the health check took about two minutes and now takes about ten seconds.
+- `run.py confirm` closes an item without a review request on the owner's "Yes, validate <item>" with owner validation off too, and its refusal
+  names that line. It refused such an item always, also after the yes. The yes grows old as with the gate on: the run ledger now keeps the
+  time an item came into the run, or lost its request, with the setting off too. **Upgrade:** nothing to do.
+- When `run.py merge` finds no typed yes, its refusal names the words to type and the slot call that records the yes and merges. It said that
+  the yes is recorded when the merge command is run, which only the slot call does, so a yes typed for `run.py merge` was asked for again
+  and again. While the owner's validation is missing it names that line instead. **Upgrade:** take over what
+  `modules/mode-run/seeds/modes/run.md` now says under "Merging" into your `modes/run.md`.
+- A merge call that fails after the code host got it says that the merge may have happened and that `run.py state` records it, instead of
+  "did not happen". It counts under a grant as before. **Upgrade:** nothing to do.
+- `modes/run.md` and the readiness skill say that an approver gives each item its colours before a run that merges under a grant, with the command that
+  writes them, and that an item without them waits for a typed yes. **Upgrade:** take over that paragraph under "Merging" into your `modes/run.md`.
 - `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
   stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
   a stop only when it carries an `ask`, or names an approver or a person who owns another row. The tagged touches of a worker are

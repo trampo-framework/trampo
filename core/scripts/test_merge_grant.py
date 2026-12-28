@@ -158,7 +158,9 @@ class World(test_run.Case):
 
     def as_today(self):
         why = slot.merge_refusal(self.ws, [self.ref])
-        self.assertEqual(self.cmd('merge', 'W-1', status=1), f'run: {why}\n')
+        said = self.cmd('merge', 'W-1', status=1)
+        self.assertTrue(said.startswith(f'run: {why}. An approver types "Yes, merge {self.ref} at '), said)
+        self.assertNotIn('grant', said)
         self.assertEqual(self.state_of(), 'open')
 
     def typed_yes(self):
@@ -211,7 +213,7 @@ class Merges(World):
 
     def test_a_merge_by_hand_after_a_failed_one_is_not_called_the_grants(self):
         self.slot('code-host', 'sim-rule', 'approvals', '1')
-        self.stopped('did not happen', 'counts', uses=1)
+        self.assertNotIn('did not happen', self.stopped('may have merged', 'state` records', 'counts', uses=1))
         self.slot('code-host', 'sim-rule', 'approvals', '0')
         self.slot('code-host', 'sim-merge', self.ref)
         said = self.cmd('state')
@@ -574,7 +576,7 @@ class Evidence(World):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text().replace('owner_validation: off', 'owner_validation: on'))
         self.share()
-        self.refused("owner's validation")
+        self.assertEqual(self.refused("owner's validation").count('"Yes, validate '), 1)
         yes = {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': self.ref, **testenv.typed_yes(self.ws, f'Yes, validate {self.ref}.')}
         common.append(self.ws, self.lead, yes)
         at = lambda head: {**yes, 'head': head, **testenv.typed_yes(self.ws, f'Yes, validate {self.ref} at {head}.')}
@@ -941,7 +943,7 @@ class Ceiling(World):
 
     def test_a_use_does_not_make_a_later_typed_yes_look_used(self):
         self.slot('code-host', 'sim-rule', 'approvals', '1')
-        self.stopped('did not happen', uses=1)
+        self.stopped('may have merged', uses=1)
         yes = {'ev': 'approve', 'gate': event.MERGE_GATE, 'by': 'Robin Vale', 'key': self.ref, 'head': self.at(), 'sid': self.lead,
                **testenv.typed_yes(self.ws, f'Yes, merge {self.ref} at {self.at()}.')}
         with (self.ws / 'telemetry/events' / f'{self.lead}.jsonl').open('a') as f:

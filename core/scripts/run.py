@@ -700,7 +700,8 @@ def apply(run, batch, skipped=None, looked=None, host_merged=()):
                 given['worker'] = said_gone(run, item, given['worker'].lower(), looked or sessions_now())
             had, new = ledger.get(item, {}).get('review', ''), item not in ledger
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(given)
-            if gated and (new or had and not ledger[item]['review']):
+            # kept with the setting off too: `confirm` reads the yes then as well, and the setting can change in between
+            if new or had and not ledger[item]['review']:
                 ledger[item]['since'] = exact_stamp()
             if gated and ledger[item]['review'] != had:
                 changed[item] = where
@@ -831,11 +832,11 @@ def plan(run, items):
         if not rows:
             raise Refused(f'{item} could not be read from the tracker slot: fill the slot, or write its ledger row with an item record')
         read[item] = {'title': cell(shown(rows[0].get('title'), 80)), 'needs': ' '.join(str(n) for n in rows[0].get('needs') or [])}
-    since = {'since': exact_stamp()} if owner_gate(run.ws)[0] else {}
+    since = exact_stamp()
     with run.writing():
         ledger = run.ledger()
         for item, cells in read.items():
-            ledger.setdefault(item, {**dict.fromkeys(LEDGER_CELLS, ''), **since}).update(cells)
+            ledger.setdefault(item, {**dict.fromkeys(LEDGER_CELLS, ''), 'since': since}).update(cells)
         record_run(run.ws, run.name)
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
     return lanes(ledger)
@@ -2763,6 +2764,26 @@ def write_spawns(run, items, closing, out):
             out.append(f'{item}: worker {session} ran on {model} at {effort}' + (f', also {also}' if also else ''))
 
 
+def typed_way(run, item, review, lacks):
+    # the gate hook reads a merge yes at the slot's own call, never at `run.py merge`, and that call asks for no validation
+    import event
+    import slot
+    ask = owner_gate(run.ws)[0] and owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())[1]
+    if ask:
+        # the grant's own line names the commit, and a yes to it is the one asked for here too
+        return '' if '"Yes, validate ' in lacks else f'. The owner validation gate is on, so first it takes {ask}'
+    if common.skipped_files(common.load_events(run.ws)[1]):
+        return ''
+    head = slot.head_of(run.ws, review)
+    if not head or common.review_unnamed(approval.approved_config(run.ws), review):
+        return ''
+    # the same words are the same yes, so after a used one the line is another
+    seen = head if event.approvals_of(run.ws, event.MERGE_GATE, review) else head[:12]
+    call = shlex.join(['python3', '-B', str(Path(slot.__file__).resolve()), str(Path(run.ws).resolve()), 'code-host', 'merge', review])
+    return (f'. An approver types "Yes, merge {review} at {seen}", and then `{call}` in that session records the yes and merges: '
+            f'`run.py merge` records none. `{typed(run)} state` then records the merge')
+
+
 def merge(run, item):
     import merge_grant
     import slot
@@ -2786,12 +2807,16 @@ def merge(run, item):
     err, out = io.StringIO(), io.StringIO()
     use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
     if why and not use:
-        raise Refused(why + lacks)
+        raise Refused(why + typed_way(run, item, review, lacks) + lacks)
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
         code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
     if code != 0:
-        raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split())
-                      + ('. It counts as one merge of the grant' if use and use.line else ''))
+        said, counts = ' '.join(err.getvalue().split()), '. It counts as one merge of the grant' if use and use.line else ''
+        # the slot prints an answer only once its program ran
+        if out.getvalue() or code == slot.TIMED_OUT:
+            raise Refused(f'the merge call for {review} failed, and the code host may have merged it all the same: {said}. '
+                          f'Before another try, `{typed(run)} state` records the merge if it happened{counts}')
+        raise Refused(f'the merge of {review} did not happen: {said}{counts}')
     try:
         said = record_merges(run)
     except Busy:
@@ -2996,9 +3021,9 @@ def confirm(run, item, at=None):
             elif not shown_to:
                 print(said)
     else:
-        # the owner's yes for the item itself is their word that it has nothing open
-        who, ask = owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines()) if owner_gate(run.ws)[0] else (None, None)
-        lacks += [] if who else ['the run ledger names no review request for this item' + (f', and without one it closes only on {ask}' if ask else '')]
+        # the owner's yes for the item itself is their word that it has nothing open, asked for with owner validation off too
+        who, ask = owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())
+        lacks += [] if who else [f'the run ledger names no review request for this item, and without one it closes only on {ask}']
     return lacks
 
 
