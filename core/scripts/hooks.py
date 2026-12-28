@@ -355,14 +355,25 @@ def names_team_branch(cmd):
     return False
 
 
-def declared_why(cmd, path):
+def takes_away(cmd, cwd, kept):
+    # by where each command runs, as for a control file; the folder that holds it counts too
+    placed = [found for read in (shellread.placed_within, shellread.placed_if_cd_fails) for found in read(cmd, cwd)]
+    gone = {os.path.normpath(os.path.join(at, os.path.expanduser(p))) for folder, toks in placed for at, p in removals(folder or '', toks)}
+    return any(len(g) <= shellread.LONGEST_PATH and fnmatch.fnmatch(str(kept), g) or inside(kept, g) or inside(g, kept) for g in gone if os.path.isabs(g))
+
+
+def declared_why(cmd, path, cwd='/'):
     said = ('who is at the keyboard, which folders are working areas, which branch is the team branch and where each sitting\'s transcript is are declared by a '
             f'person or the runtime, in {common.config_dir()}: the assistant never writes them. Ask the person to do it')
     if path and inside(path, common.config_dir()):
         return said
     if cmd and (DECLARES.search(shellread.live(cmd)) or shellread.shell_write(cmd, DECLARED_FILES)
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
-                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches)(?:/[^\s;&|<>"\']*)?'], raw=True)
+                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound)(?:/[^\s;&|<>"\']*)?'], raw=True)
+                or takes_away(cmd, cwd, common.config_dir())
+                or re.search(r'trampo/(?:sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
+                or any(folder and inside(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
+                and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/)?[\w.-]+'], raw=True))
                 or names_team_branch(cmd)):
         return said
     if cmd and (shellread.sets_git_name(cmd) or shellread.shell_write(cmd, GIT_CONFIG_FILES, raw=True)):
@@ -411,10 +422,11 @@ def with_records_marked(cmd):
     return re.sub(r'\S{256,}+', respelled, cmd)
 
 
-def records_why(ws, cmd, path, tool=''):
+def records_why(ws, cmd, path, tool='', cwd='/'):
     asks = common.state_dir(ws) / 'ask'
     names = {f.name for f in approval.bridge_files(ws)} | set(ASK_FILE.findall(cmd or ''))
-    if (path and inside(path, asks)) or (cmd and names and shellread.shell_write(cmd, sorted(names))):
+    if (path and inside(path, asks)) or (cmd and names and shellread.shell_write(cmd, sorted(names))) \
+            or cmd and (shellread.shell_write(cmd, [r'state/ask(?![\w-])\S*'], raw=True) or asks.exists() and takes_away(cmd, cwd, asks)):
         return ('the ask-a-person records are written only by the team\'s bridge adapter: an answer a session could write '
                 'would be a yes it gave itself. Read them, never write them')
     state = common.state_dir(ws)
@@ -1910,7 +1922,27 @@ def secret_what(tool, given, cwd):
     return None
 
 
-def secret_why(data, cwd):
+def basis_why(data, cwd, path=None):
+    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')))
+    # a sync or a cloud drive may be putting the file back
+    f, said = look() and (time.sleep(0.1) or look()) or (None, None)
+    way = ('If the person moved it, a new session in the new place works; if not, they put it back' if said == 'the folder is gone' else
+           f'They look at it with `ls -ld {shlex.quote(str(f))}`, then make it readable (`chmod u+rwX`) or put the right one back from git or a copy')
+    return f and (f'{shown(str(f), 300)}: {said}. The checks rely on it, so no command and no write runs until it is right; Read and Grep go on. Leave it '
+                  f'and tell the person, who sets it right in a terminal of their own. {way}. This session then goes on without a restart')
+
+
+def basis_news(data):
+    # beside the sitting's record, since the workspace may be what can't be written
+    note = common.config_dir() / 'faults' / re.sub(r'[^\w-]', '', str(data.get('session_id')))
+    why = basis_why(data, data.get('cwd') or os.getcwd()) or ''
+    if why == (common.read_record(note) or ''):
+        return None
+    common.write_record(note, why)
+    return why and f"Trampo refuses this session's commands and writes. {why}"
+
+
+def secret_why(data, cwd, basis=None):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     what = secret_what(tool, given, cwd)
     if not what:
@@ -1922,7 +1954,7 @@ def secret_why(data, cwd):
             common.hook_log(w, {'hook': 'secret-read', 'tool': tool, 'session': data.get('session_id'), 'what': what,
                                 'blocked': mode == 'block'})
         return mode == 'block'
-    ws = common.find_workspace(cwd)
+    ws = None if basis else common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
     mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
     note = f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
@@ -2112,14 +2144,17 @@ def read_call(data):
     above = guarded(None, 'above', lambda: common.workspaces_above(cwd, *([path] if path else []))) or []
     if len(above) > MOST_WORKSPACES:
         return CROWDED + ', '.join(shown(str(w), 200) for w in above[:MOST_WORKSPACES]) + ', ...'
-    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd))
+    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path))
+    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis))
     if why:
         return why
     if not cmd and not raw:
         return None
+    if basis:
+        return basis
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
-    why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path))])
+    why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path, cwd))])
     if why:
         return why
     ws = (guarded(None, 'lookup', here) or (path and guarded(None, 'lookup', lambda: common.find_workspace(Path(path).parent)))
@@ -2198,7 +2233,7 @@ def answer_of(ws, data, cmd, path, cwd, unreadable, away):
         return why or None
     why = first(ws, [
         ('unreadable', lambda: unreadable),
-        ('records_why', lambda: records_why(ws, cmd, path, tool)),
+        ('records_why', lambda: records_why(ws, cmd, path, tool, cwd)),
         ('ledger_why', lambda: ledger_why(ws, cmd, path)),
         runtime,
         ('stub_why', lambda: stub_why(ws, cmd, path, cwd)),
@@ -2839,9 +2874,9 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    said = guarded(None, 'needs-you', lambda: decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data))))
     try:
-        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: intime.told(data))
+        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: basis_news(data) or intime.told(data))
     except (Exception, OutOfTime):
         told = None
     return {**(said or {}), 'tell': told} if told else said

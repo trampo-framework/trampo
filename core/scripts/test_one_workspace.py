@@ -323,14 +323,14 @@ class OneWorkspaceIsAsOnMain(unittest.TestCase):
         memory.parent.mkdir(parents=True, exist_ok=True)
         with mock.patch.object(hooks, 'also_asked', lambda *a: []):
             alone = lab.answers(cwd, ws=ws)
-        memory.write_text(seen)
+        memory.write_text(seen) if seen else memory.unlink()
         self.assertEqual(lab.answers(cwd, ws=ws), alone)
         old = os.environ.get('OLD_CORE')
         if old:
             calls = [lab.data(cwd, tool, given) for tool, given in lab.calls(ws).values()]
             prog = ('import sys, json; sys.path.insert(0, sys.argv[1]); import hooks\n'
                     'print(json.dumps([hooks.gate(d) for d in json.load(sys.stdin)]))')
-            memory.write_text(seen)
+            memory.write_text(seen) if seen else memory.unlink()
             r = subprocess.run([sys.executable, '-B', '-c', prog, old], input=json.dumps(calls), capture_output=True, text=True, timeout=60)
             self.assertEqual([why and why.replace(old, str(CORE)) for why in json.loads(r.stdout)], list(alone.values()))
 
