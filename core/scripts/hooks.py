@@ -2144,9 +2144,15 @@ def read_call(data):
     return first(None, [('worker_reach_why', lambda: worker_reach_why(None, data, path)), ('unreadable', lambda: unreadable), runtime])
 
 
+def note_origin(ws):
+    name = common.team_branch(ws) if common.storage_of(ws) == 'git' else ''
+    common.ruled_by_origin(ws, common.NOT_SETTLED if name is None and any((common.named_branches(ws)[0] or {}).values()) else name)
+
+
 def answer_of(ws, data, cmd, path, cwd, unreadable, away):
     tool = str(data.get('tool_name') or '')
     runtime = ('transcripts_why', lambda: transcripts_why(cmd, path, cwd, data))
+    guarded(ws, 'note_origin', lambda: note_origin(ws))
     guarded(ws, 'filed', lambda: filed(ws, data.get('session_id')))
     guarded(ws, 'gated', lambda: gated(ws, data.get('session_id')))
     try:
@@ -2582,6 +2588,7 @@ def team_branch_news(ws):
 def start(data):
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
+    ws and guarded(ws, 'note_origin', lambda: note_origin(ws))
     said, left = [], []
     install_checks(ws, cwd, data, said, left, STOP_SECONDS)
     said += [not_reached(left)] if left else []
@@ -2970,6 +2977,7 @@ def main(argv=None):
     except Exception:
         return None
     try:
+        common.SITTING = payload.get('session_id') or ''
         pin(payload)
         if argv[0] in ('index', 'start'):
             keep_version(payload)

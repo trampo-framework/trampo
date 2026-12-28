@@ -225,6 +225,22 @@ def sitting_workspace(session, ws=None):
     return Path(ws)
 
 
+SITTING, NOT_SETTLED = '', 'not settled'
+
+
+def ruled_by_origin(ws, name=None):
+    # beside the sitting's own file, whose one line an older install reads whole; the name is never taken back in a sitting
+    sid, key = re.sub(r'[^\w-]', '', str(SITTING or runtime_session_id())), folded(os.path.realpath(ws))
+    store = config_dir() / 'sittings' / f'{sid}.origin'
+    try:
+        held = dict(json.loads(sid and read_record(store) or '{}'))
+    except (ValueError, TypeError, RecursionError):
+        held = {}
+    if sid and name and held.get(key) != name and not (key in held and name == NOT_SETTLED):
+        write_record(store, json.dumps({**held, key: name}), 0o666)
+    return held.get(key)
+
+
 def pin_transcript(session, path, replace=False):
     # `path` comes only from the runtime's own hook payload: setup reads a person's yes from the pinned file
     name = re.sub(r'[^\w-]', '', str(session or ''))
@@ -361,7 +377,8 @@ def config(ws, text=None):
 def storage_of(ws):
     said = config(ws).get('storage')
     # what the team shared on git stays on git, whatever this checkout says
-    return said if said == 'git' or not os.path.lexists(Path(ws) / '.git') or team_branch(ws) == '' else 'git'
+    alone = not os.path.lexists(Path(ws) / '.git') and not ruled_by_origin(ws)
+    return said if said == 'git' or alone or team_branch(ws) == '' else 'git'
 
 
 def folded(name):
@@ -412,7 +429,7 @@ def kept_branch(store):
     # the folder's own number tells a clone put in the place of another one
     try:
         held = json.loads(read_record(branch_file(store)) or 'null')
-        if BRANCH_NAME.fullmatch(held['branch']) and held['store'] == os.stat(store).st_ino:
+        if (held['branch'] == '' or BRANCH_NAME.fullmatch(held['branch'])) and held['store'] == os.stat(store).st_ino:
             return held['branch'], held.get('asked') is True
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         pass
@@ -481,7 +498,10 @@ def origin_says(ws, asked=None):
     if main:
         name = follow(said, asked or heard)
         return name if asked or name in own else None
-    if not said or main == '':
+    if not said:
+        # '' is kept once origin itself said that it has no branch
+        return None if git_in(ws, 'config', '--get-regexp', r'^remote\.origin\.(push)?url$')[1] and kept_branch(git_store(ws))[0] != '' else ''
+    if main == '':
         return ''
     if own:
         return own[0] if len(own) == 1 and not fetches_a_part(ws) else None
@@ -493,13 +513,18 @@ UNSETTLED = {}
 
 def team_branch(ws):
     # '' where the checkout is all there is, None where it cannot be told
+    name = found_branch(ws)
+    return None if name == '' and ruled_by_origin(ws) else name
+
+
+def found_branch(ws):
     store = git_store(ws)
     if not store:
         return '' if not os.path.lexists(Path(ws) / '.git') or unreadable(ws) else None
     name = kept_branch(store)[0]
     if name:
         return name
-    seen = []
+    seen = [name]
     for part in ('packed-refs', 'reftable', 'refs/remotes/origin', 'config'):
         try:
             st = os.stat(os.path.join(store, part))
@@ -546,6 +571,8 @@ def ask_origin(ws, timeout=60):
         ok, out = git_in(ws, 'ls-remote', '--symref', 'origin', 'HEAD', timeout=timeout)
         found = re.search(r'(?m)^ref: refs/heads/(\S+)\tHEAD$', out.decode('utf-8', 'surrogateescape')) if ok else None
         if not found:
+            if git_in(ws, 'ls-remote', '--heads', 'origin', timeout=timeout) == (True, b''):
+                keep(store, '', False)
             return False
         start = found[1]
     fetched, step = set(), start
@@ -602,6 +629,9 @@ def branch_note(ws):
         return None
     ask, choices = branch_command(ws), branch_choices(ws, name)
     more = f'. {choices}' if choices else ''
+    if name is None and ruled_by_origin(ws) and not named_branches(ws)[0]:
+        return (f"this session began under the rules of origin (team branch: {shown(ruled_by_origin(ws), 80)}), and git's records of origin are gone here, so no approver "
+                f'counts: a person puts .git back, or runs {ask} where it still names origin. Whoever took origin away on purpose starts a new session')
     if name is None:
         return f'the team branch cannot be told from what this clone holds of origin, so no approver counts here: {ask} asks origin{more}'
     if not git(ws, 'rev-parse', '--verify', '-q', team_ref(ws))[0]:

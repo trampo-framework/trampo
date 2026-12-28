@@ -67,10 +67,15 @@ for the `branch:` and `storage:` lines too, committed or not, and for any branch
   branch that one's `workspace.yaml` names when that branch says the same. With no such word it is the one branch
   of origin that names itself, unless the clone's settings fetch only a part of origin. A sync asks origin itself while no answer
   of it is kept. So do an unattended agent's tick that doesn't know the branch and `prepush.py branch <workspace>`. The checkout's
-  own line counts only where there is no other: git reads no repository here, the clone holds no branch of origin, or it holds
-  origin's main branch, known as that, and no branch it holds has a workspace, or that main branch says `storage: files`. When
+  own line counts only where there is no other: git reads no repository here, the clone names no origin and holds no branch of one,
+  origin itself said that it has no branch, or the clone holds origin's main branch, known as that, and no branch it holds has a workspace, or that main branch says `storage: files`. When
   the name cannot be told, or this clone has no copy of that branch, no approver counts, a push and a merge are refused and the text
   names the command. An unattended agent tells a person once.
+- **A session that began on origin's rules stays on them** (new). The session start and each gate call keep, beside the session's own file in
+  `sittings/` in the machine's config folder, that this workspace's rules came from origin and from which branch. When the checkout's own
+  line would count later in that session, because git's records of origin or `.git` itself are gone, the name can't be told instead: no
+  approver counts and a push is refused. The text says how a person gets the records back: `.git` as it was, or `prepush.py branch <workspace>`
+  where it still names origin. Whoever takes origin away on purpose starts a new session.
 - **A person chooses the team branch** (new). Origin doesn't always settle it: its main branch is missing or holds no workspace while two branches
   name themselves, or it holds an old workspace while the team works on another branch. Nothing is guessed. In the first
   case no approver counts, in the second the main branch goes on counting. The texts then print, for each branch that names itself,

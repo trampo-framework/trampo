@@ -579,6 +579,7 @@ class ThePushCheck(unittest.TestCase):
     def test_a_workspace_that_moved_gets_its_own(self):
         self.start(self.ws)
         self.ws = self.ws.rename(self.lab.top / 'moved')
+        common.ask_origin(self.ws)
         self.assertEqual(self.start(self.ws), '')
         self.assertEqual(self.names(), [self.ws])
 

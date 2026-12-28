@@ -355,6 +355,26 @@ class WhichBranchItIs(Case):
         common.ask_origin(fresh)
         self.assertEqual((common.branch_of(fresh), self.approvers(fresh)), ('main', ['Robin Vale']))
 
+    def test_a_clone_that_names_an_origin_and_holds_none_of_it_asks_once(self):
+        ws = self.team()
+        git(ws, 'tag', 'v1')
+        git(ws, 'push', '-q', '--no-verify', 'origin', 'v1')
+        by_tag = self.clone(ws, 'by-tag', '--single-branch', '-b', 'v1')
+        self.assertIsNone(common.team_branch(by_tag))
+        self.assertTrue(common.ask_origin(by_tag))
+        self.assertEqual(self.approvers(by_tag), ['Robin Vale'])
+        new = testenv.workspace(self.top / 'new')
+        git(self.top, 'init', '-q', '--bare', '-b', 'main', 'new.git')
+        git(new, 'remote', 'add', 'origin', str(self.top / 'new.git'))
+        self.assertIsNone(common.team_branch(new))
+        self.assertIn('prepush.py branch', common.branch_note(new))
+        subprocess.run([sys.executable, '-B', str(HERE / 'prepush.py'), 'branch', str(new)], capture_output=True)
+        self.assertEqual((common.team_branch(new), self.approvers(new), common.branch_note(new)), ('', ['Robin Vale'], None))
+        self.commit(new, 'first', '.')
+        prepush.install(new)
+        self.sent(new, 'main')
+        self.assertEqual((common.team_branch(new), self.approvers(new)), ('main', ['Robin Vale']))
+
     def test_a_clone_of_a_part_of_origin_never_says_that_nothing_is_shared(self):
         ws = self.team()
         for n, text in enumerate((EVIL.replace('git', 'files'), EVIL.replace('storage: git\n', ''))):
@@ -536,6 +556,70 @@ class WhatIsSaid(Case):
             line, = [one for one in said.splitlines() if 'names side as the team branch' in one]
             self.assertIn('read from main', line)
             self.assertIn('To change the team branch', line)
+
+
+class ASessionThatBeganUnderOrigin(Case):
+    GONE = 'rm -rf .git/refs/remotes .git/packed-refs'
+
+    def world(self, text=EVIL, worktree=False):
+        self.setUp()
+        ws = self.team()
+        self.side(ws, text)
+        self.assertTrue(common.ask_origin(ws))
+        if worktree:
+            git(ws, 'worktree', 'add', '-q', '--detach', str(self.top / 'wt'))
+            ws = self.top / 'wt'
+        self.hook(ws, 'start')
+        git(ws, 'switch', '-q', '--detach', 'side')
+        return ws
+
+    def lost(self, ws, command, session='s-one'):
+        shutil.rmtree(common.config_dir() / 'branches', True)
+        subprocess.run(['bash', '-c', command], cwd=ws, check=True)
+        with mock.patch.object(common, 'SITTING', session):
+            return common.team_branch(ws), common.storage_of(ws), self.approvers(ws)
+
+    def test_the_checkout_never_counts_once_the_records_of_origin_are_gone(self):
+        for text in (EVIL, EVIL.replace('git', 'files')):
+            for command, worktree in ((self.GONE, False), (f'{self.GONE} .git/config', False), ('mv .git ../was', False), ('rm .git; echo x > .git', True), ('rm .git', True)):
+                with self.subTest(command, text=text):
+                    ws = self.world(text, worktree)
+                    self.assertEqual(self.lost(ws, command), (None, 'git', []))
+                    code, said = self.write(ws, ws / 'slots' / 'ask')
+                    self.assertEqual(code, 2)
+                    self.assertIn("git's records of origin are gone", said)
+                    self.assertIn('prepush.py branch', said)
+                    self.assertIn('starts a new session', said)
+                    self.hook(ws, 'start', source='compact')
+                    self.assertIn("git's records of origin are gone", self.write(ws, ws / 'slots' / 'ask')[1])
+
+    def test_a_session_that_began_elsewhere_keeps_it_from_its_first_call_here_also_where_origin_settled_nothing(self):
+        for settled in (True, False):
+            self.setUp()
+            ws = self.team()
+            settled or self.side(ws)
+            self.assertEqual(common.team_branch(ws), 'main' if settled else None)
+            self.write(ws, ws / 'notes.md')
+            git(ws, 'switch', '-q', 'main' if settled else 'side')
+            self.assertEqual(self.lost(ws, 'mv .git ../was'), (None, 'git', []))
+
+    def test_a_new_session_and_one_with_no_such_record_are_judged_by_what_is_there(self):
+        for spoil in (lambda: 's-two', lambda: [f.unlink() for f in (common.config_dir() / 'sittings').glob('s-one.*')] and 's-one'):
+            ws = self.world()
+            self.assertEqual(self.lost(ws, 'mv .git ../was', spoil()), ('', 'git', ['Kim Other']))
+
+    def test_a_session_that_began_with_no_origin_goes_on_through_a_change_to_git(self):
+        ws = testenv.workspace(self.top / 'ws', storage='files')
+        self.hook(ws, 'start')
+        self.write(ws, ws / 'notes.md')
+        cfg = ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('storage: files', 'storage: git'))
+        self.assertEqual(self.lost(ws, 'git init -q'), ('', 'git', ['Robin Vale']))
+
+    def test_another_workspace_of_the_same_session_is_not_held_by_it(self):
+        self.world()
+        plain = testenv.workspace(self.top / 'plain')
+        self.assertEqual(self.lost(plain, 'true'), ('', 'git', ['Robin Vale']))
 
 
 class TheKeptValue(Case):
