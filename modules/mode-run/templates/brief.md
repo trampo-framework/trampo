@@ -56,6 +56,9 @@ The files to read before anything else: the item's session record, `modes/card.m
 - A script or note you or a helper writes with a file tool goes in `sessions/<item>/scripts/` and is committed with the
   record: the file tools are refused in a temporary folder, even where the shell may write. What a command prints, such
   as a test's log, the shell may write to the temporary folder.
+- To compare what two commands print, write each output to a file of its own in the temporary folder and compare the two
+  files. `diff <(a) <(b)` fails in the sandbox with `/dev/fd: Operation not permitted`.
+- In a check, never throw away a command's error text (`2>/dev/null`): a refusal then looks like an empty answer.
 - Fetch before reading. Delegate wide reads to a helper and keep only its digest.
 - Name a model and an effort for every helper you start: those under `run:` in `workspace.yaml`, or model `opus` and
   effort `medium` when it names none. A helper that is not told takes over yours.

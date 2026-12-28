@@ -14,7 +14,7 @@ The diagram answers: what can the assistant reach, what can only a person change
 flowchart TD
   subgraph session["Inside a session: the assistant acts here"]
     assistant["Assistant"]
-    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time or<br/>when it can't read its rules"]
+    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time, when it can't read<br/>its rules or when an important check fails"]
   end
   subgraph clone["The workspace repository on one machine"]
     control["Control files<br/>approvers, gates, grants, slots"]
@@ -68,6 +68,12 @@ Known limits.
 The hook reads a yes at the first try of the gated action, not when the yes arrives, and only then writes an `approve`
 line to the ledger with a hash of the message it read. An unanswered ask is a no.
 
+**One yes opens one gate for each subject.** The first gated act that uses a yes decides which gate. Another gate asks again, unless the yes names it by its
+full name. The same gate opens again on the same yes, also with another option or text: that is a limit. So is a lost record: when a ledger file
+can't be read, or its newest lines are gone before they were committed (`git stash`, `git reset --hard`), the same yes can open another gate. Whoever acts on
+the record later asks the same of its message; a record from before this rule counts as it did, while one that an older version
+still writes afterwards needs the words "validate" or "without QA" for those two gates. See "One yes opens one gate" in `core/protocols/gates.md`.
+
 ## What is gated
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
@@ -78,19 +84,23 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
   `.claude/workflows/`, `.claude/rules/`, `.claude/output-styles/` and `.claude/skills/`.
   They decide what the assistant may do, what every session is told, or what the runtime starts. A shell write that names
   one of the added files (`.mcp.json`, `.claude/rules/` and the like) also waits in a code repository, where the file tool writes it freely. These four instruction files anywhere else, such as in a code repository, are ordinary files, and a yes naming
-  one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file. `modes/` is
+  one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file, and the refusal
+  then names the short line to ask for. `modes/` is
   not on the list: working instructions are edited directly. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
-  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A control folder is named by its path with the slash (`slots/`,
+  files are named as `.claude/settings.json` and `.claude/settings.local.json`. A file in a control folder (`slots/`,
   `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,
-  `.claude/rules/`, `.claude/output-styles/`) or by the path of the file being changed. The folder's word alone
-  does not count. A skill is named as `skills/<name>`.
-  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to `slots/`, since
+  `.claude/rules/`, `.claude/output-styles/`) is named by its path (`slots/ask`), and the yes opens that one file. The folder's
+  name does not count. A skill is named as `skills/<name>`.
+  One command that copies a program out of `slots/` and edits only the copy can be refused as a change to that program, since
   the check can't tell which file a script writes. Copy it in a call of its own, then edit the copy: neither needs a yes.
   The refusal says so when the command holds such a `cp` and is no longer than 10,000 characters.
+  For the same reason a script whose text only names a control file, such as a note written from Python, is refused. When the whole
+  call is one Python script of at most 10,000 characters, the refusal says to write that text with the file tool. A script that changes one control file and compares a value with the path of
+  another counts as changing both: change the one with the file tool.
 - **Removing a control file or moving it away** waits for the same yes as writing it: with `rm`, `rmdir`, `unlink`, `mv`,
   `git rm` or `git mv`, by its name, with the folder that holds it (also as `.` inside it) or by a pattern that matches
-  it. Several need one command and one yes each. The same goes for `git clean -f`, `git reset --hard`,
+  it. Several need one command and one yes each, and a person takes a whole control folder away. The same goes for `git clean -f`, `git reset --hard`,
   `git restore`, `git stash` and a forced `git checkout` or `git switch` when git, asked with a dry run or a comparison, says that a
   control file would go. When several would go together, a person runs the command. A plain switch to another branch asks nothing.
 - **Outside the workspace, when the team turns it on.** With `outside: ask-first`, a file tool's write outside the
@@ -139,14 +149,21 @@ branch. When this clone does not hold that commit, the push is refused until it 
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
 
+While owner validation is on, a run's item moves past Owner review only on an approver's "Yes, validate <review>", or "Yes, validate <item>" when it has no review request. A merge made on the code host is recorded without it, and the record says so.
 A merge yes, and an owner's validation, name a commit only as "merge <review> at <head>" or "validate <review> at <head>", in the sentence with the yes.
 A merge yes is used once for each review it names. It counts as used by the message's hash or the reply's id, the gate
 and the review, in any letter case, so a copy of a used record opens no second merge because its time, session or
 approver was changed. The same words typed again are no new yes, whoever types them: the refused merge asks for other
 words, such as the full head commit. A yes is used up when the code host reports the merge done, not when it refuses or
-fails. A merge reads the ledger alone and never the transcript, so that it also runs on a machine without it. These
-still pass: a record written by hand, which a copy with an invented hash, with its hash removed or given another
-review's id is; a used record copied under the id of the line that records its use, which hides that use because the
+fails. Whoever acts on a recorded yes (a merge, an owner's validation, a close without QA, a gated slot call) reads it against the
+conversation it came from: a message a person typed with that text and time, which says yes to that subject and, for a merge or where the record
+carries a commit, names that act and commit. The conversation is looked for only in folders the runtime named to the workspace's hooks, whatever the environment
+of the command says. A session that runs the hook program itself with a payload it wrote can add a folder of its own, and this is not stopped. A record that points to a standing grant counts while that grant stands for the gate. On a machine without
+that conversation a record counts when it stands in the team's shared copy, so a merge also runs there. A record that somebody shared, or one
+on a shared folder (`storage: files`), whose conversation isn't on this machine is taken at its word; what was shared stands in the team's
+history. A record that does not count opens nothing, and the refusal says why and asks for the yes again. Taking a ledger file away is not
+seen, and with it goes the mark that a yes was used. These
+still pass: a used record copied under the id of the line that records its use, which hides that use because the
 first of two lines with one id counts; a copy of a record whose use this clone has not received; one message for a review
 written in two ways that differ in more than letter case, such as `#R1` and `R1`, on a code host that takes both; and
 two merges of one review started at the same moment, which both reach the code host. What stands before the first is the gate hook, which keeps a session from
@@ -173,7 +190,8 @@ since the history does not say which side was the team's.
 The gate hook also refuses a session's write to: the declared name and working areas in the machine's config
 folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts (the one the
 hook was handed, and the runtime's transcript folder), the pin that ties a sitting to its transcript, and git's
-installed hooks. A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`,
+installed hooks. A word such as `install` in the plain quoted message of a `git commit -m` that names the ledger is not read as a
+program that writes it, in one command of the Bash tool. A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`,
 `~`, a `file://` URL) before any of these checks.
 
 ## Standing grants
@@ -286,7 +304,9 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
   search on a line with more than 16 folders or 1000 commands to judge. A refusal of a search is lifted for one shape only,
   matched whole: one `grep`, `egrep` or `fgrep` with literal words, after nothing, after `cd <existing folder> &&` or after
   `cd "$(git rev-parse --show-toplevel)" &&` spelled exactly so, then nothing
-  or `head`, `tail`, `wc`, `sort` or `uniq`, with no redirect but `2>/dev/null` and `2>&1`. For the second `cd` the check
+  or `head`, `tail`, `wc`, `sort`, `uniq`, `cut` or `grep`, none with a file of its own, with no redirect but `2>/dev/null` and
+  `2>&1`. An `echo` of plain or quoted words with nothing for the shell to work out may stand before or after it. The refusal of a
+  search with an `--include` says when one counts. For the second `cd` the check
   asks git itself for the top folder, waits at most 2 seconds, and never runs text from the line; with no answer, as
   outside a repository, the search stays refused. One pair of brackets around the whole line, `(cd <folder> && <search>)`,
   changes nothing: it is judged as the line inside. After the `cd`, it runs when no
@@ -359,7 +379,8 @@ whole list is in `core/protocols/gates.md`, "Merging under a grant".
     folder for the shell and not for the check.
 - A false refusal the check keeps: text that only names a secret file, such as a grep pattern for the runtime's
   settings file or a script that mentions it, is refused as a read, since the check cannot tell that text from a real
-  read. The same holds for a text with a line that would list the environment, such as `set` alone on a line of a page or a
+  read. In the quoted pattern of `git grep`, `grep`, `egrep` or `fgrep`, a name right before the escaped dot, as in `'process\.env'`,
+  makes it a word in code and no file, when every path of the search is a plain name with no pattern, brace, `~` or variable. The same holds for a text with a line that would list the environment, such as `set` alone on a line of a page or a
   script. It does tell two calls: Trampo's own check of a yes, described above, and a note, which is
   the body of a closed heredoc with a quoted delimiter of letters, digits and `_`. The whole call must be the Bash tool's and have one of these forms (new):
   - `cat` or `tee` with the note, and besides it only `cd`, `cat`, `tee`, `mkdir`, `echo`, `ls` and `true`, joined by `;`,
@@ -477,6 +498,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   file it is, such as `echo x > "$DIR/CLAUDE.md"`; the pre-push check still refuses its commit. After a `cd` whose path has
   4,096 characters or more and stays long without its `./` and `sub/..`, such a write is refused by the file's name. A file
   one of them imports or links to, other than `constitution.md`, changes with no yes: a reviewer reads those.
+- A path in a command is also read in its short spelling: slashes in a row, `/./`, `x/../`, a path through a link, and other letter case on a
+  disk that ignores it. A gated command of the team in other letter case isn't matched there, unless its pattern says so.
 - A control file can still be removed without a yes by a plain `git switch` or `git checkout` to a commit that lacks it (it stays
   in the branch that was left), by the git forms the check does not read (`git merge`, `git pull`, `git rebase`, `git reset --keep`,
   `git stash pop`, `git checkout --no-overlay` and the others in `core/protocols/gates.md`),
@@ -485,34 +508,42 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   The pre-push check refuses the commit that shares the removal. A file that was never committed has no such backstop, and
   neither have three gaps: the whole workspace
   folder by its name, a control file by the real path of a linked folder outside the workspace, and a damaged file under `.trampo/state/`.
-- A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with two exceptions. A gate
-  refuses commands and writes while a file it relies on is there and can't be read, or the known workspace's `workspace.yaml` or folder is gone:
-  the refusal names it, and a person sets it right in their own terminal (`core/protocols/gates.md`, "How the checks behave"). And a gate
-  that ran out of time refuses, since it checked nothing. The gate hook has 15 seconds. After 13.5, counted from when Python has
+- Every hook lets the call through when it cannot tell, with four exceptions in the gate, for a shell command or a write. It refuses while a file it
+  relies on is there and can't be read, or the known workspace's `workspace.yaml` or folder is gone: the refusal names it, and a person sets it right in
+  their own terminal (`core/protocols/gates.md`, "How the checks behave"). It refuses when its check for secrets, the ledger, control files or a gated action fails
+  with an error, or when it fails as a whole (new, stricter than the proven practice); when it ran out of time, since it checked nothing; and when it finds a session's own record in a state no hook leaves it in. The gate hook has 15 seconds. After 13.5, counted from when Python has
   started, it refuses the call with one line that says to run it again, and lets only `Read` and `Grep` through, whose output is then not
   checked for secrets. The end of the turn tells the person once how many calls this met. A large ledger is searched only for the lines a check needs. What can still
   reach the limit: a command of a megabyte or more, a slow pattern of the team's own under `gated_commands`, a very large
   transcript, a ledger of several GB, very many ledgers or approvals, a pipe in place of a git ref, and slow git.
+  A session's own record in the machine's config folder (`sittings/`, `pinned/`, `bound/`) that is over 64 KB or no plain file refuses shell commands and
+  writes at once, until a person takes it away.
   When every call of a session ends like this, a person finds the cause with the command the refusal ends with, and removes it in a terminal
   of their own, or starts a new session.
   What stays open: whoever can stop the waiting process runs the call unchecked. And on a machine so slow that Python needs over a second to start, the runtime can end the hook first, and the call runs unchecked.
-  Inside the gate, each check runs on its own: one that throws is skipped, and the checks after it still run and may
-  refuse. The skip is logged by name in the workspace's `.trampo/state/hook-log.jsonl` when the call is in a workspace
-  the hook can find; outside one, nothing is logged.
+  Inside the gate, each check runs on its own: when one throws, the checks after it still run and may refuse. Any check but the ones named above that throws lets the call through. The failure is logged by
+  name in the workspace's `.trampo/state/hook-log.jsonl`, the end of the turn tells the person once in a session, outside a workspace too, and the health check lists it for 7 days.
+  What stays open: a gate that can't start at all (`hooks.py` or `intime.py` broken, a Python before 3.11) checks nothing, a session whose `needs-you` hook is broken too is told only by the refusals, and
+  with a full disk nothing is counted. When the count can't be written any more, the person is told at each turn, and the text says so. A git call that fails while
+  the check looks for control files a git command would take away counts as an answer, not as a failure. Two failures are no fault of Trampo and refuse nothing: a folder that can't be read while the workspace is looked up, and a `workspace.yaml` that can't be read
+  as settings. The call then goes through the checks that need neither.
   The one check that refuses when unsure is git's pre-push hook, which has no limit: git sends nothing before it answers.
 - The check at the end of a turn for unshared work ends by itself after 15 seconds, or after 18 when a step can't be interrupted,
   before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
   turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in that log. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`.
-- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, each with its
-  own settings and records, so a second file adds refusals and removes none. What stays open:
-  - A session that moves to an unrelated folder with a `workspace.yaml` answers to that file, as between two workspaces
-    side by side. The gated commands of the workspace it left are not asked there.
+- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, to every workspace a path in
+  the command lies in, and for its gated commands to those the session ran in before. Each has its
+  own settings, approvers and records, so a second file adds refusals and removes none. What stays open:
+  - A path that a script or a program puts together, or that the shell builds from a variable set in the same command, a pattern or
+    braces, isn't seen.
+  - Of the workspaces a session ran in and a call doesn't touch, only the first 5 are asked.
+  - After a workspace's folder was moved or removed, a session that goes on in an older workspace is judged by that one's rules.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
-  - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
-    read of a file of several GB cannot be stopped midway, so a few of them can use up the hook's whole time, and the gate then refuses.
-  - Beside another file, a `workspace.yaml` over 64 KB is passed over. The health check warns of it.
+  - Each workspace gets a share of the time. When one has given no answer at the end, a command or a write is refused, so a very large
+    transcript or a slow pattern in one of them stops the call for all.
+  - Another tool's `workspace.yaml` that is broken or over 64 KB is passed over. A workspace's own refuses commands and writes.
 - The transcript and the records a yes is read from are ordinary files on the machine, and so is git's hook file.
   The guard on them is a hook that reads commands, so it can be passed the same way.
 - A no typed while a call is running is seen only once the runtime delivers it, when that call ends. It does not stop
@@ -528,7 +559,6 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
     language that pushes;
   - a push from another clone of the workspace, where no session has run, or one told of a copy of its git folder from
     anywhere but the workspace's top folder;
-  - a call from outside the workspace that names it with `git -C`;
   - a hook file made not executable;
   - a change on the remote's side: a remote that is a folder on this machine or a host the account can log in to
     (a fetch or a ref written there, `git receive-pack` run by hand), a bundle fetched there, and the code host's own page

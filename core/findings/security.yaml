@@ -1,6 +1,6 @@
 # The security setup: a code team's scanner findings, decided by a findings agent. Setup writes it, or a person copies
-# it, to findings/security.yaml in the workspace, a control file: it changes on an approver's yes naming findings/ or
-# the file.
+# it, to findings/security.yaml in the workspace, a control file: it changes on an approver's yes naming the file
+# (findings/security.yaml).
 #
 # Each source the findings slot lists goes under one class. A source under none is unmapped: counted, never touched,
 # and told to a person once until it is classed.

@@ -21,6 +21,7 @@ SCRIPT = PART / 'scripts/sessions.py'
 sys.path[:0] = [str(HERE), str(SCRIPT.parent)]
 import testenv  # noqa: E402
 import common  # noqa: E402
+import hooks  # noqa: E402
 import sessions  # noqa: E402
 from untrusted import DATA  # noqa: E402
 
@@ -486,7 +487,7 @@ class Workers(Workspace):
         f = self.bound('', '', name='b' * 24, text='not json')
         self.assertNotIn('claude --resume', self.said())
         f.unlink()
-        (self.ws / '.trampo/state/proof').mkdir(parents=True)
+        (self.ws / '.trampo/state/proof').mkdir(parents=True, exist_ok=True)
         (self.ws / '.trampo/state/proof/workers').symlink_to(self.top)
         text = self.said()
         self.assertNotIn('claude --resume', text)
@@ -1177,6 +1178,154 @@ class Asks(Workspace):
         self.assertEqual(len(self.ids('--told', self.RECORD)), 8000)
         self.assertLess(time.monotonic() - began, 4, 'under 1 second is the aim, and a busy machine takes longer')
         self.assertEqual(state(), before)
+
+
+K1, K2, K3 = 'ask-00000001', 'ask-00000002', 'say-00000003'
+
+
+class Watched(Workspace):
+    STAMP = '20261227T0900'
+    RECORD = 'sessions/coordinator/session.md'
+    listed = Asks.listed
+    ask = Asks.ask
+
+    def signed(self, session, subject='billing-epic', items=None, text=None):
+        items = {K1: 'a key'} if items is None else items
+        return self.put(f'.trampo/state/proof/asks/{session}', text or json.dumps({'subject': subject, 'told': list(items), 'items': items}))
+
+    def watch(self, *args, hours=0, during=None):
+        out, held = io.StringIO(), [mock.patch.object(sessions, k, v) for k, v in (('POLL_SECONDS', .01), ('WATCH_SECONDS', hours * 3600))]
+        held += [mock.patch.object(sessions.time, 'sleep', lambda s, real=time.sleep: (during if s == .01 else real)(s))] if during else []
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(out):
+            for each in held:
+                stack.enter_context(each)
+            self.code = sessions.main(['watch', '--ws', str(self.ws), *args])
+        return out.getvalue()
+
+    def marks(self):
+        return sorted(f.name for f in (self.ws / '.trampo/state/proof/asks').glob('.watch-*'))
+
+    def test_a_new_ask_of_one_of_two_controllers_ends_the_watch_and_the_next_waits_for_another(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.opened(B, 'export-epic', 'run')
+        self.signed(A)
+        text = self.watch('--seen', K1, hours=1, during=lambda _: self.signed(B, 'export-epic', {K2: 'which list "now"', K3: 'approve 7'}))
+        self.assertIn(f'export-epic (run), session {B[:8]}: {K2} "which list \'now\'"; {K3} "approve 7"\n', text)
+        self.assertNotIn('billing-epic', text)
+        self.assertIn(DATA, text.splitlines()[0])
+        self.assertIn(f' --seen {K1},{K2},{K3}\n', text)
+        self.assertEqual((self.code, self.marks()), (0, []))
+        self.assertTrue(self.watch('--seen', f'{K1},{K2},{K3}').startswith('watch: 0 with a new ask'))
+        self.assertIn('billing-epic', self.watch())
+
+    def test_a_sign_with_any_time_is_seen_and_a_key_no_sign_holds_leaves_the_line(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.opened(B, 'export-epic', 'run')
+        os.utime(self.signed(A), (time.time() + 9 * 3600,) * 2)
+        os.utime(self.signed(B, 'export-epic', {K2: 'late'}), (5, 5))
+        text = self.watch('--seen', f'{K1},ask-0000000f')
+        self.assertIn(f'{K2} "late"', text)
+        self.assertIn(f' --seen {K1},{K2}\n', text)
+
+    def test_a_sign_that_comes_while_the_watch_ends_is_left_for_the_next(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.opened(B, 'export-epic', 'run')
+        self.signed(A)
+        real, calls = sessions.signs, []
+
+        def signs(*args):
+            found = real(*args)
+            calls.append(args)
+            self.signed(B, 'export-epic', {K2: 'just now'})
+            return found
+        with mock.patch.object(sessions, 'signs', signs):
+            text = self.watch()
+        self.assertGreater(len(calls), 1)
+        self.assertNotIn('just now', text)
+        self.assertIn(f' --seen {K1}\n', text)
+
+    def test_a_turn_of_a_controller_reaches_the_watch_once(self):
+        self.opened(A, 'billing-epic', 'run', self.ask('type: approve 7'))
+        turn = {'cwd': str(self.ws), 'session_id': A, 'last_assistant_message': '**Needs you:** approve 7'}
+        self.assertIsNone(hooks.needs_you(turn))
+        text = self.watch()
+        self.assertRegex(text, rf'billing-epic \(run\), session {A[:8]}: {self.listed().splitlines()[2][:12]} "type: approve 7"')
+        self.assertIsNone(hooks.needs_you(turn))
+        self.assertIn('watch: 0 ', self.watch('--seen', re.search(r'--seen (\S+)', text)[1]))
+
+    def test_a_worker_an_unknown_session_and_a_damaged_sign_are_not_shown(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.marked(A, 'W-31')
+        self.signed(A)
+        self.signed(C)
+        self.signed('not-an-id')
+        self.opened(D, 'export-epic', 'run')
+        for text in ('{', '[]', '{"items": [1]}', '{"items": {"ask-1 --ws /": "x"}, "subject": "x"}', '{"items": {"ask-00000001": "x"}}', 'x' * 70000):
+            self.signed(D, text=text)
+            self.assertIn('watch: 0 ', self.watch(), text[:30])
+        self.signed(D, 'x"\nexport-epic', {K1: 'y"\nz\x1b'})
+        text = self.watch()
+        self.assertRegex(text, r'\n\[unsafe name \w{8}\] \(run\), session \w{8}: ask-00000001 "y\' z"\n')
+        with mock.patch.object(sessions.Look, '__init__', lambda look, *_: look.__dict__.update(unread=['the marks of workers'], marks={})):
+            self.assertIn('watch: 0 ', self.watch())
+
+    def test_a_sign_is_no_ask_in_either_list(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.signed(A)
+        self.assertIn('asks: 0 open', self.listed())
+        self.assertIn('waits on: nothing recorded', self.said())
+
+    def test_the_asks_list_of_a_coordinator_says_whether_a_watch_runs(self):
+        self.opened(A, 'billing-epic', 'run')
+        self.signed(A, items={K1: 'a key', K3: 'approve 7'})
+        self.put(self.RECORD, '## Log\n\n- nothing\n')
+        told = ('--told', self.RECORD)
+        self.assertRegex(self.listed(*told), r'\nNo watch runs\. Start one in the background: python3 .* watch --ws .* --seen ask-00000001\n$')
+        self.assertNotIn('watch', self.listed())
+        folder, seen = self.ws / '.trampo/state/proof/asks', []
+
+        def during(_):
+            seen.append(self.listed(*told).splitlines()[-1])
+            self.signed(A, items={K2: 'a list'})
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        (folder / f'.watch-{gone.pid}').write_text('')
+        self.assertIn('No watch runs', self.listed(*told))
+        (folder / f'.watch-{os.getppid()}').write_text('')
+        self.watch('--seen', f'{K1},{K3}', hours=1, during=during)
+        self.assertEqual(seen, ['A watch runs.'])
+        self.assertEqual(self.marks(), [f'.watch-{os.getppid()}'], 'another watch that runs keeps its mark')
+        os.utime(folder / f'.watch-{os.getppid()}', (time.time() - 60,) * 2)
+        self.assertIn('No watch runs', self.listed(*told))
+
+    def test_a_watch_that_cannot_leave_its_mark_or_loses_it_says_so(self):
+        text = self.watch(hours=1, during=lambda _: [f.unlink() for f in (self.ws / '.trampo/state/proof/asks').glob('.watch-*')])
+        self.assertIn('the watch ended', text)
+        self.assertEqual(self.code, 1)
+        (self.ws / '.trampo/state/proof/asks').rmdir()
+        self.put('.trampo/state/proof/asks', 'not a folder')
+        self.assertIn('no watch: ', self.watch())
+        self.assertEqual(self.code, 1)
+
+    def test_the_watch_ends_when_a_process_above_its_shell_is_gone(self):
+        code = (f'import sys; sys.path[:0] = [{str(HERE)!r}, {str(SCRIPT.parent)!r}]; import sessions; sessions.POLL_SECONDS = .1; '
+                f'sessions.main(["watch", "--ws", {str(self.ws)!r}])')
+        inner = f'{shlex.join([sys.executable, "-B", "-c", code])}; true'
+        session = subprocess.Popen(['sh', '-c', f'{shlex.join(["sh", "-c", inner])}; true'])
+        self.addCleanup(session.wait)
+        self.addCleanup(session.kill)
+
+        def until(wanted):
+            ends = time.monotonic() + 20
+            while bool(self.marks()) != wanted and time.monotonic() < ends:
+                time.sleep(.05)
+            self.assertEqual(bool(self.marks()), wanted)
+        until(True)
+        time.sleep(1)
+        self.assertTrue(self.marks())
+        session.kill()
+        session.wait()
+        until(False)
 
 
 class ReadOnly(Workspace):

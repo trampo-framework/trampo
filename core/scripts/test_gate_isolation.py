@@ -20,7 +20,7 @@ import hooks  # noqa: E402
 import shellread  # noqa: E402
 from test_approval import GATES, SEND, Case  # noqa: E402
 
-BEFORE_GATED = ('basis_why', 'secret_why', 'read_only_why', 'declared_why', 'note_origin', 'filed', 'gated', 'mark_worker', 'worker_reach_why',
+BEFORE_GATED = ('basis_why', 'secret_why', 'own_record_why', 'read_only_why', 'declared_why', 'note_origin', 'filed', 'gated', 'mark_worker', 'worker_reach_why',
                 'agent_launch_why', 'records_why', 'ledger_why', 'transcripts_why', 'stub_why', 'spawn_why', 'control_why', 'team_copy_why',
                 'journal_why', 'adopt_why', 'skip_close_why', 'review_yes_why', 'push_skips')
 SHELLREAD = ('push_bypass', 'piped_push')
@@ -59,10 +59,6 @@ class OneCheckBreaks(Case):
         self.assertEqual(skipped, [{'ts': skipped[0]['ts'], 'hook': 'gate', 'skipped': 'control_why', 'error': 'RuntimeError'}])
         self.assertNotIn('deliver', json.dumps(skipped))
 
-    def test_a_call_nothing_refuses_still_passes_when_a_check_raises(self):
-        with mock.patch.object(hooks, 'records_why', boom):
-            self.assertIsNone(self.bash('ls sessions'))
-
     def test_the_first_refusal_is_the_one_returned(self):
         with mock.patch.object(hooks, 'control_why', boom):
             why = self.bash('echo y > slots/evil; ' + SEND)
@@ -88,7 +84,7 @@ class TheTestListsEveryCheck(unittest.TestCase):
         names = re.findall(r"\(\s*'(\w+)',\s*lambda", order)
         names += re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)
         before = {n for n in names if order.index(f"'{n}'") < order.index("'gated_why'")}
-        before -= {'unreadable', 'above', 'lookup'}
+        before -= {'unreadable', 'above', 'lookup', 'answer_of', 'named', 'sitting', 'judges'}
         self.assertEqual(before - set(BEFORE_GATED) - set(SHELLREAD), set())
 
 

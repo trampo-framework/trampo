@@ -20,7 +20,7 @@ listed as new in `decisions.md`.
 ## A hook is a check, a backstop is the control
 
 A hook stops an assistant that lost track of a rule. It does not stop a determined one, and it lets a call through
-when it cannot tell. Only a gate that ran out of time refuses, and the call can be run again. The control for each gated action is outside the hook, and the team names it.
+when it cannot tell. Only a gate that ran out of time, or whose check for secrets, the ledger, control files or a gated action failed, refuses. The control for each gated action is outside the hook, and the team names it.
 
 ## Plain files first
 

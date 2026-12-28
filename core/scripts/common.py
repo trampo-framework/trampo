@@ -213,15 +213,13 @@ def sitting_workspace(session, ws=None):
     name = re.sub(r'[^\w-]', '', str(session or ''))
     if not name:
         return None
-    store = config_dir() / 'sittings' / name
-    try:
-        known = plain_text(store).strip()
-    except OSError:
-        known = ''
+    known = seen_in(name)
     if ws is None:
-        return Path(known) if known and (Path(known) / 'workspace.yaml').exists() else None
-    if known != str(ws):
-        write_record(store, str(ws), 0o666)
+        return next((w for w in known if os.path.exists(w / 'workspace.yaml')), None)
+    if Path(ws) not in known and not another_tools(ws):
+        # the first stays, so that a folder this sitting made takes the place of none
+        store = config_dir() / 'sittings' / (f'{name}.also' if known else name)
+        write_record(store, '\n'.join(map(str, [*known[1:], ws])), 0o666)
     return Path(ws)
 
 
@@ -239,6 +237,36 @@ def ruled_by_origin(ws, name=None):
     if sid and name and held.get(key) != name and not (key in held and name == NOT_SETTLED):
         write_record(store, json.dumps({**held, key: name}), 0o666)
     return held.get(key)
+
+
+def seen_in(session):
+    name = re.sub(r'[^\w-]', '', str(session or '')) or 'none'
+    first, later = (machine_record(f'sittings/{f}').split('\n') for f in (name, f'{name}.also'))
+    return [Path(line) for line in (first[0].strip(), *later) if os.path.isabs(line)]
+
+
+def another_tools(ws):
+    # another tool, or a session, can put a file of this name anywhere
+    return os.access(ws, os.X_OK) and not any(os.path.lexists(Path(ws) / own) for own in ('constitution.md', 'telemetry/events'))
+
+
+BETWEEN_PATHS = r'''[\s;&|<>"'=()`,]+'''
+SHELL_WORD = r'''(?:"[^"]*"|'[^']*'|\\.|[^\s;&|<>"'=()`\\])+'''
+
+
+def workspaces_named(text, folders):
+    # each word as a path, whatever the shell does with it: one too many only adds a judge
+    found, seen = {}, {str(d) for d in (Path(folders[0]), *Path(folders[0]).parents)}
+    for word in {w for t in (text, os.path.expandvars(text)) for w in (*re.split(BETWEEN_PATHS, t), *(re.sub(r'''\\(.)|["']''', r'\1', w) for w in re.findall(SHELL_WORD, t)))}:
+        word = os.path.expanduser(word) if len(word) < 4096 and '\0' not in word else '.'
+        paths = {os.path.normpath(os.path.join(f, word)) for f in (folders[:1] if os.path.isabs(word) else folders)} - seen
+        for d in (way for path in paths for way in (path, os.path.realpath(path))):
+            while d not in seen:
+                seen.add(d)
+                if os.path.lexists(os.path.join(d, 'workspace.yaml')):
+                    found.setdefault(folder_id(d), Path(d))
+                d = os.path.dirname(d)
+    return list(found.values())
 
 
 def closed(path, folder=False, boxed=False):
@@ -264,11 +292,17 @@ def bad_settings(ws, boxed=False):
         return 'it is gone' if isinstance(e, FileNotFoundError) else None if boxed else f"it can't be read as settings ({type(e).__name__})"
 
 
-def unreadable_basis(session, cwd, path=None, boxed=False):
+def stood_before(ws, moment):
+    # a link, a copy and a file moved in all carry a later change time, which no program can set back
+    held = [os.lstat(Path(ws) / own) for own in ('workspace.yaml', 'constitution.md') if os.path.lexists(Path(ws) / own)]
+    return len(held) == 2 and all(stat.S_ISREG(f.st_mode) and f.st_ctime < moment for f in held)
+
+
+def unreadable_basis(session, cwd, path=None, boxed=False, named=()):
     # (what the checks rely on and can't read, what is wrong with it), or None
     top, here = config_dir(), Path(os.path.realpath(cwd))
     record = top / 'sittings' / (re.sub(r'[^\w-]', '', str(session or '')) or 'none')
-    for f in (top, record.parent, top / 'bound', record, record.with_name(f'{record.name}.origin')):
+    for f in (top, record.parent, top / 'bound', *(record.with_name(record.name + more) for more in ('', '.origin', '.also'))):
         if said := closed(f, f.parent != record.parent, boxed):
             return f, said
     known = plain_text(record, 'replace').split('\n')[0].strip() if os.path.isfile(record) and not (boxed and closed(record)) else None
@@ -277,12 +311,16 @@ def unreadable_basis(session, cwd, path=None, boxed=False):
     bound = [b.get('workspace') for b in map(read_binding, binding_files()) if b and Path(str(b.get('worktree'))) in (here, *here.parents)]
     ways = [Path(way) for start in (cwd, path) if start for way in (start, os.path.realpath(start))]
     roots = [d for way in ways for d in (way, *way.parents) if os.path.lexists(d / 'workspace.yaml')]
-    roots += [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    first, *later = seen_in(session) or [None]
+    inside = [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    roots = [*roots, *named, *inside, *([first] if first else []), *(w for w in later if os.path.lexists(w / 'workspace.yaml') or os.path.lexists(w) and not os.access(w, os.X_OK))]
     for ws in dict.fromkeys(roots):
         if not os.path.lexists(ws):
+            began = min((os.stat(f).st_mtime for f in (record, top / 'pinned' / record.name) if os.path.exists(f)), default=0)
+            if ws == first and any(stood_before(d, began) for d in (here, *here.parents)):
+                continue
             return ws, 'the folder is gone'
-        # another tool, or a session, can put a file of this name anywhere
-        if os.access(ws, os.X_OK) and not any(os.path.lexists(ws / own) for own in ('constitution.md', 'telemetry/events')):
+        if another_tools(ws) and ws not in (first, *later):
             continue
         for rel in ('workspace.yaml', 'slots', '.trampo/state/ask', 'memory/shared/grants.md'):
             if said := bad_settings(ws, boxed) if rel == 'workspace.yaml' else closed(ws / rel, not rel.endswith('.md'), boxed):
@@ -296,10 +334,10 @@ def pin_transcript(session, path, replace=False):
     if not name or not isinstance(path, str) or not os.path.isabs(path) or not path.endswith('.jsonl'):
         return
     store = config_dir() / 'pinned' / name
-    try:
-        held = plain_text(store)
-    except OSError:
-        held = None
+    # the gate refuses on it until a person has looked, so it stays
+    if no_record(store):
+        return
+    held = machine_record(f'pinned/{name}')
     if held == path or (held and not replace and os.path.isfile(held)):
         return
     write_record(store, path, 0o666)
@@ -356,7 +394,7 @@ def pinned_file(session):
     if len(found) != 1:
         return None
     try:
-        f = Path(plain_text(config_dir() / 'pinned' / found[0]).strip())
+        f = Path(machine_record(f'pinned/{found[0]}').strip())
         return f if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None
@@ -831,11 +869,7 @@ def config_dir():
 
 
 def areas():
-    try:
-        lines = plain_text(config_dir() / 'areas').splitlines()
-    except OSError:
-        return []
-    return [l.strip() for l in lines if os.path.isabs(l.strip())]
+    return [l.strip() for l in machine_record('areas').splitlines() if os.path.isabs(l.strip())]
 
 
 def identity(ws):
@@ -844,11 +878,7 @@ def identity(ws):
     name = os.environ.get('TRAMPO_USER', '').strip()
     if name:
         return name
-    try:
-        lines = plain_text(config_dir() / 'user').splitlines()
-    except OSError:
-        return ''
-    return next((l.strip() for l in lines if l.strip()), '')
+    return next((l.strip() for l in machine_record('user').splitlines() if l.strip()), '')
 
 
 def is_approver(ws, name, cfg=None):
@@ -893,12 +923,49 @@ def open_plain(path):
     raise OSError(errno.EINVAL, 'it is not a plain file', str(path))
 
 
-def plain_text(path, errors='strict'):
-    with io.TextIOWrapper(open_plain(path), encoding='utf-8', errors=errors) as fh:
+def plain_text(path, errors='strict', cap=None):
+    with open_plain(path) as fh:
+        data = fh.read() if cap is None else fh.read(cap + 1)
+    if cap is not None and len(data) > cap:
+        raise OSError(errno.EFBIG, 'it is larger than such a record can be', str(path))
+    with io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors=errors) as fh:
         return fh.read()
 
 
 RECORD_CAP = 65536
+
+
+def machine_record(name):
+    # a person may keep one behind a link, which read_record would not follow
+    try:
+        return plain_text(config_dir() / name, cap=RECORD_CAP)
+    except (OSError, ValueError):
+        return ''
+
+
+def no_record(path):
+    # one that can't be looked at is not judged here: a missing one is ordinary
+    try:
+        f = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    return not stat.S_ISREG(f.st_mode) or f.st_size > RECORD_CAP
+
+
+def binding_name(tree):
+    return hashlib.sha256(str(tree).encode('utf-8', 'surrogatepass')).hexdigest()[:24]
+
+
+def own_no_record(session, cwd):
+    name = re.sub(r'[^\w-]', '', str(session or ''))
+    for f in (config_dir() / kind for kind in (f'sittings/{name}', f'pinned/{name}', f'sittings/{name}.also') if name):
+        if no_record(f):
+            return f
+    here = Path(os.path.realpath(cwd))
+    # a bad one for the root or the home folder would else stop every session of the machine
+    top = next((d for d in (here, *here.parents) if os.path.lexists(d / '.git')), None)
+    f = top and config_dir() / 'bound' / binding_name(top)
+    return f if f and no_record(f) else None
 
 
 def read_record(path, cap=None):
@@ -1289,12 +1356,42 @@ def afterwards(write):
     write() if LATER is None else LATER.append(write)
 
 
+# whose turn a failed check is told at the end of
+SITTING = None
+
+
+def failures(add=None):
+    # kept in the machine's folder, so that a failure outside a workspace is told too
+    name = re.sub(r'[^\w-]', '', str(SITTING or ''))
+    try:
+        held = json.loads(machine_record(f'failed/{name}') or '{}')
+        held = {k: v for k, v in held.items() if isinstance(v, int)}
+    except (ValueError, AttributeError):
+        held = {}
+    # 0 stands for told, and it stays
+    return held, bool(name and add) and write_record(config_dir() / 'failed' / name, json.dumps({**held, **add(held)}), 0o666)
+
+
+def failures_told():
+    held, kept = failures(lambda held: dict.fromkeys(held, 0))
+    new = {k: n for k, n in held.items() if n}
+    after = 'It is not told again in this session.' if kept else f"It is told again at each turn, since {config_dir() / 'failed'} can't be written."
+    return new and ('A check of Trampo failed with an error: ' + ', '.join(f'{shown(k, 60)}, {n} time{"s" * (n != 1)}' for k, n in new.items())
+                    + '. That is a fault of Trampo: /trampo:report-issue writes it up. Where it was one of the checks for secrets, the ledger, control '
+                      'files or a gated action, the call was refused, and any other call ran without that check. ' + after)
+
+
 def hook_log(ws, row):
     if LOGGED is not None:
         check = (str(ws), row.get('hook'), row.get('skipped'))
         if check in LOGGED:
             return
         LOGGED.add(check)
+    failed = row.get('error') not in (None, 'OutOfTime') and (row['skipped'] if row.get('hook') == 'gate' and row.get('skipped') else row.get('hook'))
+    if failed:
+        afterwards(lambda: failures(lambda held: {failed: held.get(failed, 0) + (held.get(failed) != 0)}))
+    if not ws:
+        return
     line = json.dumps({'ts': datetime.now(timezone.utc).strftime(TS), **row}) + '\n'
     afterwards(lambda: log_line(state_dir(ws) / 'hook-log.jsonl', line.encode('utf-8')))
 

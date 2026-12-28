@@ -24,6 +24,9 @@
                                                 call that claims its work area sends nothing out (outward.py)
   run.py --ws W --run R confirm ITEM            the close-out checklist, read from the item's own records, and whether
                                                 the item's own change is still the one the last QA pass saw
+  run.py --ws W --run R validate NAME           say whether an approver's yes for an item at Owner review is on record: NAME is its
+                                                review request, or the item itself when it has none, and the yes is
+                                                "Yes, validate NAME"
   run.py --ws W --run R merge ITEM              merge an item at Ready for release on an approver's typed yes, or without one
                                                 under a grant for this run once all its proof is there (merge_grant.py)
   run.py --ws W --run R follow                  move each tracker item to the state its last phase earns,
@@ -64,7 +67,9 @@ clock stamps every line.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
-Review request or later opens its why with a cause token (ci: review: qa: po: reopen: ext: scope:).
+Review request or later opens its why with a cause token (ci: review: qa: po: reopen: ext: scope:). While the owner
+validation gate is on, a move to Ready for release, Merged, Released or Done, from any phase, needs the owner's yes. A merge
+that already happened on the code host is recorded by state without it, and the reason says that it is missing.
 """
 import argparse
 import collections
@@ -110,14 +115,18 @@ LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build',
 WORKED = LADDER[:LADDER.index('Ready')]
 # where an item stands on its posted proof until a person merges it
 PROVEN = LADDER[LADDER.index('Ready'):LADDER.index('Merged')]
+PAST_OWNER = LADDER[LADDER.index('Owner review') + 1:]
 OFF_LADDER = ('parked', 'Open', 'Abandoned')
 BACK_TO, BACK_FROM = ('Coding', 'Local checks'), LADDER.index('Review request')
 CAUSE = re.compile(r'^(ci|review|qa|po|reopen|ext|scope):')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
 REG_CAP, LOG_CAP = 400, 200
 CELLS = ('missing', 'items', 'owner', 'resume')
+NO_ROW = ('item', '---')
 LEDGER_CELLS = ('title', 'needs', 'worker', 'branch', 'review', 'next')
 ROW = re.compile(r'^\| (\d+) \| ')
+# beside the table, whose cells older versions read too
+SINCE = re.compile(r'(?m)^<!-- (\S+): a yes counts when it was typed after (\S+) -->$')
 MOVE = re.compile(r'^(\S+) (\S+) (?>(.+?) -> )(.+?)  (.*)$')
 # `follow` moves no tracker item to these: they are a person's to set
 PERSONS = ('Merged', 'Released', 'Done')
@@ -159,6 +168,10 @@ def stamp(day=False):
     return datetime.now(timezone.utc).strftime('%Y-%m-%d' if day else '%Y-%m-%dT%H:%MZ')
 
 
+def exact_stamp():
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+
+
 def cell(value):
     return ' '.join(str(value).replace('|', '/').split())
 
@@ -167,8 +180,11 @@ def ledger_of(text):
     rows = {}
     for line in text.splitlines():
         c = [x.strip() for x in line.strip().strip('|').split('|')]
-        if line.startswith('| ') and len(c) == 7 and c[0] not in ('item', '---'):
+        if line.startswith('| ') and len(c) == 7 and c[0] not in NO_ROW:
             rows[c[0]] = dict(zip(LEDGER_CELLS, c[1:]))
+    for item, since in SINCE.findall(text):
+        if item in rows:
+            rows[item]['since'] = since
     return rows
 
 
@@ -311,7 +327,8 @@ class Run:
     def render(self, ledger, log, register):
         head = '| item | title | needs | worker | branch | review | next |\n| --- | --- | --- | --- | --- | --- | --- |\n'
         out = {'run-ledger': f'# Run ledger: {self.name}\n\n' + head + ''.join(
-            f"| {i} | " + ' | '.join(r.get(k, '') for k in LEDGER_CELLS) + ' |\n' for i, r in ledger.items())}
+            f"| {i} | " + ' | '.join(r.get(k, '') for k in LEDGER_CELLS) + ' |\n' for i, r in ledger.items())
+            + ''.join(f"<!-- {i}: a yes counts when it was typed after {r['since']} -->\n" for i, r in ledger.items() if r.get('since'))}
         out['phase-log'] = f'# Phase log: {self.name}\n\n' + ''.join(l + '\n' for l in log)
         out['blockers'] = (f'# Blockers: {self.name}\n\nOne row per missing thing, never per item.\n\n'
                            '| id | missing | items | owner | resume | status |\n| --- | --- | --- | --- | --- | --- |\n'
@@ -451,14 +468,161 @@ def owner_gate(ws):
     return not (said == 'off' and str(decisions.get('owner_validation') or '').strip()), None
 
 
-def apply(run, batch, skipped=None, looked=None):
+def other_ledgers(ws, but=None):
+    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
+        if f.parent.name != but:
+            yield f.parent.name, held_text(ws, ('sessions', f.parent.name, 'run-ledger.md'))[0]
+
+
+def bare(name):
+    return re.sub(r'^[\W_]+|[\W_]+$', '', name).casefold()
+
+
+def is_item(name, texts):
+    # a ledger is parsed only when the name stands in it, as a team keeps every old run
+    return any(bare(i) == bare(name) for _, text in texts if text and bare(name) in text.casefold() for i in ledger_of(text))
+
+
+def plain_request(key, texts):
+    # any yes with such a name in it is about the request: no item and no word of a sentence is called that
+    return bool(re.search(r'\d', key)) and not is_item(key, texts)
+
+
+def known(name, texts):
+    return any(name in (i, r['review']) for _, text in texts if text and name in text for i, r in ledger_of(text).items())
+
+
+def over(ws, name, rows, item):
+    # what can't be read may still go on
+    text, why = held_text(ws, ('sessions', name, 'phase-log.md'))
+    lines = (text or '').splitlines()
+    if why not in (None, 'not there') or any(line[:1].isdigit() and not MOVE.match(line) for line in lines):
+        return None
+    phases = {i: to for _, i, _, to, _ in moves_of('\n'.join(lines))}
+    mine = [i for i in rows if common.same(i, item) and rows[i]['review']]
+    return all(phases.get(i) == 'Abandoned' for i in mine) or all(phases.get(i) in (*PERSONS, 'Abandoned') for i in rows)
+
+
+def held_elsewhere(run, item, review, texts):
+    import merge_grant
+    cfg = approval.approved_config(run.ws)
+    for name, text in texts:
+        if text is None:
+            return f'a ledger of the run {name} that can be read, as it may hold a review request for it: a person puts sessions/{name}/run-ledger.md right'
+        rows = ledger_of(text) if item.casefold() in text.casefold() else {}
+        asked = [r['review'] for i, r in rows.items() if common.same(i, item) and r['review']]
+        if all(review and merge_grant.one_review(cfg, review, a) for a in asked):
+            continue
+        done = over(run.ws, name, rows, item)
+        if done is None:
+            return f'a phase log of the run {name} that can be read, as {item} has {asked[0]} there: a person puts sessions/{name}/phase-log.md right'
+        if not done:
+            return (f'one run holding a request for it: the run {name} has not ended and has {asked[0]} for it. Where {item} is worked on here, move it to Abandoned '
+                    f'in the run {name} with run.py write')
+    return None
+
+
+def came_in(run, item, row, log):
+    # a ledger of an older version has no time in it: the item's first move, or else the run's start, is the nearest thing
+    at = row.get('since') or next((at for at, i, _, _, _ in moves_of('\n'.join(log)) if i == item), None)
+    return approval.when({'at': at or next((e.get('ts') for e in common.load_events(run.ws)[0]
+                                            if e.get('ev') == 'start' and e.get('kind') == 'run' and e.get('subject') == run.name), None)})
+
+
+def said_at(ws, e):
+    if e.get('msg_at'):
+        return approval.when({'at': e['msg_at']})
+    try:
+        replies = [r for rows in approval.bridge_events(ws) for r in rows if r.get('ev') == 'answer' and str(r.get('id')) == str(e.get('ref'))]
+    except (OSError, ValueError):
+        replies = []
+    # an old reply can be put on record late
+    return min(approval.when({'at': e.get('ts')}), *map(approval.when, replies), float('inf'))
+
+
+def without_commit(run, item, review):
+    # with its repository in it, an id is no item's name
+    number, cfg = review.lstrip('#'), approval.approved_config(run.ws)
+    names = sorted(n for n in common.repository_names(cfg) if common.REVIEW_ID.fullmatch(f'{n}#{number}'))
+    if len(common.listed(cfg, 'repositories')) == 1 and names:
+        full = f'{names[0]}#{number}'
+        return (f'. The code host gives no commit for it now, so write it with its repository, as {full}, by {cell_command(run, item, full, "review")}. '
+                f'Then have them type "Yes, validate {full}", and run {typed(run)} validate {shlex.quote(full)}')
+    if number.isdigit():
+        return (f'. The code host gives no commit for it now, so write it with its repository in an item record, as <repository>#{number}'
+                + (f', the repository one of: {", ".join(names)}' if names else '') + '. A yes naming that is enough')
+    return (f'. The code host gives no commit for it now: a person gets slots/code-host to answer `status {review}` with the commit, or, where {review} is '
+            'no review request, takes it off with an item record')
+
+
+def owner_yes(run, item, ledger, log):
+    import event
+    row = ledger.get(item)
+    if item in NO_ROW:
+        return None, (f'a yes for a row of the run ledger, and it holds none for the name {item}, a word of its table: a person gives it another name in the '
+                      'tracker, and the run plans it under that one')
+    if row is None:
+        return None, 'a yes typed after it came into this run, and it is not in the run ledger: write its item record first, in a batch of its own'
+    review, texts = row['review'], [*other_ledgers(run.ws, but=run.name), (run.name, run.render(ledger, [], [])['run-ledger'])]
+    held = held_elsewhere(run, item, review, texts[:-1])
+    if held:
+        return None, held
+    key, since = review or item, came_in(run, item, row, log)
+    given = event.approvals_of(run.ws, event.OWNER_GATE, key)
+    what, words = f'the review request {review}' if review else f'the item {item}, as it has no review request', key
+    by_commit = bool(review) and is_item(review, texts)
+    if by_commit:
+        counts = [e for e in given if e.get('head')]
+        what = f'{what} and its commit, since an item is named {review} too'
+    else:
+        counts = given if review and plain_request(review, texts) else [e for e in given if e.get('validates')]
+    fresh = [e for e in counts if said_at(run.ws, e) > since]
+    if fresh:
+        return fresh[-1].get('by'), None
+    ahead = '' if since <= time.time() else (
+        f'a yes typed after it came into this run, and the run ledger gives {row.get("since") or "its first move"} for that, a time still to come, so a clock was or is '
+        'wrong. One typed after that time counts, or one after the item is planned in a new run. It takes ')
+    if by_commit:
+        import hooks
+        import slot
+        head = slot.head_of(run.ws, review)
+        if not head:
+            return None, f'{ahead}an approver\'s yes naming {what}{without_commit(run, item, review)}'
+        words = f'{review} at {head[:hooks.HEAD_WORDS]}'
+    line = f'Yes, validate {words}'
+    if not re.fullmatch(r'[\w#][\w.#:-]{0,79}', key, re.ASCII) or approval.verdict(line, key) != 'yes' or key not in approval.validates(line, key):
+        return None, (f'{ahead}a yes naming {key}, and no sentence or command can name it so that it is read: a person gives it a name of ASCII letters, digits and '
+                      'hyphens that is no word of an answer')
+    old = '. The yes on record was typed before the item came into this run or lost its review request, so it no longer counts' if counts and not ahead else ''
+    return None, f'{ahead}an approver\'s yes naming {what}: have them type "{line}", then run {typed(run)} validate {shlex.quote(key)}{old}{event.not_counted(run.ws, event.OWNER_GATE, key)}'
+
+
+def past_already(item, phase):
+    return (f'the owner validation gate is on and {item} is at {phase}, past Owner review, so its review request does not change there. Move it back to '
+            'Owner review first')
+
+
+def past_owner(run, where, item, to, ledger, log, was):
+    ask = owner_yes(run, item, ledger, log)[1]
+    if not ask:
+        return
+    since = ledger.get(item, {}).get('since')
+    if since and since != run.ledger().get(item, {}).get('since'):
+        ask = f'a yes typed after this change to its record is written: write its item record first, in a batch of its own. Then it takes {ask}'
+    late = to in PERSONS and ledger.get(item, {}).get('review')
+    raise Refused(f'{where}: the owner validation gate is on, so {item} moves to {to} only on {ask}'
+                  + (f'. A merge that already happened on the code host needs no such yes to be recorded as Merged: '
+                     f'{"" if was in PROVEN else "move the item to Ready, then "}`{typed(run)} state` records it' if late else ''))
+
+
+def apply(run, batch, skipped=None, looked=None, host_merged=()):
     # saves nothing but the run's own name (record_run): the caller gives what this returns to run.save
     if not isinstance(batch, dict) or not str(batch.get('message') or '').strip() or not isinstance(batch.get('records'), list):
         raise Refused('a batch is {"message": "<commit subject>", "records": [...]}')
     ledger, register = run.ledger(), run.blockers()
     log = [l for l in run.text('phase-log').splitlines() if MOVE.match(l)]
     phases, reasons = run.phases(), {item: why for _, item, _, _, why in run.moves()}
-    gated = owner_gate(run.ws)[0]
+    gated, changed = owner_gate(run.ws)[0], {}
     for n, r in enumerate(batch['records'], 1):
         op = r.get('op') if isinstance(r, dict) else None
         where = f'record {n} ({op})'
@@ -498,6 +662,8 @@ def apply(run, batch, skipped=None, looked=None):
                               f"{', '.join(OFF_LADDER)}")
             if not why:
                 raise Refused(f'{where}: a move says why')
+            if gated and was not in (*LADDER, *OFF_LADDER):
+                raise Refused(f'{where}: "from" is a phase, as "to" is, and {shown(was, 60)!r} is none: leave it out to take the last move')
             back = to in BACK_TO and was in LADDER and LADDER.index(was) >= BACK_FROM
             if back and not CAUSE.match(why):
                 raise Refused(f'{where}: a move back to {to} from {was} opens its why with a cause token: ci: review: qa: po: reopen: '
@@ -508,17 +674,12 @@ def apply(run, batch, skipped=None, looked=None):
             old = to in PROVEN and unproven(run, item)
             if old:
                 raise Refused(f'{where}: {item} does not move to {to}: {old}')
-            if to == 'Ready for release' and gated:
-                review = ledger.get(item, {}).get('review')
-                import event
-                if not (review and event.approver_of(run.ws, event.OWNER_GATE, review)):
-                    raise Refused(f'{where}: the owner validation gate is on, so {item} moves to Ready for release only on an '
-                                  + (f'approver\'s yes naming the review request {review}: have them type it, then run run.py validate {review}'
-                                     if review else 'approver\'s yes naming its review request, and the run ledger names none: set it with an item record'))
             if to == (phases.get(item) or 'Open') and (to != 'parked' or why == reasons.get(item)):
                 if skipped is not None:
                     skipped.append(f'{where} left out: {item} is at {to} already')
                 continue
+            if gated and to in PAST_OWNER and item not in host_merged:
+                past_owner(run, where, item, to, ledger, log, phases.get(item))
             log.append(line)
             phases[item], reasons[item] = to, why
             if to == 'Ready' and gated:
@@ -537,9 +698,19 @@ def apply(run, batch, skipped=None, looked=None):
                 raise Refused(f"{where}: {PLACEHOLDER} is not a session: put the worker's id in its place")
             if names_gone(given):
                 given['worker'] = said_gone(run, item, given['worker'].lower(), looked or sessions_now())
+            had, new = ledger.get(item, {}).get('review', ''), item not in ledger
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(given)
+            # kept with the setting off too: `confirm` reads the yes then as well, and the setting can change in between
+            if new or had and not ledger[item]['review']:
+                ledger[item]['since'] = exact_stamp()
+            if gated and ledger[item]['review'] != had:
+                changed[item] = where
         else:
             raise Refused(f'record {n}: op is one of block, edit, move, item')
+    for item, where in changed.items():
+        ask = phases.get(item) in PAST_OWNER and item not in host_merged and owner_yes(run, item, ledger, log)[1]
+        if ask:
+            raise Refused(f'{where}: {past_already(item, phases[item])}')
     if any(isinstance(r, dict) and r.get('op') == 'item' for r in batch['records']):
         record_run(run.ws, run.name)
     return ledger, log, register
@@ -661,10 +832,11 @@ def plan(run, items):
         if not rows:
             raise Refused(f'{item} could not be read from the tracker slot: fill the slot, or write its ledger row with an item record')
         read[item] = {'title': cell(shown(rows[0].get('title'), 80)), 'needs': ' '.join(str(n) for n in rows[0].get('needs') or [])}
+    since = exact_stamp()
     with run.writing():
         ledger = run.ledger()
         for item, cells in read.items():
-            ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(cells)
+            ledger.setdefault(item, {**dict.fromkeys(LEDGER_CELLS, ''), 'since': since}).update(cells)
         record_run(run.ws, run.name)
         run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
     return lanes(ledger)
@@ -731,7 +903,7 @@ PARKED_CHARS = 120
 def state(run, item=None):
     ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
     if item:
-        lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v)]
+        lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v and k in LEDGER_CELLS)]
         lines += [f'  {at} {was} -> {to}  {why}' for at, i, was, to, why in run.moves() if i == item]
         lines += [f'  waits: {w}' for w in run.waiting_on(item)]
         old = phases.get(item) in PROVEN and outdated(run, item)
@@ -1220,7 +1392,7 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None, model=Non
     # the spawn check (start_why) compares a start with this record, so all that dispatch decided for the worker is in it
     real = Path(worktree).resolve()
     # in the machine's own folder, where no checkout can carry it
-    f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
+    f = common.config_dir() / 'bound' / common.binding_name(real)
     f.parent.mkdir(parents=True, exist_ok=True)
     # the gate reads the first binding naming the item, so an earlier one, elsewhere or from an older version, goes
     for old in common.binding_files():
@@ -2172,14 +2344,15 @@ def owner_flow(ws, item):
     return None, f'no flow runbook names this item (one staged under sessions/{item}/runbooks/flows/, or promoted with `from: {item}`)'
 
 
-def validation_sheet(ws, item, row):
+def validation_sheet(ws, item, row, by, ask):
     import event
     ws, review = Path(ws), row.get('review') or ''
     flow, why = owner_flow(ws, item)
     out = [f"# Validation: {item}, {row.get('title') or 'untitled'}", '',
            f'Review request: {review or "none recorded"}', '',
-           f'The owner validates by opening the item as a person would. An approver\'s yes naming {review or "its review request"} '
-           'lets it move to Ready for release.', '']
+           'The owner validates by opening the item as a person would. '
+           + (f'It moves past Owner review only on {ask}.' if ask else f'The yes of {by} is on record.'),
+           *([] if review else ['Once the item has a review request, the yes has to name that request.']), '']
     if flow is None:
         out += ['## Open, do and see', '', f'{why}.', '']
     else:
@@ -2208,9 +2381,11 @@ def write(run, batch):
     with run.writing(), contextlib.ExitStack() as stack:
         before, new = run.moves(), apply(run, batch, skipped, looked)
         phases = {item: to for _, item, _, to, _ in moves_of('\n'.join(new[1]))}
-        ready = dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] == 'Ready')
+        ready = dict.fromkeys(str(r['item']) for r in batch['records']
+                              if r.get('op') == 'move' and r['to'] == 'Ready'
+                              or r.get('op') == 'item' and 'review' in r['set'] and owner_gate(run.ws)[0])
         # drafted before the save, so that a sheet that cannot be written refuses the batch, and put in place after it
-        sheets = [(item, draft_sheet(stack, run, item, new[0].get(item, {}))) for item in ready if phases.get(item) == 'Owner review']
+        sheets = [(item, draft_sheet(stack, run, item, *new[:2])) for item in ready if phases.get(item) == 'Owner review']
         if not run.save(*new, str(batch['message'])):
             if any(run.text(name) != text for name, text in run.render(*new).items()):
                 raise Refused('the commit was refused, and another call has written the files since: read them with run.py state and '
@@ -2225,7 +2400,7 @@ def write(run, batch):
 SHEET = 'validation.md'
 
 
-def draft_sheet(stack, run, item, row):
+def draft_sheet(stack, run, item, ledger, log):
     if not ITEM_ID.fullmatch(item):
         raise Refused(f'{shown(item, 60)!r} is not an item name, so no sheet is written for it')
     drafted = f'.{SHEET}.{uuid.uuid4().hex}.tmp'
@@ -2241,7 +2416,7 @@ def draft_sheet(stack, run, item, row):
             raise OSError('it is not a plain file with one name')
         with os.fdopen(os.open(drafted, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'w', encoding='utf-8') as out:
             stack.callback(undraft, drafted, fd)
-            out.write(validation_sheet(run.ws, item, row))
+            out.write(validation_sheet(run.ws, item, ledger.get(item, {}), *owner_yes(run, item, ledger, log)))
             if st:
                 os.fchmod(out.fileno(), st.st_mode & 0o777)
     except OSError as e:
@@ -2268,19 +2443,19 @@ def place_sheet(run, item, drafted, fd):
         common.git(run.ws, 'commit', '-q', '-m', f'run {run.name}: {item} validation sheet', '--', rel)
 
 
-def validate(run, review):
-    import event
-    unnamed = common.review_unnamed(approval.approved_config(run.ws), review)
+def validate(run, name):
+    ledger, log = run.ledger(), run.text('phase-log').splitlines()
+    item = next((i for i, r in ledger.items() if r['review'] == name), name if name in ledger or name in run.phases() else None)
+    unnamed = item != name and common.review_unnamed(approval.approved_config(run.ws), name)
     if unnamed:
-        raise Refused(f'{review} does not name its repository: {unnamed}')
-    item = next((i for i, r in run.ledger().items() if r.get('review') == review), None)
+        raise Refused(f'{name} does not name its repository: {unnamed}')
     if not item:
-        raise Refused(f'no item of this run has the review request {shown(review, 60)}')
-    who = event.approver_of(run.ws, event.OWNER_GATE, review)
-    if not who:
-        raise Refused(f"no approver's yes naming the review request {review} is on record: an approver types it in a session, "
-                      f'and the gate hook records it when run.py validate {review} is run')
-    return f'{item}: {who} said yes naming {review}, so it may move to Ready for release'
+        raise Refused(f'no item of this run has the name or the review request {shown(name, 60)}')
+    who, ask = owner_yes(run, item, ledger, log)
+    if ask:
+        raise Refused(f'no yes that lets {item} move past Owner review is on record. It takes {ask}')
+    said = ledger[item]['review'] or item
+    return f'{item}: {who} said yes naming {said}, so it may move to Ready for release'
 
 
 def mergeable(run):
@@ -2288,24 +2463,30 @@ def mergeable(run):
     return {item: ledger[item]['review'] for item, phase in run.phases().items() if phase in PROVEN and ledger.get(item, {}).get('review')}
 
 
+NOT_VALIDATED, LONG_WHY = "; no owner's yes", 90
+
+
 def record_merges(run):
     # the status row is read, so a merge made elsewhere is seen too
     import event
     import merge_grant
     moves, asked = [], mergeable(run)
+    gated, ledger, log = owner_gate(run.ws)[0], run.ledger(), run.text('phase-log').splitlines()
     for item, review in asked.items():
         rows = slot_rows(run.ws, 'code-host', 'status', review)
         if rows and rows[0].get('state') == 'merged':
             who = event.spent_merge_approver(run.ws, review, rows[0].get('head'))
-            moves.append({'op': 'move', 'item': item, 'to': 'Merged',
-                          'why': f"merged on the code host on {who}'s yes" if who else
-                          merge_grant.recorded(run.ws, review, rows[0].get('head')) or 'merged on the code host, with no yes for it on record'})
+            why = (f"merged on the code host on {who}'s yes" if who else
+                   merge_grant.recorded(run.ws, review, rows[0].get('head')) or 'merged on the code host, with no yes for it on record')
+            if gated and owner_yes(run, item, ledger, log)[1]:
+                why = (why if len(why) < LONG_WHY else 'merged on the code host') + NOT_VALIDATED
+            moves.append({'op': 'move', 'item': item, 'to': 'Merged', 'why': why})
     if moves:
         with run.writing():
             now = mergeable(run)
             moves = [m for m in moves if now.get(m['item']) == asked[m['item']]]
             if moves:
-                run.save(*apply(run, {'message': f'run {run.name}: merged', 'records': moves}), f'run {run.name}: merged')
+                run.save(*apply(run, {'message': f'run {run.name}: merged', 'records': moves}, host_merged={m['item'] for m in moves}), f'run {run.name}: merged')
     return [f"{m['item']}: Merged, {m['why']}" for m in moves]
 
 
@@ -2386,7 +2567,8 @@ def stalled(run, minutes):
         if not item or record_digest(fresh) != still['digest'] or not keep_told(fresh, claim):
             return None
         return (f'{titled(fresh, item)} could start, no worker is at work and no record of the run has changed since '
-                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say in "Needs you" what holds it')
+                f'{at_second(still["since"])}: it waits for its dispatch. Dispatch it, or say what holds it, '
+                f'as in "Needs you: nothing: W-1 waits for the build"')
     except Exception:
         # the wait still ends for a worker's turn or its minutes, and `state` says the same facts
         return None
@@ -2582,6 +2764,26 @@ def write_spawns(run, items, closing, out):
             out.append(f'{item}: worker {session} ran on {model} at {effort}' + (f', also {also}' if also else ''))
 
 
+def typed_way(run, item, review, lacks):
+    # the gate hook reads a merge yes at the slot's own call, never at `run.py merge`, and that call asks for no validation
+    import event
+    import slot
+    ask = owner_gate(run.ws)[0] and owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())[1]
+    if ask:
+        # the grant's own line names the commit, and a yes to it is the one asked for here too
+        return '' if '"Yes, validate ' in lacks else f'. The owner validation gate is on, so first it takes {ask}'
+    if common.skipped_files(common.load_events(run.ws)[1]):
+        return ''
+    head = slot.head_of(run.ws, review)
+    if not head or common.review_unnamed(approval.approved_config(run.ws), review):
+        return ''
+    # the same words are the same yes, so after a used one the line is another
+    seen = head if event.approvals_of(run.ws, event.MERGE_GATE, review) else head[:12]
+    call = shlex.join(['python3', '-B', str(Path(slot.__file__).resolve()), str(Path(run.ws).resolve()), 'code-host', 'merge', review])
+    return (f'. An approver types "Yes, merge {review} at {seen}", and then `{call}` in that session records the yes and merges: '
+            f'`run.py merge` records none. `{typed(run)} state` then records the merge')
+
+
 def merge(run, item):
     import merge_grant
     import slot
@@ -2598,15 +2800,23 @@ def merge(run, item):
         if common.team_branch(run.ws) is None:
             raise Refused(f'{item} is not merged: {common.branch_note(run.ws)}')
     why = slot.merge_refusal(run.ws, [review])
+    # a merge under a grant reads the owner's yes itself, at the head
+    ask = not why and owner_gate(run.ws)[0] and owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())[1]
+    if ask:
+        raise Refused(f'{item} is not merged: the owner validation gate is on, so it is merged only on {ask}')
     err, out = io.StringIO(), io.StringIO()
     use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
     if why and not use:
-        raise Refused(why + lacks)
+        raise Refused(why + typed_way(run, item, review, lacks) + lacks)
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
         code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
     if code != 0:
-        raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split())
-                      + ('. It counts as one merge of the grant' if use and use.line else ''))
+        said, counts = ' '.join(err.getvalue().split()), '. It counts as one merge of the grant' if use and use.line else ''
+        # the slot prints an answer only once its program ran
+        if out.getvalue() or code == slot.TIMED_OUT:
+            raise Refused(f'the merge call for {review} failed, and the code host may have merged it all the same: {said}. '
+                          f'Before another try, `{typed(run)} state` records the merge if it happened{counts}')
+        raise Refused(f'the merge of {review} did not happen: {said}{counts}')
     try:
         said = record_merges(run)
     except Busy:
@@ -2614,6 +2824,29 @@ def merge(run, item):
                       f'`{typed(run)} state` records the merge')
     return said or [f'{item}: Merged, as another call recorded' if run.phases().get(item) in PERSONS else
                     f'{item}: the code host does not report {review} as merged']
+
+
+def unchecked_request(run, item, review):
+    ledger, phase = run.ledger(), run.phases().get(item)
+    if phase not in PAST_OWNER or ledger[item]['review'] == review or not owner_gate(run.ws)[0]:
+        return None
+    ledger[item]['review'] = review
+    ask = owner_yes(run, item, ledger, run.text('phase-log').splitlines())[1]
+    return ask and past_already(item, phase)
+
+
+def early_request(run, item, had):
+    try:
+        commit, mine = outward.handed(run.ws, item)['commit'], outward.progress(run.ws)[1].get(item) or {}
+    except outward.Unread:
+        return None
+    if not commit or commit == mine.get('commit'):
+        return unchecked_request(run, item, cell(mine['review'])) if mine.get('review') else None
+    if had or not str(worker_config(run.ws).get('publish') or '').strip():
+        return None
+    phase = run.phases().get(item)
+    return (f'{commit} would get it a review request, and it is at {phase}, past Owner review with the owner validation gate on: move it back to '
+            'Owner review first') if phase in PAST_OWNER and owner_gate(run.ws)[0] else None
 
 
 def publish(run, item):
@@ -2627,16 +2860,23 @@ def publish(run, item):
     def tracker(verb, *args):
         import slot
         call = [verb, item, *args]
-        gate = slot.unapproved(run.ws, 'tracker', call)
+        left_out = []
+        gate = slot.unapproved(run.ws, 'tracker', call, left_out=left_out)
         if gate:
-            return None, f'"{gate}" is a gated action and this session holds no recorded yes for it'
+            return None, f'"{gate}" is a gated action and this session holds no recorded yes for it{"".join(left_out[-1:])}'
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
+    early = early_request(run, item, ledger[item].get('review'))
+    if early:
+        raise Refused(f'nothing of {item} went out: {early}')
     word, value, notes = outward.deliver(run.ws, item, f'run {run.name}', tracker, say=lambda line: print(line, flush=True),
                                         stages=stages(run, item))
     if word in ('ready', 'settled'):
         outward.round_over(run.ws, item)
     if word in ('continue', 'ready', 'settled') and value and ledger[item].get('review') != value:
+        why = unchecked_request(run, item, cell(value))
+        if why:
+            return 'failed', notes + [f'{item}: its review request {cell(value)} is not in the run ledger: {why}']
         try:
             with run.writing():
                 ledger = run.ledger()
@@ -2781,7 +3021,9 @@ def confirm(run, item, at=None):
             elif not shown_to:
                 print(said)
     else:
-        lacks.append('the run ledger names no review request for this item')
+        # the owner's yes for the item itself is their word that it has nothing open, asked for with owner validation off too
+        who, ask = owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())
+        lacks += [] if who else [f'the run ledger names no review request for this item, and without one it closes only on {ask}']
     return lacks
 
 

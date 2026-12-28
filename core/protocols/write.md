@@ -80,6 +80,16 @@ it by file and line until a person removes it.
   the command says why in one line, answers as it would have, and the next `state` tries again.
 - The prompt hook writes one `touch` per prompt, `cause: untagged`, with `prompt_origin` (`human`, `loop`, `peer`,
   `notification`). At close the session emits one tagged touch per prompt from a person that changed the work.
+  A message typed during a turn is read from the attachment line the runtime stores it in, found by its words, and
+  counts as `human` only where that line says a person typed it. The hook looks for 10 seconds. When the line is not
+  there by then, as during a long tool call, and the hook was given the running turn's id, the message takes the origin of the
+  prompt that began the turn, or is no touch when a tool result came meanwhile. With an id that stands nowhere the origin is unknown.
+  A message stored twice counts once: `.trampo/state/counted.<sid>` keeps a mark for each of about the last 500 to 1000
+  messages, readable by its owner only, and goes when the session's record ends. The same words sent again in a turn are a message of their own, and
+  count with the turn's origin while their line is not there. Where a hook runs again for a message and it can't be told from such a
+  repeat, it counts again. Messages with the same words in one turn can still be confused while a line is late: one can be missed, as when
+  two are sent within a second or an earlier one is stored a second time, and a person's can take the origin of another sender's.
+  The origin is a count and never a yes: a gate reads the person's message itself.
 - When the version of Trampo changed under a running session, the prompt hook writes one `version` line in the session's
   ledger, with the version before (`core_before`) and after (`core_version`). It does so at the first prompt after the
   change, so its time is when the session noticed. A session with no open record gets no line.
@@ -90,6 +100,9 @@ it by file and line until a person removes it.
   with no kind as `unkinded`, which includes waits that are not asks), what each run needed of its owner, outcomes, review findings and
   repeated classes;
   `event.py waiting` lists every block nobody has cleared.
+- `event.py emit --ev block` prints the key of the ask, such as `ask-1a2b3c4d`, which stays while the ask is unchanged. A `clear`
+  whose `--note` is that key, or the ask word for word, closes that one, and the line keeps the ask's words. One that matches no
+  open ask of that ledger, an empty one too, is refused, writes nothing and prints the open ones. A `clear` with no `--note` closes them all and says how many.
 - What a run needed of its owner is of the whole run. A window only picks the runs with a session in it. A stop is each
   row of `blockers.md` that a person owns, open or cleared, however many items it names, and each time an item waited at
   `Owner review`: it is still there, or left more than 1 minute later by the phase log.

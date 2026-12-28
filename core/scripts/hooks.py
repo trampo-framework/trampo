@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
+import collections
 import contextlib
+import fcntl
 import fnmatch
 import functools
 import glob
+import hashlib
 import itertools
 import json
 import os
@@ -27,6 +30,7 @@ if __name__ == '__main__':
     intime.answer(sys.argv[1] if len(sys.argv) > 1 else '')
 
 import approval
+import binding
 import common
 import event
 import intime
@@ -39,6 +43,7 @@ from untrusted import shown
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
 DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
+MACHINE_RECORDS = ('user', 'areas', 'pinned', 'versions', 'branches', 'sittings', 'bound')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
@@ -126,17 +131,62 @@ def joined_call(data):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     if not SHELL_TOOL.match(tool) or tool.lower() == 'powershell':
         return None
-    def fix(v):
-        return (shellread.joined(v) if isinstance(v, str) else {k: fix(x) for k, x in v.items()} if isinstance(v, dict)
-                else [fix(x) for x in v] if isinstance(v, list) else v)
     shell = str(given.get('language') or 'shell').lower() in JOINS_LINES
-    one = {k: v if k == 'code' and not shell else fix(v) for k, v in given.items()}
+    one = {k: v if k == 'code' and not shell else each_text(v, shellread.joined) for k, v in given.items()}
+    return {**data, 'tool_input': one} if one != given else None
+
+
+def each_text(v, change):
+    return (change(v) if isinstance(v, str) else {k: each_text(x, change) for k, x in v.items()} if isinstance(v, dict)
+            else [each_text(x, change) for x in v] if isinstance(v, list) else v)
+
+
+SPELLED_WORD = re.compile(r'''[^\s;&|<>"'=(),`]+''')
+KEPT_NAMES = re.compile(rf'(?i)(?:telemetry/events|\.trampo/state|trampo/(?:{"|".join(MACHINE_RECORDS)})(?![\w-]))[\w./-]*')
+FOLDS_CASE = os.path.exists(__file__.swapcase())
+
+
+def one_spelling(text, cwd):
+    # `a//b`, `a/./b` and `a/x/../b` name one file, and on some disks so do `a` and `A`; the `://` of an address stays
+    led, base = {}, os.path.realpath(cwd)
+
+    def leads_to(folder):
+        # through a link into a workspace, as `/var` is one on a Mac; the `..` after a link is beside its target
+        full = os.path.join(base, os.path.expanduser(folder) if folder.startswith('~/') else folder)
+        real = os.path.realpath(full) if len(full) <= shellread.LONGEST_PATH else ''
+        return real if real and real.lstrip('/') != os.path.normpath(full).lstrip('/') and common.find_workspace(real) else None
+
+    def short(word):
+        address, path = re.match(r'([^/]*:/(?=/))?(.*)', word[0], re.S).groups()
+        names = []
+        if '/' not in path:
+            return word[0]
+        for name in path.split('/'):
+            if name == '..' and names and names[-1] != '..' and not re.match(r'~|.*[$*?{\[]', names[-1]):
+                names.pop()
+            elif name not in ('', '.'):
+                names.append(name)
+        folder, last = os.path.split(path)
+        folder, last = (path, '') if last in ('', '.', '..') else (folder, last)
+        led[folder] = led[folder] if folder in led else leads_to(folder)
+        if led[folder]:
+            return (address or '') + f'{led[folder]}/{last}'
+        start = '/' if path[0] == '/' else './' if path.startswith('./') and names[:1] != ['..'] else ''
+        return (address or '') + (start + '/'.join(names) + ('/' if names and path[-1] == '/' else '') or '.')
+    said = SPELLED_WORD.sub(short, text)
+    return KEPT_NAMES.sub(lambda m: m[0].lower(), said) if FOLDS_CASE else said
+
+
+def respelled(data):
+    given = data.get('tool_input') or {}
+    cwd = data.get('cwd') or os.getcwd()
+    one = each_text(given, lambda text: one_spelling(text, cwd)) if SHELL_TOOL.match(str(data.get('tool_name') or '')) else given
     return {**data, 'tool_input': one} if one != given else None
 
 
 def misread_calls(data):
     said = (said for text in shell_texts(str(data.get('tool_name') or ''), data.get('tool_input') or {}) for said in shellread.as_shells_read(text))
-    return [{**data, 'tool_input': {'command': text}} for text in dict.fromkeys(said)]
+    return [{**data, 'tool_input': {'command': text, 'reread': True}} for text in dict.fromkeys(said)]
 
 
 class Place:
@@ -211,8 +261,8 @@ MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SEC
 # a second reading that is not done by then is dropped, so that the push check still runs
 JOINED_BY = 10.0
 MOST_WORKSPACES = 5
-CROWDED = (f'more than {MOST_WORKSPACES} folders above this call hold a workspace.yaml, too many to ask each in time, and leaving '
-           'one out could leave out the real workspace. A person removes the ones that do not belong: ')
+CROWDED = (f'more than {MOST_WORKSPACES} folders above this call or named in it hold a workspace.yaml, too many to ask each in time, and leaving '
+           'one out could leave out the real workspace. Split the command, or name fewer of these folders in it: ')
 
 
 class OutOfTime(BaseException):
@@ -268,8 +318,18 @@ def also_asked(ws, cwd, path=None):
     return list(others.values())[:MOST_WORKSPACES]
 
 
-def in_turn(seconds, ws, others, ask, missed=None):
-    missed = [] if missed is None else missed
+def judges(data, ws, cwd, path=None, named=()):
+    # those that judge the whole call, then those it touches nowhere, which judge its gated actions and its secrets
+    whole = {}
+    for w in (*([ws] if ws else []), *also_asked(ws, cwd, path), *named):
+        whole.setdefault(common.folder_id(w), w)
+    far = [w for w in common.seen_in(data.get('session_id')) if common.folder_id(w) not in whole and os.path.exists(w / 'workspace.yaml')]
+    # the earliest are kept, so that folders made later crowd none of them out
+    return list(whole.values()), far[:MOST_WORKSPACES]
+
+
+def in_turn(seconds, ws, others, ask, missed=None, raises=False):
+    missed, failed = [] if missed is None else missed, None
     if not others:
         return ask(ws) if ws else None
     turns = [*([ws] if ws else []), *others]
@@ -287,6 +347,7 @@ def in_turn(seconds, ws, others, ask, missed=None):
                 said = limited(max((ends - time.monotonic()) / (len(turns) - n), least), lambda: turn(w))
             except (Exception, OutOfTime) as e:
                 late += [w] if isinstance(e, OutOfTime) else []
+                failed = failed or (e if isinstance(e, Exception) else None)
                 said, row = None, {'hook': 'workspace', 'skipped': str(w), 'error': type(e).__name__}
                 try:
                     limited(0.2, lambda: common.hook_log(w, row))
@@ -297,6 +358,11 @@ def in_turn(seconds, ws, others, ask, missed=None):
             if said:
                 return said
         turns, least = late, 0
+    if raises and turns:
+        intime.LATE[:] = turns
+        raise OutOfTime()
+    if raises and failed:
+        raise failed
     return None
 
 
@@ -312,6 +378,9 @@ class Reading:
 READING = []
 
 
+UNRECORDED = 'the approval could not be recorded, so it opens nothing: '
+
+
 def approve(ws, sid, line):
     # returns why it is not on record: what no record holds opens nothing
     if READING:
@@ -319,9 +388,10 @@ def approve(ws, sid, line):
         return None
     try:
         common.append(ws, sid, {'ev': 'approve', **line})
+        binding.keep_first(ws, line)
         return None
     except (OSError, SystemExit) as e:
-        return f'the approval could not be recorded, so it opens nothing: {shown(getattr(e, "strerror", None) or e, 500)}'
+        return UNRECORDED + shown(getattr(e, 'strerror', None) or e, 500)
 
 
 def record(ws, session, **fields):
@@ -331,14 +401,17 @@ def record(ws, session, **fields):
 
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
-    accept, seen = fields.pop('accept', None), fields.pop('seen', {})
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept)
-    if not why and (proof.get('msg_sha') in used or ref in used):
+    accept, seen, home = fields.pop('accept', None), fields.pop('seen', {}), fields.pop('home', ws)
+    approval.keep_folder(ws, data.get('transcript_path'))
+    pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
+    fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
+    if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
-        why = record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-                     **proof, **fields, **seen)
+        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
+                     **proof, **fields, **seen, **{binding.MARK: True})
     return why
 
 
@@ -377,7 +450,7 @@ def declared_why(cmd, path, cwd='/'):
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
                 or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound)(?:/[^\s;&|<>"\']*)?'], raw=True)
                 or takes_away(cmd, cwd, common.config_dir())
-                or re.search(r'trampo/(?:sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
+                or re.search(r'trampo/(?:pinned|sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
                 or any(folder and leads_into(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
                 and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/)?[\w.-]+'], raw=True))
                 or names_team_branch(cmd)):
@@ -525,7 +598,16 @@ def script_note(named):
             f'it and the command that names {named} as separate calls')
 
 
-def ledger_why(ws, cmd, path):
+# any other field, or another tool, may join texts or bring a shell with quotes of its own
+ONE_COMMAND = {'command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox'}
+
+
+def one_command(tool, given):
+    return tool.lower() == 'bash' and set(given) <= ONE_COMMAND and isinstance(given.get('command'), str)
+
+
+def ledger_why(ws, cmd, path, one=False):
+    cmd = shellread.messages_apart(cmd) if cmd and one else cmd
     if (path and inside(path, Path(ws) / 'telemetry' / 'events')) or (cmd and shellread.shell_write(cmd, [LEDGER_FILE], raw=True)):
         why = ('the session ledger is written only by event.py and by the hooks that read a person\'s yes: a line a session '
                'wrote itself, an approve line most of all, would be a yes it gave itself. Read it, never write it')
@@ -540,10 +622,11 @@ def control_patterns(ws):
     out = []
     for rel in (f for f in approval.CONTROL_FILES if f not in approval.INSTRUCTIONS):
         out.append((approval.control_label(rel), rf'(?i:(?<![\w.-]){re.escape(rel if rel.startswith(".") else Path(rel).name)})'))
+    folders = {}
     for d in approval.CONTROL_DIRS:
         start = r'(?<![\w.-])' if d.startswith('.') else rf'(?:(?<=[\s"\'=<>(])|(?<=\./)|{roots})'
-        out.append((d + '/', rf'(?i:{start}{re.escape(d)}/[^\s;&|<>"\']*)'))
-    return out
+        folders[f'{d}/'] = rf'(?i:{start}{re.escape(d)}/)'
+    return out, folders
 
 
 SKILLS = r'(?i:(?<![\w.-])\.(?:claude|agents)/skills/)'
@@ -614,7 +697,7 @@ def removals(folder, toks):
 def controls_in(ws):
     readable_names = lambda folder: [name for found in next(os.walk(folder), ())[1:] for name in found]
     tops = dict.fromkeys([os.path.abspath(ws), *approval.checkouts(str(ws))])
-    held = [(top, os.path.join(top, rel), approval.control_label(rel + '/x' * (rel in approval.CONTROL_DIRS))) for top in tops for rel in
+    held = [(top, os.path.join(top, rel), f'{rel}/' if rel in approval.CONTROL_DIRS else approval.control_label(rel)) for top in tops for rel in
             (*approval.CONTROL_FILES, *approval.CONTROL_DIRS, *(f'{d}/{name}' for d in approval.SKILL_DIRS for name in readable_names(os.path.join(top, d)))) if os.path.lexists(os.path.join(top, rel))]
     labels_of = lambda path: {approval.control_label(path[len(top) + 1:]) for top in tops if path.casefold().startswith(top.casefold() + '/')} - {None}
     @functools.lru_cache(maxsize=None)
@@ -702,14 +785,65 @@ def removed_controls(ws, cmd, cwd):
     return labels, sorted(taken)
 
 
+def label_pattern(ws, label):
+    if label in approval.INSTRUCTIONS:
+        return re.escape(label)
+    if label.startswith('skills/'):
+        return SKILLS + re.escape(label[len('skills/'):])
+    (patterns, folders), folder = control_patterns(ws), approval.folder_of(label)
+    return folders[folder] + f'(?i:{re.escape(label[len(folder):].strip())})' if folder else dict(patterns).get(label)
+
+
+PYTHON_WORDS = re.compile(r'python[\d.]*(?: -[BEIsSu]+)*')
+WHOLE_STRING = re.compile(r""" *(?:"[^"$`]*"|'[^']*')""")
+QUOTED_DELIMITER = re.compile(r"""-?[ \t]*(["'])(\w+)\1 *""")
+
+
+def one_script(cmd):
+    if len(cmd) > COPY_APART_LIMIT:
+        return False
+    cmd = cmd.strip()
+    head, _, body = cmd.partition('\n')
+    before, _, delimiter = head.partition('<<')
+    m = QUOTED_DELIMITER.fullmatch(delimiter)
+    if m:
+        *lines, last = body.split('\n')
+        whole = lines and last == m[2] and m[2] not in map(str.strip, lines)
+        before = before.rstrip().removesuffix('-')
+    else:
+        before, _, given = cmd.partition(' -c ')
+        whole = '\n' not in before and WHOLE_STRING.fullmatch(given)
+    return bool(whole and PYTHON_WORDS.fullmatch(' '.join(before.split())))
+
+
+def script_names(ws, cmd, labels, only_in_text):
+    if len(cmd) > COPY_APART_LIMIT:
+        return [False]
+    texts, patterns = shellread.write_texts(cmd), [label_pattern(ws, label) for label in labels]
+    read = shellread.text_only if only_in_text else lambda *call, **kw: shellread.write_rules(*call, **kw) == (False, True)
+    return [bool(p) and read(texts, [p], raw=True) for p in patterns]
+
+
 def written_controls(ws, cmd, cwd=None):
     instructions = instruction_writes(ws, cmd, cwd or ws)
     stayed = instruction_writes(ws, cmd, cwd or ws, shellread.placed_if_cd_fails)
     if any(UNPLACED in labels for labels in instructions + stayed):
         return set(), UNPLACED
     removed, taken = guarded(ws, 'removed_controls', lambda: removed_controls(ws, cmd, str(cwd or ws))) or ((), ())
-    cmd = shellread.write_texts(cmd)
-    labels = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
+    typed, cmd = cmd, shellread.write_texts(cmd)
+    patterns, folders = control_patterns(ws)
+    labels = {l for l, pat in patterns if shellread.shell_write(cmd, [pat], raw=True)}.union(*instructions, *stayed, removed)
+    for folder, start in folders.items():
+        within_it = start + r'[^\s;&|<>"\']*'
+        written = {path.rstrip('),`') for path in shellread.written_among(cmd, {m[0] for m in re.finditer(within_it, cmd)}, start)}
+        up = next((path for path in sorted(written) if '..' in path.split('/')), None)
+        if up:
+            return labels, f'{shown(up, 80)} reaches a file through "..": name the file\'s own path'
+        # a quoted name may go on after a space, where the path read here ends
+        cut = {path for path in written if re.search(rf'''(["'])[^\s"';&|<>]*{re.escape(path)}\s[^"']*\1''', cmd)}
+        labels |= {(folder if path.endswith('/') else approval.control_label(path)) or folder for path in written - cut} | {f'{path} ' for path in cut}
+        if not written and shellread.shell_write(cmd, [within_it], raw=True):
+            labels.add(folder)
     for path in shellread.written_among(cmd, {m.group(0) for m in SKILL_PATH.finditer(cmd)}, SKILLS):
         if '..' in path.split('/'):
             return labels, f'{shown(path, 80)} reaches a skill through "..": name the skill\'s own path'
@@ -720,13 +854,14 @@ def written_controls(ws, cmd, cwd=None):
         return labels, f'git would take these control files off the disk together: {shown(", ".join(sorted({path for _, path in taken})), 600)}. A yes covers one, so a person runs this command'
     if len(labels) > 1 and labels not in instructions:
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
-                        'own yes: one command for each')
+                        'own yes: one command for each'
+                        + (ONE_BY_SCRIPT if any(script_names(ws, typed, labels - set(removed), False)) else ''))
     return labels, None
 
 
-FOLDER_HINT = ' (with its slash, or the path of the file: the folder\'s word alone does not count)'
-
-
+ONE_BY_SCRIPT = ('. An interpreter on this line could write any file the line names, so a file it only reads or compares counts too. '
+                 'If it changes one of them, change that one with the file tool')
+ONLY_IN_TEXT = '\nOnly the text of a script on this line names it. If the script writes another file, no yes is needed: write that text with the file tool.'
 COPY_APART = '\nIf you only change a copy of a program from slots/, no yes is needed: copy it in a call of its own, then edit the copy.'
 # the sentence must never cost the refusal its time: a longer command goes without it
 COPY_APART_LIMIT = 10000
@@ -765,8 +900,10 @@ def control_why(ws, data, cmd, path):
         if why:
             return why
     why = '\n'.join(filter(None, [label_why(ws, data, cmd, rel, label) for label in sorted(labels)])) or None
-    if why and cmd and 'slots/' in labels and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
+    if why and cmd and any(approval.folder_of(label) == 'slots/' for label in labels) and guarded(ws, 'copies_out_of_slots', lambda: copies_out_of_slots(ws, cmd, str(data.get('cwd') or ws))):
         why += COPY_APART
+    if why and cmd and guarded(ws, 'script_names', lambda: one_script(cmd) and all(script_names(ws, cmd, labels, True))):
+        why += ONLY_IN_TEXT
     return why
 
 
@@ -776,13 +913,15 @@ OWN_FILE = "If this is a code repository's own file, write it with the file tool
 def label_why(ws, data, cmd, rel, label):
     if approval.skill_problem(label):
         return approval.skill_problem(label)
-    own = OWN_FILE if cmd and label in approval.COMMON_IN_CODE else ''
+    own = OWN_FILE if cmd and (approval.folder_of(label) or label) in approval.COMMON_IN_CODE else ''
     if common.storage_of(ws) == 'files':
         return (f'{own}{label} is a control file: on a shared folder it changes only through `event.py journal --approval '
                 'proposals/<file>.md`, after an approver said yes to that proposal by name')
+    if approval.folder_problem(ws, label):
+        return own + approval.folder_problem(ws, label)
     why = ask(ws, data, 'control file', label, cmd or '', subject=subject_of_active(ws, data), path=rel or label)
     return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
-                    f'{label}{FOLDER_HINT if label.endswith("/") else ""}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
+                    f'{label}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
                     f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}'
                     + (f'\n{note}' if (note := common.branch_note(ws)) else ''))
@@ -828,7 +967,7 @@ def team_copy_why(ws, data, cmd, path, cwd):
     why = ask(ws, data, TEAM_COPY, TEAM_COPY, cmd or '', subject=subject_of_active(ws, data), path=str(path or ''))
     return why and (f'{did}. What the team agreed (approvers, gates, grants) is read from {common.team_ref(ws)}, origin\'s branch '
                     f'as last fetched, and this changes what that holds or where it comes from. Fetch and push plainly; this runs '
-                    f'on an approver\'s yes naming {TEAM_COPY}.\n{why}')
+                    f'on an approver\'s yes naming {TEAM_COPY}{binding.such_as(TEAM_COPY, TEAM_COPY)}.\n{why}')
 
 
 def subject_of_active(ws, data):
@@ -940,8 +1079,8 @@ def skip_close_why(ws, data, cmd):
         why = ask(ws, data, event.SKIP_GATE, subject, cmd, subject=subject)
         if why:
             return (f'QA for {subject} was recorded as skipped, so closing it as done waits for an approver\'s yes naming '
-                    f'{subject} (for example "Yes, close {subject} as done without QA"), or for a QA pass that ends '
-                    f'"Verdict: PASS".\n{why}')
+                    f'{subject}{binding.such_as(event.SKIP_GATE, subject)}, or for a QA pass that ends '
+                    f'"Verdict: PASS".\n{why}{event.not_counted(ws, event.SKIP_GATE, subject)}')
     return None
 
 
@@ -967,15 +1106,25 @@ def names_commit(said, key, gate, head):
 def note_validation(ws, data, key, cmd):
     # a validation counts without a commit, so words that name none, or another one, are no reason to refuse
     import event
+    import run
     import slot
-    given, seen = event.approvals_of(ws, event.OWNER_GATE, key), {}
+    given, seen, texts = event.approvals_of(ws, event.OWNER_GATE, key), {}, list(run.other_ledgers(ws))
+    # by its time a message is recorded once, and one typed later again: `run.py` says which of them counts in which run
+    strict, used = not run.plain_request(key, texts), {e[k] for e in given for k in ('msg_at', 'ref') if e.get(k)}
 
     def accept(said):
+        names = approval.validates(said, key)
+        if strict and not (names and all(run.known(n, texts) for n in names if n != key)):
+            return f'a yes that names {key} is no validation of it unless it says so: an approver types "Yes, validate {key}", with nothing else in that sentence'
         head = slot.head_of(ws, key) if approval.commit_named(said, key, event.OWNER_GATE) else None
-        if head and names_commit(said, key, event.OWNER_GATE, head) and head not in {e.get('head') for e in given}:
+        if head and names_commit(said, key, event.OWNER_GATE, head):
             seen['head'] = head
-        return 'it adds nothing to the validation on record' if given and not seen else None
-    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen)
+            if head not in {e.get('head') for e in given}:
+                used.clear()
+        if strict and not head:
+            seen['validates'] = True
+        return None
+    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen, used=used)
     return None if given else why
 
 
@@ -1010,7 +1159,7 @@ def review_yes_why(ws, data, cmd):
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
             why = ask(ws, data, gate, key, cmd, **fields)
         if why:
-            return f'{gate}: {why}'
+            return f'{gate}{binding.such_as(gate, key)}: {why}{event.not_counted(ws, gate, key)}'
     return None
 
 
@@ -1102,10 +1251,23 @@ def direct_slot_why(ws, data, cmd, places=None, slots=None):
 
 
 def opener(name, words):
-    yes = f'Yes, go ahead with {name}'
-    if approval.verdict(yes, name) == 'yes':
+    yes = binding.line_for('', name)
+    if yes:
         return f'the yes that opens it is "{yes}"'
     return f'a yes sent between turns may use other words ({", ".join(words) or "none here"}): the name {name} reads as a no'
+
+
+def session_home(ws, data, cmd):
+    # a session has its record in one checkout of a workspace, and `ws` still judges by its own rules
+    session, cwd = data.get('session_id'), data.get('cwd') or os.getcwd()
+    if common.active(ws, session):
+        return ws
+    here = common.find_workspace(cwd)
+    near = dict.fromkeys(filter(None, [here, *common.seen_in(session), *common.workspaces_named(cmd, [cwd])]))
+    # a record that names no session counts only from inside its checkout, or a command could borrow it
+    held = [w for w in near if common.active(w, session) and (w == here or common.read_record(common.state_dir(w) / f'active-sid.{session}'))]
+    mine, *theirs = [held and common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, *held)]
+    return next((w for w, its in zip(held, theirs) if mine[0] and its == mine), ws)
 
 
 def gated_why(ws, cfg, data, cmd):
@@ -1119,15 +1281,16 @@ def gated_why(ws, cfg, data, cmd):
         runs += [words for words in (subject_words(pattern, *c) for c in commands) if words is not None]
         if not runs:
             continue
-        here = common.active(ws, data.get('session_id'))
+        home = session_home(ws, data, cmd)
+        here = common.active(home, data.get('session_id'))
         if not here:
-            return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a '
-                    'session first (event.py open --kind <kind> --subject <subject>)')
+            return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a session first '
+                    f'(python3 -B {shlex.quote(str(common.HERE / "event.py"))} open --ws {shlex.quote(str(ws))} --kind <kind> --subject <subject>)')
         sid, kind = here
-        subject = subject_of(ws, sid)
+        subject = subject_of(home, sid)
         grants = approval.granted(ws, gate, kind, sid, data.get('cwd') or str(ws), runs, cfg)
         if all(grants):
-            why = approve(ws, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
+            why = approve(home, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
             if why:
                 return why
             continue
@@ -1141,7 +1304,7 @@ def gated_why(ws, cfg, data, cmd):
         store, waiting = waiting_in(ws, data)
         mine, words = f'{gate}: {subject}', approval.action_words(gate)
         alone = set(waiting) <= {mine}
-        why = ask(ws, data, gate, subject, cmd, subject=subject, action=words, also=words if alone else (),
+        why = ask(ws, data, gate, subject, cmd, home=home, subject=subject, action=words, also=words if alone else (),
                   since=waiting.get(mine, len(approval.typed(transcript_of(data)))))
         if why:
             waiting.setdefault(mine, len(approval.typed(transcript_of(data))))
@@ -1152,7 +1315,7 @@ def gated_why(ws, cfg, data, cmd):
             how = (f'It is the one gated action waiting in this sitting, so '
                    f'{opener(subject, words)}' if len(waiting) == 1 and words else
                    f'{len(waiting)} gated actions are waiting in this sitting ({"; ".join(sorted(waiting))}), so the yes must '
-                   f'name {subject}')
+                   f'name {subject}{binding.such_as(gate, subject)}')
             return f'"{gate}" is a gated action.\n{why}.\n{how}'
     return None
 
@@ -1190,7 +1353,7 @@ def outside_why(ws, cfg, data, path):
     alone = list(waiting) == [name]
     words = DESCRIBES.findall(Path(path).stem)
     why = ask(ws, data, gate, name, '', also=words if alone else (), since=waiting.get(name, 0),
-              subject=subject_of_active(ws, data), path=str(path))
+              subject=subject_of_active(ws, data), path=str(path), outside=str(path))
     if why:
         waiting.setdefault(name, said)
     else:
@@ -1199,7 +1362,7 @@ def outside_why(ws, cfg, data, path):
     if not why:
         return None
     others = [k for k in waiting if k != name]
-    how = (f'{len(waiting)} writes wait for a yes in this sitting ({", ".join(sorted(waiting))}), so the yes must name the file'
+    how = (f'{len(waiting)} writes wait for a yes in this sitting ({", ".join(sorted(waiting))}), so the yes must name the file{binding.such_as(gate, name)}'
            if others else 'It is the one write waiting in this sitting, so ' + opener(name, words))
     where = (f'"{gate}" is a gated action, and writing {path} is one' if gate != 'outside the workspace' else
              f'{path} is outside the workspace, the temp folder and the working areas a person declared, and this workspace asks '
@@ -1429,10 +1592,18 @@ OPTION = rf"""(?:-[EFGHhinrlcovwxsI]+|-[ABCm] ?\d+|--include=(?:{GLOB}|'{GLOB}'|
 PATTERN = rf"""(?:'[^'\n-][^'\n]*'|"(?!-)(?:[^"$`\\!\n]|\\[^"$`\\\n])+"|{PLAIN})"""
 QUIET_ERRORS = r'(?: +2>(?: ?/dev/null|&1))?'
 SEARCH = rf'[ef]?grep(?: +{OPTION})* +{PATTERN}(?: +(?:{OPTION}|{PLAIN}))*'
-SHORTENS = r'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[nrufbh]+)?|uniq(?: -[cdiu]+)?)'
+# a word more in either would be a file it reads in place of the pipe
+CUTS = r'''cut(?: +(?:-[bcf] ?[\d,-]+|-d ?(?:'[^'\n]'|"[^"$`\\!\n]"|[:,./@+-](?= ))|-s))+'''
+FILTERS = rf'[ef]?grep(?: +-[EFHhinowvxc]+)* +{PATTERN}'
+SHORTENS = rf'(?:(?:head|tail)(?: -\d+| -[nc] ?\d+)?|wc(?: -[lwcm]+)?|sort(?: -[nrufbh]+)?|uniq(?: -[cdiu]+)?|{CUTS}|{FILTERS})'
+ECHO = rf'''echo(?: +(?:{PLAIN}|'[^'\n]*'|"[^"$`\\!\n]*"))*+'''
 TOP = r'(?P<top>"\$\(git rev-parse --show-toplevel\)")'
-ONE_SEARCH = re.compile(rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
-                        rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*')
+CD = rf"""(?:cd +(?:{TOP}|(?P<folder>{PLAIN}|'[^'\n-][^'\n]*'|"[^"$`\\!\n-][^"$`\\!\n]*")) *(?:&&|(?P<apart>[;\n])) *)?"""
+ONE_SEARCH = re.compile(rf'(?:{ECHO} *(?:&&|[;\n]) *)*+{CD}'
+                        rf'(?P<search>{SEARCH}){QUIET_ERRORS}(?: *\| *{SHORTENS}{QUIET_ERRORS})*(?: *(?:&&|\|\||[;\n]) *{ECHO})*')
+INCLUDE_COUNTS = ('; `--include` counts in a call that is one plain `grep -rn`, with patterns such as `*.py` that match no secret file '
+                  'and no path that leads to one')
+SEARCHED_TEXT = re.compile(rf'(?:git +grep|[ef]?grep)(?: +{OPTION})* +{PATTERN}(?: +(?:--|{OPTION}|{PLAIN}))*{QUIET_ERRORS}')
 APPROVAL = Path(__file__).resolve().parent / 'approval.py'
 QUOTED = r"""(?:'[^']*'|"[^"$`\\!]*")"""
 CHECK_OF_A_YES = re.compile(rf'python3(?:\.[0-9]+)?(?: +-B)? +(?P<script>{PLAIN}|{QUOTED}) +check +(?:{PLAIN}|{QUOTED}) +{QUOTED}')
@@ -1585,6 +1756,11 @@ def search_reaches_secret(toks, cwd):
     return None
 
 
+def without_words_searched_for(stage):
+    # `process\.env` is a word in code, while a pattern that starts at the dot may stand for the file's own name
+    return re.sub(r'(?<=\w)\\\.env(?![\w-])', '_', stage) if SEARCHED_TEXT.fullmatch(stage) else stage
+
+
 def names_secret_file(text, toks, cwd):
     return bool(SECRET_FILE.search(text)) or any(secret_path(normal_path(t, cwd) or '') for t in dict.fromkeys(toks) if not t.startswith('-'))
 
@@ -1629,7 +1805,7 @@ def stage_leak(stage, cwd, listings=True):
         return SECRET_READ
     if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
         return None
-    if names_secret_file(stage, toks[1:], cwd):
+    if names_secret_file(without_words_searched_for(stage), toks[1:], cwd):
         return SECRET_READ
     return search_reaches_secret(toks, cwd)
 
@@ -1839,7 +2015,7 @@ def one_clean_search(cmd, cwd):
             return False
     toks = shellread.split_words(m['search'])
     opts, args = grep_options(toks)
-    if SECRET_FILE.search(m['search']) or takes_a_secret(toks, SECRET_NAMES):
+    if SECRET_FILE.search(without_words_searched_for(m['search'])) or takes_a_secret(toks, SECRET_NAMES):
         return False
     for path in args[1:] or ['.']:
         real = os.path.realpath(os.path.join(here, path))
@@ -1928,11 +2104,11 @@ def secret_what(tool, given, cwd):
     return None
 
 
-def basis_why(data, cwd, path=None):
-    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')))
+def basis_why(data, cwd, path=None, named=()):
+    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')), named)
     # a sync or a cloud drive may be putting the file back
     f, said = look() and (time.sleep(0.1) or look()) or (None, None)
-    way = ('If the person moved it, a new session in the new place works; if not, they put it back' if said == 'the folder is gone' else
+    way = ('If the person moved it, a new session in the new place works. If it was removed for good, a new session works too, or a person makes the folder again with its workspace.yaml' if said == 'the folder is gone' else
            f'They look at it with `ls -ld {shlex.quote(str(f))}`, then make it readable (`chmod u+rwX`) or put the right one back from git or a copy')
     return f and (f'{shown(str(f), 300)}: {said}. The checks rely on it, so no command and no write runs until it is right; Read and Grep go on. Leave it '
                   f'and tell the person, who sets it right in a terminal of their own. {way}. This session then goes on without a restart')
@@ -1948,7 +2124,7 @@ def basis_news(data):
     return why and f"Trampo refuses this session's commands and writes. {why}"
 
 
-def secret_why(data, cwd, basis=None):
+def secret_why(data, cwd, basis=None, named=()):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     what = secret_what(tool, given, cwd)
     if not what:
@@ -1963,10 +2139,11 @@ def secret_why(data, cwd, basis=None):
     ws = None if basis else common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
     mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
-    note = f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
+    note = INCLUDE_COUNTS if tracked and '--include' in (shell_text(tool, given) or '') else ''
+    note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
-            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks) else None
+            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, sum(judges(data, ws, cwd, None, named), [])[1:], blocks, raises=True) else None
 
 
 PENDING = []
@@ -1977,13 +2154,23 @@ def gate(data):
     return decided(GATE_ENDS, lambda: gate_why(data, push_check))
 
 
+def gate_said(data):
+    try:
+        why = gate(data)
+    except OutOfTime:
+        intime.broken(data, 'OutOfTime', intime.REFUSAL)
+    return {'refuse': why} if why else None
+
+
 def gate_why(data, last=lambda *call: None):
     PENDING.clear()
-    began, one, held = time.monotonic(), joined_call(data), []
+    FAILED.clear()
+    began, one, held = time.monotonic(), guarded(None, 'as_shells_read', lambda: joined_call(data)), []
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
+    same = guarded(None, 'respelled', lambda: [call for call in map(respelled, filter(None, (data, one, *misread))) if call]) or []
 
     def read(call):
-        READING[:] = [Reading()] if one or misread else []
+        READING[:] = [Reading()]
         held.extend(READING)
         try:
             return read_call(call)
@@ -1992,11 +2179,13 @@ def gate_why(data, last=lambda *call: None):
 
     def read_again(call):
         try:
-            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: read(call))
-        except (Exception, OutOfTime):
+            return True, limited(JOINED_BY - (time.monotonic() - began), lambda: guarded(None, 'read_again', lambda: read(call)))
+        except OutOfTime:
+            if time.monotonic() - began < JOINED_BY - 0.1:
+                raise
             return False, None
 
-    common.LOGGED = set() if one or misread else None
+    common.LOGGED = set() if one or misread or same else None
     why = read(data)
     # both forms, since joining can make a << and the end of a text is stripped
     exact = one and not shellread.CONFUSES.search('\n'.join(shell_text(call['tool_name'], call['tool_input']) for call in (data, one)))
@@ -2007,19 +2196,27 @@ def gate_why(data, last=lambda *call: None):
         why = read_again(one)[1]
     for call in misread:
         why = why or read_again(call)[1]
+    for call in same:
+        why = why or guarded(None, 'read_again', lambda: read(call))
+    why = why or fault(data)
     common.LOGGED = None
     if not why and PENDING:
         ws, *others = dict.fromkeys(p[0] for p in PENDING)
         cmds, cwd = [*dict.fromkeys(p[2] for p in PENDING)], PENDING[0][3]
-        why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd))
+        why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd), raises=True)
     PENDING.clear()
     common.HEAL_LEFT = min(common.HEAL_LEFT, GATE_ENDS - (time.monotonic() - began))
     return settle(why, held)
 
 
 def settle(why, held):
-    # only a call read more than once holds its yeses: refused, it uses up none, and run, it uses each once
-    for ws, sid, line in [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values():
+    # a refused call uses up no yes, and one read more than once uses each once
+    yeses = [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values()
+    # every ledger is tried before the first line, or a refused call would leave the yes used in one of them
+    for ws, sid, _ in yeses:
+        lost = common.ledger_refusal(ws, sid)
+        why = why or (UNRECORDED + shown(lost, 500) if lost and hook_mode(ws, 'gate') != 'log' else None)
+    for ws, sid, line in [] if why else yeses:
         lost = None if why else approve(ws, sid, line)
         why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)
     for (ws, store), now in [w for r in held for w in r.waits.items()]:
@@ -2030,18 +2227,18 @@ def settle(why, held):
 
 def push_check(ws, data, cmds, cwd):
     # unlike in `guarded`, an error here refuses the push when the mode is block
-    pushing = False
+    pushing, named = False, re.search(r'(?<![\w-])push(?![\w-])', '\n'.join(cmds))
     try:
         here = common.active(ws, data.get('session_id'))
         subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
-        if subject and re.search(r'(?<![\w-])push(?![\w-])', '\n'.join(cmds)):
+        if subject and named:
             pushing = True
             mode = common.hook_mode(ws, 'push-proof', 'log')
             refused = pushcheck.run(ws, subject, cmds, cwd, mode=mode)
             return ' '.join(refused) if refused else None
     except (Exception, OutOfTime) as e:
         common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
-        if pushing and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
+        if (pushing or named and isinstance(e, OutOfTime)) and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
             return f'the push check failed with {type(e).__name__}, so this push is refused until it runs: tell the person'
     return None
 
@@ -2053,16 +2250,29 @@ def _mode_or_block(ws, name):
         return 'block'
 
 
+# a shell command or a write is refused when one of these fails; any other check that fails lets the call through
+MUST_ANSWER = {**dict.fromkeys(('as_shells_read', 'respelled', 'named', 'judges'), intime.EVERYTHING), 'read_again': intime.EVERYTHING, 'answer_of': intime.EVERYTHING, 'secret_why': 'secrets',
+               **dict.fromkeys(('records_why', 'ledger_why'), 'writes to the ledger'),
+               **dict.fromkeys(('control_why', 'git_takes', 'removed_controls', 'team_copy_why', 'journal_why', 'adopt_why'), 'control files'),
+               **dict.fromkeys(('gated_why', 'skip_close_why', 'review_yes_why', 'outside_why'), 'gated actions')}
+FAILED = []
+
+
+def fault(data):
+    return intime.FAULT % ' and '.join(dict.fromkeys(FAILED)) if FAILED and data.get('tool_name') not in intime.ONLY_READ else None
+
+
 def guarded(ws, name, check):
     # `ws` may be a callable, looked up only to log: a lookup that raises must not run ahead of a check
     try:
         return check()
     except Exception as e:
+        FAILED.extend([MUST_ANSWER[name]] if name in MUST_ANSWER else [])
         try:
             ws = ws() if callable(ws) else ws
         except Exception:
             ws = None
-        if ws:
+        with contextlib.suppress(Exception):
             common.hook_log(ws, {'hook': 'gate', 'skipped': name, 'error': type(e).__name__})
         return None
 
@@ -2141,6 +2351,16 @@ PIPED_PUSH = ('this push, or the pre-push check run by hand, is piped into anoth
               'so a refusal does not stop the line. Redirect the output to a file and read it in a second call, or run `set -o pipefail` first')
 
 
+def own_record_why(data, cwd):
+    f = common.own_no_record(data.get('session_id'), cwd)
+    if not f:
+        return None
+    way = ('takes it away and dispatches the item again' if f.parent.name == 'bound'
+           else 'takes it away, or starts a new session')
+    return (f'{shown(str(f), 300)} is larger than any record the hooks write, or no plain file, so what this session belongs to is not known and '
+            f'the call did not run. Leave it as it is and tell the person, who looks at it in a terminal of their own and {way}')
+
+
 def read_call(data):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     cwd = data.get('cwd') or os.getcwd()
@@ -2150,14 +2370,19 @@ def read_call(data):
     above = guarded(None, 'above', lambda: common.workspaces_above(cwd, *([path] if path else []))) or []
     if len(above) > MOST_WORKSPACES:
         return CROWDED + ', '.join(shown(str(w), 200) for w in above[:MOST_WORKSPACES]) + ', ...'
-    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path))
-    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis))
+    named = guarded(None, 'named', lambda: common.workspaces_named(cmd or str(given.get('file_path') or given.get('path') or ''),
+                                                                      [cwd, *filter(os.path.isdir, dict.fromkeys(f for f, _ in shellread.placed_within(cmd or '', cwd) if f))])) or []
+    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path, named))
+    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis, named))
     if why:
         return why
     if not cmd and not raw:
         return None
     if basis:
         return basis
+    why = guarded(here, 'own_record_why', lambda: own_record_why(data, cwd))
+    if why:
+        return why
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
     why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path, cwd))])
@@ -2165,23 +2390,24 @@ def read_call(data):
         return why
     ws = (guarded(None, 'lookup', here) or (path and guarded(None, 'lookup', lambda: common.find_workspace(Path(path).parent)))
           or guarded(None, 'lookup', lambda: common.bound_workspace(cwd)))
-    away = None
-    try:
-        away = None if ws else common.sitting_workspace(data.get('session_id'))
-        ws = common.sitting_workspace(data.get('session_id'), ws) if ws else away
-    except (OSError, ValueError):
-        pass
+    if ws:
+        guarded(None, 'sitting', lambda: common.sitting_workspace(data.get('session_id'), ws))
     runtime = ('transcripts_why', lambda: transcripts_why(cmd, path, cwd, data))
-    # reached through a link: the call is in its folder after all
-    away = away and common.folder_id(away) not in map(common.folder_id, above)
-    others = also_asked(ws, cwd, path)
+    whole, far = guarded(ws, 'judges', lambda: judges(data, ws, cwd, path, named)) or ([ws] if ws else [], [])
+    if len(whole) > MOST_WORKSPACES + 1:
+        return CROWDED + ', '.join(shown(str(w), 200) for w in whole)
 
     def ask(w):
-        why = answer_of(w, data, cmd, path, cwd, unreadable, away and w == ws)
+        had = len(FAILED)
+        # settings that can't be read are no fault of Trampo, and other tools have a file of this name
+        why = guarded(w, 'answer_of' if common.names_a_workspace(w) else 'settings', lambda: answer_of(w, data, cmd, path, cwd, unreadable, w in far))
+        if FAILED[had:] and hook_mode(w, 'gate', cfg=approval.approved_config(w)) != 'block':
+            del FAILED[had:]
         return why and (why if w == ws else f'{w} is a workspace with a say on this call too, and it answers: {why}')
-    if ws or others:
+    if whole or far:
         guarded(ws, 'mark_worker', lambda: mark_worker(data))
-        return in_turn(GATE_SECONDS, ws, others, ask)
+        first_asked, *others = whole + far
+        return in_turn(GATE_SECONDS, first_asked, others, ask, raises=True)
     return first(None, [('worker_reach_why', lambda: worker_reach_why(None, data, path)), ('unreadable', lambda: unreadable), runtime])
 
 
@@ -2240,7 +2466,7 @@ def answer_of(ws, data, cmd, path, cwd, unreadable, away):
     why = first(ws, [
         ('unreadable', lambda: unreadable),
         ('records_why', lambda: records_why(ws, cmd, path, tool, cwd)),
-        ('ledger_why', lambda: ledger_why(ws, cmd, path)),
+        ('ledger_why', lambda: ledger_why(ws, cmd, path, one_command(tool, data.get('tool_input') or {}))),
         runtime,
         ('stub_why', lambda: stub_why(ws, cmd, path, cwd)),
         ('spawn_why', lambda: cmd and spawn_why(cmd, ws)),
@@ -2362,9 +2588,35 @@ def mark_worker(data, prompted=False):
         def put(ws):
             mark = run.worker_marks(ws, item) / name
             if prompted or not mark.exists():
-                text = json.dumps({'copy': claims.copy_of(ws), 'config': runtime.config_home()})
+                try:
+                    copy = claims.copy_of(ws)
+                except SystemExit as e:
+                    raise OSError(str(e)) from None
+                text = json.dumps({'copy': copy, 'config': runtime.config_home()})
                 common.afterwards(lambda: common.write_record(mark, text))
         in_turn(MARK_SECONDS, every[0], every[1:], put)
+
+
+RESUMED = ('Trampo: this session is a worker that was resumed, and its start settings may be gone (settings file, added folders, plugin folder, '
+           'refused tools). Look once: if AskUserQuestion is among your tools, or TRAMPO_WORKER is empty in your shell, they are. Then stop and '
+           'tell the person: reopen it from the runtime\'s list of background sessions, or dispatch the item again. Otherwise go on.')
+
+
+def resumed(data):
+    import run
+    name = re.sub(r'[^\w-]', '', str(data.get('session_id') or ''))
+    if data.get('source') != 'resume' or os.environ.get(run.WORKER_ENV) or not name:
+        return None
+
+    def is_marked():
+        cwd = data.get('cwd') or os.getcwd()
+        whole, far = judges(data, common.find_workspace(cwd), cwd)
+        return in_turn(MARK_SECONDS, None, whole + far,
+                       lambda w: any(f.name == name for f in run.worker_marks(w, '').glob('*/[!.]*')))
+    try:
+        return {'say': RESUMED} if limited(MARK_SECONDS, is_marked) else None
+    except OutOfTime:
+        return None
 
 
 def ledger_news(ws, rel):
@@ -2384,6 +2636,7 @@ def scripted(ws, transcript, session):
     calls = [{'tool_name': name, 'tool_input': given} for line in transcript.split('\n') for name, given in _tool_calls_in_line(line)
              if isinstance(given, dict)]
     calls += [one for one in map(joined_call, calls) if one]
+    calls += [one for one in map(respelled, calls) if one]
     cmds = [c for c in (shell_text(call['tool_name'], call['tool_input']) for call in calls) if c]
     if cmds:
         ok, ahead = common.git(ws, 'diff', '--name-only', '-z', f'{common.team_ref(ws)}...HEAD')
@@ -2499,13 +2752,17 @@ def hook_mode(ws, name, default='block', cfg=None):
     return value if value in ('block', 'log', 'off') else default
 
 
-def detach(argv, log):
+def detach(argv, log, given=''):
     try:
         out = common.log_file(log)
     except OSError:
         out = open(os.devnull, 'ab')
     with out:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        child = subprocess.Popen(argv, stdin=subprocess.PIPE if given else subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    if given:
+        # by a pipe, since any account of the machine can read a command line
+        with contextlib.suppress(OSError), child.stdin as pipe:
+            pipe.write(given.encode())
 
 
 def _git_main_dir(ws):
@@ -2631,6 +2888,8 @@ def start(data):
     ws = common.find_workspace(cwd)
     ws and guarded(ws, 'note_origin', lambda: note_origin(ws))
     said, left = [], []
+    if ws:
+        approval.keep_folder(ws, data.get('transcript_path'))
     install_checks(ws, cwd, data, said, left, STOP_SECONDS)
     said += [not_reached(left)] if left else []
     if not ws or common.storage_of(ws) != 'git':
@@ -2665,10 +2924,17 @@ def start(data):
 ORIGINS = {'human': 'human', 'peer': 'peer', 'task-notification': 'notification'}
 PROMPT_CLASSES = ('human', 'loop', 'peer', 'notification')
 TOUCH_WAIT = 10.0
+COUNT_WAIT = 2.0
+COUNT_KEEP = 500
+
+
+def origin_kind(r):
+    kind = r['origin'].get('kind') if isinstance(r.get('origin'), dict) else None
+    return kind if isinstance(kind, str) else None
 
 
 def prompt_class(r):
-    content = (r.get('message') or {}).get('content')
+    content = r['message'].get('content') if isinstance(r.get('message'), dict) else None
     if isinstance(content, list):
         if any(isinstance(i, dict) and i.get('type') == 'tool_result' for i in content):
             return None
@@ -2677,7 +2943,7 @@ def prompt_class(r):
     text = approval.text_of(r['message'])
     if r.get('isCompactSummary'):
         return None
-    kind = (r.get('origin') or {}).get('kind')
+    kind = origin_kind(r)
     if kind in ORIGINS:
         return ORIGINS[kind]
     if r.get('scheduledTaskId') or r.get('turnOrigin') == 'scheduled' or r.get('promptSource') == 'sdk':
@@ -2690,31 +2956,129 @@ def prompt_class(r):
     return 'human'
 
 
-def prompt_origin(path, prompt_id, offset=0, wait=TOUCH_WAIT, poll=0.05):
+def queued_class(e, a):
+    kind, mode = origin_kind(a), a.get('commandMode')
+    if a.get('isMeta') or e.get('isMeta'):
+        return 'none'
+    if a.get('scheduledTaskId') or e.get('scheduledTaskId') or a.get('turnOrigin') == 'scheduled' or a.get('promptSource') == 'sdk':
+        return 'loop'
+    if mode == 'task-notification':
+        return 'notification'
+    if kind == 'human':
+        return 'human' if mode == 'prompt' else None
+    if kind:
+        return ORIGINS.get(kind, 'unseen')
+    return 'notification' if approval.text_of({'content': a.get('prompt')}).lstrip().startswith('<task-notification>') else None
+
+
+def hash_of_words(text):
+    words = ' '.join(text.split()) if isinstance(text, str) else ''
+    return hashlib.sha256(words.encode('utf-8', 'replace')).hexdigest() if words else None
+
+
+Message = collections.namedtuple('Message', 'origin ref said')
+
+
+def messages(path, prompt_id, offset, of_turn=False, end=None):
+    seen, own, queued = False, [], []
+    try:
+        with common.open_plain(path) as fh:
+            fh.seek(offset)
+            tail = fh.read() if end is None else fh.read(end)
+    except OSError:
+        tail = b''
+    for raw in tail.splitlines():
+        if b'"user"' not in raw and b'"queued_command"' not in raw:
+            continue
+        try:
+            r = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(r, dict):
+            continue
+        a = approval.queued_message(r)
+        if a is not None and (seen or not of_turn):
+            origin, into, text = queued_class(r, a), queued, {'content': a.get('prompt')}
+        elif r.get('type') == 'user' and r.get('promptId') == prompt_id:
+            seen, origin, into, text = True, prompt_class(r), own, r.get('message')
+        else:
+            continue
+        if origin:
+            into.append(Message(origin, approval.message_id(r, a) or hashlib.sha256(raw).hexdigest(), hash_of_words(approval.text_of(text))))
+    return seen, own, queued
+
+
+def stored_before(path, prompt_id, offset, own, queued):
+    # its first copy stands before this hook ran, or its id belongs to no other message
+    begun, earlier, delivered = messages(path, prompt_id, 0, end=offset)
+    return bool(own) and not begun or not {m.ref for m in own + queued}.isdisjoint(m.ref for m in earlier + delivered)
+
+
+def prompt_origin(path, prompt_id, offset=0, wait=TOUCH_WAIT, poll=0.05, said=None, first=lambda ref: 'new'):
     deadline, seen = time.monotonic() + wait, False
     while True:
-        try:
-            with open(path, 'rb') as fh:
-                fh.seek(offset)
-                tail = fh.read()
-        except OSError:
-            tail = b''
-        for raw in tail.splitlines():
-            try:
-                r = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(r, dict) and r.get('type') == 'user' and r.get('promptId') == prompt_id:
-                seen = True
-                found = prompt_class(r)
-                if found:
-                    return found
-        if time.monotonic() >= deadline:
+        now, own, queued = messages(path, prompt_id, offset)
+        seen, late = seen or now, time.monotonic() >= deadline
+        mine = [m for m in own if said in (None, m.said)]
+        if said:
+            queued = [m for m in queued if m.said == said]
+        elif not late or len({m.origin for m in queued}) != 1:
+            queued = []
+        counted = set()
+        for m in mine + queued:
+            counted.add(first(m.ref))
+            if 'new' in counted:
+                return m.origin
+        if own and not counted:
+            return own[0].origin
+        if late:
             break
         time.sleep(poll)
-    if not seen and offset:
-        return prompt_origin(path, prompt_id, 0, 0, poll)
+    if 'this run' in counted or counted and stored_before(path, prompt_id, offset, mine, queued):
+        return 'none'
+    if own:
+        return own[0].origin
+    if seen or not offset:
+        return 'none' if seen else 'unseen'
+    seen, own, queued = messages(path, prompt_id, 0, of_turn=True)
+    for m in queued:
+        found = first(m.ref) if said and m.said == said else None
+        if found == 'new':
+            return m.origin
+        if found == 'this run':
+            return 'none'
+    if own:
+        return own[0].origin
     return 'none' if seen else 'unseen'
+
+
+def first_count(ws, sid, ref, run):
+    note = common.state_dir(ws) / f'counted.{sid}'
+    mark, by = (hashlib.sha256(t.encode('utf-8', 'replace')).hexdigest() for t in (ref, run))
+    try:
+        with common.log_file(note) as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            until = time.monotonic() + COUNT_WAIT
+            while True:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= until:
+                        return 'new'
+                    time.sleep(.02)
+            lines = common.plain_text(note, 'replace').splitlines()
+            for line in lines:
+                if line.startswith(mark):
+                    return 'this run' if line.endswith(by) else 'before'
+            if len(lines) >= 2 * COUNT_KEEP:
+                fh.truncate(0)
+                common.add(fh, note, ''.join(f'{line}\n' for line in lines[-COUNT_KEEP:]).encode())
+            common.add(fh, note, f'{mark} {by}\n'.encode())
+    except OSError:
+        # a touch too many is seen in the report, a lost one is not
+        pass
+    return 'new'
 
 
 def write_touch(ws, sid, kind, origin, ts):
@@ -2722,8 +3086,9 @@ def write_touch(ws, sid, kind, origin, ts):
                             'prompt_origin': origin}, ts=ts)
 
 
-def resolve_touch(ws, sid, kind, transcript, prompt_id, offset, ts, wait=TOUCH_WAIT):
-    origin = prompt_origin(transcript, prompt_id, int(offset), wait)
+def resolve_touch(ws, sid, kind, transcript, prompt_id, offset, ts, wait=TOUCH_WAIT, said=None):
+    origin = prompt_origin(transcript, prompt_id, int(offset), wait, said=said,
+                           first=lambda ref: first_count(ws, sid, ref, f'{prompt_id} {offset} {ts}'))
     if origin != 'none':
         write_touch(ws, sid, kind or None, origin if origin in PROMPT_CLASSES else None, ts)
 
@@ -2765,7 +3130,7 @@ def touch(data):
         offset = 0
     # the prompt's own line is written only after this hook returns, so a child waits for it
     detach([sys.executable, '-B', str(Path(__file__).resolve()), 'touch-resolve', str(ws), sid, kind or '', transcript, prompt_id,
-            str(offset), ts], common.state_dir(ws) / 'touch.log')
+            str(offset), ts], common.state_dir(ws) / 'touch.log', given=hash_of_words(data.get('prompt')) or '')
     return None
 
 
@@ -2816,14 +3181,76 @@ def bare_asks(text):
     return [(n, it) for n, it in enumerate(needs_you_items(block), 1) if ASK.search(it) and not REASONED.search(it)] if block else []
 
 
-NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?nothing\b', re.I)
-HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|nothing (but|except|beyond|other than))\b|\?', re.I)
+NOTHING = re.compile(r'\W*(?:\d+[.)]\W*)?(?:nothing|none)\b', re.I)
+NOTHING_ALONE = re.compile(r'\W*(?:\d+[.)]\W*)?(?:nothing|none)[^\w?:\n]*(?:\n[ \t]*(?:\n|\Z)|\Z)', re.I)
+HOLDS = re.compile(r'\b(until|unless|wait(s|ing)?|holds?|held|because|after|before|once|when|paused|limit|blocked|(nothing|none) (but|except|beyond|other than))\b|\?', re.I)
 
 
 def says_nothing(block):
     answer, *rest = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n').split('\n')
     listed = list(itertools.takewhile(str.strip, rest)) if rest and re.match(LIST_ITEM, rest[0]) else []
     return bool(NOTHING.match(answer)) and not any(HOLDS.search(line) or ASK.search(line) for line in (answer, *listed))
+
+
+def nothing_first(block):
+    # (it begins with "nothing", and that word stands alone); what is said behind it is never judged here
+    text = re.sub(r'[*_]', '', NEEDS_YOU.sub('', block, count=1)).lstrip(' \t:\n')
+    return bool(NOTHING.match(text)), bool(NOTHING_ALONE.match(text))
+
+
+def open_in_run(ws, data):
+    # None for any session but a controller, and where that or its ledger can't be told
+    here = common.active(ws, data.get('session_id'))
+    if not here or here[1] != 'run' or os.environ.get('TRAMPO_AGENT') or event.bound_item() != '' or not common.valid_sid(here[0]):
+        return None
+    import parts
+    events, bad = common.session_ledger(ws, here[0], event.ASK_LINES)
+    if parts.off(ws, 'mode-run') or bad or common.ledger_kind(events) != 'run' or any(e.get('ev') == 'end' for e in events):
+        return None
+    return here[0], {event.ask_key(here[0], e): event.ask_words(e) for e in event.open_asks(events)}
+
+
+def hand_on(ws, data, sid, keys, block):
+    # a sign that something is new, never an ask itself: the ledger's `block` lines are the register
+    if not data.get('session_id'):
+        return
+    f = event.sign_file(ws, data['session_id'])
+    try:
+        held = json.loads(common.read_record(f) or '{}')
+        told, items = list(held['told']), dict(held['items'])
+    except (ValueError, KeyError, TypeError):
+        told, items = [], {}
+    if not keys and block and not nothing_first(block)[0]:
+        said = ' '.join(NEEDS_YOU.sub('', block, count=1).lstrip(' \t:').split())
+        keys = {'say-' + event.sha(said.casefold())[:8]: said[:4000]}
+    import mask
+    now = {key: ' '.join(words.split()) for key, words in list(keys.items())[-SIGN_ITEMS:] if key in items or key not in told}
+    if now.keys() == items.keys():
+        return
+    # masked in one call, since each one asks git for names
+    masked = mask.mask('\n'.join(now.values()), ws).split('\n')
+    if len(masked) != len(now):
+        # a label at the end of one took the next line with it, so each on its own, for as long as there is time
+        ends = time.monotonic() + MARK_SECONDS / 2
+        masked = [mask.mask(words, ws) if time.monotonic() < ends else 'not shown, since masking it took too long' for words in now.values()]
+    now = {key: shown(words, SIGN_CHARS) for key, words in zip(now, masked)}
+    told = [*told, *(key for key in now if key not in told)][-SIGN_TOLD:]
+    text = json.dumps({'subject': subject_of(ws, sid), 'told': told, 'items': now}, ensure_ascii=False)
+
+    def put():
+        common.write_record(f, text)
+        there = sorted((g for g in f.parent.iterdir() if g.name[:1] != '.'), key=lambda g: g.lstat().st_mtime)
+        for old in there[:-SIGNS_KEPT]:
+            old.unlink(missing_ok=True)
+    common.afterwards(put)
+
+
+def ask_fix(ws, sid, keys):
+    command = shlex.join(['python3', '-B', str(Path(__file__).resolve().parent / 'event.py'), 'emit', '--ws', str(ws), '--sid', sid, '--kind', 'run', '--ev'])
+    if not keys:
+        return UNLISTED_FIX.format(command)
+    named = [f'  {key}  "{shown(words, SIGN_CHARS)}"' for key, words in list(keys.items())[:ASKS_NAMED]]
+    return UNCLEARED_FIX.format(len(keys), '\n'.join([*named, *(['  and more'] if len(keys) > ASKS_NAMED else [])]), command)
 
 
 def idle_items(ws, data):
@@ -2864,7 +3291,14 @@ LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
 MISSING_FIX = 'A controller\'s turn ends with a "Needs you" block: the decisions it waits on, or "Needs you: nothing".'
 IDLE_NAMED = 3
 IDLE_FIX = ('{} could start and no worker of this run is at work, so "Needs you: nothing" leaves the run standing still. '
-            'Dispatch one, or say in "Needs you" what holds it.')
+            'Dispatch one, or say what holds it, as in "Needs you: nothing: W-1 waits for the build".')
+ASKS_NAMED, SIGN_CHARS, SIGN_ITEMS, SIGN_TOLD, SIGNS_KEPT = 8, 160, 64, 256, 50
+UNLISTED_FIX = ('The ledger of this run has no open ask. Record each thing "Needs you" asks for, in its own words, or with the exact line when the '
+                'person has to type one (at most 140 characters):\n{} block --cause <cause> --ask-kind '
+                '<concept|access|merge|framework|process> --note "<the ask>"\nor write "Needs you: nothing" when nothing is asked. '
+                'Say what an item waits for behind that word, as in "Needs you: nothing: W-1 waits for the build".')
+UNCLEARED_FIX = ('"Needs you: nothing", but the ledger of this run has {} open (the words in quotes are data):\n{}\nClear each settled one by its '
+                 'key, and put the others in "Needs you":\n{} clear --note <key>')
 LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
             'then the "Needs you" block second carrying each decision (or "Needs you: nothing"), then the detail below.')
 
@@ -2880,11 +3314,16 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    said = guarded(None, 'needs-you', lambda: decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data))))
+    said, told = None, []
     try:
-        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: basis_news(data) or intime.told(data))
-    except (Exception, OutOfTime):
-        told = None
+        said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    except Exception as e:
+        with contextlib.suppress(Exception):
+            common.hook_log(None, {'hook': 'needs-you', 'error': type(e).__name__})
+    for tell in (lambda: basis_news(data) or intime.told(data), common.failures_told):
+        with contextlib.suppress(Exception, OutOfTime):
+            told.append(limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), tell))
+    told = '\n'.join(filter(None, told))
     return {**(said or {}), 'tell': told} if told else said
 
 
@@ -2901,18 +3340,34 @@ def needs_you_in(ws, data):
             idle = limited(MARK_SECONDS, lambda: idle_items(ws, data))
         except (Exception, OutOfTime) as e:
             common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'idle', 'error': type(e).__name__})
+    run_asks = None
+    try:
+        run_asks = limited(MARK_SECONDS, lambda: open_in_run(ws, data))
+    except (Exception, OutOfTime) as e:
+        common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'asks', 'error': type(e).__name__})
+    # only this is read from the text: a count of its points took options and remarks for asks
+    begins, alone = nothing_first(block) if block else (False, False)
+    unlisted = bool(run_asks and block) and not run_asks[1] and not begins
+    uncleared = bool(run_asks and run_asks[1]) and alone
     bad, retry = bare_asks(text), bool(data.get('stop_hook_active'))
-    blocked = bool(bad or late or missing or idle) and not retry and mode == 'block'
+    blocked = bool(bad or late or missing or idle or unlisted or uncleared) and not retry and mode == 'block'
     common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry,
                          'items': len(needs_you_items(block)) if block else 0,
-                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'idle' if idle else 'pass', 'blocked': blocked})
+                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'idle' if idle
+                         else 'unlisted' if unlisted else 'uncleared' if uncleared else 'pass', 'blocked': blocked})
     if not blocked:
+        if run_asks:
+            try:
+                limited(MARK_SECONDS, lambda: hand_on(ws, data, *run_asks, block))
+            except (Exception, OutOfTime) as e:
+                common.hook_log(ws, {'hook': 'needs-you', 'skipped': 'sign', 'error': type(e).__name__})
         return None
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
     said = [LATE_FIX] if late else [MISSING_FIX] if missing else []
     said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
     more = ' and more' if idle[IDLE_NAMED:] else ''
     said += [IDLE_FIX.format(', '.join(shown(i, 60) for i in idle[:IDLE_NAMED]) + more)] if idle else []
+    said += [ask_fix(ws, *run_asks)] if unlisted or uncleared else []
     return {'block': '\n\n'.join(said)}
 
 
@@ -2991,8 +3446,8 @@ def post_tool(data):
     return None
 
 
-HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
-         'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index}
+HOOKS = {'post-tool': post_tool, 'gate': gate_said, 'start': start, 'sync-gate': sync_gate,
+         'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index, 'resumed': resumed}
 
 
 def pin(data):
@@ -3006,7 +3461,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         if argv[0] == 'touch-resolve':
-            return resolve_touch(*argv[1:8])
+            return resolve_touch(*argv[1:8], said=sys.stdin.read(64) or None)
         payload = json.loads(sys.stdin.read())
         steps = [argv[0]]
         if '--with-index' in argv[1:]:
@@ -3016,10 +3471,13 @@ def main(argv=None):
         if argv[0] == 'touch':
             steps.append('version')
     except Exception:
+        if argv[:1] == ['gate']:
+            raise
         return None
     try:
         common.SITTING = payload.get('session_id') or ''
-        pin(payload)
+        if argv[0] != 'resumed':
+            pin(payload)
         if argv[0] in ('index', 'start'):
             keep_version(payload)
     except Exception:
@@ -3029,6 +3487,8 @@ def main(argv=None):
         try:
             res = HOOKS[step](payload) or {}
         except Exception:
+            if step == 'gate':
+                raise
             continue
         for kind, said in found.items():
             if res.get(kind):

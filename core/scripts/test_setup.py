@@ -548,6 +548,10 @@ class NoWayBack(Case):
 
 
 class TheGate(Case):
+    def setUp(self):
+        super().setUp()
+        testenv.forget_the_sessions_of_past_tests()
+
     def gate(self, tool, given):
         return hooks.gate_why({'tool_name': tool, 'tool_input': given, 'cwd': str(self.ws), 'session_id': 's1'})
 

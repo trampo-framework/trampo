@@ -311,7 +311,7 @@ class OneFailsAlone(unittest.TestCase):
             deep = put(deep / 'n', OPEN + 'k: 1\n' * 12000)
         began = time.monotonic()
         for tool, given in (('Bash', {'command': 'ls'}), ('Read', {'file_path': str(lab.ws / '.env')})):
-            self.assertIn('A person removes', lab.gate(deep, tool, **given) or '')
+            self.assertIn('Split the command', lab.gate(deep, tool, **given) or '')
         self.assertLess(time.monotonic() - began, 5)
         self.assertIn('needs a yes', lab.gate(lab.ws, 'Bash', command='./deliver.sh refund-letter'))
 

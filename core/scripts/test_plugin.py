@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import ast
+import collections
 import json
 import re
 import sys
@@ -21,6 +23,18 @@ def shipped(*suffixes):
         for f in sorted(top.rglob('*')):
             if f.is_file() and f.suffix in suffixes and not SKIPPED & set(f.relative_to(ROOT).parts):
                 yield f
+
+
+class OneNameOnce(unittest.TestCase):
+    def test_no_function_or_class_takes_the_name_of_an_earlier_one_in_its_place(self):
+        found = []
+        for f in shipped('.py'):
+            tree = ast.parse(f.read_text())
+            for place in [tree, *(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef))]:
+                plain = (n for n in place.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not getattr(n, 'decorator_list', None))
+                names = collections.Counter(n.name for n in plain)
+                found += [f'{f.relative_to(ROOT)}: {name}' for name, times in names.items() if times > 1]
+        self.assertEqual(found, [], 'the later one replaces the earlier one for every caller')
 
 
 class OnePlugin(unittest.TestCase):

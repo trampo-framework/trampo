@@ -169,7 +169,7 @@ def rows_of(run):
     seen = set()
     for n, line in enumerate(run.text('run-ledger').splitlines(), 1):
         cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if not line.strip() or line.startswith('#') or cells in (['item', *runs.LEDGER_CELLS], ['---'] * (len(runs.LEDGER_CELLS) + 1)):
+        if not line.strip() or line.startswith('#') or runs.SINCE.fullmatch(line) or cells in (['item', *runs.LEDGER_CELLS], ['---'] * (len(runs.LEDGER_CELLS) + 1)):
             continue
         if not line.startswith('| ') or not line.rstrip().endswith('|') or len(runs.ledger_of(line)) != 1 or cells[0] in seen:
             raise Unknown(f'line {n} of sessions/{run.name}/run-ledger.md cannot be read as the one row of an item, and that item may be behind the review request')
@@ -407,7 +407,7 @@ def validated(run, items, review, row):
     if at:
         return at[-1].get('by'), None
     last = given[-1].get('head') if given else None
-    why = f"the one on record is for {shown(str(last)[:12], 40)}" if last else 'the one on record names no commit' if given else 'none is on record'
+    why = f"the one on record is for {shown(str(last)[:12], 40)}" if last else 'the one on record names no commit' if given else 'none is on record' + event.not_counted(run.ws, event.OWNER_GATE, review)
     head = row['head'][:hooks.HEAD_WORDS] if row else '<head>'
     return None, (f"{review} waits for its owner's validation at its newest commit ({why}): an approver types "
                   f'"Yes, validate {review} at {head}", and `{runs.typed(run)} validate {review}` then records it')

@@ -20,7 +20,16 @@ MOST_PARSED = 4 * 2 ** 20
 REFUSAL = ('the check of this call ran out of time or was stopped, so the call did not run. Run the same call again. If it keeps ending like this, '
            'tell the person, who looks in a terminal of their own: the machine is overloaded, or a file or folder the check reads grew very large '
            '(workspace.yaml, telemetry/events, or the transcript of this session, which a new session leaves behind).')
+FAULT = ('the check for %s failed with an error, so the call did not run. That is a fault of Trampo and not of this call, and the same call ends the same '
+         'way. Read and Grep go on. Tell the person, who can do three things: run the command in a terminal of their own; put the last version back, or '
+         'switch the plugin off, as "When a check fails" in docs/wiki/Adopting-it.md says, and then type /reload-plugins; and write it up with '
+         '/trampo:report-issue.\n')
+EVERYTHING = 'this whole call'
 FIND = ' What to look for: a pipe or a very large file, which this lists: find %s ! -type d ! -type l \\( ! -type f -o -size +10M \\)'
+
+
+# the workspaces that gave no answer in their share of the time
+LATE = []
 
 
 def left(step):
@@ -50,9 +59,7 @@ def answer(step):
             end(child)
             data = payload(given)
             said, code = at_the_limit(step, data)
-            signal.signal(signal.SIGALRM, lambda *_: os._exit(code))
-            signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
-            log(step, data, said)
+            log_aside(step, data, said, code)
         finally:
             os._exit(code)
 
@@ -75,13 +82,48 @@ def answer(step):
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
         signal.signal(signal.SIGINT, signal.default_int_handler)
+        if step == 'gate':
+            sys.excepthook = lambda kind, e, trace: broken(payload(given), kind.__name__)
         sys.stdin = io.TextIOWrapper(io.BytesIO(given), encoding=sys.stdin.encoding, errors=sys.stdin.errors)
         return
     status = os.waitpid(child, 0)[1]
     signal.setitimer(signal.ITIMER_REAL, 0)
     if os.WIFSIGNALED(status):
         over()
-    os._exit(os.WEXITSTATUS(status))
+    code = os.WEXITSTATUS(status)
+    if step == 'gate' and code not in (0, 2):
+        broken(payload(given), 'Exit%d' % code)
+    os._exit(code)
+
+
+def broken(data, error, why=FAULT % EVERYTHING):
+    said, code = 'refused', 2
+    try:
+        said, code = at_the_limit('gate', data, why)
+        log_aside('gate', data, said, code, error)
+    finally:
+        os._exit(code)
+
+
+def log_aside(step, data, said, code, error='OutOfTime'):
+    # in a process of its own: what it reads can hold it in a long call into C, where a signal has to wait
+    writer = 0
+
+    def late(*_):
+        if writer:
+            os.kill(writer, signal.SIGKILL)
+        os._exit(code)
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, LOG_SECONDS)
+    try:
+        writer = os.fork()
+    except OSError:
+        pass
+    if writer:
+        os.waitpid(writer, 0)
+    else:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        log(step, data, said, error)
 
 
 def payload(given):
@@ -92,12 +134,12 @@ def payload(given):
         return {}
 
 
-def at_the_limit(step, data):
+def at_the_limit(step, data, why=REFUSAL):
     if step != 'gate':
         return 'left out', 0
     if AT_THE_LIMIT != 'refuse' or data.get('tool_name') in ONLY_READ:
         return 'let through', 0
-    os.write(2, REFUSAL.encode())
+    os.write(2, why.encode())
     return 'refused', 2
 
 
@@ -109,15 +151,17 @@ def place(data):
     return ws, ws and common.state_dir(ws) / ('unchecked.%s' % name)
 
 
-def log(step, data, said):
+def log(step, data, said, error='OutOfTime'):
     import common
     # without a second process a check may have been stopped while it kept its own lines for later
     common.LATER = common.LOGGED = None
+    common.SITTING = data.get('session_id')
     ws, note = place(data)
-    if said == 'refused':
-        os.write(2, (FIND % ' '.join(folders(ws)) + '\n').encode())
-    if ws:
-        common.hook_log(ws, {'hook': step, 'session': data.get('session_id'), 'tool': data.get('tool_name'), 'error': 'OutOfTime', 'answer': said})
+    late = error == 'OutOfTime'
+    if said == 'refused' and late:
+        os.write(2, (FIND % ' '.join(dict.fromkeys(f for w in (ws, *LATE) for f in folders(w))) + '\n').encode())
+    common.hook_log(ws, {'hook': step, 'session': data.get('session_id'), 'tool': data.get('tool_name'), 'error': error, 'answer': said})
+    if ws and late:
         common.log_line(note, ('%s\n' % said).encode())
 
 

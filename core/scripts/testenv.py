@@ -3,6 +3,7 @@ import atexit
 import collections
 import contextlib
 import io
+import hashlib
 import json
 import os
 import re
@@ -86,7 +87,16 @@ def _repository(who):
     return _REPOSITORIES[who]
 
 
+def forget_the_sessions_of_past_tests():
+    records = common.config_dir() / 'sittings'
+    gone = [f for f in records.glob('*') if f.is_file() and not os.path.lexists(f.read_text().split('\n')[0])] if records.is_dir() else []
+    for f in gone:
+        for each in (f, f.with_name(f.name + '.also')):
+            each.unlink(missing_ok=True)
+
+
 def workspace(path, storage='git', who='Robin Vale', extra=''):
+    forget_the_sessions_of_past_tests()
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     (path / 'workspace.yaml').write_text(f'storage: {storage}\ncore_version: {VERSION}\napprovers:\n  - Robin Vale\n{extra}')
@@ -164,7 +174,16 @@ def sitting(ws, sid, *lines):
     f = project(ws) / f'{sid}.jsonl'
     f.parent.mkdir(parents=True, exist_ok=True)
     pin(sid, f)
+    if os.path.isfile(Path(ws) / 'workspace.yaml'):
+        import approval
+        approval.keep_folder(ws, str(f))
     return transcript(f, *lines)
+
+
+def typed_yes(ws, text):
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    sitting(ws, f'yes-{digest[:12]}', ('human', text))
+    return {'via': 'typed', 'sitting': f'yes-{digest[:12]}', 'msg_sha': digest, 'msg_at': '2026-01-05T09:00:00.000Z'}
 
 
 def in_process_slots():

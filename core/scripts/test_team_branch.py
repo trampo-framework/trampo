@@ -123,7 +123,7 @@ class TheCheckoutDoesNotDecide(Case):
                     self.assertEqual(self.approvers(ws), ['Robin Vale'])
                     code, said = self.write(ws, ws / 'slots' / 'ask')
                     self.assertEqual(code, 2)
-                    self.assertIn('slots/ is a control file', said)
+                    self.assertIn('slots/ask is a control file', said)
                     self.assertEqual(self.write(ws, ws / 'notes.md')[0], 0)
                     self.assertIn('workspace.yaml', self.refused(ws, 'side:main'))
                     git(ws, 'switch', '-q', 'main')

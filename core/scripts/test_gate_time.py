@@ -263,7 +263,7 @@ class SameAnswers(unittest.TestCase):
             ws = testenv.workspace(self.root / name / 'ws')
             for path in (f'/{"./" * 200}{ws}/slots/x', f'{ws}/slots/x'):
                 with self.subTest(path):
-                    self.assertEqual(hooks.written_controls(ws, f"echo a > n; tee -a '{path}' n")[0], {'slots/'})
+                    self.assertEqual(hooks.written_controls(ws, f"echo a > n; tee -a '{path}' n")[0], {'slots/x'})
 
     def test_a_variable_is_read_as_the_name_without_changing_other_text(self):
         for cmd in ('a=refs/y; b=refs/z; echo x > refs/x$b', 'a=refs/y; b=refs/z; echo x > $b'):

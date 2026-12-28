@@ -18,7 +18,8 @@ import hashlib
 import json
 import os
 import re
-from datetime import date, datetime
+import stat
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import common
@@ -68,15 +69,24 @@ GRANTS = 'memory/shared/grants.md'
 MERGE_GATE = 'merge a review request'
 
 
+def folder_of(key):
+    return next((f'{d}/' for d in CONTROL_DIRS if str(key).startswith(f'{d}/')), None)
+
+
+def covers(key, label):
+    # records of older versions carry the folder of the file their yes named
+    return bool(key) and key in (label, folder_of(label))
+
+
 def control_label(rel):
-    rel = Path(str(rel)).as_posix().casefold()
-    rel = rel[2:] if rel.startswith('./') else rel
+    given = Path(str(rel)).as_posix()
+    rel = given.casefold()
     for f in CONTROL_FILES:
         if rel == f.casefold():
             return f if f.startswith('.') else Path(f).name
     for d in CONTROL_DIRS:
         if rel.startswith(d.casefold() + '/'):
-            return d + '/'
+            return f"{d}/{given.split('/', d.count('/') + 1)[-1]}"
     for skills_dir in SKILL_DIRS:
         if rel.startswith(skills_dir + '/'):
             first = rel[len(skills_dir) + 1:].split('/')[0]
@@ -93,8 +103,9 @@ def checkouts(ws):
 def control_at(ws, path):
     # a link counts as itself, so only the folder is resolved
     folder, name = os.path.split(path)
-    here = os.path.join(os.path.realpath(folder), name).casefold()
-    return next((label for top in checkouts(str(ws)) if (label := control_label(os.path.relpath(here, top.casefold())))), None)
+    here = os.path.join(os.path.realpath(folder), name)
+    return next((label for top in checkouts(str(ws)) if here.casefold().startswith(f'{top}/'.casefold())
+                 and (label := control_label('/'.join(here.split('/')[top.count('/') + 1:])))), None)
 
 
 def skill_problem(label):
@@ -109,8 +120,30 @@ def skill_problem(label):
     return why
 
 
+PLAIN_NAME = re.compile(r'[A-Za-z0-9_./-]*[A-Za-z0-9_-]')
+
+
+def folder_problem(ws, label):
+    if not folder_of(label):
+        return None
+    at = Path(ws) / label
+    if label.endswith('/') or at.is_dir():
+        return (f'{label} is a control folder, and a yes opens one file of it, never the folder. Name the one file by its plain path '
+                f'({folder_of(label)}<file>, no pattern or variable), in a command of its own for each file: the refusal of that command shows the line to '
+                'type. To take a whole folder away, a person runs the command')
+    if not PLAIN_NAME.fullmatch(label):
+        return (f'{shown(label, 80)} is a control file whose name no yes can name: letters a to z, digits, dots, hyphens and underscores '
+                'only, and no dot at the end. Give the file such a name, or write the path without a pattern or a variable')
+    try:
+        twin = next((n for n in os.listdir(at.parent) if n != at.name and n.casefold() == at.name.casefold()), None)
+    except OSError:
+        twin = None
+    return twin and (f'{label} differs only in letter case from {shown(twin, 80)}, which is there, and a yes to one would read as a yes to the other: '
+                     'use the name as it stands on the disk')
+
+
 def is_label(key):
-    return key.startswith('skills/') or key in {*map(control_label, CONTROL_FILES), *(f'{d}/' for d in CONTROL_DIRS)}
+    return key.startswith('skills/') or bool(folder_of(key)) or key in set(map(control_label, CONTROL_FILES))
 
 
 def is_control(rel):
@@ -194,10 +227,24 @@ def approver(ws, rel):
     return next((a for b in said for a in approvers if same(b, a)), None)
 
 
+# W-1 is not named by W-1.2
+ENDS_NAME = r'(?![\w-]|\.\d)'
+
+
+# lists what may follow a file's path: any other sign makes it the start of another path
+PATH_ENDS = r"""(?=$|\s|'s\b|[#,;!)\]}>"'`*|\u2013\u2014\u2018-\u201d\u2026]|[.:?]+(?:$|[\s)\]}>"'`*|\u2018-\u201d]))"""
+
+
+def spelled(key):
+    if key.endswith('/'):
+        return re.escape(key)
+    return re.escape(key) + (PATH_ENDS if folder_of(key) else ENDS_NAME)
+
+
 def names(text, key):
     # a path under .claude/, .pi/ or .agents/ is not in the workspace's own folder of that name
-    before = r'(?<![\w-])' + (r'(?<!\.claude/)(?<!\.pi/)(?<!\.agents/)' if key.endswith('/') and not key.startswith('.') else '')
-    return bool(key) and bool(re.search(rf'{before}{re.escape(key)}' + ('' if key.endswith('/') else r'(?![\w-])'), text, re.I))
+    before = r'(?<![\w-])' + (r'(?<!\.claude/)(?<!\.pi/)(?<!\.agents/)' if folder_of(key) and not key.startswith('.') else '')
+    return bool(key) and bool(re.search(before + spelled(key), text, re.I))
 
 
 CONDITION = re.compile(r'\b(if|unless|until|till|once|after|when|whenever|provided|providing|assuming|pending|only|first|before|but|yet|as long as|as soon as|subject to|depending on)\b', re.I)
@@ -214,7 +261,7 @@ def described(text, also):
 def beside(text, key):
     if key.endswith('/') or not (NO.search(key) or CONDITION.search(key)) or NO.fullmatch(key) or CONDITION.fullmatch(key):
         return text
-    rest = re.sub(rf'(?<![\w-]){re.escape(key)}(?![\w-])', '_', text, flags=re.I)
+    rest = re.sub(rf'(?<![\w-]){spelled(key)}', '_', text, flags=re.I)
     return rest if re.search(r'[^\W_]', rest) else text
 
 
@@ -225,7 +272,7 @@ IN_WORD = r"""[^\s"'`()\[\]{}<>*,;:]"""
 
 def masked(text, key, also=()):
     if key:
-        text = re.sub(rf'(?<![\w-]){re.escape(key)}' + (rf'{IN_WORD}*' if key.endswith('/') else r'(?![\w-])'), SUBJECT, text, flags=re.I)
+        text = re.sub(rf'(?<![\w-]){spelled(key)}' + rf'{IN_WORD}*' * key.endswith('/'), SUBJECT, text, flags=re.I)
         text = re.sub(rf'(?<!{IN_WORD}){IN_WORD}*/{SUBJECT}', SUBJECT, text)
     for a in also:
         text = re.sub(rf'(?<![\w-]){re.escape(a)}', SUBJECT, text, flags=re.I)
@@ -346,25 +393,60 @@ def commit_named(text, key, gate):
     return longest if all(longest.startswith(c) for c in found) else None
 
 
+ONE_NAME = r'`?[\w#][\w.#:-]*`?(?:\s+at\s+`?[0-9a-f]{12,64}`?)?'
+VALIDATES = re.compile(rf'(?:yes|approved|go ahead)[\s,:!.-]+(?:(?:i|we)\s+)?validate\s+(?:(?:the\s+)?items?\s+)?({ONE_NAME}(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+){ONE_NAME})*)'
+                       r'(?:\s+as\s+(?:the|its|their)\s+owner)?[\s,]*(?:now|thanks|thank you)?[\s.!]*', re.I)
+
+
+def validates(text, key):
+    # `later` reads as a name too, so the caller checks that the other names are known
+    said = [VALIDATES.fullmatch(s.strip()) for line in own_words(str(text)).split('\n') for s in SENTENCE.split(line)]
+    listed_names = [[n.strip('`').rstrip('.:') for n in re.split(r'\s*,\s*(?:and\s+)?|\s+and\s+|\s+at\s+\S+', m[1]) if n] for m in said if m]
+    return next((names for names in listed_names if key in names), [])
+
+
 PATH_IN_TEXT = re.compile(rf"""(?<!{IN_WORD}){IN_WORD}*/{IN_WORD}*""")
-CONTROL_KEYS = {control_label(p) for p in (*CONTROL_FILES, *(f'{d}/x' for d in CONTROL_DIRS))}
 
 
-def read_yes(ws, text, key, also=(), action=()):
-    said = verdict(text, key, also, action)
-    if said != 'yes' or not (key in CONTROL_KEYS or key.startswith('skills/')):
-        return said
-
-    def own(m):
-        word = re.split('[#\u2026\u2014\u2019\u201d]', m[0].lstrip('@\u201c\u2018'))[0].rstrip('.!?')
-        path = os.path.join(ws, os.path.expanduser(word))
-        return m[0] if word.casefold().startswith(key.casefold()) or control_at(ws, path + 'x' * path.endswith('/')) == key else '_'
+def own_paths_short(ws, text):
     # the workspace's own path is read first: a space in it would cut it in two
     tops, home = {str(ws), *checkouts(str(ws))}, os.path.expanduser('~')
     tops |= {'~' + top[len(h):] for top in tops for h in (home, os.path.realpath(home)) if top.startswith(h + '/')}
     spelled = '|'.join(re.escape(top).replace('\\ ', r'\\?\ ') for top in tops)
-    text = re.sub(rf"""(?<![^\s"'`(\[<*:,;@\u201c\u2018])(?:{spelled})/""", './', text, flags=re.I)
-    return said if verdict(PATH_IN_TEXT.sub(own, text), key, also, action) == 'yes' else None
+    return re.sub(rf"""(?<![^\s"'`(\[<*:,;@\u201c\u2018])(?:{spelled})/""", './', text, flags=re.I)
+
+
+def names_own(ws, said, key):
+    word = re.split('[#\u2026\u2014\u2019\u201d]', said.lstrip('@\u201c\u2018'))[0].rstrip('.!?')
+    path = os.path.join(ws, os.path.expanduser(word))
+    there = control_at(ws, path + 'x' * path.endswith('/')) or ''
+    if folder_of(key):
+        return (folder_of(there) if key.endswith('/') else there.casefold()) == key.casefold()
+    return word.casefold().startswith(key.casefold()) or there == key
+
+
+def read_yes(ws, text, key, also=(), action=()):
+    said = verdict(text, key, also, action)
+    if said != 'yes' or not is_label(key):
+        return said
+    own = PATH_IN_TEXT.sub(lambda m: m[0] if names_own(ws, m[0], key) else '_', own_paths_short(ws, text))
+    return said if verdict(own, key, also, action) == 'yes' else None
+
+
+def names_another_file(ws, text, key, action=()):
+    if not is_label(key) or verdict(text, key, (), action) != 'yes':
+        return False
+    return any(names(m[0], key) and not names_own(ws, m[0], key) for m in PATH_IN_TEXT.finditer(own_paths_short(ws, text)))
+
+
+def queued_message(e):
+    a = e.get('attachment') if e.get('type') == 'attachment' else None
+    return a if isinstance(a, dict) and a.get('type') == 'queued_command' else None
+
+
+def message_id(e, queued=None):
+    ref = queued and queued.get('source_uuid') or e.get('uuid')
+    return ref if isinstance(ref, str) else None
 
 
 def said_by_person(transcript):
@@ -378,13 +460,13 @@ def said_by_person(transcript):
             continue
         if not isinstance(e, dict):
             continue
-        a = e.get('attachment') if e.get('type') == 'attachment' else None
-        midturn = isinstance(a, dict) and a.get('type') == 'queued_command' and a.get('commandMode') == 'prompt'
+        a = queued_message(e)
+        midturn = a is not None and a.get('commandMode') == 'prompt'
         origin = a.get('origin') if midturn else e.get('origin') if e.get('type') == 'user' else None
         if not isinstance(origin, dict) or origin.get('kind') != 'human':
             continue
-        ref = midturn and a.get('source_uuid') or e.get('uuid')
-        if isinstance(ref, str):
+        ref = message_id(e, midturn and a)
+        if ref is not None:
             if ref in seen:
                 continue
             seen.add(ref)
@@ -461,7 +543,7 @@ def says_no(text, key):
         all(w in SAID_NO or w == 'thanks' for w in words)
 
 
-def thread_refusal(rid, key, threads, approvers):
+def thread_refusal(rid, key, threads, approvers, line=None):
     for events in threads:
         reply = next((e for e in events if e.get('ev') == 'answer' and str(e.get('id')) == rid), None)
         if not reply:
@@ -479,7 +561,7 @@ def thread_refusal(rid, key, threads, approvers):
                        and same(e.get('by', ''), reply.get('by', ''))), key=when)[-1]
         if last.get('id') != reply.get('id'):
             return f"reply {rid} was followed by {last.get('id')} on the same ask; cite that one if it is a yes"
-        if not says_yes(str(reply.get('text', '')), ask.get('options') or [], key):
+        if not says_yes(str(reply.get('text', '')), ask.get('options') or [], key) and str(reply.get('text', '')).strip().rstrip('.').casefold() != str(line).casefold():
             return (f"reply {rid}, {json.dumps(str(reply.get('text', ''))[:80])}, is not a yes: a reply approves only as a bare "
                     'yes, and a yes with a condition is a new question')
         return None
@@ -491,7 +573,11 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
           'person to edit the file or type a command')
 
 
-def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None):
+def proof_of(said):
+    return {'via': said['via'], **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
+
+
+def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None):
     # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
     approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
     me = common.identity(ws)
@@ -508,7 +594,7 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     why, rid = None, (CITE.search(text) or [None, None])[1]
     try:
         threads = bridge_events(ws)
-        why = thread_refusal(rid, key, threads, approvers) if rid else None
+        why = thread_refusal(rid, key, threads, approvers, line) if rid else None
         if rid and not why:
             reply = next(e for es in threads for e in es if e.get('ev') == 'answer' and str(e.get('id')) == rid)
             said.append({'text': reply.get('text'), 'at': when(reply), 'yes': True, 'who': reply.get('by'), 'via': 'bridge', 'ref': rid})
@@ -520,16 +606,23 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     except (OSError, ValueError, StopIteration):
         why = f'reply {rid} could not be read from the bridge records'
     last = latest(said)
+    if last and last['yes'] and not why:
+        # every yes since the last no still stands, so one used up hides no older one
+        why = fits(proof_of(last), str(last['text']))
+        standing = sorted((t for t in said if t['yes'] and latest([t, *(n for n in said if not n['yes'])]) is t), key=lambda t: -t['at']) if why else ()
+        last, why = next(((t, None) for t in standing if not fits(proof_of(t), str(t['text']))), (last, why))
     if last and last['yes'] and not why and accept:
         why = accept(str(last['text']))
     if last and last['yes'] and not why:
-        proof = {'msg_sha': sha(str(last['text'])), 'msg_at': last.get('stamp')} if last['via'] == 'typed' else {}
+        proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at')}
         return None, last['who'], last['via'], last.get('ref'), proof
     if last and not last['yes'] and not why:
         why = (f"{shown(last['who'], 60)}'s latest message on {key}, {json.dumps(str(last['text'])[:80])}, is a no; it decides "
                'over any earlier yes')
     if unnamed and not why:
         why = f'a yes typed while the assistant was working counts only when it names {key}'
+    if mine and not why and any(names_another_file(ws, t['text'], key, action) for t, v in read if not v):
+        why = f'a typed yes here {ANOTHER_FILE.format(key)}: if it was meant for this change, ask for the line "{shortest_yes(key)}"'
     who = ', '.join(shown(a, 60) for a in approvers) or NOBODY
     if handed:
         why = (f"{shown(me, 60) or 'The person here'} is not an approver, so their yes does not open this gate. Hand over the "
@@ -655,7 +748,21 @@ def project_dirs(ws, top=None):
     return out
 
 
-def sitting_transcripts(ws, sitting, top=None):
+SAID, MOST_SAID = {}, 32
+
+
+def said_in(path):
+    # a push or a health check asks about each approve line, and one conversation can hold tens of MB
+    st = os.stat(path)
+    key = (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if key not in SAID:
+        if len(SAID) >= MOST_SAID:
+            SAID.clear()
+        SAID[key] = said_by_person(common.plain_text(path, 'replace'))
+    return SAID[key]
+
+
+def sitting_transcripts(ws, sitting, top=None, read=lambda f: common.plain_text(f, 'replace')):
     if not re.fullmatch(r'[\w-]{1,100}', sitting):
         return []
     exact = f'{sitting}.jsonl'
@@ -671,7 +778,7 @@ def sitting_transcripts(ws, sitting, top=None):
             if name == exact:
                 f = d / name
                 if f.is_file() and not f.is_symlink():
-                    out.append(common.plain_text(f, 'replace'))
+                    out.append(read(f))
     return out
 
 
@@ -696,7 +803,10 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         return 'it is not an approve line'
     if e.get('via') == 'bridge':
         try:
-            return thread_refusal(str(e.get('ref')), str(e.get('key', '')), bridge_events(ws), approvers)
+            import binding
+            threads, rid = bridge_events(ws), str(e.get('ref'))
+            why = thread_refusal(rid, str(e.get('key', '')), threads, approvers, binding.line_for(e.get('gate'), str(e.get('key', ''))))
+            return why or next(binding.borrowed(ws, e, str(x.get('text')), when(x)) for es in threads for x in es if x.get('ev') == 'answer' and str(x.get('id')) == rid)
         except (OSError, ValueError):
             return 'its bridge reply cannot be read from the bridge records'
     if e.get('via') != 'typed':
@@ -706,18 +816,135 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         return 'the approve line is not tied to a typed message: it carries no hash of one'
     sitting = str(e.get('sitting') or '')
     try:
-        texts = sitting_transcripts(ws, sitting, transcripts)
+        texts = sitting_transcripts(ws, sitting, transcripts, said_in)
     except OSError:
         texts = []
     # without `strict` a missing transcript passes: never turn it off to open a gate on a line new to the team's copy
     if not texts:
         return (f'the approve line cannot be tied to a typed message: the transcript of its sitting {ELSEWHERE} (looked in '
                 f'{project_dirs(ws, transcripts)[0]})') if strict else None
-    for t in (t for text in texts for t in said_by_person(text)):
+    for t in (t for said in texts for t in said):
         if t['sitting'] == sitting and sha(t['text']) == digest and e.get('msg_at', None if strict else t['stamp']) == t['stamp'] \
                 and read_yes(ws, t['text'], str(e.get('key') or '')) == 'yes':
-            return None
+            import binding
+            return binding.borrowed(ws, e, t['text'], t['at'])
     return 'no message a person typed in that sitting matches the text and time in the approve line, so it is not a typed message'
+
+
+FOLDERS, MOST_FOLDERS, RULE_SINCE = 'transcripts', 20, 'one-gate-since'
+
+
+def folders_seen(ws):
+    # what the runtime told the hooks of this workspace, never the environment: whoever starts a command can set that
+    return [Path(f) for f in (common.read_record(common.proof_dir(ws) / FOLDERS) or '').splitlines() if os.path.isabs(f)]
+
+
+def keep_folder(ws, transcript):
+    since = common.proof_dir(ws) / RULE_SINCE
+    if not os.path.lexists(since):
+        common.write_record(since, datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
+    if not isinstance(transcript, str) or not os.path.isabs(transcript) or not transcript.endswith('.jsonl'):
+        return
+    folder, held = Path(os.path.realpath(Path(transcript).parent.parent)), folders_seen(ws)
+    if folder.name == 'projects' and '\n' not in str(folder) and folder not in held:
+        common.write_record(common.proof_dir(ws) / FOLDERS, ''.join(f'{f}\n' for f in [*held, folder][-MOST_FOLDERS:]))
+
+
+def transcripts_named(ws, sitting):
+    # in every project folder: a workspace can move, and a session can begin in another folder
+    found, shut, name = [], [], f'{sitting}.jsonl'
+    if not re.fullmatch(r'[\w-]{1,100}', sitting):
+        return found, shut
+    for root in folders_seen(ws):
+        try:
+            folders = sorted(os.listdir(root))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            shut.append(root)
+            continue
+        for folder in folders:
+            f = root / folder / name
+            try:
+                kind = os.lstat(f).st_mode
+                plain = stat.S_ISREG(kind) and not f.parent.is_symlink() and name in os.listdir(f.parent)
+                (found if plain else shut).append(f)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                shut.append(f)
+    return found, shut
+
+
+def typed_at(path, stamp):
+    # only the lines that hold the time are parsed: a transcript can be far larger than a check has time for
+    with common.open_plain(path) as fh:
+        raw = fh.read()
+    lines, at = [], raw.find(stamp.encode()) if stamp else -1
+    while at >= 0:
+        end = raw.find(b'\n', at)
+        end = len(raw) if end < 0 else end
+        lines.append(raw[raw.rfind(b'\n', 0, at) + 1:end])
+        at = raw.find(stamp.encode(), end)
+    return [t for t in said_by_person(b'\n'.join(lines).decode('utf-8', 'replace')) if t['stamp'] == stamp]
+
+
+def in_team_copy(ws, e):
+    sid, ident = str(e.get('sid') or ''), str(e.get('event_id') or '')
+    if not common.valid_sid(sid) or not re.fullmatch(r'\w[\w.-]*', ident):
+        return False
+    lines = git(ws, 'grep', '-h', '--no-color', '--no-line-number', '--no-column', '--text', '-F', '-e', ident, common.team_ref(ws), '--',
+                f':(literal)telemetry/events/{sid}.jsonl')[1].splitlines()
+    return any(common.ledger_event(line) == e for line in lines)
+
+
+OTHER_COMMIT = 'the message it points to does not name, for this act, the commit that the line carries'
+
+
+def names_head(text, e):
+    # a merge yes names its commit, while a validation may name none
+    if not e.get('head') and not same(str(e.get('gate')), MERGE_GATE):
+        return True
+    named = commit_named(text, str(e.get('key') or ''), str(e.get('gate') or '-'))
+    return bool(named) and str(e.get('head') or '').lower().startswith(named)
+
+
+def line_problem(ws, e, also=(), action=()):
+    # the one rule for each reader that opens something on an approve line; the push check and the journal are stricter
+    if e.get('via') == e.get('by') == 'grant':
+        held = any(same(g['gate'], str(e.get('gate'))) and shown(g['title'], 100) == e.get('ref') for g in standing(ws))
+        return None if held else f'no grant that stands now for this gate has the title it names, "{shown(e.get("ref"), 100)}"'
+    found, shut = transcripts_named(ws, str(e.get('sitting') or ''))
+    if e.get('via') == 'bridge':
+        approvers, reply = listed(approved_config(ws), 'approvers'), str(e.get('ref'))
+        why = proof_problem(ws, e, approvers)
+        try:
+            said = [str(x.get('text')) for thread in bridge_events(ws) for x in thread if x.get('ev') == 'answer' and str(x.get('id')) == reply]
+            if said:
+                return why or (None if names_head(said[0], e) else OTHER_COMMIT)
+        except (OSError, ValueError):
+            return why
+    else:
+        why = 'no message a person typed in that sitting matches its text and time and says yes to it'
+        for f in found:
+            try:
+                said = [t for t in typed_at(f, str(e.get('msg_at') or '')) if sha(t['text']) == e.get('msg_sha')
+                        and read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes']
+                import binding
+                for t in said:
+                    why = binding.borrowed(ws, e, t['text'], t['at']) if names_head(t['text'], e) else OTHER_COMMIT
+                    if not why:
+                        return None
+            except OSError:
+                shut.append(f)
+    if shut:
+        return f'the transcript of its sitting, {shown(shut[0], 300)}, is there and can not be read'
+    if found:
+        return why
+    if storage_of(ws) == 'files' or in_team_copy(ws, e):
+        return None
+    return ("the transcript of its sitting is not on this machine, in a folder that the runtime named to this workspace's hooks, "
+            "and the line is not in the team's shared copy")
 
 
 def by_approver(e, approvers):
@@ -765,7 +992,10 @@ def unapproved_control_writes(ws, events):
             'the file or approves a proposal for it'
             for e in events if e.get('ev') in ('write', 'remove') and is_control(str(e.get('path', '')))
             and (e.get('approval'), e.get('approval_sha')) not in said
-            and (e.get('sid'), control_label(e.get('path'))) not in before]
+            and not {(e.get('sid'), label) for label in (control_label(e.get('path')), folder_of(control_label(e.get('path'))))} & before]
+
+
+ANOTHER_FILE = "names {0} by a path that is not this workspace's own {0}, so it opens nothing"
 
 
 def shortest_yes(key):
@@ -783,6 +1013,8 @@ def check(key, text):
     if is_label(key) and storage_of(os.getcwd()) == 'files':
         return 1, (f'no: on a shared folder {key} changes only through `event.py journal --approval proposals/<file>.md`, '
                    'after an approver said yes to that proposal by name')
+    if folder_problem(os.getcwd(), key):
+        return 1, f'no: {folder_problem(os.getcwd(), key)}'
     said = read_yes(os.getcwd(), text, key)
     tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
     if said == 'yes':
@@ -790,6 +1022,8 @@ def check(key, text):
     if said == 'no':
         return 1, (f'no: the gate reads this as a refusal or a condition on {key}, because a sentence naming it, or the one '
                    f'after it on its line, holds a refusal or condition word{tail}')
+    if names_another_file(os.getcwd(), text, key):
+        return 1, f'none: this text {ANOTHER_FILE.format(key)}{tail}'
     if names(text.translate(LEVEL), key.translate(LEVEL)):
         return 1, f'none: this text names {key}, but no sentence of its own opens with a yes to it, so it opens nothing{tail}'
     return 1, f'none: nothing in this text names {key}, so it opens nothing{tail}'

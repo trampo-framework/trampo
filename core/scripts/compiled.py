@@ -7,13 +7,15 @@ from importlib.machinery import FileFinder, SourceFileLoader
 from importlib.util import MAGIC_NUMBER, source_hash
 
 CHECK_BYTES = 8
+# many times the largest module, since this is read before any time limit runs
+MOST_BYTES = 8 * 2 ** 20
 
 
 def keep(path, data):
     # a torn write needs no guard: the check over the whole file finds it at the next read
     try:
         os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
-        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), 'wb') as f:
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NONBLOCK, 0o644), 'wb') as f:
             f.write(data)
     except OSError:
         pass
@@ -29,8 +31,8 @@ class Loader(SourceFileLoader):
         real = os.path.realpath(self.path)
         made_from = b'%s %d %s ' % (MAGIC_NUMBER, sys.flags.optimize, os.fsencode(real)) + source
         try:
-            with open(path, 'rb') as f:
-                check, body = f.read(CHECK_BYTES), f.read()
+            with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), 'rb') as f:
+                check, body = f.read(CHECK_BYTES), f.read(MOST_BYTES)
             if check == source_hash(made_from + body):
                 return marshal.loads(body)
         except (OSError, EOFError, ValueError, TypeError):

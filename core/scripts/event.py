@@ -9,6 +9,7 @@
                    [--ask CLASS] [--ask-kind concept|access|merge|framework|process] [--by agent|review] [--source S] [--risk R] [--prior P] [--fp SYSTEM:CLASS]
                    [--outcome O] [--goal-met HOW] [--refs a,b] [--min N] [--note TEXT] [--usage JSON]
                    [--worker ID] [--model NAME] [--effort LEVEL] [--what W] [--severity S] [--verdict V] [--rank R]
+                   (a block prints its key; a clear's --note is that key or the ask word for word, and with no --note it clears them all)
   event.py report  --ws DIR [--since DAY] [--until DAY]   (sessions, touches by cause, blocks, outcomes, what each run needed of its owner, repeated failure classes)
   event.py waiting --ws DIR                               (every block nobody has cleared, oldest first)
   event.py whoami  --ws DIR                               (who this machine says is at the keyboard)
@@ -19,6 +20,7 @@ The lists each field takes are in core/schemas/event.schema.json; the rules are 
 """
 import argparse
 import collections
+import contextlib
 import difflib
 import errno
 import hashlib
@@ -137,7 +139,7 @@ def day_type(s):
 def emit_problem(ws, a):
     if a.ev in OWN_WRITER:
         return f'{a.ev} is never written by hand: only {OWN_WRITER[a.ev]} writes it'
-    if a.note is not None and len(a.note) > NOTE_CAP:
+    if a.note is not None and len(a.note) > NOTE_CAP and a.ev != 'clear':
         return f'--note is at most {NOTE_CAP} characters, got {len(a.note)}; the detail belongs in the session record'
     if a.subtag is not None and (a.ev not in ('touch', 'block') or len(a.subtag) > SUBTAG_CAP):
         return f'--subtag sharpens a cause: it goes on a touch or a block and is at most {SUBTAG_CAP} characters'
@@ -299,6 +301,43 @@ def emit_args(**given):
     return argparse.Namespace(**{**dict.fromkeys((*FIELDS, 'goal_met')), **given})
 
 
+ASK_LABELS = ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
+ASK_LINES = (b'"start"', b'"block"', b'"clear"', b'"end"')
+
+
+def ask_words(e):
+    return e.get('note') or shown(json.dumps([e.get(k) for k in ASK_LABELS]))
+
+
+def ask_key(sid, e):
+    return 'ask-' + sha(json.dumps([sid, e.get('ts'), e.get('ask'), ask_words(e)]))[:8]
+
+
+def open_asks(events):
+    left = {}
+    for e in events:
+        if e.get('ev') == 'block':
+            if e.get('ask') not in (None, left.setdefault(ask_words(e), e).get('ask')):
+                left[ask_words(e)] = e
+        elif e.get('ev') == 'clear':
+            left.pop(e['note'], None) if e.get('note') else left.clear()
+    return list(left.values())
+
+
+def ask_named(ws, sid, named):
+    events, bad = common.session_ledger(ws, sid, ASK_LINES)
+    left = {ask_key(sid, e): ask_words(e) for e in open_asks(events)}
+    words = left.get(named, shown(named))
+    if words in left.values():
+        return words
+    sys.exit(f'nothing was cleared: {shown(named, 160)!r} is no open ask of {sid}. ' + ('Its ledger has lines that cannot be read. ' if bad else '')
+             + (f'Open are ({DATA}):\n' + '\n'.join(f'  {key}  "{shown(text, 160)}"' for key, text in left.items()) if left else 'It has none open'))
+
+
+def sign_file(ws, session):
+    return common.proof_dir(ws) / 'asks' / re.sub(r'[^\w-]', '', str(session or ''))
+
+
 def waiting(ws):
     open_now, subject = {}, {}
     for e in load_events(ws)[0]:
@@ -307,7 +346,7 @@ def waiting(ws):
         if e.get('ev') == 'block':
             open_now.setdefault(e.get('sid'), []).append(e)
         elif e.get('ev') == 'clear' and e.get('note'):
-            open_now[e.get('sid')] = [b for b in open_now.get(e.get('sid'), []) if b.get('note') != e.get('note')]
+            open_now[e.get('sid')] = [b for b in open_now.get(e.get('sid'), []) if ask_words(b) != e['note']]
         elif e.get('ev') in ('clear', 'end'):
             open_now.pop(e.get('sid'), None)
     now = datetime.now(timezone.utc)
@@ -634,12 +673,30 @@ def mutation_gap(ws, card):
     return None if proved else reason
 
 
-def approvals_of(ws, gate, key):
-    # only the gate hook writes approve lines, so this is the same trust as any other approval
+def on_record(ws, gate, key):
+    # not yet a yes: a line is a file's text, and `approvals_of` says which of them count
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
     return [e for e in load_events(ws, naming=(b'approve',))[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
             and any(common.same(e.get('by') or '', a) for a in approvers)]
+
+
+def approvals_of(ws, gate, key, left_out=None):
+    import approval
+    judged = [(e, approval.line_problem(ws, e)) for e in on_record(ws, gate, key)]
+    if left_out is not None:
+        left_out += [why for _, why in judged if why]
+    return [e for e, why in judged if not why]
+
+
+def not_counted(ws, gate, key):
+    left_out = []
+    counted = approvals_of(ws, gate, key, left_out)
+    return left_out_said(key, left_out) if left_out and not counted else ''
+
+
+def left_out_said(key, left_out):
+    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. An approver types it again'
 
 
 def approver_of(ws, gate, key):
@@ -665,7 +722,7 @@ def merge_yes(ws, review):
 def spent_merge_approver(ws, review, head):
     # `head` is the one the code host reports now, so a yes for an older head is not named
     spent = [e for e in load_events(ws, naming=(b'spend',))[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
-    by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
+    by = [y.get('by') for y in on_record(ws, MERGE_GATE, review)
           if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
     return by[-1] if by else None
 
@@ -698,7 +755,7 @@ def qa_problem(ws, subject):
     if last == 'SKIPPED':
         return (f'QA for {subject} was recorded as skipped ("Verdict: SKIPPED: <reason>") in {rel}, and no approver\'s yes to closing it that way is on '
                 'record. Either QA runs and its last line is "Verdict: PASS", or an approver says yes to closing '
-                f'{subject} as done with QA skipped, typed in this session (the close command then asks for it). {park}')
+                f'{subject} as done with QA skipped, typed in this session (the close command then asks for it){not_counted(ws, SKIP_GATE, subject)}. {park}')
     if last is None:
         return (f'{rel} holds no line "Verdict: PASS": each QA pass ends with one line, "Verdict: " and one of '
                 f'{", ".join(VERDICTS)}, at the start of the line. {park}')
@@ -1155,6 +1212,12 @@ def close_session(ws, a):
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note,
                        refs=a.refs, session=a.session))
     active_file(ws, a.session).unlink(missing_ok=True)
+    try:
+        (state_dir(ws) / f'counted.{sid}').unlink()
+    except OSError:
+        pass
+    with contextlib.suppress(OSError):
+        sign_file(ws, a.session).unlink()
     promoted, notes, refused = promote_runbooks(ws, subject) if card_done else ([], {}, [])
     flag = qa_flag(ws, subject) if card_done else None
     said = promotions_said(promoted, notes) + [f'not promoted: {r}' for r in refused] + ([warn] if warn else []) + ([flag] if flag else [])
@@ -1910,7 +1973,15 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     if a.cmd == 'emit':
-        emit(a.ws, argparse.Namespace(**{**vars(emit_args()), **vars(a)}))
+        if a.ev == 'clear':
+            count = len(open_asks(common.session_ledger(a.ws, a.sid, ASK_LINES)[0])) if a.note is None else 1
+            a.note = a.note if a.note is None else ask_named(a.ws, a.sid, a.note)
+        written = common.clean(emit(a.ws, argparse.Namespace(**{**vars(emit_args()), **vars(a)})))
+        if a.ev == 'clear':
+            print(f'cleared {count}')
+        if a.ev == 'block':
+            left = open_asks(common.session_ledger(a.ws, a.sid, ASK_LINES)[0])
+            print(*(ask_key(a.sid, e) for e in left if ask_words(e) == ask_words(written)))
     elif a.cmd == 'open':
         if not a.subject:
             sys.exit('open needs --subject')

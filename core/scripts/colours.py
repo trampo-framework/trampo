@@ -110,7 +110,7 @@ def yes_no(value):
 
 def facts_for_paths(paths):
     # a changed path names no repository, and most code repositories hold instruction files of their own
-    return ['agent-controls'] if any(approval.control_label(p) not in (None, *approval.INSTRUCTIONS, *(f'{d}/' for d in approval.INSTRUCTION_DIRS)) for p in paths) else []
+    return ['agent-controls'] if any((label := approval.control_label(p)) not in (None, *approval.INSTRUCTIONS) and approval.folder_of(label) not in {f'{d}/' for d in approval.INSTRUCTION_DIRS} for p in paths) else []
 
 
 def grade(qs, answers, facts=()):
