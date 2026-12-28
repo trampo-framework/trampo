@@ -502,6 +502,11 @@ person does in their own terminal, and the session then goes on without a restar
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
 
+Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So a session can't move, link,
+remove or overwrite `sittings/` and `bound/` in the machine's config folder, the files in them, that folder itself, or
+`.trampo/state/ask/`: the gate refuses the command and the file tool, as for a control file, and no yes opens it. A person does it in
+their own terminal. A path that a program puts together itself isn't seen.
+
 ## Every hook is a check against a confused assistant
 
 A hook reads typed text and the session's own records. It stops an assistant that lost track of a rule; it does not

@@ -483,9 +483,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   `git rm --cached`, `find -delete`, `ls slots/* | xargs rm`, a script, a name spelled with braces or a variable, or with the whole
   workspace folder by its name.
   The pre-push check refuses the commit that shares the removal. A file that was never committed has no such backstop, and
-  neither have four gaps: the whole workspace
-  folder by its name, a control file by the real path of a linked folder outside the workspace, the hooks' own memory in
-  the machine's config folder, and a damaged file under `.trampo/state/`.
+  neither have three gaps: the whole workspace
+  folder by its name, a control file by the real path of a linked folder outside the workspace, and a damaged file under `.trampo/state/`.
 - A hook that throws lets the call through. Every hook lets the call through when it cannot tell, with two exceptions. A gate
   refuses commands and writes while a file it relies on is there and can't be read, or the known workspace's `workspace.yaml` or folder is gone:
   the refusal names it, and a person sets it right in their own terminal (`core/protocols/gates.md`, "How the checks behave"). And a gate

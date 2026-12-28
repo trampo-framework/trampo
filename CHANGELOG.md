@@ -36,6 +36,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   restart. `Read` and `Grep` go on, and the end of the turn tells the person once. `core/protocols/gates.md` lists the files.
   **Upgrade:** nothing to set. After you move a workspace's folder, open a new session in the new place: the old one refuses its commands. A
   `workspace.yaml` over 65536 bytes or not in UTF-8 now stops a session, so make it smaller or save it as UTF-8 first.
+- A session can't move, link, remove or overwrite the machine's own records of sessions and workers (`sittings/`, `bound/`), the config
+  folder that holds them, or the bridge's folder `.trampo/state/ask/` (new). **Upgrade:** nothing to set. A script that a session ran to
+  clear these is now run by a person.
 
 ## [0.20.2] - 2026-12-28
 

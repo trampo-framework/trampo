@@ -221,5 +221,42 @@ class Others(Case):
         self.assertTrue(common.unreadable_basis('c1', self.ws, boxed=True))
 
 
+class TakenAway(Case):
+    def test_no_command_and_no_write_tool_changes_the_machines_own_records(self):
+        (self.top / 'bound').mkdir(exist_ok=True)
+        top, one = self.top, self.top / 'sittings/c1'
+        for cmd in (f'mv {top}/sittings {top}/x', f'mv {one} /tmp/x', f'rm {one}', f'rm -rf {top}/sittings', f'rm {top}/sit*/c1', f'ln -sfn /tmp/x {one}', f'ln -sfn /tmp/x {top}/sittings',
+                    f'echo x > {one}', f'cp /tmp/x {one}', f'mv /tmp/x {one}', f'tee {one} < /tmp/x', f'find {top}/sittings -delete', f"python3 -c \"import os; os.remove('{one}')\"",
+                    f'cd {top} && mv sittings x', f'cd {top} && ln -sfn /tmp/x sittings', f'cd {top}/sittings && echo x > c1', f'cd {top}/sittings && rm c1', f'cd {top} && echo x>sittings/c1',
+                    f'mv {top}/bound {top}/x', f'mv {top} {top}.old', f'cd {top.parent} && mv {top.name} x', f'rm -rf {top.parent}'):
+            self.assertIn('the assistant never writes them', self.bash(cmd) or 'open', cmd)
+            self.assertIn('the assistant never writes them', self.bash(cmd, cwd=self.other) or 'open', cmd)
+        for tool, key in hooks.FILE_TOOLS.items():
+            for f in (one, top / 'sittings/other', top / 'bound/x'):
+                self.assertIn('the assistant never writes them', self.gate(tool, {key: str(f)}) or 'open')
+
+    def test_the_bridges_folder_is_not_taken_away(self):
+        self.asks({'ev': 'ask', 'key': 'k1', 'subject': 'refund-letter'})
+        for cmd in ('mv .trampo/state/ask x', 'mv .trampo/state x', 'rm -rf .trampo/state/ask', 'ln -sfn /tmp/x .trampo/state/ask', 'cd .trampo/state && mv ask x', 'cp x.jsonl .trampo/state/ask/',
+                    f'mv {self.ws}/.trampo/state/ask /tmp/x'):
+            self.assertIn('ask-a-person records', self.bash(cmd) or 'open', cmd)
+
+    def test_reading_them_and_the_same_names_elsewhere_go_on(self):
+        self.asks({'ev': 'ask', 'key': 'k1', 'subject': 'refund-letter'})
+        top = self.top
+        for cmd in (f'ls -l {top}/sittings', f'cat {top}/sittings/c1 2>/dev/null', f'grep -c x {top}/sittings/c1 > /tmp/o', f'cd {top} && ls 2>/dev/null | wc -l', f'cd {top} && cat user 2>&1 | head',
+                    'ls .trampo/state/ask', 'cat .trampo/state/ask/desk.jsonl > /tmp/x', 'mv notes.md ask', 'mkdir -p sittings && mv a sittings/', 'rm -rf bound', 'echo "sittings moved" >> notes.md',
+                    'rm .trampo/state/hook-log.jsonl', 'mv sessions/a sessions/b', 'git commit -m "say what trampo/sittings holds"', 'rm -rf /tmp/made-up-build'):
+            self.assertIsNone(self.bash(cmd), cmd)
+
+    def test_a_hundred_ordinary_calls_go_on(self):
+        (self.ws / 'notes.md').write_text('x')
+        shapes = ('ls {n}', 'cat notes.md', 'echo {n} >> notes.md', 'mkdir -p out/{n} && mv notes.md out/{n}/', 'git status', 'git log -{n}', 'python3 -c "print({n})"', 'rm -f out/{n}/a', 'cd out && ls', 'grep -n x notes.md | head -{n}')
+        for n in range(100):
+            self.assertIsNone(self.bash(shapes[n % 10].format(n=n + 1)))
+        log = common.state_dir(self.ws) / 'hook-log.jsonl'
+        self.assertNotIn('skipped', log.read_text() if log.exists() else '')
+
+
 if __name__ == '__main__':
     unittest.main()
