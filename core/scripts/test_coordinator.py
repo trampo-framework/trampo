@@ -487,7 +487,7 @@ class Workers(Workspace):
         f = self.bound('', '', name='b' * 24, text='not json')
         self.assertNotIn('claude --resume', self.said())
         f.unlink()
-        (self.ws / '.trampo/state/proof').mkdir(parents=True)
+        (self.ws / '.trampo/state/proof').mkdir(parents=True, exist_ok=True)
         (self.ws / '.trampo/state/proof/workers').symlink_to(self.top)
         text = self.said()
         self.assertNotIn('claude --resume', text)
@@ -1195,7 +1195,7 @@ class Watched(Workspace):
 
     def watch(self, *args, hours=0, during=None):
         out, held = io.StringIO(), [mock.patch.object(sessions, k, v) for k, v in (('POLL_SECONDS', .01), ('WATCH_SECONDS', hours * 3600))]
-        held += [mock.patch.object(sessions.time, 'sleep', during)] if during else []
+        held += [mock.patch.object(sessions.time, 'sleep', lambda s, real=time.sleep: (during if s == .01 else real)(s))] if during else []
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(out):
             for each in held:
                 stack.enter_context(each)

@@ -144,8 +144,8 @@ class ScriptsThatNameAControlFile(Case):
     COMPARES = "import json\np = '.mcp.json'\nd = json.load(open(p))\nif d['run'] == '.claude/hooks/x.py':\n    d['run'] = ''\nopen(p, 'w').write(json.dumps(d))"
 
     def test_a_script_whose_text_names_a_control_file_stays_refused_and_is_told_of_the_file_tool(self):
-        for name, label in (('workspace.yaml', 'workspace.yaml'), ('constitution.md', 'constitution.md'), ('AGENTS.md', 'AGENTS.md'), ('slots/tracker', 'slots/'),
-                            ('.claude/hooks/x.py', '.claude/hooks/'), ('.claude/skills/tidy-up/SKILL.md', 'skills/tidy-up')):
+        for name, label in (('workspace.yaml', 'workspace.yaml'), ('constitution.md', 'constitution.md'), ('AGENTS.md', 'AGENTS.md'), ('slots/tracker', 'slots/tracker'),
+                            ('.claude/hooks/x.py', '.claude/hooks/x.py'), ('.claude/skills/tidy-up/SKILL.md', 'skills/tidy-up')):
             body = f"open('sessions/refund-letter/session.md', 'a').write('see {name} for it\\n')"
             for cmd in (script(body), f'python3 -c "{body}"'):
                 with self.subTest(cmd):
@@ -198,7 +198,7 @@ class ScriptsThatNameAControlFile(Case):
 
     def test_a_script_that_only_compares_a_value_with_a_second_control_file_is_told_the_way(self):
         said = self.bash(script(self.COMPARES), ('human', 'Approved .mcp.json')) or 'passed'
-        self.assertIn('more than one control file (.claude/hooks/, .mcp.json)', said)
+        self.assertIn('more than one control file (.claude/hooks/x.py, .mcp.json)', said)
         self.assertIn(self.ONE, said)
 
     def test_commands_that_write_two_control_files_keep_the_plain_refusal(self):

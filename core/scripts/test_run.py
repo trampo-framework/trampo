@@ -930,9 +930,8 @@ class WholeFiles(RunMessages):
         self.assertNotIn(('gone', None), seen)
 
     def test_no_item_can_start_between_two_files_in_batches_made_at_random(self):
-        self.gate_off()
         rng = random.Random(410)
-        with mock.patch.object(common, 'git', return_value=(True, '')):
+        with mock.patch.object(common, 'git', return_value=(True, '')), mock.patch.object(run, 'owner_gate', return_value=(False, None)):
             for n in range(150):
                 batch = []
                 for _ in range(rng.randint(1, 5)):

@@ -165,7 +165,7 @@ def sitting(ws, sid, *lines):
     f = project(ws) / f'{sid}.jsonl'
     f.parent.mkdir(parents=True, exist_ok=True)
     pin(sid, f)
-    if (Path(ws) / 'workspace.yaml').is_file():
+    if os.path.isfile(Path(ws) / 'workspace.yaml'):
         import approval
         approval.keep_folder(ws, str(f))
     return transcript(f, *lines)

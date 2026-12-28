@@ -118,7 +118,8 @@ class Kept(Case):
         os.utime(source, ns=(was.st_atime_ns, was.st_mtime_ns))
         self.assertEqual((source.stat().st_size, source.stat().st_mtime_ns), (was.st_size, was.st_mtime_ns))
         for _ in range(2):
-            self.assertEqual(self.gate('ls')[0], 7)
+            code, _, err = self.gate('ls')
+            self.assertEqual((code, 'the check for this whole call failed' in err), (2, True), err)
         self.assertNotEqual(self.kept().read_bytes(), before)
 
     def code_names(self, scripts):

@@ -19,7 +19,7 @@ from test_answer_in_time import DRIVER, Case  # noqa: E402
 
 IMPORTANT = ('secret_why', 'records_why', 'ledger_why', 'control_why', 'team_copy_why', 'journal_why', 'adopt_why', 'gated_why', 'skip_close_why', 'review_yes_why', 'outside_why')
 OTHERS = ('own_record_why', 'read_only_why', 'declared_why', 'mark_worker', 'filed', 'gated', 'worker_reach_why', 'agent_launch_why', 'transcripts_why', 'stub_why', 'spawn_why',
-          'push_skips')
+          'push_skips', 'basis_why', 'note_origin')
 READINGS = ('misread_calls', 'joined_call', 'answer_of')
 BREAKS = """
 class Breaks:
