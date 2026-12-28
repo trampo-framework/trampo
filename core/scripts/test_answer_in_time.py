@@ -167,7 +167,7 @@ class AtTheLimit(Case):
                 os.mkfifo(place)
                 self.addCleanup(place.unlink, missing_ok=True)
                 self.assertEqual(json.loads(self.fire('needs-you', seconds=8)[1])['decision'], 'block')
-                self.assertEqual(self.fire('gate', seconds=8), (0, '', ''))
+                self.assertEqual(self.fire('gate', seconds=8)[0], 2 if place.parent.name == 'sittings' else 0)
                 place.unlink(missing_ok=True)
 
     def test_the_block_stands_when_the_message_can_not_be_had(self):

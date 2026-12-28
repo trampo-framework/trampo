@@ -2,13 +2,16 @@
 import contextlib
 import errno
 import fcntl
+import hashlib
 import io
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -222,6 +225,71 @@ def sitting_workspace(session, ws=None):
     return Path(ws)
 
 
+SITTING, NOT_SETTLED = '', 'not settled'
+
+
+def ruled_by_origin(ws, name=None):
+    # beside the sitting's own file, whose one line an older install reads whole; the name is never taken back in a sitting
+    sid, key = re.sub(r'[^\w-]', '', str(SITTING or runtime_session_id())), folded(os.path.realpath(ws))
+    store = config_dir() / 'sittings' / f'{sid}.origin'
+    try:
+        held = dict(json.loads(sid and read_record(store) or '{}'))
+    except (ValueError, TypeError, RecursionError):
+        held = {}
+    if sid and name and held.get(key) != name and not (key in held and name == NOT_SETTLED):
+        write_record(store, json.dumps({**held, key: name}), 0o666)
+    return held.get(key)
+
+
+def closed(path, folder=False, boxed=False):
+    # nothing there is no fault, and a worker's sandbox answers EPERM for what it hides from the worker
+    try:
+        os.scandir(path).close() if folder else open_plain(path).close()
+    except FileNotFoundError:
+        return 'it is a link into nothing' if os.path.islink(path) else None
+    except OSError as e:
+        return None if boxed and e.errno == errno.EPERM else e.strerror
+    return None if not folder or os.access(path, os.X_OK) else "the folder can't be entered"
+
+
+def bad_settings(ws, boxed=False):
+    f, aside = Path(ws) / 'workspace.yaml', []
+    try:
+        if said := closed(f, boxed=boxed):
+            return said
+        lines = [line for line in plain_text(f).splitlines() if line.split(' #', 1)[0].strip() and line.strip()[0] != '#']
+        parse_yaml('\n'.join(lines), aside)
+        return f'it is no settings file, or over {SETTINGS_CAP} bytes' if os.path.getsize(f) > SETTINGS_CAP or lines and len(aside) >= len(lines) else None
+    except (OSError, ValueError) as e:
+        return 'it is gone' if isinstance(e, FileNotFoundError) else None if boxed else f"it can't be read as settings ({type(e).__name__})"
+
+
+def unreadable_basis(session, cwd, path=None, boxed=False):
+    # (what the checks rely on and can't read, what is wrong with it), or None
+    top, here = config_dir(), Path(os.path.realpath(cwd))
+    record = top / 'sittings' / (re.sub(r'[^\w-]', '', str(session or '')) or 'none')
+    for f in (top, record.parent, top / 'bound', record, record.with_name(f'{record.name}.origin')):
+        if said := closed(f, f.parent != record.parent, boxed):
+            return f, said
+    known = plain_text(record, 'replace').split('\n')[0].strip() if os.path.isfile(record) and not (boxed and closed(record)) else None
+    if known is not None and not os.path.isabs(known):
+        return record, 'it names no folder'
+    bound = [b.get('workspace') for b in map(read_binding, binding_files()) if b and Path(str(b.get('worktree'))) in (here, *here.parents)]
+    ways = [Path(way) for start in (cwd, path) if start for way in (start, os.path.realpath(start))]
+    roots = [d for way in ways for d in (way, *way.parents) if os.path.lexists(d / 'workspace.yaml')]
+    roots += [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    for ws in dict.fromkeys(roots):
+        if not os.path.lexists(ws):
+            return ws, 'the folder is gone'
+        # another tool, or a session, can put a file of this name anywhere
+        if os.access(ws, os.X_OK) and not any(os.path.lexists(ws / own) for own in ('constitution.md', 'telemetry/events')):
+            continue
+        for rel in ('workspace.yaml', 'slots', '.trampo/state/ask', 'memory/shared/grants.md'):
+            if said := bad_settings(ws, boxed) if rel == 'workspace.yaml' else closed(ws / rel, not rel.endswith('.md'), boxed):
+                return ws / rel, said
+    return None
+
+
 def pin_transcript(session, path, replace=False):
     # `path` comes only from the runtime's own hook payload: setup reads a person's yes from the pinned file
     name = re.sub(r'[^\w-]', '', str(session or ''))
@@ -356,15 +424,276 @@ def config(ws, text=None):
 
 
 def storage_of(ws):
-    return config(ws).get('storage')
+    said = config(ws).get('storage')
+    # what the team shared on git stays on git, whatever this checkout says
+    alone = not os.path.lexists(Path(ws) / '.git') and not ruled_by_origin(ws)
+    return said if said == 'git' or alone or team_branch(ws) == '' else 'git'
 
 
-# workspace to the branch origin itself names as the team's, for a call this copy's own file must not steer
-AGREED_BRANCH = {}
+def folded(name):
+    return unicodedata.normalize('NFD', unicodedata.normalize('NFD', name).casefold())
+
+
+# what git hands its hooks: they would name another repository than the folder asked about
+GIT_PLACES = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_PREFIX')
+
+
+def git_in(ws, *args, timeout=8, text=''):
+    env = {k: v for k, v in os.environ.items() if k not in GIT_PLACES}
+    try:
+        r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, timeout=timeout, env={**env, 'GIT_TERMINAL_PROMPT': '0'},
+                           input=text.encode('utf-8', 'surrogateescape'))
+    except (OSError, subprocess.SubprocessError) as e:
+        return None if isinstance(e, subprocess.TimeoutExpired) else False, b''
+    return r.returncode == 0, r.stdout
+
+
+def unreadable(ws):
+    # git says so itself: no answer in time is not that
+    return git_in(ws, 'rev-parse', '--git-dir')[0] is False
+
+
+STORES = {}
+
+
+def git_store(ws):
+    dot = Path(ws) / '.git'
+    if dot.is_dir() and not dot.is_symlink():
+        return os.path.realpath(dot)
+    key = str(ws), folder_id(dot)
+    if not os.path.isdir(STORES.get(key, '')):
+        ok, out = git_in(ws, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        STORES[key] = os.path.realpath(os.fsdecode(out).rstrip('\n')) if ok and out.strip() else ''
+    return STORES[key]
+
+
+BRANCH_NAME = re.compile(r'(?!-)(?!.*(?:\.\.|//|@\{))[^\s\x00-\x1f\x7f~^:?*\[\\]+')
+
+
+def branch_file(store):
+    return config_dir() / 'branches' / hashlib.sha256(folded(store).encode('utf-8', 'surrogateescape')).hexdigest()[:24]
+
+
+def kept_branch(store):
+    # the folder's own number tells a clone put in the place of another one
+    try:
+        held = json.loads(read_record(branch_file(store)) or 'null')
+        if (held['branch'] == '' or BRANCH_NAME.fullmatch(held['branch'])) and held['store'] == os.stat(store).st_ino:
+            return held['branch'], held.get('asked') is True
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return None, False
+
+
+def keep(store, name, asked):
+    if kept_branch(store) == (name, asked):
+        return True
+    try:
+        return write_record(branch_file(store), json.dumps({'branch': name, 'store': os.stat(store).st_ino, 'asked': asked, 'clone': store}))
+    except OSError:
+        return False
+
+
+ORIGIN = 'refs/remotes/origin/'
+
+
+def named_branches(ws):
+    # origin's branches, each with the team branch its workspace.yaml names: '' where that is not on git, None with no file
+    ok, out = git_in(ws, 'for-each-ref', '--format=%(refname) %(symref)', ORIGIN)
+    rows = [row.partition(' ') for row in out.decode('utf-8', 'surrogateescape').splitlines()]
+    head = next((to.removeprefix(ORIGIN) for ref, _, to in rows if ref == ORIGIN + 'HEAD'), None)
+    names = [ref.removeprefix(ORIGIN) for ref, _, _ in rows if ref != ORIGIN + 'HEAD']
+    held, out = git_in(ws, 'cat-file', '--batch', text=''.join(f'{ORIGIN}{n}:workspace.yaml\n' for n in names))
+    if not ok or not held:
+        return None, head
+    said, read, at = {}, {}, 0
+    for name in names:
+        end = out.index(b'\n', at)
+        first, at = out[at:end].split(), end + 1
+        said[name] = None
+        if first[-1:] != [b'missing']:
+            size = int(first[-1])
+            if first[0] not in read:
+                cfg = parse_yaml(out[at:at + size].decode('utf-8', 'replace')) if first[-2] == b'blob' else {}
+                read[first[0]] = str(cfg.get('branch') or 'main') if cfg.get('storage') == 'git' else ''
+            said[name], at = read[first[0]], at + size + 1
+    return said, head
+
+
+def follow(said, start):
+    # the team moves its branch by the line in the copy it agreed on, and only to a branch that says the same
+    name, seen = start, set()
+    while name and name not in seen:
+        seen.add(name)
+        to = said.get(name)
+        if to and folded(to) == folded(name):
+            return name
+        name = to if to in said else next((n for n in said if to and folded(n) == folded(to)), None)
+    return start
+
+
+def fetches_a_part(ws):
+    specs = git_in(ws, 'config', '--get-all', 'remote.origin.fetch')[1].decode('utf-8', 'surrogateescape').split()
+    return any(s.startswith('^') for s in specs) or bool(specs) and not any(re.match(r'\+?refs/(?:heads/)?\*:', s) for s in specs)
+
+
+def origin_says(ws, asked=None):
+    # '' where the checkout is all there is, None where it cannot be told
+    said, heard = named_branches(ws)
+    if said is None:
+        return '' if unreadable(ws) else None
+    own = [n for n, to in said.items() if to and folded(to) == folded(n)]
+    main = said.get(asked or heard)
+    if main:
+        name = follow(said, asked or heard)
+        return name if asked or name in own else None
+    if not said:
+        # '' is kept once origin itself said that it has no branch
+        return None if git_in(ws, 'config', '--get-regexp', r'^remote\.origin\.(push)?url$')[1] and kept_branch(git_store(ws))[0] != '' else ''
+    if main == '':
+        return ''
+    if own:
+        return own[0] if len(own) == 1 and not fetches_a_part(ws) else None
+    return '' if (asked or heard) in said and not any(to is not None for to in said.values()) else None
+
+
+UNSETTLED = {}
+
+
+def team_branch(ws):
+    # '' where the checkout is all there is, None where it cannot be told
+    name = found_branch(ws)
+    return None if name == '' and ruled_by_origin(ws) else name
+
+
+def found_branch(ws):
+    store = git_store(ws)
+    if not store:
+        return '' if not os.path.lexists(Path(ws) / '.git') or unreadable(ws) else None
+    name = kept_branch(store)[0]
+    if name:
+        return name
+    seen = [name]
+    for part in ('packed-refs', 'reftable', 'refs/remotes/origin', 'config'):
+        try:
+            st = os.stat(os.path.join(store, part))
+            seen.append((part, st.st_mtime_ns, st.st_size, st.st_ino))
+        except OSError:
+            pass
+    if UNSETTLED.get(store, (None,))[0] != seen:
+        name = origin_says(ws)
+        if name and keep(store, name, False):
+            return name
+        UNSETTLED[store] = seen, name
+    return UNSETTLED[store][1]
 
 
 def branch_of(ws):
-    return AGREED_BRANCH.get(os.path.realpath(ws)) or str(config(ws).get('branch') or 'main')
+    # '' is the name of no branch: what cannot be told is never what the checkout says
+    name = team_branch(ws)
+    return str(config(ws).get('branch') or 'main') if name == '' else name or ''
+
+
+def team_copy(ws):
+    # True also where that copy cannot be read here: the checkout never stands in for it
+    return storage_of(ws) == 'git' and (team_branch(ws) != '' or git(ws, 'rev-parse', '--verify', '-q', team_ref(ws))[0])
+
+
+def keep_branch(ws):
+    # returns the new name when the team's own copy moved it
+    name, store = team_branch(ws), git_store(ws)
+    if not name:
+        return None
+    to = follow(named_branches(ws)[0] or {}, name)
+    return to if to != name and keep(store, to, kept_branch(store)[1]) else None
+
+
+def ask_origin(ws, timeout=60):
+    # True once origin itself was asked and the team branch was fetched and kept
+    def fetch(name):
+        return git_in(ws, 'fetch', '-q', 'origin', f'+refs/heads/{name}:{ORIGIN}{name}', timeout=timeout)[0]
+    store = git_store(ws)
+    if not store:
+        return False
+    start, asked = kept_branch(store)
+    if not asked:
+        ok, out = git_in(ws, 'ls-remote', '--symref', 'origin', 'HEAD', timeout=timeout)
+        found = re.search(r'(?m)^ref: refs/heads/(\S+)\tHEAD$', out.decode('utf-8', 'surrogateescape')) if ok else None
+        if not found:
+            if git_in(ws, 'ls-remote', '--heads', 'origin', timeout=timeout) == (True, b''):
+                keep(store, '', False)
+            return False
+        start = found[1]
+    fetched, step = set(), start
+    while step and step not in fetched and fetch(step):
+        fetched.add(step)
+        step = (named_branches(ws)[0] or {}).get(step)
+    if start not in fetched:
+        return False
+    if not asked:
+        git_in(ws, 'symbolic-ref', f'{ORIGIN}HEAD', f'{ORIGIN}{start}')
+    name = follow(named_branches(ws)[0] or {}, start) if asked else origin_says(ws, start)
+    return bool(name) and keep(store, name, True) and (not step or step in fetched) and (name in fetched or fetch(name))
+
+
+def choose_branch(ws, name, timeout=60):
+    # returns what stands in the way
+    store = git_store(ws)
+    if not store or not BRANCH_NAME.fullmatch(name):
+        return f'{shown(name, 80)} is not the name of a branch here'
+    if not git_in(ws, 'fetch', '-q', 'origin', f'+refs/heads/{name}:{ORIGIN}{name}', timeout=timeout)[0]:
+        return f'origin did not answer, or has no branch {shown(name, 80)}'
+    to = (named_branches(ws)[0] or {}).get(name)
+    if not to or folded(to) != folded(name):
+        return f"workspace.yaml on origin's {shown(name, 80)} " + (f'names {shown(to, 80)} as the team branch' if to else 'is missing or not on storage: git')
+    return None if keep(store, name, True) else f'{branch_file(store)} could not be written'
+
+
+CHOICES = 5
+
+
+def branch_command(ws, name=''):
+    return f'`{shlex.join(["python3", "-B", str(HERE / "prepush.py"), "branch", str(ws), *([name] if name else [])])}`'
+
+
+def branch_choices(ws, kept=None):
+    said = named_branches(ws)[0] or {}
+    names = [n for n, to in said.items() if to and folded(to) == folded(n) and n != kept and n.isprintable() and BRANCH_NAME.fullmatch(n)]
+    if not names:
+        return ''
+    more = f' (and {len(names) - CHOICES} more branches that name themselves)' if len(names) > CHOICES else ''
+    return ((f'If the team works on another branch than {shown(kept, 80)}' if kept else 'If that does not settle it')
+            + ', a person who knows which one it is types the line for it in their own terminal: '
+            + ' or '.join(branch_command(ws, n) for n in names[:CHOICES]) + more)
+
+
+def change_branch(name):
+    return (f'To change the team branch, an approver agrees to the new branch: line in workspace.yaml, that commit is pushed to {shown(name, 80)}, '
+            'and then the new branch is pushed with the same line')
+
+
+def branch_note(ws):
+    name = team_branch(ws) if storage_of(ws) == 'git' else ''
+    if name == '':
+        return None
+    ask, choices = branch_command(ws), branch_choices(ws, name)
+    more = f'. {choices}' if choices else ''
+    if name is None and ruled_by_origin(ws) and not named_branches(ws)[0]:
+        return (f"this session began under the rules of origin (team branch: {shown(ruled_by_origin(ws), 80)}), and git's records of origin are gone here, so no approver "
+                f'counts: a person puts .git back, or runs {ask} where it still names origin. Whoever took origin away on purpose starts a new session')
+    if name is None:
+        return f'the team branch cannot be told from what this clone holds of origin, so no approver counts here: {ask} asks origin{more}'
+    if not git(ws, 'rev-parse', '--verify', '-q', team_ref(ws))[0]:
+        return (f'this clone has no copy of the team branch {shown(name, 80)}, so no approver counts here: {ask} fetches it. If origin has '
+                f'no such branch any more, or was taken away on purpose, a person removes {branch_file(git_store(ws))} and starts a new session{more}')
+    cfg = config(ws)
+    said = str(cfg.get('branch') or 'main')
+    if cfg.get('storage') == 'git' and folded(said) == folded(name):
+        return None
+    what = f'names {shown(said, 80)} as the team branch' if cfg.get('storage') == 'git' else 'does not say storage: git'
+    unsure = '' if kept_branch(git_store(ws))[1] else f' ({ask} compares that with origin)'
+    return (f"workspace.yaml in this checkout {what}, and the team's rules are still read from {shown(name, 80)}{unsure}: switch back to "
+            f'{shown(name, 80)} or correct the file. {change_branch(name)}{more}')
 
 
 def entries(cfg, key):

@@ -59,6 +59,8 @@ class Case(unittest.TestCase):
     folder = 'tmp'
 
     def setUp(self):
+        for records in ('sittings', 'bound'):
+            shutil.rmtree(common.config_dir() / records, ignore_errors=True)
         self.tmp = tempfile.TemporaryDirectory(prefix=self.folder)
         top = Path(self.tmp.name)
         self.tree = Path(testenv.copied(top, (type(self).made, type(self).repo), self.made))
