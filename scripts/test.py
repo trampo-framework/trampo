@@ -18,6 +18,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -146,9 +147,9 @@ def bytecode(folder):
                 made[0].parent.rmdir()
 
 
-def run_one(unit):
+def run_one(unit, shared):
     start = time.monotonic()
-    env = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null'}
+    env = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'TRAMPO_TEST_SHARED': shared}
     r = subprocess.run([sys.executable, '-B', '-m', 'unittest', *unit.names], cwd=SUITES, env=env,
                        capture_output=True, text=True)
     output = r.stdout + r.stderr
@@ -167,18 +168,18 @@ def main(argv=None):
         return 0
     # a stop must still remove the bytecode
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    with bytecode(SUITES):
-        return run(a)
+    with bytecode(SUITES), tempfile.TemporaryDirectory(prefix='trampo-run-') as shared:
+        return run(a, shared)
 
 
-def run(a):
+def run(a, shared):
     start, total, failed, times = time.monotonic(), 0, [], []
     whole = units(collected(suite_files(a.files)), known_times())
     mine = share(whole, *a.part) if a.part else whole
     given = sum(len(u.ids) for u in mine)
     with ThreadPoolExecutor(max_workers=a.jobs) as pool:
         try:
-            for job in as_completed([pool.submit(run_one, u) for u in mine]):
+            for job in as_completed([pool.submit(run_one, u, shared) for u in mine]):
                 unit, ok, ran, took, output = job.result()
                 total += ran
                 times.append((took, unit.label))

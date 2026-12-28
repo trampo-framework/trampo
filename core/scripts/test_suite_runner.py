@@ -207,6 +207,69 @@ class Run(unittest.TestCase):
         self.assertEqual([self.said('--part', f'{n}/2')[0] for n in (1, 2)], [0, 1])
 
 
+class StandIns(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(tmp.name)
+        shared = self.top / 'shared'
+        shared.mkdir()
+        patch = mock.patch.object(testenv, 'SHARED', str(shared))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def said(self, f, *args):
+        return subprocess.run([str(f), *args], capture_output=True, text=True, check=True).stdout
+
+    def test_two_programs_are_one_file_and_each_does_its_own(self):
+        one = testenv.program(self.top / 'one/ask', 'echo "one $1 $#"')
+        two = testenv.program(self.top / 'two/ask', 'echo "two $0"')
+        self.assertTrue(one.samefile(two))
+        self.assertEqual((self.said(one, 'a b', 'c'), self.said(two)), ('one a b 2\n', f'two {two}\n'))
+        testenv.program(one, 'exit 0')
+        self.assertEqual((self.said(one), self.said(two)), ('', f'two {two}\n'))
+
+    def test_a_program_that_was_there_is_replaced_and_its_other_names_keep_their_text(self):
+        mine, other = self.top / 'ask', self.top / 'other'
+        mine.write_text('theirs')
+        os.link(mine, other)
+        self.assertEqual(self.said(testenv.program(mine, 'echo new')), 'new\n')
+        self.assertEqual(other.read_text(), 'theirs')
+
+    @unittest.skipUnless(os.geteuid(), 'the superuser may write anywhere')
+    def test_a_test_cannot_write_through_its_program_into_that_of_another(self):
+        one = testenv.program(self.top / 'one', 'exit 0')
+        with self.assertRaises(PermissionError):
+            one.write_text('#!/bin/sh\n')
+
+    def test_a_shared_file_that_was_changed_is_refused(self):
+        one = testenv.program(self.top / 'one', 'exit 0')
+        for spoil, mend in ((lambda: one.chmod(0o755), lambda: one.chmod(0o555)),
+                            (lambda: (one.chmod(0o755), one.write_text('x'), one.chmod(0o555)), lambda: None)):
+            spoil()
+            with self.assertRaisesRegex(AssertionError, 'changed the shared launcher'):
+                testenv.program(self.top / 'two', 'exit 0')
+            mend()
+
+    def test_the_processes_of_one_run_share_the_file_and_two_runs_do_not(self):
+        suite = ('import os\nimport sys\nimport unittest\nsys.path.insert(0, {here!r})\nimport testenv\n\n\n'
+                 'def note(name):\n    f = testenv.program(os.path.join({top!r}, name + str(os.getpid())), "exit 0")\n'
+                 '    with open({top!r} + "/inodes", "a") as out:\n        out.write(str(f.stat().st_ino) + " ")\n\n\n'
+                 'class A(unittest.TestCase):\n    def test_a(self):\n        note("a")\n\n\n'
+                 'class B(unittest.TestCase):\n    def test_b(self):\n        note("b")\n').format(here=str(HERE), top=str(self.top))
+        suites = self.top / 'suites'
+        suites.mkdir()
+        (suites / 'test_shared_x.py').write_text(suite)
+        self.enterContext(mock.patch.object(runner.signal, 'signal'))
+        self.addCleanup(sys.modules.pop, 'test_shared_x', None)
+        for _ in range(2):
+            with mock.patch.object(runner, 'SUITES', suites), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    mock.patch.object(sys, 'path', list(sys.path)):
+                self.assertEqual(runner.main(['-j', '2']), 0, out.getvalue())
+        made = (self.top / 'inodes').read_text().split()
+        self.assertEqual((made[0] == made[1], made[2] == made[3], made[0] == made[2]), (True, True, False))
+
+
 class Bytecode(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
