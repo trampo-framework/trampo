@@ -44,7 +44,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - `run.py confirm` closes an item without a review request on the owner's "Yes, validate <item>" with owner validation off too, and its refusal
-  names that line. It refused such an item always, also after the yes. **Upgrade:** nothing to do.
+  names that line. It refused such an item always, also after the yes. The yes grows old as with the gate on: the run ledger now keeps the
+  time an item came into the run, or lost its request, with the setting off too. **Upgrade:** nothing to do.
 - When `run.py merge` finds no typed yes, its refusal names the words to type and the slot call that records the yes and merges. It said that
   the yes is recorded when the merge command is run, which only the slot call does, so a yes typed for `run.py merge` was asked for again
   and again. While the owner's validation is missing it names that line instead. **Upgrade:** take over what

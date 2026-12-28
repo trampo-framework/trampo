@@ -576,7 +576,7 @@ class Evidence(World):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text().replace('owner_validation: off', 'owner_validation: on'))
         self.share()
-        self.refused("owner's validation")
+        self.assertEqual(self.refused("owner's validation").count('"Yes, validate '), 1)
         yes = {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': self.ref, **testenv.typed_yes(self.ws, f'Yes, validate {self.ref}.')}
         common.append(self.ws, self.lead, yes)
         at = lambda head: {**yes, 'head': head, **testenv.typed_yes(self.ws, f'Yes, validate {self.ref} at {head}.')}

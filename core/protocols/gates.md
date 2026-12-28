@@ -437,7 +437,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
   Every move of a run's item past Owner review asks for the owner's validation while that gate is on (new). One question says which yes counts: has the
   item a review request in this run's ledger? If so, only a yes for that request counts, "Yes, validate <review>". If not, only the item's own yes
   counts, "Yes, validate <item>". It counts when it was typed after the item came into this run, and an item's own yes also after its last request
-  was taken away. A line under the ledger's table keeps that time; a row of an older version has none, and there the item's first move stands in for it, or
+  was taken away. A line under the ledger's table keeps that time, with the gate off too, as the setting can change before the item closes; a row of an older version has none, and there the item's first move stands in for it, or
   the run's `start` line in the event ledger when the item has no move. With neither, a yes of any time counts. A time still to come, from a clock
   that was ahead, stands as it is: setting it back would let an older yes count again. A
   request in a run that has ended plays no part. While another run that goes on holds a different request for the item, no yes counts, and the refusal names that

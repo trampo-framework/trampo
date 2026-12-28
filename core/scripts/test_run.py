@@ -4829,6 +4829,39 @@ class Confirm(Case):
                                             **testenv.typed_yes(self.ws, f'Yes, validate {key}'), **more})
             self.assertIn('names no review request', self.cmd('confirm', 'W-1', status=1))
 
+    def test_the_owners_yes_for_an_item_ends_with_its_request_whatever_the_setting_says_at_the_time(self):
+        cfg = self.ws / 'workspace.yaml'
+        on = cfg.read_text()
+        self.gate_off()
+        off = cfg.read_text()
+        for at_yes, at_change, at_close in itertools.product((on, off), repeat=3):
+            with self.subTest(yes=at_yes == on, change=at_change == on, close=at_close == on):
+                cfg.write_text(at_yes)
+                self.came_in()
+                common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': 'W-1', 'validates': True,
+                                                **testenv.typed_yes(self.ws, 'Yes, validate W-1')})
+                self.assertNotIn('names no review request', self.cmd('confirm', 'W-1', status=1))
+                cfg.write_text(at_change)
+                self.write({'op': 'item', 'item': 'W-1', 'set': {'branch': 'w-1'}})
+                self.assertNotIn('names no review request', self.cmd('confirm', 'W-1', status=1))
+                for ref in ('R7', ''):
+                    self.write({'op': 'item', 'item': 'W-1', 'set': {'review': ref}})
+                cfg.write_text(at_close)
+                self.assertIn('no longer counts', self.cmd('confirm', 'W-1', status=1))
+
+    def test_a_yes_typed_before_the_item_came_into_the_run_closes_nothing_with_owner_validation_off(self):
+        self.gate_off()
+        for name, comes in (('planned', lambda: self.cmd('plan', 'W-2')),
+                            ('written', lambda: self.write({'op': 'item', 'item': 'W-3', 'set': {'title': 'made up'}}))):
+            item = {'planned': 'W-2', 'written': 'W-3'}[name]
+            with self.subTest(name):
+                its = run.Run(self.ws, 'export')
+                its.save({i: r for i, r in its.ledger().items() if i != item}, [], [], 'made up')
+                common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': item, 'validates': True,
+                                                **testenv.typed_yes(self.ws, f'Yes, validate {item}')})
+                comes()
+                self.assertIn('no longer counts', self.cmd('confirm', item, status=1))
+
     def review_finished(self, ref):
         (self.ws / 'agents').mkdir(exist_ok=True)
         (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: review\nassignee: Tin Agent\n')
@@ -5767,6 +5800,49 @@ class OwnerValidation(Case):
         self.at_ready_for_release()
         with mock.patch('slot.head_of', return_value=None):
             self.assertNotIn('code-host merge', self.cmd('merge', 'W-1', status=1))
+
+    def test_the_words_name_the_short_head_and_after_a_used_yes_the_whole_one(self):
+        self.at_ready_for_release()
+        self.assertIn(f'types "Yes, merge {self.ref} at {self.head()[:12]}"', self.cmd('merge', 'W-1', status=1))
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        event.spend_merge_yes(self.ws, event.merge_yes(self.ws, self.ref), self.head())
+        self.assertIn(f'types "Yes, merge {self.ref} at {self.head()}"', self.cmd('merge', 'W-1', status=1))
+
+    def test_the_refusal_names_no_call_for_a_review_without_its_repository(self):
+        self.at_ready_for_release()
+        with mock.patch('common.review_unnamed', return_value='it names no repository'):
+            said = self.cmd('merge', 'W-1', status=1)
+        self.assertIn('it names no repository', said)
+        self.assertNotIn('code-host merge', said)
+
+    def test_the_refusal_names_no_call_while_a_ledger_file_is_skipped(self):
+        self.at_ready_for_release()
+        mend = testenv.spoil(self.ws / 'telemetry/events/w0.jsonl', 'folder')
+        said = self.cmd('merge', 'W-1', status=1)
+        self.assertIn('w0.jsonl', said)
+        self.assertNotIn('code-host merge', said)
+        mend()
+        self.assertIn('code-host merge', self.cmd('merge', 'W-1', status=1))
+
+    def test_a_merge_call_that_runs_out_of_time_may_have_merged_and_one_that_never_ran_did_not(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        real = subprocess.run
+
+        def slow(args, *rest, **kw):
+            if [str(a) for a in args][1:2] == ['merge']:
+                raise subprocess.TimeoutExpired(args, 1)
+            return real(args, *rest, **kw)
+        with mock.patch.object(subprocess, 'run', slow):
+            self.assertIn('may have merged', self.cmd('merge', 'W-1', status=1))
+
+        def refuses(*a, **kw):
+            print('made up: not started', file=sys.stderr)
+            return 2
+        with mock.patch.object(slot, 'main', refuses):
+            said = self.cmd('merge', 'W-1', status=1)
+        self.assertIn('did not happen: made up: not started', said)
+        self.assertNotIn('may have merged', said)
 
     def test_a_merge_call_that_fails_on_a_typed_yes_says_that_it_may_have_merged(self):
         self.at_ready_for_release()
@@ -6716,7 +6792,7 @@ class OwnerValidation(Case):
             self.move(past)
             self.write(self.review(self.ref), self.review(''), self.to('Coding', **{'from': 'an old word'}))
         self.write(self.review('', 'W-3'))
-        self.assertEqual((self.ws / 'sessions/export/run-ledger.md').read_text().count('<!--'), 1)
+        self.assertEqual((self.ws / 'sessions/export/run-ledger.md').read_text().count('a yes counts when'), 2)
 
     def test_a_record_of_an_older_version_past_the_check_is_read_as_before(self):
         self.set_review('')
