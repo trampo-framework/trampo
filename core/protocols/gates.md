@@ -511,8 +511,8 @@ The mode of the gate doesn't change this, for the same reason. What a worker's o
 Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses a session's file tool
 there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`
 and `bound/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
-does it in their own terminal. It isn't a wall. A command that copies or removes a whole folder, a path in a variable or put together
-by a program, and a command given in a folder outside the workspace aren't seen (the list in the next section).
+does it in their own terminal. It isn't a wall: a command that copies or removes a whole folder, and a path in a variable or put
+together by a program, aren't seen (the list in the next section).
 
 ## Every hook is a check against a confused assistant
 
