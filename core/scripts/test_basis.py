@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -235,6 +236,15 @@ class TakenAway(Case):
         for tool, key in hooks.FILE_TOOLS.items():
             for f in (one, top / 'sittings/other', top / 'bound/x'):
                 self.assertIn('the assistant never writes them', self.gate(tool, {key: str(f)}) or 'open')
+
+    def test_a_long_line_of_removals_is_read_in_time_and_one_that_takes_a_record_is_still_seen(self):
+        line = 'cd a && rm b; ' * 2500
+        began = time.monotonic()
+        self.assertIsNone(hooks.declared_why(line, None, str(self.other)))
+        self.assertLess(time.monotonic() - began, 3)
+        (self.other / 'linked').symlink_to(self.top)
+        for last in (f'rm -rf {self.top}/sittings', 'rm -rf linked/sittings', f'rm -rf {self.top}/sit*', f'rm -rf {self.top.parent}'):
+            self.assertIsNotNone(hooks.declared_why(f'rm b; {last}', None, str(self.other)), last)
 
     def test_the_bridges_folder_is_not_taken_away(self):
         self.asks({'ev': 'ask', 'key': 'k1', 'subject': 'refund-letter'})

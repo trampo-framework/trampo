@@ -609,6 +609,26 @@ class ASessionThatBeganUnderOrigin(Case):
             ws = self.world()
             self.assertEqual(self.lost(ws, 'mv .git ../was', spoil()), ('', 'git', ['Kim Other']))
 
+    def test_whoever_takes_origin_away_on_purpose_gets_on_as_told(self):
+        ws = self.team()
+        common.ask_origin(ws)
+        self.hook(ws, 'start')
+        git(ws, 'remote', 'remove', 'origin')
+        with mock.patch.object(common, 'SITTING', 's-one'):
+            said = common.branch_note(ws)
+        self.assertIn(f'removes {self.record(ws)} and starts a new session', said)
+        self.record(ws).unlink()
+        self.hook(ws, 'start', session_id='s-two')
+        with mock.patch.object(common, 'SITTING', 's-two'):
+            self.assertEqual((common.team_branch(ws), self.approvers(ws)), ('', ['Robin Vale']))
+
+    def test_a_known_name_is_not_replaced_by_one_that_is_not_settled(self):
+        ws = self.team()
+        with mock.patch.object(common, 'SITTING', 's-one'):
+            for name in ('main', common.NOT_SETTLED):
+                common.ruled_by_origin(ws, name)
+            self.assertEqual(common.ruled_by_origin(ws), 'main')
+
     def test_a_session_that_began_with_no_origin_goes_on_through_a_change_to_git(self):
         ws = testenv.workspace(self.top / 'ws', storage='files')
         self.hook(ws, 'start')

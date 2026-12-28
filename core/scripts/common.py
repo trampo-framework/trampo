@@ -685,7 +685,7 @@ def branch_note(ws):
         return f'the team branch cannot be told from what this clone holds of origin, so no approver counts here: {ask} asks origin{more}'
     if not git(ws, 'rev-parse', '--verify', '-q', team_ref(ws))[0]:
         return (f'this clone has no copy of the team branch {shown(name, 80)}, so no approver counts here: {ask} fetches it. If origin has '
-                f'no such branch any more, a person removes {branch_file(git_store(ws))}, and the next session start finds the new one{more}')
+                f'no such branch any more, or was taken away on purpose, a person removes {branch_file(git_store(ws))} and starts a new session{more}')
     cfg = config(ws)
     said = str(cfg.get('branch') or 'main')
     if cfg.get('storage') == 'git' and folded(said) == folded(name):

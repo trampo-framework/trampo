@@ -355,11 +355,17 @@ def names_team_branch(cmd):
     return False
 
 
+def leads_into(path, top):
+    # following links costs time for each folder of the path, and a path that isn't there leads nowhere by another name
+    return f'{path}/'.startswith(f'{top}/') or os.path.lexists(path) and inside(path, top)
+
+
 def takes_away(cmd, cwd, kept):
     # by where each command runs, as for a control file; the folder that holds it counts too
     placed = [found for read in (shellread.placed_within, shellread.placed_if_cd_fails) for found in read(cmd, cwd)]
     gone = {os.path.normpath(os.path.join(at, os.path.expanduser(p))) for folder, toks in placed for at, p in removals(folder or '', toks)}
-    return any(len(g) <= shellread.LONGEST_PATH and fnmatch.fnmatch(str(kept), g) or inside(kept, g) or inside(g, kept) for g in gone if os.path.isabs(g))
+    return any(re.search(r'[*?[]', g) and fnmatch.fnmatch(str(kept), g) or f'{kept}/'.startswith(f'{g}/') or leads_into(g, kept)
+               or os.path.lexists(g) and inside(kept, g) for g in gone if os.path.isabs(g) and len(g) <= shellread.LONGEST_PATH)
 
 
 def declared_why(cmd, path, cwd='/'):
@@ -372,7 +378,7 @@ def declared_why(cmd, path, cwd='/'):
                 or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound)(?:/[^\s;&|<>"\']*)?'], raw=True)
                 or takes_away(cmd, cwd, common.config_dir())
                 or re.search(r'trampo/(?:sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
-                or any(folder and inside(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
+                or any(folder and leads_into(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
                 and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/)?[\w.-]+'], raw=True))
                 or names_team_branch(cmd)):
         return said

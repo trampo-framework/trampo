@@ -75,7 +75,8 @@ for the `branch:` and `storage:` lines too, committed or not, and for any branch
   `sittings/` in the machine's config folder, that this workspace's rules came from origin and from which branch. When the checkout's own
   line would count later in that session, because git's records of origin or `.git` itself are gone, the name can't be told instead: no
   approver counts and a push is refused. The text says how a person gets the records back: `.git` as it was, or `prepush.py branch <workspace>`
-  where it still names origin. Whoever takes origin away on purpose starts a new session.
+  where it still names origin. Whoever takes origin away on purpose starts a new session, after
+  removing the clone's kept name in `branches/` where the text names that file.
 - **A person chooses the team branch** (new). Origin doesn't always settle it: its main branch is missing or holds no workspace while two branches
   name themselves, or it holds an old workspace while the team works on another branch. Nothing is guessed. In the first
   case no approver counts, in the second the main branch goes on counting. The texts then print, for each branch that names itself,
@@ -634,6 +635,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   - a removal after more than one `git -C`, or in a folder the text doesn't tell (`cd "$X" && rm constitution.md`);
   - the hooks' memory in the machine's config folder, or `.trampo/state/ask/`, by `cp -R`, `rsync`, `ditto`, `tar -C`, `find -delete`,
     `git clean` or a variable (`D=~/.config/trampo; rm -rf $D/sittings`, no commit);
+  - the record that a session began on origin's rules, in those ways, by moving the whole checkout to another name, or when a session that
+    began elsewhere takes git's records away in the first line it runs there (no commit; the push check refuses a push where git still works);
   - a file under `.trampo/state/` outside `ask/` damaged so that the gate can't read it, which lets the call through (no commit).
 
   A pattern in quotes, which the shell would take as a plain name, is read as a pattern. One with a part of more than 255
