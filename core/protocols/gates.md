@@ -482,12 +482,21 @@ merges, and the address of origin is the one in the clone's own settings. When m
 ## Which workspace a call answers to
 
 The gate asks the nearest folder with a `workspace.yaml` above the session's folder, or above the file when the session's
-folder is in none; then the workspace a worker's folder is bound to; then the one the sitting was last seen in, which is
-asked only about its gated commands and its team copy. Beside that one it asks:
+folder is in none; then the workspace a worker's folder is bound to. Beside that one it asks:
 
 - every other folder with a `workspace.yaml` above the session's folder or above the file a file tool writes, by the path
   as given and by where its links lead;
-- the workspace a worker's folder is bound to, when a nearer file was found first.
+- the workspace a worker's folder is bound to, when a nearer file was found first;
+- every workspace that a path in the command or the tool's file lies in, wherever the call runs. Each word is tried as a path from the
+  session's folder and from each folder the command changes to, and by where its links lead;
+- every workspace this session ran in before, also where the call names none of them. Such a one is asked only about its gated
+  commands, its team copy, the transcripts and the read of secrets, so the files of a code repository outside every workspace stay free.
+
+The machine keeps the list of those per session. It only grows: the first workspace stays the first, and a `workspace.yaml` that is written or
+removed later takes none away. A folder goes on the list when it holds `constitution.md` or `telemetry/events/` as the session first runs in
+it, so another tool's folder never does, and one on the list stays there when these are removed. In a second workspace, a command
+that the first one gates needs a session and a yes in the first too, however old the second is. A new session that starts in the second
+is asked by the second alone.
 
 Each is judged by its own settings, its own open session and its own records, and a refusal by any one stands. So a file
 put in a session record, in a checkout or above the workspace can add a refusal and never remove one. A file with neither
@@ -498,16 +507,17 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 - **One that fails is passed over by itself.** Beside another, a file that is broken or no plain file gives no answer.
   One over 64 KB is not opened (the seeded file is about 12 KB), and the health check warns of it. One whose check takes
   longer than its even share of the time is stopped, and gets what time is left once the others have answered.
-- **More than 5 folders with such a file** above one call: the call is refused, and a person removes the ones that do not
+- **More than 5 folders with such a file** above one call, or more than 6 with those it names: the call is refused, and a person removes the ones that do not
   belong. Leaving some out could leave out the real one.
 - **Stop checks, the QA note and the prompt count** go by the folders above the session's folder in the same way. The
   memory index said at the start comes from the nearest one.
 - **A worker's marks** (its session, and that its turn ended) go to the workspace that dispatched it, which the binding
   dispatch wrote names. Without a binding they go to every workspace above it.
 - **A script** works in the folder it is given.
-- **Not covered: a folder outside the workspace.** The gate keeps the one workspace a sitting was last seen in, not a
-  list. A session that moves to an unrelated folder with a `workspace.yaml` answers to that folder's file, as it does
-  between two workspaces side by side, and a shell command there is not asked of the first workspace.
+- **An approver's yes** counts for the workspace that asks, by that workspace's approvers, and the refusal names the workspace.
+- **Not covered: a path the text doesn't hold.** A path that a script or a program puts together itself, or that the shell builds
+  from a variable set in the same command, a pattern or braces, isn't seen. A workspace the session ran in is then still asked about its gated commands.
+- **Not covered: the later ones of a session that ran in many.** Of those a call doesn't touch, the first 5 it ran in are asked.
 
 ## What the assistant never writes
 
@@ -560,12 +570,15 @@ nothing was checked: the call can be run again. So does a gate that finds a sess
 over 64 KB or no plain file: the call stays refused until a person has looked (the list below says which records).
 
 The gate also refuses every command and write while what it relies on is there and can't be read: `workspace.yaml`, `slots/`,
-`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own record
+`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own records
 and `bound/`. No permission, a folder or a pipe in the file's place, a link into nothing and a read error count. For
 `workspace.yaml` so do a file over 65536 bytes, one that isn't UTF-8 and one in which no line is a setting. A file that never was
 there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
 `telemetry/events/`. `workspace.yaml` is one when it is gone while the session's record or a worker's binding names the workspace,
-and so is the workspace's folder: a session opened in its new place works. The refusal names the file, says what is wrong and what a
+and so is the workspace's folder: a new session works, in the new place if it was moved, and so does making the folder again with its
+`workspace.yaml`. That holds also for a clone or a worktree in which the session began and which was removed.
+Inside another workspace the session goes on, and that one judges it, when it stood before the session: its `workspace.yaml` and
+`constitution.md` are plain files, not links, that nothing changed since. After a pull that changed one of them, a new session is needed. The refusal names the file, says what is wrong and what a
 person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
@@ -581,6 +594,11 @@ together by a program, aren't seen (the list in the next section).
 A hook reads typed text and the session's own records. It stops an assistant that lost track of a rule; it does not
 stop one that is trying. Known ways past, all confirmed on the system these hooks were ported from:
 
+- A path in a command counts in its short spelling too: a run of slashes as one, no `/./`, no `x/../`, a full path through a link
+  into a workspace as where it leads, and, on a disk that ignores letter case, the ledger, `.trampo/state/` and the machine's config folder in
+  small letters. The command is read as written and then once more with these spellings, and either reading can refuse. Nothing in the command that runs
+  changes, and the `://` of an address stays. Not covered: a gated command of the team in other letter case, since a team's pattern reads the
+  case as it says, `x/..` after a name with a variable or a pattern, and a relative path through a link of the session's own.
 - A shell command with a line that ends in a backslash is read both ways: as written, then, when that lets it through, with
   each such line joined to the next. The second reading knows no quotes, comments or heredocs, and it can only add a
   refusal. It may refuse text bash keeps on two lines, such as a quoted note that names a control file. One case passes
@@ -816,7 +834,6 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
     language that pushes;
   - a push from another clone of the workspace, where no session has run, or one told of a copy of its git folder from
     anywhere but the workspace's top folder;
-  - a call from outside the workspace that names it with `git -C`;
   - a hook file made not executable;
   - a change on the remote's side: a remote that is a folder on this machine or a host the account can log in to
     (a fetch or a ref written there, `git receive-pack` run by hand), a bundle fetched there, and the code host's own page

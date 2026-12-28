@@ -129,6 +129,7 @@ class Resumed(Case):
         super().setUp()
         self.record = self.ws / 'sessions/W-1'
         self.record.mkdir(parents=True)
+        (self.ws / 'constitution.md').write_text('rules\n')
         self.mark = run.worker_marks(self.ws, 'W-1') / 'w1-session'
         common.write_record(self.mark, '{}')
 
@@ -169,6 +170,14 @@ class Resumed(Case):
         self.assertEqual([self.said(cwd=other), self.said('robin', cwd=other), self.said(cwd=other, worker='W-1')], [1, 0, 0])
         common.sitting_workspace('w1-session', other)
         self.assertEqual(self.said(), 1)
+
+    def test_a_worker_is_known_by_each_workspace_its_session_ran_in(self):
+        other, away = testenv.workspace(Path(self.tmp.name) / 'other-ws'), Path(self.tmp.name) / 'away'
+        away.mkdir()
+        (other / 'constitution.md').write_text('rules\n')
+        for ws in (other, self.ws):
+            common.sitting_workspace('w1-session', ws)
+        self.assertEqual([self.said(cwd=away), self.said(cwd=other)], [1, 1])
 
     def test_the_message_asks_for_a_look_first_so_that_a_worker_with_its_settings_goes_on(self):
         for part in ('may be gone', 'AskUserQuestion', run.WORKER_ENV, 'Otherwise go on'):

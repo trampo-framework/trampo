@@ -213,12 +213,13 @@ def sitting_workspace(session, ws=None):
     name = re.sub(r'[^\w-]', '', str(session or ''))
     if not name:
         return None
-    store = config_dir() / 'sittings' / name
-    known = machine_record(f'sittings/{name}').strip()
+    known = seen_in(name)
     if ws is None:
-        return Path(known) if known and (Path(known) / 'workspace.yaml').exists() else None
-    if known != str(ws):
-        write_record(store, str(ws), 0o666)
+        return next((w for w in known if os.path.exists(w / 'workspace.yaml')), None)
+    if Path(ws) not in known and not another_tools(ws):
+        # the first stays, so that a folder this sitting made takes the place of none
+        store = config_dir() / 'sittings' / (f'{name}.also' if known else name)
+        write_record(store, '\n'.join(map(str, [*known[1:], ws])), 0o666)
     return Path(ws)
 
 
@@ -236,6 +237,36 @@ def ruled_by_origin(ws, name=None):
     if sid and name and held.get(key) != name and not (key in held and name == NOT_SETTLED):
         write_record(store, json.dumps({**held, key: name}), 0o666)
     return held.get(key)
+
+
+def seen_in(session):
+    name = re.sub(r'[^\w-]', '', str(session or '')) or 'none'
+    first, later = (machine_record(f'sittings/{f}').split('\n') for f in (name, f'{name}.also'))
+    return [Path(line) for line in (first[0].strip(), *later) if os.path.isabs(line)]
+
+
+def another_tools(ws):
+    # another tool, or a session, can put a file of this name anywhere
+    return os.access(ws, os.X_OK) and not any(os.path.lexists(Path(ws) / own) for own in ('constitution.md', 'telemetry/events'))
+
+
+BETWEEN_PATHS = r'''[\s;&|<>"'=()`,]+'''
+SHELL_WORD = r'''(?:"[^"]*"|'[^']*'|\\.|[^\s;&|<>"'=()`\\])+'''
+
+
+def workspaces_named(text, folders):
+    # each word as a path, whatever the shell does with it: one too many only adds a judge
+    found, seen = {}, {str(d) for d in (Path(folders[0]), *Path(folders[0]).parents)}
+    for word in {w for t in (text, os.path.expandvars(text)) for w in (*re.split(BETWEEN_PATHS, t), *(re.sub(r'''\\(.)|["']''', r'\1', w) for w in re.findall(SHELL_WORD, t)))}:
+        word = os.path.expanduser(word) if len(word) < 4096 and '\0' not in word else '.'
+        paths = {os.path.normpath(os.path.join(f, word)) for f in (folders[:1] if os.path.isabs(word) else folders)} - seen
+        for d in (way for path in paths for way in (path, os.path.realpath(path))):
+            while d not in seen:
+                seen.add(d)
+                if os.path.lexists(os.path.join(d, 'workspace.yaml')):
+                    found.setdefault(folder_id(d), Path(d))
+                d = os.path.dirname(d)
+    return list(found.values())
 
 
 def closed(path, folder=False, boxed=False):
@@ -261,11 +292,17 @@ def bad_settings(ws, boxed=False):
         return 'it is gone' if isinstance(e, FileNotFoundError) else None if boxed else f"it can't be read as settings ({type(e).__name__})"
 
 
-def unreadable_basis(session, cwd, path=None, boxed=False):
+def stood_before(ws, moment):
+    # a link, a copy and a file moved in all carry a later change time, which no program can set back
+    held = [os.lstat(Path(ws) / own) for own in ('workspace.yaml', 'constitution.md') if os.path.lexists(Path(ws) / own)]
+    return len(held) == 2 and all(stat.S_ISREG(f.st_mode) and f.st_ctime < moment for f in held)
+
+
+def unreadable_basis(session, cwd, path=None, boxed=False, named=()):
     # (what the checks rely on and can't read, what is wrong with it), or None
     top, here = config_dir(), Path(os.path.realpath(cwd))
     record = top / 'sittings' / (re.sub(r'[^\w-]', '', str(session or '')) or 'none')
-    for f in (top, record.parent, top / 'bound', record, record.with_name(f'{record.name}.origin')):
+    for f in (top, record.parent, top / 'bound', *(record.with_name(record.name + more) for more in ('', '.origin', '.also'))):
         if said := closed(f, f.parent != record.parent, boxed):
             return f, said
     known = plain_text(record, 'replace').split('\n')[0].strip() if os.path.isfile(record) and not (boxed and closed(record)) else None
@@ -274,12 +311,16 @@ def unreadable_basis(session, cwd, path=None, boxed=False):
     bound = [b.get('workspace') for b in map(read_binding, binding_files()) if b and Path(str(b.get('worktree'))) in (here, *here.parents)]
     ways = [Path(way) for start in (cwd, path) if start for way in (start, os.path.realpath(start))]
     roots = [d for way in ways for d in (way, *way.parents) if os.path.lexists(d / 'workspace.yaml')]
-    roots += [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    first, *later = seen_in(session) or [None]
+    inside = [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    roots = [*roots, *named, *inside, *([first] if first else []), *(w for w in later if os.path.lexists(w / 'workspace.yaml') or os.path.lexists(w) and not os.access(w, os.X_OK))]
     for ws in dict.fromkeys(roots):
         if not os.path.lexists(ws):
+            began = min((os.stat(f).st_mtime for f in (record, top / 'pinned' / record.name) if os.path.exists(f)), default=0)
+            if ws == first and any(stood_before(d, began) for d in (here, *here.parents)):
+                continue
             return ws, 'the folder is gone'
-        # another tool, or a session, can put a file of this name anywhere
-        if os.access(ws, os.X_OK) and not any(os.path.lexists(ws / own) for own in ('constitution.md', 'telemetry/events')):
+        if another_tools(ws) and ws not in (first, *later):
             continue
         for rel in ('workspace.yaml', 'slots', '.trampo/state/ask', 'memory/shared/grants.md'):
             if said := bad_settings(ws, boxed) if rel == 'workspace.yaml' else closed(ws / rel, not rel.endswith('.md'), boxed):
@@ -917,7 +958,7 @@ def binding_name(tree):
 
 def own_no_record(session, cwd):
     name = re.sub(r'[^\w-]', '', str(session or ''))
-    for f in (config_dir() / kind / name for kind in ('sittings', 'pinned') if name):
+    for f in (config_dir() / kind for kind in (f'sittings/{name}', f'pinned/{name}', f'sittings/{name}.also') if name):
         if no_record(f):
             return f
     here = Path(os.path.realpath(cwd))

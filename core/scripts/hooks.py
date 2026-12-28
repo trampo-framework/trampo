@@ -43,6 +43,7 @@ from untrusted import shown
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
 DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
+MACHINE_RECORDS = ('user', 'areas', 'pinned', 'versions', 'branches', 'sittings', 'bound')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
@@ -130,11 +131,53 @@ def joined_call(data):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     if not SHELL_TOOL.match(tool) or tool.lower() == 'powershell':
         return None
-    def fix(v):
-        return (shellread.joined(v) if isinstance(v, str) else {k: fix(x) for k, x in v.items()} if isinstance(v, dict)
-                else [fix(x) for x in v] if isinstance(v, list) else v)
     shell = str(given.get('language') or 'shell').lower() in JOINS_LINES
-    one = {k: v if k == 'code' and not shell else fix(v) for k, v in given.items()}
+    one = {k: v if k == 'code' and not shell else each_text(v, shellread.joined) for k, v in given.items()}
+    return {**data, 'tool_input': one} if one != given else None
+
+
+def each_text(v, change):
+    return (change(v) if isinstance(v, str) else {k: each_text(x, change) for k, x in v.items()} if isinstance(v, dict)
+            else [each_text(x, change) for x in v] if isinstance(v, list) else v)
+
+
+SPELLED_WORD = re.compile(r'''[^\s;&|<>"'=(),`]+''')
+KEPT_NAMES = re.compile(rf'(?i)(?:telemetry/events|\.trampo/state|trampo/(?:{"|".join(MACHINE_RECORDS)})(?![\w-]))[\w./-]*')
+FOLDS_CASE = os.path.exists(__file__.swapcase())
+
+
+def one_spelling(text):
+    # `a//b`, `a/./b` and `a/x/../b` name one file, and on some disks so do `a` and `A`; the `://` of an address stays
+    led = {}
+
+    def leads_to(folder):
+        # a full path through a link into a workspace, as `/var` is one on a Mac
+        real = os.path.realpath(folder) if len(folder) <= shellread.LONGEST_PATH else folder
+        return real if real != folder and common.find_workspace(real) else folder
+
+    def short(word):
+        address, path = re.match(r'([^/]*:/(?=/))?(.*)', word[0], re.S).groups()
+        names = []
+        if '/' not in path:
+            return word[0]
+        for name in path.split('/'):
+            if name == '..' and names and names[-1] != '..' and not re.match(r'~|.*[$*?{\[]', names[-1]):
+                names.pop()
+            elif name not in ('', '.'):
+                names.append(name)
+        if path[0] == '/' and len(names) > 1:
+            folder = '/' + '/'.join(names[:-1])
+            led[folder] = led[folder] if folder in led else leads_to(folder)
+            names = [*led[folder].split('/')[1:], names[-1]]
+        start = '/' if path[0] == '/' else './' if path.startswith('./') and names[:1] != ['..'] else ''
+        return (address or '') + (start + '/'.join(names) + ('/' if names and path[-1] == '/' else '') or '.')
+    said = SPELLED_WORD.sub(short, text)
+    return KEPT_NAMES.sub(lambda m: m[0].lower(), said) if FOLDS_CASE else said
+
+
+def respelled(data):
+    given = data.get('tool_input') or {}
+    one = each_text(given, one_spelling) if SHELL_TOOL.match(str(data.get('tool_name') or '')) else given
     return {**data, 'tool_input': one} if one != given else None
 
 
@@ -215,7 +258,7 @@ MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SEC
 # a second reading that is not done by then is dropped, so that the push check still runs
 JOINED_BY = 10.0
 MOST_WORKSPACES = 5
-CROWDED = (f'more than {MOST_WORKSPACES} folders above this call hold a workspace.yaml, too many to ask each in time, and leaving '
+CROWDED = (f'more than {MOST_WORKSPACES} folders above this call or named in it hold a workspace.yaml, too many to ask each in time, and leaving '
            'one out could leave out the real workspace. A person removes the ones that do not belong: ')
 
 
@@ -270,6 +313,16 @@ def also_asked(ws, cwd, path=None):
     found = [*common.workspaces_above(cwd, *([path] if path else [])), *([bound] if bound else [])]
     others = {common.folder_id(w): w for w in found if not ws or common.folder_id(w) != common.folder_id(ws)}
     return list(others.values())[:MOST_WORKSPACES]
+
+
+def judges(data, ws, cwd, path=None, named=()):
+    # those that judge the whole call, then those it touches nowhere, which judge its gated actions and its secrets
+    whole = {}
+    for w in (*([ws] if ws else []), *also_asked(ws, cwd, path), *named):
+        whole.setdefault(common.folder_id(w), w)
+    far = [w for w in common.seen_in(data.get('session_id')) if common.folder_id(w) not in whole and os.path.exists(w / 'workspace.yaml')]
+    # the earliest are kept, so that folders made later crowd none of them out
+    return list(whole.values()), far[:MOST_WORKSPACES]
 
 
 def in_turn(seconds, ws, others, ask, missed=None, raises=False):
@@ -388,7 +441,7 @@ def declared_why(cmd, path, cwd='/'):
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
                 or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound)(?:/[^\s;&|<>"\']*)?'], raw=True)
                 or takes_away(cmd, cwd, common.config_dir())
-                or re.search(r'trampo/(?:sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
+                or re.search(r'trampo/(?:pinned|sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
                 or any(folder and leads_into(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
                 and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/)?[\w.-]+'], raw=True))
                 or names_team_branch(cmd)):
@@ -2028,11 +2081,11 @@ def secret_what(tool, given, cwd):
     return None
 
 
-def basis_why(data, cwd, path=None):
-    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')))
+def basis_why(data, cwd, path=None, named=()):
+    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')), named)
     # a sync or a cloud drive may be putting the file back
     f, said = look() and (time.sleep(0.1) or look()) or (None, None)
-    way = ('If the person moved it, a new session in the new place works; if not, they put it back' if said == 'the folder is gone' else
+    way = ('If the person moved it, a new session in the new place works. If it was removed for good, a new session works too, or a person makes the folder again with its workspace.yaml' if said == 'the folder is gone' else
            f'They look at it with `ls -ld {shlex.quote(str(f))}`, then make it readable (`chmod u+rwX`) or put the right one back from git or a copy')
     return f and (f'{shown(str(f), 300)}: {said}. The checks rely on it, so no command and no write runs until it is right; Read and Grep go on. Leave it '
                   f'and tell the person, who sets it right in a terminal of their own. {way}. This session then goes on without a restart')
@@ -2048,7 +2101,7 @@ def basis_news(data):
     return why and f"Trampo refuses this session's commands and writes. {why}"
 
 
-def secret_why(data, cwd, basis=None):
+def secret_why(data, cwd, basis=None, named=()):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     what = secret_what(tool, given, cwd)
     if not what:
@@ -2067,7 +2120,7 @@ def secret_why(data, cwd, basis=None):
     note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
             f'grep \'^<NAME>=\' <file>), or pipe that one command into python3 -B {MASK} as the last stage, with no '
-            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, also_asked(ws, cwd), blocks, raises=True) else None
+            f'{{ }} group in front and nothing after{note}') if not ws or in_turn(SECRET_SECONDS, ws, sum(judges(data, ws, cwd, None, named), [])[1:], blocks, raises=True) else None
 
 
 PENDING = []
@@ -2083,6 +2136,7 @@ def gate_why(data, last=lambda *call: None):
     FAILED.clear()
     began, one, held = time.monotonic(), guarded(None, 'as_shells_read', lambda: joined_call(data)), []
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
+    same = guarded(None, 'respelled', lambda: [call for call in map(respelled, filter(None, (data, one, *misread))) if call]) or []
 
     def read(call):
         READING[:] = [Reading()]
@@ -2098,7 +2152,7 @@ def gate_why(data, last=lambda *call: None):
         except OutOfTime:
             return False, None
 
-    common.LOGGED = set() if one or misread else None
+    common.LOGGED = set() if one or misread or same else None
     why = read(data)
     # both forms, since joining can make a << and the end of a text is stripped
     exact = one and not shellread.CONFUSES.search('\n'.join(shell_text(call['tool_name'], call['tool_input']) for call in (data, one)))
@@ -2109,6 +2163,8 @@ def gate_why(data, last=lambda *call: None):
         why = read_again(one)[1]
     for call in misread:
         why = why or read_again(call)[1]
+    for call in same:
+        why = why or guarded(None, 'read_again', lambda: read(call))
     why = why or fault(data)
     common.LOGGED = None
     if not why and PENDING:
@@ -2157,7 +2213,7 @@ def _mode_or_block(ws, name):
 
 
 # a shell command or a write is refused when one of these fails; any other check that fails lets the call through
-MUST_ANSWER = {'as_shells_read': intime.EVERYTHING, 'read_again': intime.EVERYTHING, 'answer_of': intime.EVERYTHING, 'secret_why': 'secrets',
+MUST_ANSWER = {**dict.fromkeys(('as_shells_read', 'respelled', 'named', 'judges'), intime.EVERYTHING), 'read_again': intime.EVERYTHING, 'answer_of': intime.EVERYTHING, 'secret_why': 'secrets',
                **dict.fromkeys(('records_why', 'ledger_why'), 'writes to the ledger'),
                **dict.fromkeys(('control_why', 'git_takes', 'removed_controls', 'team_copy_why', 'journal_why', 'adopt_why'), 'control files'),
                **dict.fromkeys(('gated_why', 'skip_close_why', 'review_yes_why', 'outside_why'), 'gated actions')}
@@ -2276,8 +2332,10 @@ def read_call(data):
     above = guarded(None, 'above', lambda: common.workspaces_above(cwd, *([path] if path else []))) or []
     if len(above) > MOST_WORKSPACES:
         return CROWDED + ', '.join(shown(str(w), 200) for w in above[:MOST_WORKSPACES]) + ', ...'
-    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path))
-    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis))
+    named = guarded(None, 'named', lambda: common.workspaces_named(cmd or str(given.get('file_path') or given.get('path') or ''),
+                                                                      [cwd, *filter(os.path.isdir, dict.fromkeys(f for f, _ in shellread.placed_within(cmd or '', cwd) if f))])) or []
+    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path, named))
+    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis, named))
     if why:
         return why
     if not cmd and not raw:
@@ -2294,27 +2352,24 @@ def read_call(data):
         return why
     ws = (guarded(None, 'lookup', here) or (path and guarded(None, 'lookup', lambda: common.find_workspace(Path(path).parent)))
           or guarded(None, 'lookup', lambda: common.bound_workspace(cwd)))
-    away = None
-    try:
-        away = None if ws else common.sitting_workspace(data.get('session_id'))
-        ws = common.sitting_workspace(data.get('session_id'), ws) if ws else away
-    except (OSError, ValueError):
-        pass
+    if ws:
+        guarded(None, 'sitting', lambda: common.sitting_workspace(data.get('session_id'), ws))
     runtime = ('transcripts_why', lambda: transcripts_why(cmd, path, cwd, data))
-    # reached through a link: the call is in its folder after all
-    away = away and common.folder_id(away) not in map(common.folder_id, above)
-    others = also_asked(ws, cwd, path)
+    whole, far = guarded(ws, 'judges', lambda: judges(data, ws, cwd, path, named)) or ([ws] if ws else [], [])
+    if len(whole) > MOST_WORKSPACES + 1:
+        return CROWDED + ', '.join(shown(str(w), 200) for w in whole)
 
     def ask(w):
         had = len(FAILED)
         # settings that can't be read are no fault of Trampo, and other tools have a file of this name
-        why = guarded(w, 'answer_of' if common.names_a_workspace(w) else 'settings', lambda: answer_of(w, data, cmd, path, cwd, unreadable, away and w == ws))
+        why = guarded(w, 'answer_of' if common.names_a_workspace(w) else 'settings', lambda: answer_of(w, data, cmd, path, cwd, unreadable, w in far))
         if FAILED[had:] and hook_mode(w, 'gate', cfg=approval.approved_config(w)) != 'block':
             del FAILED[had:]
         return why and (why if w == ws else f'{w} is a workspace with a say on this call too, and it answers: {why}')
-    if ws or others:
+    if whole or far:
         guarded(ws, 'mark_worker', lambda: mark_worker(data))
-        return in_turn(GATE_SECONDS, ws, others, ask, raises=True)
+        first_asked, *others = whole + far
+        return in_turn(GATE_SECONDS, first_asked, others, ask, raises=True)
     return first(None, [('worker_reach_why', lambda: worker_reach_why(None, data, path)), ('unreadable', lambda: unreadable), runtime])
 
 
@@ -2517,8 +2572,8 @@ def resumed(data):
 
     def is_marked():
         cwd = data.get('cwd') or os.getcwd()
-        ws = common.sitting_workspace(name) or common.find_workspace(cwd)
-        return in_turn(MARK_SECONDS, ws, also_asked(ws, cwd),
+        whole, far = judges(data, common.find_workspace(cwd), cwd)
+        return in_turn(MARK_SECONDS, None, whole + far,
                        lambda w: any(f.name == name for f in run.worker_marks(w, '').glob('*/[!.]*')))
     try:
         return {'say': RESUMED} if limited(MARK_SECONDS, is_marked) else None
@@ -2543,6 +2598,7 @@ def scripted(ws, transcript, session):
     calls = [{'tool_name': name, 'tool_input': given} for line in transcript.split('\n') for name, given in _tool_calls_in_line(line)
              if isinstance(given, dict)]
     calls += [one for one in map(joined_call, calls) if one]
+    calls += [one for one in map(respelled, calls) if one]
     cmds = [c for c in (shell_text(call['tool_name'], call['tool_input']) for call in calls) if c]
     if cmds:
         ok, ahead = common.git(ws, 'diff', '--name-only', '-z', f'{common.team_ref(ws)}...HEAD')

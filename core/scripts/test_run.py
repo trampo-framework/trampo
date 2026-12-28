@@ -3367,6 +3367,7 @@ class DeadWorker(WorkerWorld):
         (other / 'workspace.yaml').write_text('team: other\n')
         self.coding(1)
         run.bind(tree, other, 'export', 'W-1')
+        (other / 'telemetry/events').mkdir(parents=True, exist_ok=True)
         common.sitting_workspace(sid(7), other)
         self.write({'op': 'item', 'item': 'W-1', 'set': {'worker': 'Export-Worker'}})
         theirs = [self.row(5, 'working', name='w-1 worker brief', cwd=str(other)), self.row(6, 'working', name='export-worker', cwd=str(tree)),

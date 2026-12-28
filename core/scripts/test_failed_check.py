@@ -96,7 +96,7 @@ class ACheckThatFails(Faults):
     def test_each_check_of_the_gate_is_on_one_of_the_two_lists(self):
         order = ''.join(map(inspect.getsource, (hooks.read_call, hooks.answer_of, hooks.gate_why, hooks.removed_controls)))
         names = {*re.findall(r"\(\s*'(\w+)',\s*lambda", order), *re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)}
-        names -= {'unreadable', 'above', 'lookup', 'cd_may_fail', 'push_bypass', 'piped_push'}
+        names -= {'unreadable', 'above', 'lookup', 'sitting', 'cd_may_fail', 'push_bypass', 'piped_push'}
         self.assertEqual({n for n in names if n not in hooks.MUST_ANSWER}, set(OTHERS))
 
     def test_a_refusal_of_another_check_is_said_first(self):

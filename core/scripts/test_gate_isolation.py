@@ -84,7 +84,7 @@ class TheTestListsEveryCheck(unittest.TestCase):
         names = re.findall(r"\(\s*'(\w+)',\s*lambda", order)
         names += re.findall(r"guarded\([^,]+,\s*'(\w+)'", order)
         before = {n for n in names if order.index(f"'{n}'") < order.index("'gated_why'")}
-        before -= {'unreadable', 'above', 'lookup', 'answer_of'}
+        before -= {'unreadable', 'above', 'lookup', 'answer_of', 'named', 'sitting', 'judges'}
         self.assertEqual(before - set(BEFORE_GATED) - set(SHELLREAD), set())
 
 

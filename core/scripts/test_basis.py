@@ -141,8 +141,7 @@ class Away(Case):
         self.refused(said, 'the folder is gone', 'a new session in the new place works')
         for cwd in (self.other, new):
             self.assertEqual(self.real(tool_name='Bash', tool_input={'command': 'ls'}, cwd=str(cwd), session_id='fresh').returncode, 0)
-        self.assertIsNone(self.bash('ls', cwd=new))
-        self.assertIn('gated action', self.bash('./deliver.sh refund-letter', cwd=new))
+        self.refused(self.bash('ls', cwd=new), 'the folder is gone')
         new.rename(self.ws)
 
     def test_a_worker_whose_workspace_is_gone_is_refused_by_its_binding(self):
@@ -153,10 +152,11 @@ class Away(Case):
         self.refused(hooks.gate_why(call), self.settings)
         self.assertIsNone(hooks.gate_why({**call, 'cwd': self.tmp.name}))
 
-    def test_a_workspace_that_a_closer_one_replaced_does_not_count(self):
+    def test_a_closer_one_does_not_take_its_place(self):
         near = testenv.workspace(self.other / 'near')
+        (near / 'telemetry/events').mkdir(parents=True)
         self.settings.chmod(0)
-        self.assertIsNone(self.bash('ls', cwd=near))
+        self.refused(self.bash('ls', cwd=near), self.settings)
 
 
 class Others(Case):
@@ -172,7 +172,8 @@ class Others(Case):
     def test_the_machines_own_records_refuse_when_they_cannot_be_read(self):
         (self.top / 'bound').mkdir(exist_ok=True)
         (self.top / 'sittings/c1.origin').write_text('{}')
-        for rel, folder in (('sittings', True), ('bound', True), ('sittings/c1', False), ('sittings/c1.origin', False)):
+        (self.top / 'sittings/c1.also').write_text('')
+        for rel, folder in (('sittings', True), ('bound', True), ('sittings/c1', False), ('sittings/c1.origin', False), ('sittings/c1.also', False)):
             for _ in self.spoiled(self.top / rel, folder):
                 self.refused(self.bash('ls', cwd=self.other), self.top / rel)
         for held in ('', 'no path'):

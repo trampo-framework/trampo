@@ -498,6 +498,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   file it is, such as `echo x > "$DIR/CLAUDE.md"`; the pre-push check still refuses its commit. After a `cd` whose path has
   4,096 characters or more and stays long without its `./` and `sub/..`, such a write is refused by the file's name. A file
   one of them imports or links to, other than `constitution.md`, changes with no yes: a reviewer reads those.
+- A path in a command is also read in its short spelling: slashes in a row, `/./`, `x/../`, a full path through a link, and other letter case on a
+  disk that ignores it. A gated command of the team in other letter case isn't matched there, unless its pattern says so.
 - A control file can still be removed without a yes by a plain `git switch` or `git checkout` to a commit that lacks it (it stays
   in the branch that was left), by the git forms the check does not read (`git merge`, `git pull`, `git rebase`, `git reset --keep`,
   `git stash pop`, `git checkout --no-overlay` and the others in `core/protocols/gates.md`),
@@ -530,10 +532,12 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
   turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in that log. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`.
-- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, each with its
-  own settings and records, so a second file adds refusals and removes none. What stays open:
-  - A session that moves to an unrelated folder with a `workspace.yaml` answers to that file, as between two workspaces
-    side by side. The gated commands of the workspace it left are not asked there.
+- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, to every workspace a path in
+  the command lies in, and for its gated commands to those the session ran in before. Each has its
+  own settings, approvers and records, so a second file adds refusals and removes none. What stays open:
+  - A path that a script or a program puts together, or that the shell builds from a variable set in the same command, a pattern or
+    braces, isn't seen.
+  - Of the workspaces a session ran in and a call doesn't touch, only the first 5 are asked.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
   - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
@@ -554,7 +558,6 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
     language that pushes;
   - a push from another clone of the workspace, where no session has run, or one told of a copy of its git folder from
     anywhere but the workspace's top folder;
-  - a call from outside the workspace that names it with `git -C`;
   - a hook file made not executable;
   - a change on the remote's side: a remote that is a folder on this machine or a host the account can log in to
     (a fetch or a ref written there, `git receive-pack` run by hand), a bundle fetched there, and the code host's own page
