@@ -748,7 +748,21 @@ def project_dirs(ws, top=None):
     return out
 
 
-def sitting_transcripts(ws, sitting, top=None):
+SAID, MOST_SAID = {}, 32
+
+
+def said_in(path):
+    # a push or a health check asks about each approve line, and one conversation can hold tens of MB
+    st = os.stat(path)
+    key = (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if key not in SAID:
+        if len(SAID) >= MOST_SAID:
+            SAID.clear()
+        SAID[key] = said_by_person(common.plain_text(path, 'replace'))
+    return SAID[key]
+
+
+def sitting_transcripts(ws, sitting, top=None, read=lambda f: common.plain_text(f, 'replace')):
     if not re.fullmatch(r'[\w-]{1,100}', sitting):
         return []
     exact = f'{sitting}.jsonl'
@@ -764,7 +778,7 @@ def sitting_transcripts(ws, sitting, top=None):
             if name == exact:
                 f = d / name
                 if f.is_file() and not f.is_symlink():
-                    out.append(common.plain_text(f, 'replace'))
+                    out.append(read(f))
     return out
 
 
@@ -802,14 +816,14 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         return 'the approve line is not tied to a typed message: it carries no hash of one'
     sitting = str(e.get('sitting') or '')
     try:
-        texts = sitting_transcripts(ws, sitting, transcripts)
+        texts = sitting_transcripts(ws, sitting, transcripts, said_in)
     except OSError:
         texts = []
     # without `strict` a missing transcript passes: never turn it off to open a gate on a line new to the team's copy
     if not texts:
         return (f'the approve line cannot be tied to a typed message: the transcript of its sitting {ELSEWHERE} (looked in '
                 f'{project_dirs(ws, transcripts)[0]})') if strict else None
-    for t in (t for text in texts for t in said_by_person(text)):
+    for t in (t for said in texts for t in said):
         if t['sitting'] == sitting and sha(t['text']) == digest and e.get('msg_at', None if strict else t['stamp']) == t['stamp'] \
                 and read_yes(ws, t['text'], str(e.get('key') or '')) == 'yes':
             import binding

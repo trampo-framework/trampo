@@ -43,6 +43,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 
+- The health check and the push check read each conversation once, however many approvals point to it. On a workspace with long conversations the health check took about two minutes and now takes about ten seconds.
 - `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
   stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
   a stop only when it carries an `ask`, or names an approver or a person who owns another row. The tagged touches of a worker are

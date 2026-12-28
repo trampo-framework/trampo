@@ -333,6 +333,19 @@ class TypedDuringATurn(Case):
         e = [e for e in common.session_events(self.ws, self.sid) if e['ev'] == 'approve'][-1]
         self.assertIsNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
 
+    def test_a_conversation_is_read_once_for_many_lines_and_again_when_it_changed(self):
+        yes = 'Yes, change slots/tracker.'
+        self.assertIsNone(self.bash('echo x >> slots/tracker', person('draft it', 0), midturn(yes, 5)))
+        e = [e for e in common.session_events(self.ws, self.sid) if e['ev'] == 'approve'][-1]
+        with mock.patch.object(approval, 'said_by_person', side_effect=approval.said_by_person) as read:
+            for _ in range(5):
+                self.assertIsNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
+            self.assertLessEqual(read.call_count, 1)
+            f = Path(testenv.sitting(self.ws, 'c1', person('draft it', 0), midturn(yes.replace('tracker', 'trackes'), 5)))
+            self.assertIn('no message a person typed', approval.proof_problem(self.ws, e, ['Robin Vale']))
+            f.unlink()
+            self.assertIn('cannot be read on this machine', approval.proof_problem(self.ws, e, ['Robin Vale']))
+
     def test_the_latest_word_by_the_time_it_was_typed_decides(self):
         self.assertIn('is a no', self.bash(SEND, person(self.YES, 0), midturn(self.NO, 5)) or 'opened')
         self.assertIn('is a no', self.bash(SEND, midturn(self.YES, 1), midturn(self.NO, 5)) or 'opened')
