@@ -46,5 +46,25 @@
   "kind": "person",
   "when": "always",
   "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the point \"An item sent back by a review is a fix round\", and the two lines under \"Rails\" on comparing the output of two commands and on keeping a command's error text in a check."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "One typed yes now opens one gate for each subject it names. Where one yes used to cover two gates, name both, as in \"Yes, send to client and deploy to production: <subject>\". A yes for files in a control folder names each file, as in \"Yes, change slots/ask and slots/ask.yaml\"."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Start a new session once in each config folder of the runtime you use, so that the hooks can tie a recorded yes to the message a person typed."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only for the new list of all sessions and open asks: if `workspace.yaml` has a `parts:` list, add `mode-coordinator` to it. An approver approves that change."
+ },
+ {
+  "kind": "person",
+  "when": "run",
+  "say": "Clear the settled asks of this run once: `event.py waiting` lists them. From now on the end of a turn compares the open ones with what the controller says it needs."
  }
 ]
