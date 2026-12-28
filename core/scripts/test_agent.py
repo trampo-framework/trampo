@@ -3574,6 +3574,24 @@ class FindingsAgent(FindingsAgentWorld):
         self.assertNotIn('zany', ' '.join(self.notes()))
         self.assertFalse((self.bot / 'sessions' / s1).exists())
 
+    def test_a_tick_that_does_not_know_the_team_branch_asks_origin_and_tells_a_person_once_where_that_settles_nothing(self):
+        sh = lambda *a: testenv.sh(self.bot, 'git', *a)
+        sh('add', '-A')
+        sh('commit', '-qm', 'agreed')
+        origin = self.bot.parent / 'origin.git'
+        testenv.sh(self.bot.parent, 'git', 'init', '-q', '--bare', '-b', 'main', str(origin))
+        sh('remote', 'add', 'origin', str(origin))
+        sh('push', '-q', '--no-verify', 'origin', 'HEAD:main')
+        sh('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+        for head in ('nowhere', 'main'):
+            testenv.sh(origin, 'git', 'symbolic-ref', 'HEAD', f'refs/heads/{head}')
+            self.assertIsNone(common.team_branch(self.bot))
+            found = self.found('app', 'critical')
+            for _ in range(2):
+                self.ftick()
+            self.assertEqual(len([n for n in self.notes() if 'team branch cannot be told' in n]), 1)
+            self.assertEqual(found in self.sent(), head == 'main')
+
     def test_the_setup_the_team_agreed_rules_and_one_with_no_agreed_copy_stops_the_tick_and_is_told_once(self):
         self.setup(AUDIT.format(cap=1).replace('  - high\n', ''))
         testenv.sh(self.bot, 'git', 'add', '-A')

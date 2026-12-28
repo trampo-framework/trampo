@@ -135,6 +135,45 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the runtime named to the workspace's hooks, not in one a command names. **Upgrade:** start a new session once in each config folder of the runtime you use. A yes whose
   transcript was deleted before the line was shared is typed again, in the same words or others.
 
+## [0.20.3] - 2026-12-28
+
+### Fixed
+
+- Which branch holds the team's approvers, gates and grants is kept on the machine for each clone and comes from origin. The `branch:` and
+  `storage:` lines of the checkout, committed or not, don't decide it, and neither does the branch that is checked out. The
+  pre-push check goes by the same name, and also checks a push to a branch whose own `workspace.yaml` on the remote names it as
+  the team branch. When the name can't be told, no approver counts, a push is refused, and the text names
+  `prepush.py branch <workspace>`, which asks origin, and the line `prepush.py branch <workspace> <name>`, with which a person chooses in their own terminal. A push over a remote commit that the clone doesn't hold is refused until it is
+  fetched from there.
+- An unattended agent whose clone doesn't know the team branch asks origin at its tick, and tells a person once when that settles nothing.
+- When git's records of origin go missing during a session that began on origin's rules, no approver counts and a push is refused; the text says how a person gets them back.
+- The session start and the health check say when `workspace.yaml` in the checkout names another team branch than the one in use, and
+  what to do.
+- A worker can't be given Trampo's own config folder, or one that holds it, under `run: writable_dirs`.
+  **Upgrade:** most teams do nothing, also on a team branch that isn't `main`. The table says which do. To change the team branch from now on, an approver agrees to the new `branch:` line, that
+  commit is pushed to the present team branch, and then the new branch is pushed with the same line; each clone follows.
+  Reload every open session: until then an install of 0.20.1 whose session starts last puts its own push check back.
+
+  | Team | What to do |
+  |---|---|
+  | Origin's main branch holds the team's workspace, or names the team's branch, or no workspace is there and one branch names itself | nothing |
+  | Origin's main branch holds an old `workspace.yaml` that names itself, and the team works on another branch | until then the old one's approvers count and the sync stops: on each clone a person types the line the session start prints. To spare new clones that, make the team's branch the main one on the code host |
+  | Origin's main branch is missing or holds no workspace, and two or more branches name themselves | until then no approver counts and pushes are refused: on each clone a person types the line the session start prints |
+  | Setup ran in a repository that was made by hand, not cloned, and whose shared branches hold no workspace on git yet | until then no approver counts: run the line the session start prints, which asks origin once |
+  | The clone names an `origin` and holds no branch of it, such as one made from a tag alone, or a new workspace that was never pushed | until origin is asked no approver counts: a sync, a push or `prepush.py branch <workspace>` asks it once |
+  | `run: writable_dirs` lists `~/.config` | list the folder the tool needs instead |
+
+- The gate refuses every command and write while a file it relies on is there and can't be read, or while the workspace the session
+  belongs to has lost its `workspace.yaml` or its folder (new). Before, the checks that read the file were skipped and the call
+  ran. The refusal names the file, what is wrong and what a person does in their own terminal; the session then goes on without a
+  restart. `Read` and `Grep` go on, and the end of the turn tells the person once. `core/protocols/gates.md` lists the files.
+  **Upgrade:** nothing to set. After you move a workspace's folder, open a new session in the new place: the old one refuses its commands. A
+  `workspace.yaml` over 65536 bytes or not in UTF-8 now stops a session, so make it smaller or save it as UTF-8 first.
+- The gate refuses a session's plain commands and file writes that move, link, remove or overwrite the machine's own records of sessions
+  and workers (`sittings/`, `bound/`), the config folder that holds them, or the bridge's folder `.trampo/state/ask/` (new).
+  `core/protocols/gates.md` lists the commands it doesn't see. **Upgrade:** nothing to set. A script that a session ran to
+  clear these is now run by a person.
+
 ## [0.20.2] - 2026-12-28
 
 ### Changed
@@ -794,7 +833,6 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A proven finding under `output: ask` and a finding a worker escalates are asked as keyed questions: an approver's no declines the finding, and a yes is recorded as that approver's decision.
 - Reading a code repository no longer rewrites its `.git/index`: every git read, and the programs the tick starts, run without optional locks and without the index refresh `git diff` does.
 - A findings setup whose `report:` names, under `reports/`, a file a session reads as instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `SKILL.md` in any case, or a path through a dot folder) is refused when it is read, with the reason "report: <path> names a file a session reads as instructions; name it something else, such as reports/findings.md". This closes the 0.7.0 known limit; a team whose report file has such a name renames it.
-
 
 ## [0.7.0] - 2026-12-07
 

@@ -10,6 +10,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import common  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import instructions  # noqa: E402
@@ -424,6 +425,8 @@ class Unshared(Case):
         bare = Path(self.tmp.name) / 'team.git'
         testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', str(bare))
         testenv.sh(self.ws, 'git', 'remote', 'add', 'origin', str(bare))
+        self.assertIn_any('the team branch cannot be told', self.check()[1])
+        common.ask_origin(self.ws)
         self.assertIn_any('origin has no main branch', self.check()[1])
 
     def test_an_unapproved_control_file_commit_is_named_before_the_first_share(self):

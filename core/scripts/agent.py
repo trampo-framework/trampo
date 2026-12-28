@@ -414,6 +414,11 @@ def begin(ws, name, now, dry=False):
             opened = load(ws, name, 'opened')
             for unit in set(load(ws, name, 'sessions')) - set(opened):  # started by an earlier version
                 record(ws, name, unit, recorded(ws, name, unit))
+            if common.storage_of(ws) == 'git' and common.team_branch(ws) is None:
+                common.ask_origin(ws)
+                note = common.branch_note(ws) if common.team_branch(ws) is None else ''
+                told_until(ws, name, 'team-branch', note and 'the team branch cannot be told on this machine, so no approver and no agreed setup counts '
+                           'for this agent until a person types the line that says which it is', now, research=note)
         return cfg, None
     if not dry and not told.exists() and notify(ws, name, 'stopped, and acts on nothing until a person repairs or removes the '
                                                           'saved state it cannot read. Removing it forgets what it held.',

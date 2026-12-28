@@ -14,7 +14,7 @@ The diagram answers: what can the assistant reach, what can only a person change
 flowchart TD
   subgraph session["Inside a session: the assistant acts here"]
     assistant["Assistant"]
-    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time or<br/>when an important check fails"]
+    gate["Gate hook<br/>lets a call through when unsure,<br/>refuses when out of time, when it can't read<br/>its rules or when an important check fails"]
   end
   subgraph clone["The workspace repository on one machine"]
     control["Control files<br/>approvers, gates, grants, slots"]
@@ -41,6 +41,10 @@ flowchart TD
 - The team lists its approvers under `approvers:` in `workspace.yaml`.
 - The list is read from the team's shared copy (origin's branch on git). A local edit adding oneself counts for
   nothing until it has been approved and shared.
+- Which branch that is, is kept on each machine for each clone, outside the checkout, and taken the first time from origin. So
+  neither an edit of `branch:` or `storage:` nor a branch someone checks out decides whose list counts. When it can't be told, no
+  approver counts, a push is refused, and a person chooses with `prepush.py branch <workspace> <name>` in their own terminal. The team changes its branch by an approver's yes to the new `branch:` line, pushed to
+  the team branch of today before the new branch is pushed (`core/protocols/gates.md`, "Changing the team branch").
 - On git the person at the keyboard is the git user name. On a shared folder it is a name the person declared by
   hand in the machine's config folder. Both are declared, never proven: there are no signatures.
 - An agent is never an approver. The health check fails a name that is both.
@@ -138,6 +142,9 @@ be the same branch to the remote, and the check can't see the remote's disk. A p
 branch is refused. One that updates it is checked as a push to the team branch, against the team's copy as this clone
 last fetched it. So once the team changes a control file, that branch has to take the team branch in before its next
 push, and it can still undo a control-file change that the clone has not fetched.
+
+A push to another branch is checked against what that branch is on the remote now, when its `workspace.yaml` there names it as the team
+branch. When this clone does not hold that commit, the push is refused until it is fetched.
 
 Known limits: a copy that reached the team branch before this rule, or past the hook, with another time or none cannot
 be told from a second message.
@@ -497,15 +504,16 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   `git rm --cached`, `find -delete`, `ls slots/* | xargs rm`, a script, a name spelled with braces or a variable, or with the whole
   workspace folder by its name.
   The pre-push check refuses the commit that shares the removal. A file that was never committed has no such backstop, and
-  neither have four gaps: the whole workspace
-  folder by its name, a control file by the real path of a linked folder outside the workspace, the hooks' own memory in
-  the machine's config folder, and a damaged file under `.trampo/state/`.
-- Every hook lets the call through when it cannot tell, with three exceptions in the gate, for a shell command or a write: it refuses when its check for secrets, the ledger, control files or a gated action fails
+  neither have three gaps: the whole workspace
+  folder by its name, a control file by the real path of a linked folder outside the workspace, and a damaged file under `.trampo/state/`.
+- Every hook lets the call through when it cannot tell, with four exceptions in the gate, for a shell command or a write. It refuses while a file it
+  relies on is there and can't be read, or the known workspace's `workspace.yaml` or folder is gone: the refusal names it, and a person sets it right in
+  their own terminal (`core/protocols/gates.md`, "How the checks behave"). It refuses when its check for secrets, the ledger, control files or a gated action fails
   with an error, or when it fails as a whole (new, stricter than the proven practice); when it ran out of time, since it checked nothing; and when it finds a session's own record in a state no hook leaves it in. The gate hook has 15 seconds. After 13.5, counted from when Python has
   started, it refuses the call with one line that says to run it again, and lets only `Read` and `Grep` through, whose output is then not
   checked for secrets. The end of the turn tells the person once how many calls this met. A large ledger is searched only for the lines a check needs. What can still
   reach the limit: a command of a megabyte or more, a slow pattern of the team's own under `gated_commands`, a very large
-  `workspace.yaml` or transcript, a ledger of several GB, very many ledgers or approvals, a pipe in place of `workspace.yaml` or a git ref, and slow git.
+  transcript, a ledger of several GB, very many ledgers or approvals, a pipe in place of a git ref, and slow git.
   A session's own record in the machine's config folder (`sittings/`, `pinned/`, `bound/`) that is over 64 KB or no plain file refuses shell commands and
   writes at once, until a person takes it away.
   When every call of a session ends like this, a person finds the cause with the command the refusal ends with, and removes it in a terminal
@@ -557,8 +565,16 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   team branch. The backstop for all of these is the branch rule on the code host.
 - The pre-push check asks every workspace of the repository that a session started in. One besides the last stops
   counting once its `workspace.yaml` is gone, from the team branch too if it was there, or once its folder is gone or
-  renamed. With the file gone from disk the check takes the team branch to be `main`, so a team on another branch has no
-  check from that workspace until the file is back.
+  renamed. A workspace whose file is gone from disk is still checked on the kept team branch.
+- The kept name of the team branch comes from origin, so whoever can change origin's main branch, or write in the machine's config
+  folder outside a session, can change it. While a team moves to a new branch, the new branch is only as safe as its rule on the code host.
+- A clone whose remote has another name than `origin` counts as not shared, so its checkout's own rules count. A repository put together by hand that fetched one branch of origin alone takes that branch, when it names
+  itself, until a sync or `prepush.py branch <workspace>` has reached origin.
+- That a session can't choose or write the kept name is a guard that reads commands. A script, another language, a name spelled in pieces
+  (`br""anch`), a variable in the place of `branch` or of the file's name, and `-m prepush` pass it; `prepush.py` itself refuses the choice in a session.
+  When the kept name is removed, the clone takes it again from what it holds of origin. When that is gone too, or `.git` is, no approver counts
+  in a session that began on origin's rules (`core/protocols/gates.md`). A session that starts after `.git` or every trace of origin in it is gone knows nothing of
+  them, so there the checkout's own rules count, and so they do for a script run without the session's id. The gated commands only the team's copy lists aren't known while that copy is gone.
 - Identity is declared, never proven. There are no signatures and no cryptography.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the
   assistant writes. The close reads the line. Nothing checks that QA ran, that a separate helper ran it, or that

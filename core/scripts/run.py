@@ -1961,7 +1961,7 @@ def secret_roots(ws, tree):
 def writable_dirs(cfg, keys, ws):
     # a worker that may write there could read or plant a person's keys, or write the approvals the gates read
     home = Path(os.path.realpath(Path.home()))
-    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in [*keys, '~/.ssh']]
+    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in [*keys, '~/.ssh', str(common.config_dir())]]
     ws = Path(os.path.realpath(ws))
     out = []
     for d in common.listed(cfg, 'writable_dirs'):
@@ -1971,7 +1971,7 @@ def writable_dirs(cfg, keys, ws):
         if real == home or real in home.parents or real == Path(real.anchor):
             raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
         if any(real == c or c in real.parents or real in c.parents for c in creds):
-            raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh or a folder under run: credential_dirs')
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh, {common.config_dir()} or a folder under run: credential_dirs')
         if real == ws or ws in real.parents or real in ws.parents:
             raise Refused(f'run: writable_dirs lists {d}, which overlaps the workspace: a worker writes there only under '
                           'its own sessions/<item>/')
@@ -2773,18 +2773,22 @@ def merge(run, item):
     old = outdated(run, item)
     if old:
         raise Refused(f'{item} is not merged: {old}')
+    # asked before the yes is looked for: with no approver known, a typed yes would be passed over for a grant
+    if common.storage_of(run.ws) == 'git' and not common.listed(approval.approved_config(run.ws), 'approvers'):
+        common.ask_origin(run.ws)
+        if common.team_branch(run.ws) is None:
+            raise Refused(f'{item} is not merged: {common.branch_note(run.ws)}')
     why = slot.merge_refusal(run.ws, [review])
     # a merge under a grant reads the owner's yes itself, at the head
     ask = not why and owner_gate(run.ws)[0] and owner_yes(run, item, run.ledger(), run.text('phase-log').splitlines())[1]
     if ask:
         raise Refused(f'{item} is not merged: the owner validation gate is on, so it is merged only on {ask}')
     err, out = io.StringIO(), io.StringIO()
-    with merge_grant.settled(run.ws):
-        use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
-        if why and not use:
-            raise Refused(why + lacks)
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-            code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
+    use, lacks = merge_grant.proven(run, item, review) if why else (None, '')
+    if why and not use:
+        raise Refused(why + lacks)
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+        code = slot.main([str(run.ws), 'code-host', 'merge', review], **({'use': use} if use else {}))
     if code != 0:
         raise Refused(f'the merge of {review} did not happen: ' + ' '.join(err.getvalue().split())
                       + ('. It counts as one merge of the grant' if use and use.line else ''))

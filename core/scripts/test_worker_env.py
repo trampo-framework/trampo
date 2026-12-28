@@ -545,7 +545,7 @@ class StrayLine(DispatchWorld):
         git('remote', 'add', 'origin', str(origin))
         git('add', 'workspace.yaml')
         git('-c', 'user.name=Robin Vale', '-c', 'user.email=', 'commit', '--no-verify', '-qm', 'settings')
-        git('push', '-q', '--no-verify', 'origin', f'HEAD:{common.branch_of(self.ws)}')
+        git('push', '-q', '--no-verify', 'origin', 'HEAD:main')
         line = f'line {bad.count(chr(10))}, under run:'
         self.assertIn(f'workspace.yaml, {line}', run.credentials_unproven(self.ws)[0])
         f.write_text(good)

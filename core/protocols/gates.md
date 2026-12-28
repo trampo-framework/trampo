@@ -59,7 +59,36 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   for a yes. Off by default; setup turns it on when the team's changes pass no review before they take effect.
 
 Settings, approvers, gates and grants are read from the team's shared copy (origin's branch on git). An edit in one
-working copy, such as adding oneself as an approver, counts for nothing until it has been approved and shared.
+working copy, such as adding oneself as an approver, counts for nothing until it has been approved and shared. That holds
+for the `branch:` and `storage:` lines too, committed or not, and for any branch that is checked out.
+
+- **Which branch is the team branch** (new). The name is kept on this machine, one for each clone, in `branches/` in the
+  machine's config folder. It is taken the first time from what the clone holds of origin: origin's main branch, or the
+  branch that one's `workspace.yaml` names when that branch says the same. With no such word it is the one branch
+  of origin that names itself, unless the clone's settings fetch only a part of origin. A sync asks origin itself while no answer
+  of it is kept. So do an unattended agent's tick that doesn't know the branch and `prepush.py branch <workspace>`. The checkout's
+  own line counts only where there is no other: git reads no repository here, the clone names no origin and holds no branch of one,
+  origin itself said that it has no branch, or the clone holds origin's main branch, known as that, and no branch it holds has a workspace, or that main branch says `storage: files`. When
+  the name cannot be told, or this clone has no copy of that branch, no approver counts, a push and a merge are refused and the text
+  names the command. An unattended agent tells a person once.
+- **A session that began on origin's rules stays on them** (new). The session start and each gate call keep, beside the session's own file in
+  `sittings/` in the machine's config folder, that this workspace's rules came from origin and from which branch. When the checkout's own
+  line would count later in that session, because git's records of origin or `.git` itself are gone, the name can't be told instead: no
+  approver counts and a push is refused. The text says how a person gets the records back: `.git` as it was, or `prepush.py branch <workspace>`
+  where it still names origin. Whoever takes origin away on purpose starts a new session, after
+  removing the clone's kept name in `branches/` where the text names that file.
+- **A person chooses the team branch** (new). Origin doesn't always settle it: its main branch is missing or holds no workspace while two branches
+  name themselves, or it holds an old workspace while the team works on another branch. Nothing is guessed. In the first
+  case no approver counts, in the second the main branch goes on counting. The texts then print, for each branch that names itself,
+  the line a person types in their own terminal: `prepush.py branch <workspace> <name>`. It keeps that name for this clone, once
+  origin has the branch and its `workspace.yaml` names it. The gate hook refuses it in a session, and so does the command itself.
+- **Changing the team branch** (new). An approver agrees to the new `branch:` line in `workspace.yaml`, that commit is pushed to the
+  team branch of today, and then the new branch is pushed with the same line. That first push is checked against today's
+  team branch. Each clone follows at its next session start, sync or `prepush.py branch`, once it has fetched both, and the session start
+  says so. Give the new branch its rule on the code host before the line is changed, and make it the main branch there after. When the old branch is gone from origin
+  before the line was changed, a person removes the clone's file in `branches/`; the health check names it.
+- When `workspace.yaml` in the checkout names another branch than the kept one, the session start and the health check say so.
+
 
 - **The team copy.** On git it is origin's branch as this checkout last fetched it, named in full
   (`refs/remotes/origin/<branch>`) and read with git's replace objects off, so a local branch or tag called
@@ -400,6 +429,10 @@ merges, and the address of origin is the one in the clone's own settings. When m
   branch. A push that creates one is refused with the right name, one that deletes it is refused, and one that updates
   it is checked against the team's copy as last fetched.
 
+  A push to another branch is checked the same way, against what that branch is on the remote now, when its `workspace.yaml` there names it as the
+  team branch (new). When this clone does not hold that commit, the push is refused
+  until it is fetched from the remote the push goes to.
+
   Every move of a run's item past Owner review asks for the owner's validation while that gate is on (new). One question says which yes counts: has the
   item a review request in this run's ledger? If so, only a yes for that request counts, "Yes, validate <review>". If not, only the item's own yes
   counts, "Yes, validate <item>". It counts when it was typed after the item came into this run, and an item's own yes also after its last request
@@ -477,8 +510,8 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 
 ## What the assistant never writes
 
-The gate hook refuses a session's write to: the declared name and working areas in the machine's config folder; the
-git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
+The gate hook refuses a session's write to: the declared name and working areas in the machine's config folder, and the
+kept name of each clone's team branch there, which it doesn't let a session choose either; the git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
 the runtime's own transcripts (`.jsonl` files under its `projects/` folder, in any case, by a full path or one
 relative to the command's working folder), the transcript the hook was handed and the `.jsonl` files beside it
 wherever the runtime keeps them; the pins of each sitting's
@@ -524,6 +557,23 @@ The end of the turn tells the person once in a session which check failed and ho
 other hook lets the call through when it cannot tell. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
 nothing was checked: the call can be run again. So does a gate that finds a session's own record in the machine's config folder
 over 64 KB or no plain file: the call stays refused until a person has looked (the list below says which records).
+
+The gate also refuses every command and write while what it relies on is there and can't be read: `workspace.yaml`, `slots/`,
+`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own record
+and `bound/`. No permission, a folder or a pipe in the file's place, a link into nothing and a read error count. For
+`workspace.yaml` so do a file over 65536 bytes, one that isn't UTF-8 and one in which no line is a setting. A file that never was
+there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
+`telemetry/events/`. `workspace.yaml` is one when it is gone while the session's record or a worker's binding names the workspace,
+and so is the workspace's folder: a session opened in its new place works. The refusal names the file, says what is wrong and what a
+person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
+read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
+The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
+
+Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses a session's file tool
+there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`
+and `bound/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
+does it in their own terminal. It isn't a wall: a command that copies or removes a whole folder, and a path in a variable or put
+together by a program, aren't seen (the list in the next section).
 
 ## Every hook is a check against a confused assistant
 
@@ -644,8 +694,11 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   - a link of another name that leads to a control folder, by a pattern (`rm l*/x`) or with a slash (`rm -r ls/`);
   - a skills folder that can't be read, moved as a whole, and a pattern followed by more `..` than it has parts;
   - a removal after more than one `git -C`, or in a folder the text doesn't tell (`cd "$X" && rm constitution.md`);
-  - the hooks' memory in the machine's config folder (`cd ~/.config/trampo && rm -rf sittings`, no commit);
-  - a file under `.trampo/state/` damaged so that the gate can't read it, which lets the call through (no commit).
+  - the hooks' memory in the machine's config folder, or `.trampo/state/ask/`, by `cp -R`, `rsync`, `ditto`, `tar -C`, `find -delete`,
+    `git clean` or a variable (`D=~/.config/trampo; rm -rf $D/sittings`, no commit);
+  - the record that a session began on origin's rules, in those ways, by moving the whole checkout to another name, or when a session that
+    began elsewhere takes git's records away in the first line it runs there (no commit; the push check refuses a push where git still works);
+  - a file under `.trampo/state/` outside `ask/` damaged so that the gate can't read it, which lets the call through (no commit).
 
   A pattern in quotes, which the shell would take as a plain name, is read as a pattern. One with a part of more than 255
   characters counts as matching every name in its folder. The lines of a heredoc given to a
@@ -776,8 +829,7 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   any stands, so the order of the session starts does not matter. A refusal by another than the last one says whose it
   is. If that folder is no workspace, a person removes its file and the next push no longer asks it.
 - A file removed on disk alone does not end that while the team branch still holds it, so the workspace's own check stays
-  on. A person removes a file that does not belong from the team branch too. Two gaps stay open: with the file gone the
-  check takes the team branch to be `main`, so it says nothing for a team on another branch, and a folder that is gone or
+  on. A person removes a file that does not belong from the team branch too. One gap stays open: a folder that is gone or
   renamed is not asked until a session starts in it again.
 - The hook is installed only in the workspace repository's own hooks folder. A repository whose own `core.hooksPath`
   a person set to another folder gets no hook until they unset it, and the session start says so.
