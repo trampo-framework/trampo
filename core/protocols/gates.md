@@ -263,7 +263,7 @@ name does not say its effect is made strong by listing its name under `strong_ga
 ## Merging under a grant
 
 An entry with `Gate: merge a review request` opens a merge in one place only: `run.py merge <item>`, when no usable typed
-yes is on record. A typed yes is looked at first and works as before. The gate hook records one at the slot's own call, `slot.py <workspace> code-host merge <review>`,
+yes is on record. A typed yes is looked at first and works as before. The gate hook records one at the slot's own merge call,
 never at `run.py merge`, whose refusal names the words and that call, or the owner's validation where that is still missing. A merge called directly through `slot.py` and
 the gate hook never use such an entry. The code is `scripts/merge_grant.py` (new).
 
