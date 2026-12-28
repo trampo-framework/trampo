@@ -39,6 +39,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A session can't move, link, remove or overwrite the machine's own records of sessions and workers (`sittings/`, `bound/`), the config
   folder that holds them, or the bridge's folder `.trampo/state/ask/` (new). **Upgrade:** nothing to set. A script that a session ran to
   clear these is now run by a person.
+- A call is judged by every workspace it touches: the one of its folder, those that a path in the command or the tool's file lies in, and for
+  gated commands also those the session ran in before (new). Before, a full path from another folder passed most checks, and a
+  `workspace.yaml` written elsewhere took the place of the session's workspace. The strictest answer counts, the refusal names the
+  workspace, and a yes counts with that workspace's approvers. Plain reads by full path go on, and so do the files of a code
+  repository outside every workspace. **Upgrade:** nothing to set. A command that names or stands in more than 6 workspaces is refused: split it.
 
 ## [0.20.2] - 2026-12-28
 

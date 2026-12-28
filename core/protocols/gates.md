@@ -425,12 +425,21 @@ merges, and the address of origin is the one in the clone's own settings. When m
 ## Which workspace a call answers to
 
 The gate asks the nearest folder with a `workspace.yaml` above the session's folder, or above the file when the session's
-folder is in none; then the workspace a worker's folder is bound to; then the one the sitting was last seen in, which is
-asked only about its gated commands and its team copy. Beside that one it asks:
+folder is in none; then the workspace a worker's folder is bound to. Beside that one it asks:
 
 - every other folder with a `workspace.yaml` above the session's folder or above the file a file tool writes, by the path
   as given and by where its links lead;
-- the workspace a worker's folder is bound to, when a nearer file was found first.
+- the workspace a worker's folder is bound to, when a nearer file was found first;
+- every workspace that a path in the command or the tool's file lies in, wherever the call runs. Each word is tried as a path from the
+  session's folder and from each folder the command changes to, and by where its links lead;
+- every workspace this session ran in before, also where the call names none of them. Such a one is asked only about its gated
+  commands, its team copy, the transcripts and the read of secrets, so the files of a code repository outside every workspace stay free.
+
+The machine keeps the list of those per session. It only grows: the first workspace stays the first, and a `workspace.yaml` that is written or
+removed later takes none away. A workspace the call only passes by has no say while the session's folder is in another one that was
+there before the session: with `telemetry/events/`, a `storage:` or `approvers:` line, and a `workspace.yaml` that didn't change since
+the session began, by the time the system keeps and a program can't set back. So two workspaces of one person each ask for their own
+gated commands only. Any other file, such as one a test makes, adds a judge and replaces none.
 
 Each is judged by its own settings, its own open session and its own records, and a refusal by any one stands. So a file
 put in a session record, in a checkout or above the workspace can add a refusal and never remove one. A file with neither
@@ -441,16 +450,19 @@ put in a session record, in a checkout or above the workspace can add a refusal 
 - **One that fails is passed over by itself.** Beside another, a file that is broken or no plain file gives no answer.
   One over 64 KB is not opened (the seeded file is about 12 KB), and the health check warns of it. One whose check takes
   longer than its even share of the time is stopped, and gets what time is left once the others have answered.
-- **More than 5 folders with such a file** above one call: the call is refused, and a person removes the ones that do not
+- **More than 5 folders with such a file** above one call, or more than 6 with those it names: the call is refused, and a person removes the ones that do not
   belong. Leaving some out could leave out the real one.
 - **Stop checks, the QA note and the prompt count** go by the folders above the session's folder in the same way. The
   memory index said at the start comes from the nearest one.
 - **A worker's marks** (its session, and that its turn ended) go to the workspace that dispatched it, which the binding
   dispatch wrote names. Without a binding they go to every workspace above it.
 - **A script** works in the folder it is given.
-- **Not covered: a folder outside the workspace.** The gate keeps the one workspace a sitting was last seen in, not a
-  list. A session that moves to an unrelated folder with a `workspace.yaml` answers to that folder's file, as it does
-  between two workspaces side by side, and a shell command there is not asked of the first workspace.
+- **An approver's yes** counts for the workspace that asks, by that workspace's approvers, and the refusal names the workspace.
+- **Not covered: a path the text doesn't hold.** A path that a script or a program puts together itself, or that the shell builds
+  from a variable set in the same command, a pattern or braces, isn't seen. A workspace the session ran in is then still asked about its gated commands.
+- **Not covered: the later ones of a session that ran in many.** Of those a call doesn't touch, the first 5 it ran in are asked.
+- **Not covered: another workspace that was there before.** From a folder in it, a gated command of the first that names no path of the
+  first is judged by the second alone.
 
 ## What the assistant never writes
 
@@ -492,7 +504,7 @@ after it still run. The one check that refuses when unsure is git's pre-push hoo
 nothing was checked: the call can be run again.
 
 The gate also refuses every command and write while what it relies on is there and can't be read: `workspace.yaml`, `slots/`,
-`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own record
+`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own records
 and `bound/`. No permission, a folder or a pipe in the file's place, a link into nothing and a read error count. For
 `workspace.yaml` so do a file over 65536 bytes, one that isn't UTF-8 and one in which no line is a setting. A file that never was
 there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
@@ -701,7 +713,6 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
     language that pushes;
   - a push from another clone of the workspace, where no session has run, or one told of a copy of its git folder from
     anywhere but the workspace's top folder;
-  - a call from outside the workspace that names it with `git -C`;
   - a hook file made not executable;
   - a change on the remote's side: a remote that is a folder on this machine or a host the account can log in to
     (a fetch or a ref written there, `git receive-pack` run by hand), a bundle fetched there, and the code host's own page

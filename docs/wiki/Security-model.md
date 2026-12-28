@@ -504,10 +504,14 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   before the runtime stops it at 20, and the `needs-you` check ends after 9 of its 10. The
   turn then ends unchecked, and a `sync-gate` or `needs-you` line with `OutOfTime` stands in that log. Where several workspaces have a
   say, each gets a share of that time, and one that overruns it is logged as `workspace`.
-- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, each with its
-  own settings and records, so a second file adds refusals and removes none. What stays open:
-  - A session that moves to an unrelated folder with a `workspace.yaml` answers to that file, as between two workspaces
-    side by side. The gated commands of the workspace it left are not asked there.
+- A call answers to every folder with a `workspace.yaml` above the session's folder or the file it writes, to every workspace a path in
+  the command lies in, and for its gated commands to those the session ran in before. Each has its
+  own settings, approvers and records, so a second file adds refusals and removes none. What stays open:
+  - From a folder in another workspace that was there before the session, a gated command of the first that names no path of the
+    first is judged by the second alone.
+  - A path that a script or a program puts together, or that the shell builds from a variable set in the same command, a pattern or
+    braces, isn't seen.
+  - Of the workspaces a session ran in and a call doesn't touch, only the first 5 are asked.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
   - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
@@ -528,7 +532,6 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
     language that pushes;
   - a push from another clone of the workspace, where no session has run, or one told of a copy of its git folder from
     anywhere but the workspace's top folder;
-  - a call from outside the workspace that names it with `git -C`;
   - a hook file made not executable;
   - a change on the remote's side: a remote that is a folder on this machine or a host the account can log in to
     (a fetch or a ref written there, `git receive-pack` run by hand), a bundle fetched there, and the code host's own page

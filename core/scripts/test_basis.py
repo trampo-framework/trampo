@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -152,10 +153,18 @@ class Away(Case):
         self.refused(hooks.gate_why(call), self.settings)
         self.assertIsNone(hooks.gate_why({**call, 'cwd': self.tmp.name}))
 
-    def test_a_workspace_that_a_closer_one_replaced_does_not_count(self):
+    def test_a_closer_one_takes_its_place_only_when_it_stood_before_the_session(self):
         near = testenv.workspace(self.other / 'near')
+        (near / 'telemetry/events').mkdir(parents=True)
         self.settings.chmod(0)
-        self.assertIsNone(self.bash('ls', cwd=near))
+        call = {'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(near), 'session_id': 'c1', 'transcript_path': ''}
+        began = [self.top / 'pinned/c1', self.top / 'sittings/c1']
+        for f in began:
+            os.utime(f, (1000, 1000))
+        self.refused(hooks.gate_why(call), self.settings)
+        for f in began:
+            os.utime(f, (time.time() + 9,) * 2)
+        self.assertIsNone(hooks.gate_why(call))
 
 
 class Others(Case):

@@ -86,7 +86,16 @@ def _repository(who):
     return _REPOSITORIES[who]
 
 
+def forget_the_sessions_of_past_tests():
+    records = common.config_dir() / 'sittings'
+    gone = [f for f in records.glob('*') if f.is_file() and not os.path.lexists(f.read_text().split('\n')[0])] if records.is_dir() else []
+    for f in gone:
+        for each in (f, f.with_name(f.name + '.also')):
+            each.unlink(missing_ok=True)
+
+
 def workspace(path, storage='git', who='Robin Vale', extra=''):
+    forget_the_sessions_of_past_tests()
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     (path / 'workspace.yaml').write_text(f'storage: {storage}\ncore_version: {VERSION}\napprovers:\n  - Robin Vale\n{extra}')
