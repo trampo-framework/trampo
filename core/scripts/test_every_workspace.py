@@ -257,6 +257,78 @@ class Honest(Case):
             self.assertIsNone(self.bash('echo x > notes.md', cwd=cwd), cwd)
             self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=cwd), cwd)
 
+    def gone(self, stood=True):
+        shutil.rmtree(self.top)
+        (self.ws / 'constitution.md').write_text('x\n')
+        tree = self.real('tree')
+        time.sleep(1.1 if stood else 0)
+        self.assertIsNone(self.bash('ls', cwd=tree))
+        if not stood:
+            for f in ('pinned/c1', 'sittings/c1'):
+                os.utime(self.top / f, (1000, 1000))
+        shutil.rmtree(tree)
+
+    def test_a_workspace_that_stood_before_judges_once_the_recorded_folder_is_gone(self):
+        self.gone()
+        for cmd in ('ls', 'git status', 'echo x >> notes.md'):
+            self.assertIsNone(self.bash(cmd), cmd)
+        self.assertIn('gated action', self.bash('sendmail refund-letter'))
+        self.assertIn('the folder is gone', self.bash('ls', cwd=self.other))
+        self.assertIn('the folder is gone', self.gate('Write', {'file_path': str(self.ws / 'notes.md'), 'content': 'x'}, cwd=self.other))
+        self.assertIsNone(self.bash('ls'))
+
+    def test_a_moved_workspace_goes_on_in_its_new_place(self):
+        (self.ws / 'constitution.md').write_text('x\n')
+        time.sleep(1.1)
+        shutil.rmtree(self.top)
+        self.assertIsNone(self.bash('ls'))
+        new = self.ws.with_name('new-place')
+        self.ws.rename(new)
+        self.assertIsNone(self.bash('ls', cwd=new))
+        self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=new))
+        new.rename(self.ws)
+
+    def test_a_folder_made_in_the_session_does_not_stand_in_for_one_that_is_gone(self):
+        self.gone(stood=False)
+        self.assertIn('the folder is gone', self.bash('ls'))
+
+    def test_old_files_brought_into_a_folder_do_not_make_it_stand_in(self):
+        old = self.real('old')
+        (old / 'constitution.md').write_text('x\n')
+        (old / 'telemetry/events/a.jsonl').write_text('{}\n')
+        half = self.other / 'half'
+        half.mkdir()
+        (half / 'workspace.yaml').write_text('storage: files\n')
+        for f in (old / 'constitution.md', old / 'workspace.yaml', half / 'workspace.yaml'):
+            os.utime(f, (1000, 1000))
+        self.gone()
+        links, copied, moved = (self.other / n for n in ('links', 'copied', 'moved'))
+        for d in (links, moved):
+            d.mkdir()
+        for f in ('workspace.yaml', 'constitution.md'):
+            (links / f).symlink_to(old / f)
+        (links / 'telemetry').symlink_to(old / 'telemetry')
+        shutil.copytree(old, copied)
+        (half / 'constitution.md').symlink_to(old / 'constitution.md')
+        for f in ('workspace.yaml', 'constitution.md'):
+            os.link(old / f, moved / f)
+        for cwd in (links, copied, half, moved):
+            self.assertIn('the folder is gone', self.bash('ls', cwd=cwd) or 'open', cwd.name)
+        (old / 'telemetry').rename(self.other / 'telemetry')
+        (self.other / 'telemetry').rename(half / 'telemetry')
+        (half / 'constitution.md').unlink()
+        self.assertIn('the folder is gone', self.bash('ls', cwd=half) or 'open')
+
+    def test_a_recorded_workspace_that_is_there_keeps_its_say_in_an_older_one(self):
+        two = self.real('two', extra='gated_commands:\n  other: never\n')
+        (two / 'constitution.md').write_text('x\n')
+        time.sleep(1.1)
+        for f in ('pinned/c1', 'sittings/c1'):
+            os.utime(self.top / f)
+        self.assertIn('gated action', self.bash('sendmail refund-letter', cwd=two) or 'open')
+        (self.ws / 'workspace.yaml').unlink()
+        self.assertIn('it is gone', self.bash('ls', cwd=two) or 'open')
+
     def test_more_than_can_be_asked_is_refused(self):
         many = [self.real(f'w{n}') for n in range(7)]
         self.assertIn('too many to ask', self.bash('cp x ' + ' '.join(map(str, many)), cwd=self.other))

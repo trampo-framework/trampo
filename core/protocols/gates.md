@@ -508,15 +508,18 @@ and `bound/`. No permission, a folder or a pipe in the file's place, a link into
 there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
 `telemetry/events/`. `workspace.yaml` is one when it is gone while the session's record or a worker's binding names the workspace,
 and so is the workspace's folder: a new session works, in the new place if it was moved, and so does making the folder again with its
-`workspace.yaml`. That holds also for a clone or a worktree in which the session began and which was removed. The refusal names the file, says what is wrong and what a
+`workspace.yaml`. That holds also for a clone or a worktree in which the session began and which was removed.
+Inside another workspace the session goes on, and that one judges it, when it stood before the session: its `workspace.yaml` and
+`constitution.md` are plain files, not links, that nothing changed since. After a pull that changed one of them, a new session is needed. The refusal names the file, says what is wrong and what a
 person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
 
-Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So a session can't move, link,
-remove or overwrite `sittings/` and `bound/` in the machine's config folder, the files in them, that folder itself, or
-`.trampo/state/ask/`: the gate refuses the command and the file tool, as for a control file, and no yes opens it. A person does it in
-their own terminal. A path that a program puts together itself isn't seen.
+Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses the plain
+commands and the file tools that move, link, remove or overwrite `sittings/` and `bound/` in the machine's config folder, the files in them, that folder itself, or
+`.trampo/state/ask/`, as for a control file, and no yes opens it. A person does it in
+their own terminal. It is no wall: a path that a program puts together itself isn't seen, and neither is a program that copies or
+unpacks a whole folder over them, such as `cp -R` or `rsync`.
 
 ## Every hook is a check against a confused assistant
 

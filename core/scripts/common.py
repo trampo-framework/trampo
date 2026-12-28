@@ -276,6 +276,12 @@ def bad_settings(ws, boxed=False):
         return 'it is gone' if isinstance(e, FileNotFoundError) else None if boxed else f"it can't be read as settings ({type(e).__name__})"
 
 
+def stood_before(ws, moment):
+    # a link, a copy and a file moved in all carry a later change time, which no program can set back
+    held = [os.lstat(Path(ws) / own) for own in ('workspace.yaml', 'constitution.md') if os.path.lexists(Path(ws) / own)]
+    return len(held) == 2 and all(stat.S_ISREG(f.st_mode) and f.st_ctime < moment for f in held)
+
+
 def unreadable_basis(session, cwd, path=None, boxed=False, named=()):
     # (what the checks rely on and can't read, what is wrong with it), or None
     top, here = config_dir(), Path(os.path.realpath(cwd))
@@ -295,6 +301,9 @@ def unreadable_basis(session, cwd, path=None, boxed=False, named=()):
     roots = [*roots, *named, *inside, *([first] if first else []), *(w for w in later if os.path.lexists(w / 'workspace.yaml') or os.path.lexists(w) and not os.access(w, os.X_OK))]
     for ws in dict.fromkeys(roots):
         if not os.path.lexists(ws):
+            began = min((os.stat(f).st_mtime for f in (record, top / 'pinned' / record.name) if os.path.exists(f)), default=0)
+            if ws == first and any(stood_before(d, began) for d in (here, *here.parents)):
+                continue
             return ws, 'the folder is gone'
         if another_tools(ws) and ws not in (first, *later):
             continue

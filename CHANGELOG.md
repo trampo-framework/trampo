@@ -34,14 +34,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   belongs to has lost its `workspace.yaml` or its folder (new). Before, the checks that read the file were skipped and the call
   ran. The refusal names the file, what is wrong and what a person does in their own terminal; the session then goes on without a
   restart. `Read` and `Grep` go on, and the end of the turn tells the person once. `core/protocols/gates.md` lists the files.
-  **Upgrade:** nothing to set. After you move a workspace's folder, open a new session in the new place: the old one refuses its commands. A
+  **Upgrade:** nothing to set. After you move a workspace's folder, the old session goes on inside it in the new place, and refuses its commands elsewhere. A
   `workspace.yaml` over 65536 bytes or not in UTF-8 now stops a session, so make it smaller or save it as UTF-8 first.
-- A session can't move, link, remove or overwrite the machine's own records of sessions and workers (`sittings/`, `bound/`), the config
-  folder that holds them, or the bridge's folder `.trampo/state/ask/` (new). **Upgrade:** nothing to set. A script that a session ran to
+- The gate refuses the plain commands and the file tools that move, link, remove or overwrite the machine's own records of sessions and
+  workers (`sittings/`, `bound/`), the config folder that holds them, or the bridge's folder `.trampo/state/ask/` (new). It is no wall: a
+  program that copies a whole folder over them isn't refused. **Upgrade:** nothing to set. A script that a session ran to
   clear these is now run by a person.
 - A call is judged by every workspace it touches: the one of its folder, those that a path in the command or the tool's file lies in, and for
-  gated commands also those the session ran in before (new). Before, a full path from another folder passed most checks, and a
-  `workspace.yaml` written elsewhere took the place of the session's workspace. The strictest answer counts, the refusal names the
+  gated commands also those the session ran in before (new). The strictest answer counts, the refusal names the
   workspace, and a yes counts with that workspace's approvers. Plain reads by full path go on, and so do the files of a code
   repository outside every workspace. A folder with another tool's `workspace.yaml` is not
   recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
