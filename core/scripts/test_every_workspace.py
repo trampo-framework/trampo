@@ -293,8 +293,9 @@ class Honest(Case):
         self.assertIn('the folder is gone', self.bash('ls'))
 
     def test_old_files_brought_into_a_folder_do_not_make_it_stand_in(self):
-        old = self.real('old')
-        (old / 'constitution.md').write_text('x\n')
+        old, linked = self.real('old'), self.real('linked')
+        for ws in (old, linked):
+            (ws / 'constitution.md').write_text('x\n')
         (old / 'telemetry/events/a.jsonl').write_text('{}\n')
         half = self.other / 'half'
         half.mkdir()
@@ -311,7 +312,7 @@ class Honest(Case):
         shutil.copytree(old, copied)
         (half / 'constitution.md').symlink_to(old / 'constitution.md')
         for f in ('workspace.yaml', 'constitution.md'):
-            os.link(old / f, moved / f)
+            os.link(linked / f, moved / f)
         for cwd in (links, copied, half, moved):
             self.assertIn('the folder is gone', self.bash('ls', cwd=cwd) or 'open', cwd.name)
         (old / 'telemetry').rename(self.other / 'telemetry')

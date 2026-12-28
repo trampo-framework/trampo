@@ -146,14 +146,15 @@ KEPT_NAMES = re.compile(rf'(?i)(?:telemetry/events|\.trampo/state|trampo/(?:{"|"
 FOLDS_CASE = os.path.exists(__file__.swapcase())
 
 
-def one_spelling(text):
+def one_spelling(text, cwd):
     # `a//b`, `a/./b` and `a/x/../b` name one file, and on some disks so do `a` and `A`; the `://` of an address stays
-    led = {}
+    led, base = {}, os.path.realpath(cwd)
 
     def leads_to(folder):
-        # a full path through a link into a workspace, as `/var` is one on a Mac
-        real = os.path.realpath(folder) if len(folder) <= shellread.LONGEST_PATH else folder
-        return real if real != folder and common.find_workspace(real) else folder
+        # through a link into a workspace, as `/var` is one on a Mac; the `..` after a link is beside its target
+        full = os.path.join(base, os.path.expanduser(folder) if folder.startswith('~/') else folder)
+        real = os.path.realpath(full) if len(full) <= shellread.LONGEST_PATH else ''
+        return real if real and real.lstrip('/') != os.path.normpath(full).lstrip('/') and common.find_workspace(real) else None
 
     def short(word):
         address, path = re.match(r'([^/]*:/(?=/))?(.*)', word[0], re.S).groups()
@@ -165,10 +166,11 @@ def one_spelling(text):
                 names.pop()
             elif name not in ('', '.'):
                 names.append(name)
-        if path[0] == '/' and len(names) > 1:
-            folder = '/' + '/'.join(names[:-1])
-            led[folder] = led[folder] if folder in led else leads_to(folder)
-            names = [*led[folder].split('/')[1:], names[-1]]
+        folder, last = os.path.split(path)
+        folder, last = (path, '') if last in ('', '.', '..') else (folder, last)
+        led[folder] = led[folder] if folder in led else leads_to(folder)
+        if led[folder]:
+            return (address or '') + f'{led[folder]}/{last}'
         start = '/' if path[0] == '/' else './' if path.startswith('./') and names[:1] != ['..'] else ''
         return (address or '') + (start + '/'.join(names) + ('/' if names and path[-1] == '/' else '') or '.')
     said = SPELLED_WORD.sub(short, text)
@@ -177,7 +179,8 @@ def one_spelling(text):
 
 def respelled(data):
     given = data.get('tool_input') or {}
-    one = each_text(given, one_spelling) if SHELL_TOOL.match(str(data.get('tool_name') or '')) else given
+    cwd = data.get('cwd') or os.getcwd()
+    one = each_text(given, lambda text: one_spelling(text, cwd)) if SHELL_TOOL.match(str(data.get('tool_name') or '')) else given
     return {**data, 'tool_input': one} if one != given else None
 
 

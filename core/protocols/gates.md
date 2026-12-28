@@ -578,7 +578,9 @@ there is no fault, and neither is a `workspace.yaml` of another tool, in a folde
 and so is the workspace's folder: a new session works, in the new place if it was moved, and so does making the folder again with its
 `workspace.yaml`. That holds also for a clone or a worktree in which the session began and which was removed.
 Inside another workspace the session goes on, and that one judges it, when it stood before the session: its `workspace.yaml` and
-`constitution.md` are plain files, not links, that nothing changed since. After a pull that changed one of them, a new session is needed. The refusal names the file, says what is wrong and what a
+`constitution.md` are plain files, not links, that nothing changed since. After a pull that changed one of them, a new session is needed.
+Not covered: which of the older workspaces it is. The session is judged by the rules of the one it goes on in, and these can be
+other rules than those of the folder that is gone. The refusal names the file, says what is wrong and what a
 person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
@@ -594,11 +596,12 @@ together by a program, aren't seen (the list in the next section).
 A hook reads typed text and the session's own records. It stops an assistant that lost track of a rule; it does not
 stop one that is trying. Known ways past, all confirmed on the system these hooks were ported from:
 
-- A path in a command counts in its short spelling too: a run of slashes as one, no `/./`, no `x/../`, a full path through a link
-  into a workspace as where it leads, and, on a disk that ignores letter case, the ledger, `.trampo/state/` and the machine's config folder in
+- A path in a command counts in its short spelling too: a run of slashes as one, no `/./`, no `x/../`, a path through a link
+  into a workspace as where it leads (a relative one from the folder the call runs in), and, on a disk that ignores letter case, the ledger, `.trampo/state/` and the machine's config folder in
   small letters. The command is read as written and then once more with these spellings, and either reading can refuse. Nothing in the command that runs
   changes, and the `://` of an address stays. Not covered: a gated command of the team in other letter case, since a team's pattern reads the
-  case as it says, `x/..` after a name with a variable or a pattern, and a relative path through a link of the session's own.
+  case as it says, `x/..` after a name with a variable or a pattern, a relative path through a
+  link after a `cd` in the same command or with quotes inside it, and a link named alone, with no slash.
 - A shell command with a line that ends in a backslash is read both ways: as written, then, when that lets it through, with
   each such line joined to the next. The second reading knows no quotes, comments or heredocs, and it can only add a
   refusal. It may refuse text bash keeps on two lines, such as a quoted note that names a control file. One case passes

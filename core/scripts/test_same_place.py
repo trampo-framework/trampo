@@ -103,6 +103,34 @@ class EveryProtectedPath(Case):
                     self.assertTrue(self.bash(cmd), cmd)
 
 
+class ThroughALink(Case):
+    def setUp(self):
+        super().setUp()
+        self.code = Path(self.tmp.name) / 'code'
+        (self.code / 'sub').mkdir(parents=True)
+        for rel in ('slots/ask', '.claude/settings.json', 'telemetry/events/card-1.jsonl'):
+            self.put(rel, 'x\n')
+        for link, to in (('lk', self.ws), ('in', self.ws / 'slots'), ('sub/up', self.ws)):
+            (self.code / link).symlink_to(to)
+
+    def test_a_relative_path_is_read_where_its_links_lead(self):
+        for place in ('lk/slots/ask', './lk/slots/ask', 'lk//slots/ask', 'in/ask', 'in/../slots/ask', 'in/../.claude/settings.json', 'sub/up/slots/ask',
+                      '../code/in/ask', 'sub/../in/ask', f'{self.code}/in/../slots/ask'):
+            for cmd in ('echo x > {}', 'rm {}', 'cp a {}', "sed -i s/a/b/ '{}'"):
+                self.assertTrue(self.bash(cmd.format(place), cwd=self.code), cmd.format(place))
+        for cmd in ('echo x > lk/telemetry/events/card-1.jsonl', 'rm -r lk/slots/', 'cp ask in/', 'lk/deliver.sh refund-letter', 'in/send refund-letter'):
+            self.assertTrue(self.bash(cmd, cwd=self.code), cmd)
+
+    def test_other_links_and_plain_paths_go_on(self):
+        (self.code / 'lib').symlink_to(self.code / 'sub')
+        beside = Path(self.tmp.name) / 'beside'
+        beside.symlink_to(self.ws)
+        for cmd in ('echo x > lib/a', 'rm lib/a', 'echo x > lk/notes.md', 'cat lk/slots/ask', 'rm sub/up/notes.md'):
+            self.assertIsNone(self.bash(cmd, cwd=self.code), cmd)
+        for cmd in ('echo x > there/a.md', 'cp a/b there/c'):
+            self.assertIsNone(self.bash(cmd, cwd=beside), cmd)
+
+
 class Honest(Case):
     def test_what_only_looks_like_a_doubled_slash_goes_on(self):
         (self.ws / 'notes.md').write_text('x')
@@ -124,9 +152,9 @@ class Honest(Case):
             self.assertLess(time.monotonic() - began, 5, line)
 
     def test_a_long_run_is_read_in_step_with_its_length(self):
-        for text in ('/' * 200000, 'a/../' * 60000, '../' * 60000, './' * 100000, 'a/' * 60000 + '../' * 60000, 'a' * 300000, '[a]' * 60000, 'a:' * 100000, ' '.join(f'/x{n}/y/z' for n in range(20000))):
+        for text in ('/' * 200000, 'a/../' * 60000, '../' * 60000, './' * 100000, 'a/' * 60000 + '../' * 60000, 'a' * 300000, '[a]' * 60000, 'a:' * 100000, ' '.join(f'/x{n}/y/z' for n in range(20000)), ' '.join(f'x{n}/y/z' for n in range(20000))):
             began = time.monotonic()
-            hooks.one_spelling(text)
+            hooks.one_spelling(text, str(self.ws))
             self.assertLess(time.monotonic() - began, 1, text[:9])
 
 

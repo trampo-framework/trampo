@@ -498,7 +498,7 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   file it is, such as `echo x > "$DIR/CLAUDE.md"`; the pre-push check still refuses its commit. After a `cd` whose path has
   4,096 characters or more and stays long without its `./` and `sub/..`, such a write is refused by the file's name. A file
   one of them imports or links to, other than `constitution.md`, changes with no yes: a reviewer reads those.
-- A path in a command is also read in its short spelling: slashes in a row, `/./`, `x/../`, a full path through a link, and other letter case on a
+- A path in a command is also read in its short spelling: slashes in a row, `/./`, `x/../`, a path through a link, and other letter case on a
   disk that ignores it. A gated command of the team in other letter case isn't matched there, unless its pattern says so.
 - A control file can still be removed without a yes by a plain `git switch` or `git checkout` to a commit that lacks it (it stays
   in the branch that was left), by the git forms the check does not read (`git merge`, `git pull`, `git rebase`, `git reset --keep`,
@@ -538,6 +538,7 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   - A path that a script or a program puts together, or that the shell builds from a variable set in the same command, a pattern or
     braces, isn't seen.
   - Of the workspaces a session ran in and a call doesn't touch, only the first 5 are asked.
+  - After a workspace's folder was moved or removed, a session that goes on in an older workspace is judged by that one's rules.
   - The gate is off once the workspace's own `workspace.yaml` is gone. Removing it waits for a yes in the forms above; the
     others, such as renaming the workspace folder, pass.
   - A check that needs more than its share of the time beside other files is stopped, and the others still have their say. A
