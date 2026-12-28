@@ -378,6 +378,9 @@ class Reading:
 READING = []
 
 
+UNRECORDED = 'the approval could not be recorded, so it opens nothing: '
+
+
 def approve(ws, sid, line):
     # returns why it is not on record: what no record holds opens nothing
     if READING:
@@ -388,7 +391,7 @@ def approve(ws, sid, line):
         binding.keep_first(ws, line)
         return None
     except (OSError, SystemExit) as e:
-        return f'the approval could not be recorded, so it opens nothing: {shown(getattr(e, "strerror", None) or e, 500)}'
+        return UNRECORDED + shown(getattr(e, 'strerror', None) or e, 500)
 
 
 def record(ws, session, **fields):
@@ -1254,11 +1257,15 @@ def opener(name, words):
     return f'a yes sent between turns may use other words ({", ".join(words) or "none here"}): the name {name} reads as a no'
 
 
-def session_home(ws, data):
-    # a session that goes on in a git worktree has its record there, and `ws` still judges by its own rules
-    at = None if common.active(ws, data.get('session_id')) else common.find_workspace(data.get('cwd') or os.getcwd())
-    same = {common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, at) if at}
-    return at if len(same) == 1 and same.pop()[0] else ws
+def session_home(ws, data, cmd):
+    # a session has its record in one checkout of a workspace, and `ws` still judges by its own rules
+    session, cwd = data.get('session_id'), data.get('cwd') or os.getcwd()
+    if common.active(ws, session):
+        return ws
+    near = [common.find_workspace(cwd), *common.seen_in(session), *common.workspaces_named(cmd, [cwd])]
+    held = [w for w in dict.fromkeys(filter(None, near)) if common.active(w, session)]
+    mine, *theirs = [held and common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, *held)]
+    return next((w for w, its in zip(held, theirs) if mine[0] and its == mine), ws)
 
 
 def gated_why(ws, cfg, data, cmd):
@@ -1272,7 +1279,7 @@ def gated_why(ws, cfg, data, cmd):
         runs += [words for words in (subject_words(pattern, *c) for c in commands) if words is not None]
         if not runs:
             continue
-        home = session_home(ws, data)
+        home = session_home(ws, data, cmd)
         here = common.active(home, data.get('session_id'))
         if not here:
             return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a session first '
@@ -2202,7 +2209,12 @@ def gate_why(data, last=lambda *call: None):
 
 def settle(why, held):
     # a refused call uses up no yes, and one read more than once uses each once
-    for ws, sid, line in [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values():
+    yeses = [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values()
+    # every ledger is tried before the first line, or a refused call would leave the yes used in one of them
+    for ws, sid, _ in yeses:
+        lost = common.ledger_refusal(ws, sid)
+        why = why or (UNRECORDED + shown(lost, 500) if lost and hook_mode(ws, 'gate') != 'log' else None)
+    for ws, sid, line in [] if why else yeses:
         lost = None if why else approve(ws, sid, line)
         why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)
     for (ws, store), now in [w for r in held for w in r.waits.items()]:

@@ -256,6 +256,26 @@ class InAWorktree(Case):
         self.assertIn('gated action', self.bash('./deliver.sh refund-letter', cwd=self.tree))
         self.assertIsNone(self.bash('./deliver.sh refund-letter', ('human', 'yes, send refund-letter'), cwd=self.tree))
 
+    def test_the_record_counts_from_a_repository_beside_and_from_each_checkout(self):
+        self.assertIsNone(self.bash('ls', cwd=self.tree))
+        yes = ('human', 'yes, send refund-letter')
+        for home, away in ((self.tree, self.ws), (self.ws, self.tree)):
+            self.session_in(home, away)
+            for cwd in (self.other, self.ws, self.tree):
+                for runs in (self.ws, self.tree):
+                    self.assertIn('is a new question', self.bash(f'{runs}/deliver.sh refund-letter', cwd=cwd) or 'open', (home, cwd, runs))
+                    self.assertIsNone(self.bash(f'{runs}/deliver.sh refund-letter', yes, cwd=cwd), (home, cwd, runs))
+
+    def test_a_record_in_no_checkout_or_in_another_workspace_opens_nothing(self):
+        yes, two = ('human', 'yes, send refund-letter'), self.real('two', extra=GLOBAL)
+        self.assertIsNone(self.bash('ls', cwd=two))
+        self.session_in(two, self.ws)
+        for home in ('another workspace', 'none'):
+            for cwd in (self.other, self.tree):
+                self.assertIn('no session is open here', self.bash(f'{self.tree}/deliver.sh refund-letter', yes, cwd=cwd) or 'open', home)
+            for mark in self.marks:
+                (common.state_dir(two) / mark).unlink(missing_ok=True)
+
     def test_the_first_ones_own_rules_still_hold_there(self):
         self.session_in(self.tree, self.ws)
         (self.tree / 'workspace.yaml').write_text('storage: files\napprovers:\n  - Robin Vale\n')
@@ -293,6 +313,18 @@ class OneYesOneGate(Case):
         self.assertIsNone(self.bash('./deliver.sh refund-letter', yes))
         self.assertIn('another gate already', self.bash('./ship.sh refund-letter', yes, cwd=self.two) or 'open')
         self.assertIsNone(self.bash('./deliver.sh refund-letter', yes))
+
+    def test_a_call_refused_since_one_ledger_takes_no_line_uses_up_no_yes(self):
+        yes, call = ('human', 'yes, go ahead with refund-letter'), f'./deliver.sh refund-letter; {self.two}/ship.sh refund-letter'
+        for ws in (self.two, self.ws):
+            held = [f for f in (ws / 'telemetry/events').glob('*.jsonl')]
+            for f in held:
+                f.chmod(0o444)
+            self.assertIn('could not be recorded', self.bash(call, yes) or 'open')
+            for f in held:
+                f.chmod(0o644)
+        self.assertFalse([f for ws in (self.ws, self.two) for f in (ws / 'telemetry/events').glob('*.jsonl') if '"approve"' in f.read_text()])
+        self.assertIsNone(self.bash(call, yes))
 
     def test_one_call_under_two_gates_goes_on_with_one_yes_and_so_does_the_same_call_again(self):
         yes = ('human', 'yes, go ahead with refund-letter')
