@@ -705,5 +705,51 @@ class Honest(Case):
         self.assertLess(time.monotonic() - began, 1)
 
 
+class Switch(Case):
+    def set(self, text):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text().replace('window_yes: on\n', text))
+
+    def test_without_the_setting_the_refusal_is_the_same_and_no_ask_is_kept(self):
+        with_line = self.closed()
+        line, = LINE.findall(with_line)
+        shutil.rmtree(common.config_dir() / 'open-asks')
+        for text in ('', 'window_yes: off\n', 'window_yes: maybe\n'):
+            self.set(text)
+            said = self.closed()
+            self.assertTrue(with_line.startswith(said))
+            self.assertNotIn(line, said)
+            self.assertFalse((common.config_dir() / 'open-asks').exists())
+            self.set('window_yes: on\n')
+
+    def test_no_line_when_the_files_the_command_names_are_too_large(self):
+        big = self.ws / 'sessions/refund-letter/reply.txt'
+        with open(big, 'r+b') as f:
+            f.truncate(17 * 2 ** 20)
+        self.assertEqual(LINE.findall(self.closed()), [])
+        big.write_text('small\n')
+        self.line()
+
+    def test_no_line_for_somebody_who_is_no_approver(self):
+        self.git('config', 'user.name', 'Kim Doe')
+        self.assertEqual(LINE.findall(self.closed()), [])
+
+    def test_the_kept_asks_are_no_file_of_the_sessions(self):
+        self.line()
+        folder = common.config_dir() / 'open-asks'
+        for cmd in (f'rm -r {folder}', f'mv {folder} /tmp/x', f'cd {folder} && rm *', f'cp x {folder}/y', f'touch {folder}/y', f'rm {folder}/*'):
+            self.closed(cmd=cmd)
+        self.opens(cmd=f'ls {folder}')
+
+    def test_an_ask_that_is_over_leaves_no_file(self):
+        self.line()
+        folder = common.config_dir() / 'open-asks'
+        self.assertEqual(len(list(folder.iterdir())), 1)
+        for f in folder.iterdir():
+            os.utime(f, (1000, 1000))
+        self.line(cmd=DEPLOY)
+        self.assertEqual(len(list(folder.iterdir())), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
