@@ -262,7 +262,7 @@ MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SEC
 JOINED_BY = 10.0
 MOST_WORKSPACES = 5
 CROWDED = (f'more than {MOST_WORKSPACES} folders above this call or named in it hold a workspace.yaml, too many to ask each in time, and leaving '
-           'one out could leave out the real workspace. A person removes the ones that do not belong: ')
+           'one out could leave out the real workspace. Split the command, or name fewer of these folders in it: ')
 
 
 class OutOfTime(BaseException):
@@ -358,6 +358,9 @@ def in_turn(seconds, ws, others, ask, missed=None, raises=False):
             if said:
                 return said
         turns, least = late, 0
+    if raises and turns:
+        intime.LATE[:] = turns
+        raise OutOfTime()
     if raises and failed:
         raise failed
     return None
@@ -395,7 +398,7 @@ def record(ws, session, **fields):
 
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
-    accept, seen = fields.pop('accept', None), fields.pop('seen', {})
+    accept, seen, home = fields.pop('accept', None), fields.pop('seen', {}), fields.pop('home', ws)
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
@@ -404,7 +407,7 @@ def ask(ws, data, gate, key, text, **fields):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
-        why = record(ws, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
+        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
                      **proof, **fields, **seen, **{binding.MARK: True})
     return why
 
@@ -1251,6 +1254,13 @@ def opener(name, words):
     return f'a yes sent between turns may use other words ({", ".join(words) or "none here"}): the name {name} reads as a no'
 
 
+def session_home(ws, data):
+    # a session that goes on in a git worktree has its record there, and `ws` still judges by its own rules
+    at = None if common.active(ws, data.get('session_id')) else common.find_workspace(data.get('cwd') or os.getcwd())
+    same = {common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, at) if at}
+    return at if len(same) == 1 and same.pop()[0] else ws
+
+
 def gated_why(ws, cfg, data, cmd):
     why = direct_slot_why(ws, data, cmd)
     if why:
@@ -1262,15 +1272,16 @@ def gated_why(ws, cfg, data, cmd):
         runs += [words for words in (subject_words(pattern, *c) for c in commands) if words is not None]
         if not runs:
             continue
-        here = common.active(ws, data.get('session_id'))
+        home = session_home(ws, data)
+        here = common.active(home, data.get('session_id'))
         if not here:
-            return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a '
-                    'session first (event.py open --kind <kind> --subject <subject>)')
+            return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a session first '
+                    f'(python3 -B {shlex.quote(str(common.HERE / "event.py"))} open --ws {shlex.quote(str(ws))} --kind <kind> --subject <subject>)')
         sid, kind = here
-        subject = subject_of(ws, sid)
+        subject = subject_of(home, sid)
         grants = approval.granted(ws, gate, kind, sid, data.get('cwd') or str(ws), runs, cfg)
         if all(grants):
-            why = approve(ws, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
+            why = approve(home, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
             if why:
                 return why
             continue
@@ -1284,7 +1295,7 @@ def gated_why(ws, cfg, data, cmd):
         store, waiting = waiting_in(ws, data)
         mine, words = f'{gate}: {subject}', approval.action_words(gate)
         alone = set(waiting) <= {mine}
-        why = ask(ws, data, gate, subject, cmd, subject=subject, action=words, also=words if alone else (),
+        why = ask(ws, data, gate, subject, cmd, home=home, subject=subject, action=words, also=words if alone else (),
                   since=waiting.get(mine, len(approval.typed(transcript_of(data)))))
         if why:
             waiting.setdefault(mine, len(approval.typed(transcript_of(data))))
@@ -2134,6 +2145,14 @@ def gate(data):
     return decided(GATE_ENDS, lambda: gate_why(data, push_check))
 
 
+def gate_said(data):
+    try:
+        why = gate(data)
+    except OutOfTime:
+        intime.broken(data, 'OutOfTime', intime.REFUSAL)
+    return {'refuse': why} if why else None
+
+
 def gate_why(data, last=lambda *call: None):
     PENDING.clear()
     FAILED.clear()
@@ -2153,6 +2172,8 @@ def gate_why(data, last=lambda *call: None):
         try:
             return True, limited(JOINED_BY - (time.monotonic() - began), lambda: guarded(None, 'read_again', lambda: read(call)))
         except OutOfTime:
+            if time.monotonic() - began < JOINED_BY - 0.1:
+                raise
             return False, None
 
     common.LOGGED = set() if one or misread or same else None
@@ -2173,7 +2194,7 @@ def gate_why(data, last=lambda *call: None):
     if not why and PENDING:
         ws, *others = dict.fromkeys(p[0] for p in PENDING)
         cmds, cwd = [*dict.fromkeys(p[2] for p in PENDING)], PENDING[0][3]
-        why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd))
+        why = in_turn(PUSH_SECONDS, ws, others, lambda w: last(w, data, cmds, cwd), raises=True)
     PENDING.clear()
     common.HEAL_LEFT = min(common.HEAL_LEFT, GATE_ENDS - (time.monotonic() - began))
     return settle(why, held)
@@ -2192,18 +2213,18 @@ def settle(why, held):
 
 def push_check(ws, data, cmds, cwd):
     # unlike in `guarded`, an error here refuses the push when the mode is block
-    pushing = False
+    pushing, named = False, re.search(r'(?<![\w-])push(?![\w-])', '\n'.join(cmds))
     try:
         here = common.active(ws, data.get('session_id'))
         subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
-        if subject and re.search(r'(?<![\w-])push(?![\w-])', '\n'.join(cmds)):
+        if subject and named:
             pushing = True
             mode = common.hook_mode(ws, 'push-proof', 'log')
             refused = pushcheck.run(ws, subject, cmds, cwd, mode=mode)
             return ' '.join(refused) if refused else None
     except (Exception, OutOfTime) as e:
         common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
-        if pushing and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
+        if (pushing or named and isinstance(e, OutOfTime)) and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
             return f'the push check failed with {type(e).__name__}, so this push is refused until it runs: tell the person'
     return None
 
@@ -3411,7 +3432,7 @@ def post_tool(data):
     return None
 
 
-HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
+HOOKS = {'post-tool': post_tool, 'gate': gate_said, 'start': start, 'sync-gate': sync_gate,
          'touch': touch, 'version': version_changed, 'needs-you': needs_you, 'index': index, 'resumed': resumed}
 
 

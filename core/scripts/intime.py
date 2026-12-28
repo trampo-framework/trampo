@@ -28,6 +28,10 @@ EVERYTHING = 'this whole call'
 FIND = ' What to look for: a pipe or a very large file, which this lists: find %s ! -type d ! -type l \\( ! -type f -o -size +10M \\)'
 
 
+# the workspaces that gave no answer in their share of the time
+LATE = []
+
+
 def left(step):
     return ANSWER_BY[step] - (time.monotonic() - BEGAN)
 
@@ -92,10 +96,10 @@ def answer(step):
     os._exit(code)
 
 
-def broken(data, error):
+def broken(data, error, why=FAULT % EVERYTHING):
     said, code = 'refused', 2
     try:
-        said, code = at_the_limit('gate', data, FAULT % EVERYTHING)
+        said, code = at_the_limit('gate', data, why)
         log_aside('gate', data, said, code, error)
     finally:
         os._exit(code)
@@ -155,7 +159,7 @@ def log(step, data, said, error='OutOfTime'):
     ws, note = place(data)
     late = error == 'OutOfTime'
     if said == 'refused' and late:
-        os.write(2, (FIND % ' '.join(folders(ws)) + '\n').encode())
+        os.write(2, (FIND % ' '.join(dict.fromkeys(f for w in (ws, *LATE) for f in folders(w))) + '\n').encode())
     common.hook_log(ws, {'hook': step, 'session': data.get('session_id'), 'tool': data.get('tool_name'), 'error': error, 'answer': said})
     if ws and late:
         common.log_line(note, ('%s\n' % said).encode())

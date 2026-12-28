@@ -135,13 +135,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - With that gate on, a review request whose name holds no digit, or is also the name of an item, needs "Yes, validate <review>" as a sentence of
   its own, and one named like an item also needs its commit there, or its repository in its name when the code host
   gives no commit. For every other request a yes that names it and says "validate" counts.
-- At every gate, a yes naming `W-1.2` no longer counts for `W-1`, and a no naming only `W-1.2` no longer cancels a yes for `W-1`.
+- At every gate, `W-1.2` and `W-1` are two items: a yes or a no that names one says nothing of the other.
   **Upgrade:** with the gate on, an item that stands at Merged or Released without the owner's yes needs one before its next move. A team
   whose code-host slot can't report a merge needs the yes to record it. Your own `modes/run.md` doesn't change: take over
   its new section "The owner's yes". With the gate off, nothing to do.
-- A check of the gate that fails with an error is no longer skipped in silence (new, stricter than before). The end of the turn tells the person once which check failed and how often, outside a
+- A check of the gate that fails with an error is reported (new, stricter than before). The end of the turn tells the person once which check failed and how often, outside a
   workspace too, and the health check lists the failures of the last 7 days. When the check for secrets, the ledger, control files or a gated action fails, or the gate as a whole, a shell
-  command or a write is refused, and the refusal says what a person does. `Read` and `Grep` go on, and any other check that fails lets the call through as before.
+  command or a write is refused, and the refusal says what a person does. `Read` and `Grep` go on, and any other check that fails lets the call through.
   **Upgrade:** nothing to set. Should every command be refused with "failed with an error", follow "When a check fails" in `docs/wiki/Adopting-it.md` in a terminal of your own.
 - A recorded yes opens a merge, an owner's validation, a close without QA or a gated slot call only when it can be tied to the message a person
   typed, or, on a machine without that conversation, when the line stands in the team's shared copy or on a shared folder (new). When it doesn't count, the
@@ -150,16 +150,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   transcript was deleted before the line was shared is typed again, in the same words or others.
 - A call is judged by every workspace it touches: the one of its folder, those that a path in the command or the tool's file lies in, and for
   gated commands also those the session ran in before (new). The strictest answer counts, the refusal names the
-  workspace, and a yes counts with that workspace's approvers. Plain reads by full path go on, and so do the files of a code
-  repository outside every workspace. A folder with another tool's `workspace.yaml` is not
+  workspace, and a yes counts with that workspace's approvers. One yes opens one gate across the workspaces a session ran in. When a workspace gives no answer in time,
+  a command or a write is refused. Plain reads by full path go on, and so do the files of a code
+  repository outside every workspace. A session goes on in a git worktree of its workspace with the record it opened there. A folder with another tool's `workspace.yaml` is not
   recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
   one gates needs a yes there too: start a new session in the second. A command that names or stands in more than 6 workspaces is refused: split it.
-- A shell command on a protected path is refused in each spelling of the path: with slashes in a row, `/./` or `x/../`, through a link,
-  and in other letter case on a disk that ignores it. That holds for control files, the ledger, the records under `.trampo/state/`,
-  skills, git's own files, the machine's config folder and gated commands. Addresses with `://` stay as they are. **Upgrade:** nothing to set. A script that
-  joins folder names with a doubled slash now waits for the same yes as with one.
+- The checks read a path in a shell command by the file it leads to (new). That holds for control files, the ledger, the records under `.trampo/state/`,
+  skills, git's own files, the machine's config folder and gated commands. **Upgrade:** nothing to set. A script that
+  joins folder names with a doubled slash waits for the same yes as with one.
 - After a person moves a workspace's folder, or removes the clone or worktree a session began in, the session goes on inside a workspace that stood
-  before it, by that workspace's rules, and refuses its commands elsewhere (new). **Upgrade:** nothing to set. 0.20.3 went by any workspace the session was in at the time.
+  before it, by that workspace's rules, and refuses its commands elsewhere (new). **Upgrade:** nothing to set. Elsewhere, start a new session.
 
 ## [0.20.3] - 2026-12-28
 
