@@ -381,17 +381,21 @@ class OwnRecord(Case):
             self.fire(step, seconds=8)
         self.assertEqual(self.places[1].read_bytes(), self.LONG)
 
-    def test_a_missing_a_shut_and_a_broken_record_of_ordinary_size_refuse_nothing(self):
+    def test_a_shut_or_broken_record_of_ordinary_size_refuses_only_where_it_names_the_workspace(self):
         for place in self.places:
+            refused = place.parent.name == 'sittings'
             for data, mode in ((b'{"worktree": ', 0o600), (b'\xff\xfe', 0o600), (b'', 0o600), (b'x' * common.RECORD_CAP, 0o600), (b'x', 0)):
                 with self.subTest(place=place.parent.name, size=len(data), mode=mode):
                     self.clear(place)
                     place.write_bytes(data)
                     place.chmod(mode)
-                    self.assertEqual(self.ask(), (0, '', ''))
+                    code, _, err = self.ask()
+                    self.assertEqual((code, str(place) in err), (2, True) if refused else (0, False), err)
+            self.clear(place)
+            self.assertEqual(self.ask(), (0, '', ''))
         self.places[0].parent.chmod(0)
         self.addCleanup(self.places[0].parent.chmod, 0o755)
-        self.assertEqual(self.ask(), (0, '', ''))
+        self.assertEqual(self.ask()[0], 2)
 
     def test_the_record_of_another_session_or_worker_stops_nobody(self):
         for name in ('sittings/c2', 'pinned/c2', self.binding(self.ws.parent / 'code' / 'other'), self.binding(self.away / 'below')):
@@ -406,14 +410,15 @@ class OwnRecord(Case):
     def test_a_pipe_where_the_check_reads_an_agent_is_refused_in_time_and_elsewhere_answered_at_once(self):
         with (self.ws / 'workspace.yaml').open('a') as f:
             f.write("  assign: 'assign <agents>'\n")
-        for name, code in (('agents/monitor.yaml', 2), ('slots/mail.yaml', 0), ('memory/shared/grants.md', 0), ('proposals/2026-01-01-x.md', 0)):
+        for name, code, late in (('agents/monitor.yaml', 2, True), ('slots/mail.yaml', 0, False), ('memory/shared/grants.md', 2, False),
+                                 ('proposals/2026-01-01-x.md', 0, False)):
             place = self.ws / name
             with self.subTest(name):
                 place.parent.mkdir(parents=True, exist_ok=True)
                 place.unlink(missing_ok=True)
                 os.mkfifo(place)
                 got, _, err = self.fire('gate', seconds=4)
-                self.assertEqual((got, 'ran out of time' in err), (code, bool(code)), err)
+                self.assertEqual((got, 'ran out of time' in err), (code, late), err)
                 place.unlink()
                 place.write_text('')
                 self.assertEqual(self.fire('gate', seconds=8), (0, '', ''))
