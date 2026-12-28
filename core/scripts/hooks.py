@@ -390,7 +390,7 @@ def approve(ws, sid, line):
     try:
         common.append(ws, sid, {'ev': 'approve', **line})
         binding.keep_first(ws, line)
-        return None
+        return None if window.tie(ws, sid, line) else UNRECORDED + 'its record in the machine\'s config folder could not be written'
     except (OSError, SystemExit) as e:
         return UNRECORDED + shown(getattr(e, 'strerror', None) or e, 500)
 
@@ -408,7 +408,9 @@ def ask(ws, data, gate, key, text, **fields):
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, asked=asked)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
+    if window.on(cfg):
+        window.begin(ws)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
@@ -1134,7 +1136,7 @@ def note_validation(ws, data, key, cmd):
             seen['validates'] = True
         return None
     why = ask(ws, data, event.OWNER_GATE, key, cmd, anywhere=True, accept=accept, seen=seen, used=used)
-    return None if given else why
+    return None if any(not e.get('code') for e in given) else why
 
 
 def review_yes_why(ws, data, cmd):
@@ -1156,7 +1158,7 @@ def review_yes_why(ws, data, cmd):
                 return (f'{gate}: the head commit of {key} could not be read from the code-host slot (status), and a merge yes is '
                         'given at the head the approver saw')
             given = event.merge_yes(ws, key)
-            if given and given.get('head') == head:
+            if given and given.get('head') == head and not given.get('code'):
                 continue
             words = f'Yes, merge {key} at {head[:HEAD_WORDS]}'
 

@@ -15,7 +15,7 @@ import common
 import event
 import shellread
 
-FOLDER, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 24 * 3600, 4096, 600
+FOLDER, TIES, SINCE, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 'ties', 'window-yes-since', 24 * 3600, 4096, 600
 MOST_FILES, MOST_READ, LOOK_SECONDS = 16 * 2 ** 20, 64 * 2 ** 20, 2.0
 TYPED = ('typed', 'queued')
 STAMP = re.compile(rb'"timestamp": ?"([^"]{1,40})"')
@@ -24,6 +24,7 @@ SHAPE = re.compile(r'yes, .+\. asked by session [\w-]{1,8}, code ([0-9a-f]{8})',
 CALL = {}
 SAID = ('\nOr an approver types the line below in any window of this workspace on this machine, alone in a message, within 24 hours. It opens this one '
         'call once. If a window does not take it, type it in the window that asks.\n')
+FOREIGN = 'it points to a message typed in another session, and no hook wrote down that it answers this one'
 USED = 'that yes from another window opened its one call at this same moment, so this call asks again'
 
 
@@ -51,6 +52,41 @@ def line_for(gate, key, head, session, code):
 
 def folder():
     return common.config_dir() / FOLDER
+
+
+def tie_file(e, sid):
+    # which ledger a yes was written into, since a session that goes on with an open ledger leaves no line of its own there
+    told = [e.get(k) for k in ('sitting', 'asker', 'code', 'gate', 'key', 'msg_sha', 'msg_at')] if e.get('code') else [e.get('sitting')]
+    return folder() / TIES / approval.sha(json.dumps([*told, sid]))[:32]
+
+
+def tie(ws, sid, line):
+    since = common.proof_dir(ws) / SINCE
+    if line.get('via') != 'typed' or not (line.get('code') or os.path.lexists(since)):
+        return True
+    f = tie_file(line, sid)
+    return os.path.lexists(f) or common.write_record(f, sid)
+
+
+def begin(ws):
+    since = common.proof_dir(ws) / SINCE
+    if not os.path.lexists(since):
+        common.write_record(since, datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
+
+
+def problem(ws, e, text, at):
+    # why a line cites a message that was not typed for its own session, or None
+    sid = str(e.get('sid') or '')
+    if e.get('code') or e.get('asker'):
+        line = line_for(e.get('gate'), str(e.get('key') or ''), e.get('head'), e.get('asker'), e.get('code'))
+        return None if line and plain(line) in lines_of(text) and os.path.lexists(tie_file(e, sid)) else FOREIGN
+    since = common.proof_dir(ws) / SINCE
+    if not os.path.lexists(since) or not 0 < approval.when({'at': common.read_record(since)}) < at or not on(approval.approved_config(ws)):
+        return None
+    if os.path.lexists(tie_file(e, sid)):
+        return None
+    mine = {x.get('sitting') for x in common.session_events(ws, sid, (b'"sitting"',)) if x.get('ev') in ('start', 'end')}
+    return FOREIGN if any(mine) and e.get('sitting') not in mine else None
 
 
 def files_named(cmd, cwd):

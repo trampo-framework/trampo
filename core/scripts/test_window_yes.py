@@ -530,6 +530,8 @@ class Reach(Case):
             code, said = self.ran('gate', call, **env)
             self.assertEqual(code, 2, env)
             self.assertEqual(LINE.findall(said), [], env)
+        self.assertEqual(LINE.findall(self.closed()), [], 'a session once started as a worker stays one')
+        shutil.rmtree(common.proof_dir(self.ws) / 'workers')
         self.opens()
 
     def test_36_a_merge_yes_opens_one_merge(self):
@@ -749,6 +751,84 @@ class Switch(Case):
             os.utime(f, (1000, 1000))
         self.line(cmd=DEPLOY)
         self.assertEqual(len(list(folder.iterdir())), 1)
+
+
+class Bridge(Case):
+    def test_a_reply_through_the_bridge_counts_as_before_and_a_later_no_in_a_window_closes(self):
+        self.line()
+        rows = [{'ev': 'ask', 'key': 'k1', 'subject': 'refund-letter', 'options': []}, {'ev': 'answer', 'key': 'k1', 'id': 'r1', 'by': 'Robin Vale', 'text': 'yes', 'at': self.stamp()}]
+        f = common.state_dir(self.ws) / 'ask/desk.jsonl'
+        f.parent.mkdir(parents=True)
+        f.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        cited = f'{SEND}  # ask-yes r1'
+        self.opens(cmd=cited)
+        self.closed(cmd=f'{SEND} --all # ask-yes r2')
+        self.say(A, 'No, do not send refund-letter')
+        self.assertIn('is a no', self.closed(cmd=cited))
+
+
+class Records(Case):
+    YES = 'Yes, go ahead with refund-letter: send to client'
+
+    def counts(self, ws=None, sitting=None):
+        e = self.approvals(ws)[-1]
+        self.assertEqual(e['sitting'], sitting)
+        self.assertIsNone(approval.line_problem(ws or self.ws, e))
+
+    def test_a_new_session_on_a_ledger_left_open_counts_with_its_own_yes(self):
+        self.closed()
+        self.window(NEW, 'refund-letter')
+        self.assertEqual(common.active(self.ws, NEW)[0], common.active(self.ws, B)[0])
+        self.say(NEW, self.YES)
+        self.opens(NEW)
+        self.counts(sitting=NEW)
+
+    def test_a_record_in_another_checkout_counts(self):
+        tree = self.tree()
+        self.window(C, 'refund-letter', tree)
+        self.closed(C)
+        self.say(C, self.YES)
+        self.opens(C, f'cd {self.ws} && {SEND}', cwd=str(tree))
+        self.counts(tree, C)
+
+    def test_a_line_of_a_message_from_before_the_switch_and_with_the_switch_off_counts_as_it_did(self):
+        self.say(A, self.YES)
+        row = json.loads(self.file(A).read_text().splitlines()[-1])
+        cited = {'gate': 'send to client', 'key': 'refund-letter', 'sitting': A, 'msg_sha': approval.sha(self.YES), 'msg_at': row['timestamp']}
+        self.stamp()
+        time.sleep(0.2)
+        self.closed()
+        self.by_hand(B, **cited)
+        self.counts(sitting=A)
+        self.say(A, self.YES)
+        late = json.loads(self.file(A).read_text().splitlines()[-1])['timestamp']
+        e = self.by_hand(B, **{**cited, 'msg_at': late})
+        self.assertIsNotNone(approval.line_problem(self.ws, e))
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text().replace('window_yes: on', 'window_yes: off'))
+        self.assertIsNone(approval.line_problem(self.ws, e))
+
+    def test_a_validation_opens_from_another_window_once_for_its_commit(self):
+        cmd = 'python3 run.py validate shop#12'
+        line = self.line(cmd=cmd)
+        self.assertIn(f'Yes, validate shop#12 at {HEAD[:12]}', line)
+        self.say(A, line)
+        self.opens(cmd=cmd)
+        e, = event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12')
+        self.assertEqual((e['sitting'], e['asker'], e['head']), (A, B, HEAD))
+        self.closed(cmd=cmd)
+
+    def test_a_merge_the_code_host_refused_has_used_the_yes(self):
+        tried = self.ws / 'tried'
+        (self.ws / 'slots').mkdir()
+        (self.ws / 'slots/code-host').write_text(f'#!/bin/sh\necho x >> {tried}\nexit 1\n')
+        (self.ws / 'slots/code-host').chmod(0o755)
+        self.say(A, self.line(cmd=MERGE))
+        self.opens(cmd=MERGE)
+        for _ in range(2):
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(slot.main([str(self.ws), 'code-host', 'merge', 'shop#12']), 0)
+        self.assertEqual(tried.read_text(), 'x\n')
 
 
 if __name__ == '__main__':

@@ -553,6 +553,16 @@ def main(argv=None, use=None):
     if why:
         print(why, file=sys.stderr)
         return 2
+    if spending:
+        import event
+    once = spending and not use and spending[0].get('code')
+    if once:
+        # a yes from another window opens one try, so it is used before the call
+        try:
+            event.spend_merge_yes(ws, *spending)
+        except (OSError, SystemExit) as e:
+            print(f'the yes could not be recorded as used, so nothing was merged: {shown(getattr(e, "strerror", None) or e, 500)}', file=sys.stderr)
+            return 2
     try:
         r = subprocess.run([str(Path(ws) / rel), *to_run], cwd=ws, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -562,8 +572,7 @@ def main(argv=None, use=None):
     except OSError as e:
         print(f'the {name} slot could not be run ({e}): {rel} must be a program the machine can start', file=sys.stderr)
         return 2
-    if spending and r.returncode == 0:
-        import event
+    if spending and r.returncode == 0 and not once:
         try:
             use.done() if use else event.spend_merge_yes(ws, *spending)
         except (OSError, SystemExit) as e:
