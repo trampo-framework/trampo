@@ -442,7 +442,7 @@ def check_stale_paths(ws, files, home=None):
 
 def check_unshared(ws):
     branch = common.branch_of(ws)
-    if common.git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+    if common.team_copy(ws):
         return []
     out = []
     has_origin = common.git(ws, 'remote', 'get-url', 'origin')[0]
@@ -490,6 +490,7 @@ def check(ws, rebuild=False):
     for name in common.shared_names(cfg):
         warns.append(f'repositories share the short name {name}: a review id {name}#<number> cannot tell them apart, so it '
                      'is refused until a person gives one a distinct name')
+    warns += [n for n in [common.branch_note(ws)] if n]
     warns += parts_warnings(cfg)
     if 'timezone' in cfg and not common.known_zone(cfg['timezone']):
         warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "

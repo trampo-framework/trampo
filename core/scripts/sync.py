@@ -987,10 +987,14 @@ class Sync:
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
         self.take_lock(WAIT_SECONDS if mode in ('', '--continue', '--abort') else 0)
         try:
+            common.keep_branch(self.ws) if common.kept_branch(common.git_store(self.ws))[1] else common.ask_origin(self.ws)
+            if common.team_branch(self.ws) is None:
+                raise Stop(1, common.branch_note(self.ws))
             self.branch, self.origin = common.branch_of(self.ws), common.team_ref(self.ws)
             self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
             if run(self.ws, 'symbolic-ref', '--short', '-q', 'HEAD')[1].strip() != self.branch:
-                raise Stop(1, f'checkout is not on {self.branch}')
+                note = common.branch_note(self.ws)
+                raise Stop(1, f'checkout is not on {self.branch}' + (f': {note}' if note else ''))
             self.read_state()
             if mode in ('--abort', DROP_UNSETTLED):
                 if not self.w:
