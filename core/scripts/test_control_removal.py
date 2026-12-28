@@ -103,7 +103,8 @@ class Removals(test_approval.Case):
             for folder, mode in shut:
                 (self.ws / folder).chmod(mode)
             for cmd, label in (('rm constitution.md', 'constitution.md'), ('rm const*', 'constitution.md'), ('rm slots/tracker', 'slots/'), ('rm -r slots', 'slots/'), ('rm .claude/settings.json', '.claude/settings.json')):
-                self.asked(cmd, label)
+                with mock.patch.object(hooks, 'basis_why', lambda *a: None):
+                    self.asked(cmd, label)
         finally:
             for folder, _ in shut:
                 (self.ws / folder).chmod(0o700)

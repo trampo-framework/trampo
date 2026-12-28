@@ -491,6 +491,17 @@ each check runs on its own: one that fails is skipped, logged by name when the c
 after it still run. The one check that refuses when unsure is git's pre-push hook. A gate that ran out of time refuses too, since
 nothing was checked: the call can be run again.
 
+The gate also refuses every command and write while what it relies on is there and can't be read: `workspace.yaml`, `slots/`,
+`.trampo/state/ask/`, `memory/shared/grants.md`, and in the machine's config folder `sittings/` with this session's own record
+and `bound/`. No permission, a folder or a pipe in the file's place, a link into nothing and a read error count. For
+`workspace.yaml` so do a file over 65536 bytes, one that isn't UTF-8 and one in which no line is a setting. A file that never was
+there is no fault, and neither is a `workspace.yaml` of another tool, in a folder with no `constitution.md` and no
+`telemetry/events/`. `workspace.yaml` is one when it is gone while the session's record or a worker's binding names the workspace,
+and so is the workspace's folder: a session opened in its new place works. The refusal names the file, says what is wrong and what a
+person does in their own terminal, and the session then goes on without a restart. `Read` and `Grep` go on, and the
+read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
+The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
+
 ## Every hook is a check against a confused assistant
 
 A hook reads typed text and the session's own records. It stops an assistant that lost track of a rule; it does not

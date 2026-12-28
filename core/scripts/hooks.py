@@ -1910,7 +1910,27 @@ def secret_what(tool, given, cwd):
     return None
 
 
-def secret_why(data, cwd):
+def basis_why(data, cwd, path=None):
+    look = lambda: common.unreadable_basis(data.get('session_id'), cwd, path, bool(os.environ.get('TRAMPO_WORKER')))
+    # a sync or a cloud drive may be putting the file back
+    f, said = look() and (time.sleep(0.1) or look()) or (None, None)
+    way = ('If the person moved it, a new session in the new place works; if not, they put it back' if said == 'the folder is gone' else
+           f'They look at it with `ls -ld {shlex.quote(str(f))}`, then make it readable (`chmod u+rwX`) or put the right one back from git or a copy')
+    return f and (f'{shown(str(f), 300)}: {said}. The checks rely on it, so no command and no write runs until it is right; Read and Grep go on. Leave it '
+                  f'and tell the person, who sets it right in a terminal of their own. {way}. This session then goes on without a restart')
+
+
+def basis_news(data):
+    # beside the sitting's record, since the workspace may be what can't be written
+    note = common.config_dir() / 'faults' / re.sub(r'[^\w-]', '', str(data.get('session_id')))
+    why = basis_why(data, data.get('cwd') or os.getcwd()) or ''
+    if why == (common.read_record(note) or ''):
+        return None
+    common.write_record(note, why)
+    return why and f"Trampo refuses this session's commands and writes. {why}"
+
+
+def secret_why(data, cwd, basis=None):
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     what = secret_what(tool, given, cwd)
     if not what:
@@ -1922,7 +1942,7 @@ def secret_why(data, cwd):
             common.hook_log(w, {'hook': 'secret-read', 'tool': tool, 'session': data.get('session_id'), 'what': what,
                                 'blocked': mode == 'block'})
         return mode == 'block'
-    ws = common.find_workspace(cwd)
+    ws = None if basis else common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
     mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
     note = f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
@@ -2112,11 +2132,14 @@ def read_call(data):
     above = guarded(None, 'above', lambda: common.workspaces_above(cwd, *([path] if path else []))) or []
     if len(above) > MOST_WORKSPACES:
         return CROWDED + ', '.join(shown(str(w), 200) for w in above[:MOST_WORKSPACES]) + ', ...'
-    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd))
+    basis = guarded(None, 'basis_why', lambda: basis_why(data, cwd, path))
+    why = guarded(here, 'secret_why', lambda: secret_why(data, cwd, basis))
     if why:
         return why
     if not cmd and not raw:
         return None
+    if basis:
+        return basis
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
     why = first(here, [('read_only_why', lambda: read_only_why(cmd, raw, path)), ('declared_why', lambda: declared_why(cmd, path))])
@@ -2832,9 +2855,9 @@ def late_ask(text):
 
 def needs_you(data):
     # a rule read at the start does not reach the turn, hundreds later, where the answer is written: this does
-    said = decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data)))
+    said = guarded(None, 'needs-you', lambda: decided(ASK_ENDS, lambda: asked_in_folder(data, STOP_SECONDS, lambda ws: needs_you_in(ws, data))))
     try:
-        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: intime.told(data))
+        told = limited(min(NOTE_SECONDS, intime.left('needs-you') - NOTE_SECONDS), lambda: basis_news(data) or intime.told(data))
     except (Exception, OutOfTime):
         told = None
     return {**(said or {}), 'tell': told} if told else said

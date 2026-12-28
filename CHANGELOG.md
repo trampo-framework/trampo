@@ -30,6 +30,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   | Setup ran in a repository that was made by hand, not cloned, and whose shared branches hold no workspace on git yet | until then no approver counts: run the line the session start prints, which asks origin once |
   | `run: writable_dirs` lists `~/.config` | list the folder the tool needs instead |
 
+- The gate refuses every command and write while a file it relies on is there and can't be read, or while the workspace the session
+  belongs to has lost its `workspace.yaml` or its folder (new). Before, the checks that read the file were skipped and the call
+  ran. The refusal names the file, what is wrong and what a person does in their own terminal; the session then goes on without a
+  restart. `Read` and `Grep` go on, and the end of the turn tells the person once. `core/protocols/gates.md` lists the files.
+  **Upgrade:** nothing to set. After you move a workspace's folder, open a new session in the new place: the old one refuses its commands. A
+  `workspace.yaml` over 65536 bytes or not in UTF-8 now stops a session, so make it smaller or save it as UTF-8 first.
+
 ## [0.20.2] - 2026-12-28
 
 ### Changed

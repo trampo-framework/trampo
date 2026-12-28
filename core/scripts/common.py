@@ -225,6 +225,55 @@ def sitting_workspace(session, ws=None):
     return Path(ws)
 
 
+def closed(path, folder=False, boxed=False):
+    # nothing there is no fault, and a worker's sandbox answers EPERM for what it hides from the worker
+    try:
+        os.scandir(path).close() if folder else open_plain(path).close()
+    except FileNotFoundError:
+        return 'it is a link into nothing' if os.path.islink(path) else None
+    except OSError as e:
+        return None if boxed and e.errno == errno.EPERM else e.strerror
+    return None if not folder or os.access(path, os.X_OK) else "the folder can't be entered"
+
+
+def bad_settings(ws, boxed=False):
+    f, aside = Path(ws) / 'workspace.yaml', []
+    try:
+        if said := closed(f, boxed=boxed):
+            return said
+        lines = [line for line in plain_text(f).splitlines() if line.split(' #', 1)[0].strip() and line.strip()[0] != '#']
+        parse_yaml('\n'.join(lines), aside)
+        return f'it is no settings file, or over {SETTINGS_CAP} bytes' if os.path.getsize(f) > SETTINGS_CAP or lines and len(aside) >= len(lines) else None
+    except (OSError, ValueError) as e:
+        return 'it is gone' if isinstance(e, FileNotFoundError) else None if boxed else f"it can't be read as settings ({type(e).__name__})"
+
+
+def unreadable_basis(session, cwd, path=None, boxed=False):
+    # (what the checks rely on and can't read, what is wrong with it), or None
+    top, here = config_dir(), Path(os.path.realpath(cwd))
+    record = top / 'sittings' / (re.sub(r'[^\w-]', '', str(session or '')) or 'none')
+    for f in (top, record.parent, top / 'bound', record):
+        if said := closed(f, f != record, boxed):
+            return f, said
+    known = plain_text(record, 'replace').split('\n')[0].strip() if os.path.isfile(record) and not (boxed and closed(record)) else None
+    if known is not None and not os.path.isabs(known):
+        return record, 'it names no folder'
+    bound = [b.get('workspace') for b in map(read_binding, binding_files()) if b and Path(str(b.get('worktree'))) in (here, *here.parents)]
+    ways = [Path(way) for start in (cwd, path) if start for way in (start, os.path.realpath(start))]
+    roots = [d for way in ways for d in (way, *way.parents) if os.path.lexists(d / 'workspace.yaml')]
+    roots += [ws for ws in map(Path, filter(None, (known, *bound))) if not roots or ws in (here, *here.parents)]
+    for ws in dict.fromkeys(roots):
+        if not os.path.lexists(ws):
+            return ws, 'the folder is gone'
+        # another tool, or a session, can put a file of this name anywhere
+        if os.access(ws, os.X_OK) and not any(os.path.lexists(ws / own) for own in ('constitution.md', 'telemetry/events')):
+            continue
+        for rel in ('workspace.yaml', 'slots', '.trampo/state/ask', 'memory/shared/grants.md'):
+            if said := bad_settings(ws, boxed) if rel == 'workspace.yaml' else closed(ws / rel, not rel.endswith('.md'), boxed):
+                return ws / rel, said
+    return None
+
+
 def pin_transcript(session, path, replace=False):
     # `path` comes only from the runtime's own hook payload: setup reads a person's yes from the pinned file
     name = re.sub(r'[^\w-]', '', str(session or ''))
