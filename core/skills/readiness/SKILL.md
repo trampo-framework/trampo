@@ -74,7 +74,9 @@ line puts one decision and gives a worked example: one concrete case from this i
 ("a: the card ships Monday with the test data; b: it waits for the owner's own data"). Collecting every question in one
 sitting stays the rule: the example changes how a line is written, never how many are asked at once. Then
 the defaults that apply unless the owner objects, then the gates: for each gated action an item reaches before it is
-done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it. The owner may answer tersely ("1 yes, 3 b, rest
+done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it. When the run is to merge under a grant, ask an approver for each item's colour before work and before
+release (`docs/colours.md`), and write what they said, never your own view, with `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/colours.py --ws . set <item> in <colour>`
+and the same with `out`: an item with no colour on a side is not merged under the grant and waits for a typed yes. The owner may answer tersely ("1 yes, 3 b, rest
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.
 

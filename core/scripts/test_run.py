@@ -4814,7 +4814,20 @@ class Confirm(Case):
         self.row_in('other', 'W-1', '')
         self.assertIn('every row', self.cmd('confirm', 'W-1'))
         self.gate_off()
-        self.assertEqual(self.cmd('confirm', 'W-1', status=1), 'the run ledger names no review request for this item\n')
+        self.assertIn('every row', self.cmd('confirm', 'W-1'))
+        self.row_in('other', 'W-1', 'R7')
+        self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
+
+    def test_with_owner_validation_off_an_item_with_no_review_request_still_waits_for_the_owners_yes_for_it(self):
+        self.gate_off()
+        self.came_in()
+        said = self.cmd('confirm', 'W-1', status=1)
+        self.assertIn('names no review request', said)
+        self.assertIn('have them type "Yes, validate W-1", then run', said)
+        for key, more in (('W-1', {}), ('W-3', {'validates': True})):
+            common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': key,
+                                            **testenv.typed_yes(self.ws, f'Yes, validate {key}'), **more})
+            self.assertIn('names no review request', self.cmd('confirm', 'W-1', status=1))
 
     def review_finished(self, ref):
         (self.ws / 'agents').mkdir(exist_ok=True)
@@ -5720,6 +5733,57 @@ class OwnerValidation(Case):
         self.assertIn('proof posted', self.cmd('publish', 'W-1'))
         self.cmd('merge', 'W-1')
         self.assertEqual(self.state_of(), 'merged')
+
+    def typed_after_the_refusal(self):
+        said = self.cmd('merge', 'W-1', status=1)
+        words, line = re.search(r'types "(Yes, merge [^"]+)", and then `([^`]+)`', said).groups()
+        return said, words, line
+
+    def test_the_refusal_of_the_run_names_the_words_and_the_call_that_merge(self):
+        self.at_ready_for_release()
+        _, words, line = self.typed_after_the_refusal()
+        self.assertIn('needs a yes', self.says(line, ('human', 'carry on')))
+        self.assertIsNone(self.says(line, ('human', words)))
+        r = subprocess.run(['/bin/sh', '-c', line], cwd=self.ws, capture_output=True, text=True)
+        self.assertEqual((r.returncode, self.state_of()), (0, 'merged'), r.stderr)
+        self.assertIn("on Robin Vale's yes", self.cmd('state'))
+
+    def test_a_yes_used_by_an_earlier_merge_is_asked_for_in_words_that_count_again(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        event.spend_merge_yes(self.ws, event.merge_yes(self.ws, self.ref), self.head())
+        _, words, line = self.typed_after_the_refusal()
+        self.assertIsNone(self.says(line, ('human', words)))
+
+    def test_the_refusal_names_no_call_that_would_pass_the_owners_validation_by(self):
+        self.at_ready_for_release()
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('owner_validation: off', 'owner_validation: on'))
+        said = self.cmd('merge', 'W-1', status=1)
+        self.assertNotIn('code-host merge', said)
+        self.assertIn(f'"Yes, validate {self.ref}"', said)
+
+    def test_the_refusal_names_no_call_when_the_head_cannot_be_read(self):
+        self.at_ready_for_release()
+        with mock.patch('slot.head_of', return_value=None):
+            self.assertNotIn('code-host merge', self.cmd('merge', 'W-1', status=1))
+
+    def test_a_merge_call_that_fails_on_a_typed_yes_says_that_it_may_have_merged(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        real = subprocess.run
+
+        def lost(args, *rest, **kw):
+            r = real(args, *rest, **kw)
+            if [str(a) for a in args][1:2] == ['merge']:
+                r.returncode, r.stderr = 2, 'the answer got lost'
+            return r
+        with mock.patch.object(subprocess, 'run', lost):
+            said = self.cmd('merge', 'W-1', status=1)
+        self.assertIn('may have merged', said)
+        self.assertIn('the answer got lost', said)
+        self.assertIn('state', said)
+        self.assertIn('W-1: Merged', self.cmd('state'))
 
     def test_a_merge_on_a_yes_is_recorded_as_a_move_to_merged_naming_who_said_yes(self):
         self.at_ready_for_release()
