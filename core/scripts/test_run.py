@@ -1212,6 +1212,21 @@ class Records(Case):
         text = (self.ws / 'sessions/export/blockers.md').read_text()
         self.assertIn('no_ask: Robin told us in the stand-up', text)
 
+    def test_an_edit_that_adds_an_ask_is_refused_and_says_to_write_a_new_row(self):
+        text = lambda: (self.ws / 'sessions/export/blockers.md').read_text()
+        row = {'op': 'block', 'missing': 'a label', 'items': 'W-1', 'resume': 'it prints'}
+        for n, given in enumerate(({'owner': 'outside: the parcel service', 'no_ask': 'they know'}, {'owner': 'Robin Vale', 'no_ask': 'away'},
+                                   {'owner': 'controller'}, {'owner': 'Robin Vale', 'ask': 'scope'}), 1):
+            with self.subTest(given):
+                self.write({**row, **given})
+                before = text()
+                self.assertIn('write a new row', self.write({'op': 'edit', 'id': str(n), 'ask': 'access'}, status=1))
+                self.assertEqual(text(), before)
+        self.write({'op': 'edit', 'id': '4', 'ask': 'scope', 'status': 'cleared', 'note': 'settled'})
+        self.write({'op': 'edit', 'id': '1', 'ask': None, 'missing': 'a new label'})
+        self.assertIn('ask=scope: settled', text())
+        self.assertIn('a new label', text())
+
     def test_a_blocker_owned_by_the_controller_a_worker_or_an_agent_needs_neither(self):
         (self.ws / 'agents').mkdir(exist_ok=True)
         (self.ws / 'agents/card-agent.yaml').write_text('kind: card\n')

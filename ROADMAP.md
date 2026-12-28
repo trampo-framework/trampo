@@ -7,15 +7,18 @@ When two goals pull against each other, the order is **security, then quality, t
 
 ## Now: make what is here work
 
-No new features until these are closed. What comes after is planned then.
+No new features beyond these until they are closed. What comes after is planned then.
 
 | What | Why |
 | --- | --- |
-| A workspace moves to a new version while a run is in progress (#248) | A team can't stop its run for an upgrade. A first real run is making the move |
-| The review of a change request holds up in a real run (#248, #144) | A run refuses to close an item that no other session reviewed, and several reviewers don't fill the comments with the same finding |
-| A clear stop under an old Python (#151) | Scripts fail late there, with a message that points elsewhere |
+| A run finishes without stopping for its owner (#320, #329) | The owner answers everything before the start. One whole pilot run has to prove it, with its numbers written down |
+| The card agent takes its first real item (#330) | It has never worked on a real item, so nothing is measured yet |
+| One place to see every controller and its open questions (#398) | A person with several runs has to visit each window. The lists of sessions and questions are built; questions asked only in a chat are still missing |
+| Faults found in real runs (#460, #461, #463, #464, #465) | Each one stops a run or a session for no good reason |
+| A fix after a review brings no new fault (#456) | Review rounds that find what the last fix broke cost the most time |
+| The security areas not simulated yet (#452) | Security comes first |
 
-Not now: setup suggesting the review and QA settings (T136, the last open part of #81).
+Not planned: setup suggesting the review and QA settings (T136, left out when #81 was closed).
 
 ## On trial: unattended delivery for low-risk work (released in 0.9.0)
 

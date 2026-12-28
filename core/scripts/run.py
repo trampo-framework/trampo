@@ -51,8 +51,10 @@ first (credentials_unproven).
 
 A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record one of:
   {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": ..}   a new blocker row; a
-                                                  person's owns it only with an ask, or a no_ask saying why nobody is asked
-  {"op": "edit", "id": "3", "status": "cleared", "note": .., "owner": .., ...}       any cell of a row
+                                                  person's owns it only with an ask, or a no_ask saying why nobody is asked;
+                                                  owner "outside: <name>" is only for a party that nobody of the
+                                                  team can answer for
+  {"op": "edit", "id": "3", "status": "cleared", "note": .., "owner": .., ...}       any cell of a row; a new ask is a new row
   {"op": "move", "item": "W-4", "to": "Coding", "why": .., "from": ..}                "from" defaults to the last move
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
                                                   worker is its session's id, or gone when it is known that none runs
@@ -479,6 +481,8 @@ def apply(run, batch, skipped=None, looked=None):
             row = next((b for b in register if b['id'] == str(r.get('id'))), None)
             if not row:
                 raise Refused(f"{where}: there is no blocker {r.get('id')}")
+            if r.get('ask') and not re.match(rf"\w+ \S+ ask={re.escape(str(r['ask']))}(?!\w)", row['status']):
+                raise Refused(f"{where}: an edit does not change what a row asks: write a new row with the ask, and clear this one")
             row.update({k: cell(r[k]) for k in CELLS if r.get(k)})
             if r.get('status'):
                 if r['status'] not in ('open', 'cleared'):

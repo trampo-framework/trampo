@@ -13,6 +13,7 @@
     "./modules/mode-adhoc/skills",
     "./modules/mode-agents/skills",
     "./modules/mode-card/skills",
+    "./modules/mode-coordinator/skills",
     "./modules/mode-review/skills",
     "./modules/mode-run/skills",
     "./modules/mode-triage/skills",

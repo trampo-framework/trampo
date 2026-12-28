@@ -6,6 +6,50 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A part `mode-coordinator` with the skill `/trampo:coordinator` (new, issue #398): one list of every session of the workspace
+  with an open ledger on this machine. It says what each one does, needs next and waits on, whether it is open, parked or
+  closed without an end, and which item has two sessions or a worker open at a terminal. Open asks come first, what hasn't
+  moved for 7 days is one line of names, and every other running session on the machine is named with its folder. For a
+  closed session it prints the line a person types to open it again, never for a worker or a background session, and only when that session's own
+  transcript holds the words `event.py open` prints for this ledger, and no other session on it may still run. It only reads and calls no slot, and nothing runs until somebody asks for it. **Upgrade:** a workspace with a `parts:` list adds the line `  - mode-coordinator` there, which an approver
+  approves. The skill works without a `modes/coordinator.md`: copy the part's seed only to change it.
+- `sessions.py asks` in `mode-coordinator` (new, issue #398): every open ask of every session, oldest first, with the session
+  that acts on it, its words, its class and its age. Each has an id that stays while the ask is unchanged. `--told` leaves out
+  the ids the coordinator wrote under Log in its record, so the person hears each ask once. With
+  `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
+  coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
+  more than for the part itself.
+- The card mode and a run's brief say three rules for a fix after a review (new, issue #456). Before its push, the reviewer's
+  cases run on the old head and the new one, and every answer that changed belongs to a named finding. A change that no finding
+  asks for waits or is named first in the report. When a second fix round fails for a fault that a fix brought in, the added
+  part goes out or the owner gets a simpler design. Nothing checks them. **Upgrade:** take over point 4 of section 3 of
+  `modules/mode-card/seeds/modes/card.md` into your `modes/card.md`. The brief comes with the plugin: change a copy your team
+  keeps the same way.
+
+### Fixed
+
+- `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
+  stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
+  a stop only when it carries an `ask`, or names an approver or a person who owns another row. The tagged touches of a worker are
+  not a person's messages when its ledger proves that it is one: a prompt from another session, none from a person, and `bound` naming
+  its item. A worker without that proof, as in an older ledger, may still count too many.
+  **Upgrade:** nothing to do, and old records are read as they are. A run with a row that names several items shows fewer stops than
+  before. To leave a row an outside party owns out of the count, write its owner as `outside: <name>`,
+  only for a party that nobody of the team can answer for. Take that sentence over into your `modes/run.md`.
+- `run.py write` refuses an `edit` that gives a row another `ask` and says to write a new row (issue #459). It took the edit before
+  and dropped the ask without a word. **Upgrade:** nothing to do.
+- Readiness asks before a run who starts its workers, since the runtime may refuse a session that types the start line:
+  the person allows the start of workers in their own settings for the workspace, or types each start line themselves
+  (new). It is asked once for each person and machine, with a recommended answer, and no session changes that setting.
+  It is the fifth one-time step in `docs/agents.md` (issue #462).
+  A new workspace's `.gitignore` names `.claude/settings.local.json`, the file that holds the setting. With `storage: files`
+  the person always types the lines.
+  **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says on who starts the workers into your
+  `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
+  On git, add the line `.claude/settings.local.json` to the workspace's `.gitignore`.
+
 ## [0.20.3] - 2026-12-28
 
 ### Fixed
@@ -704,7 +748,6 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A proven finding under `output: ask` and a finding a worker escalates are asked as keyed questions: an approver's no declines the finding, and a yes is recorded as that approver's decision.
 - Reading a code repository no longer rewrites its `.git/index`: every git read, and the programs the tick starts, run without optional locks and without the index refresh `git diff` does.
 - A findings setup whose `report:` names, under `reports/`, a file a session reads as instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `SKILL.md` in any case, or a path through a dot folder) is refused when it is read, with the reason "report: <path> names a file a session reads as instructions; name it something else, such as reports/findings.md". This closes the 0.7.0 known limit; a team whose report file has such a name renames it.
-
 
 ## [0.7.0] - 2026-12-07
 

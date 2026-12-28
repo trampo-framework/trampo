@@ -31,7 +31,7 @@ def call(*args):
 def rows_of(text):
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, list):
         return None
@@ -71,7 +71,7 @@ def listing():
     out, why = call('agents', '--json', '--all')
     try:
         data = json.loads(out) if out is not None else None
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, list) or not all(isinstance(d, dict) and d.get('sessionId') and isinstance(d['sessionId'], str)
                                              and isinstance(d.get('state') or '', str) for d in data):
