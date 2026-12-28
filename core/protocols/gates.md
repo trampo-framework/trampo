@@ -507,10 +507,11 @@ person does in their own terminal, and the session then goes on without a restar
 read of a secret file stays refused, also where `secret-read` is `log` or `off`, since that can't be read either. The end of the turn tells the person once.
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
 
-Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So a session can't move, link,
-remove or overwrite `sittings/` and `bound/` in the machine's config folder, the files in them, that folder itself, or
-`.trampo/state/ask/`: the gate refuses the command and the file tool, as for a control file, and no yes opens it. A person does it in
-their own terminal. A path that a program puts together itself isn't seen.
+Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses a session's file tool
+there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`
+and `bound/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
+does it in their own terminal. It isn't a wall. A command that copies or removes a whole folder, a path in a variable or put together
+by a program, and a command given in a folder outside the workspace aren't seen (the list in the next section).
 
 ## Every hook is a check against a confused assistant
 
@@ -631,8 +632,9 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   - a link of another name that leads to a control folder, by a pattern (`rm l*/x`) or with a slash (`rm -r ls/`);
   - a skills folder that can't be read, moved as a whole, and a pattern followed by more `..` than it has parts;
   - a removal after more than one `git -C`, or in a folder the text doesn't tell (`cd "$X" && rm constitution.md`);
-  - the hooks' memory in the machine's config folder (`cd ~/.config/trampo && rm -rf sittings`, no commit);
-  - a file under `.trampo/state/` damaged so that the gate can't read it, which lets the call through (no commit).
+  - the hooks' memory in the machine's config folder, or `.trampo/state/ask/`, by `cp -R`, `rsync`, `ditto`, `tar -C`, `find -delete`,
+    `git clean` or a variable (`D=~/.config/trampo; rm -rf $D/sittings`, no commit);
+  - a file under `.trampo/state/` outside `ask/` damaged so that the gate can't read it, which lets the call through (no commit).
 
   A pattern in quotes, which the shell would take as a plain name, is read as a pattern. One with a part of more than 255
   characters counts as matching every name in its folder. The lines of a heredoc given to a

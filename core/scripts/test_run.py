@@ -4637,7 +4637,7 @@ class FinishedWorktrees(WorkerWorld):
 class Fence(DispatchWorld):
     def write(self, path, item='W-1'):
         call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
-                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+                'session_id': f'w9-{Path(self.tmp.name).name}', 'permission_mode': 'bypassPermissions'}
         env = {run.WORKER_ENV: item} if item else {}
         with mock.patch.dict(os.environ, env):
             if not item:
@@ -4718,7 +4718,7 @@ class Fence(DispatchWorld):
         away = Path(self.tmp.name) / 'away'
         away.mkdir()
         call = {'tool_name': 'Write', 'tool_input': {'file_path': str(away / 'x.txt'), 'content': 'x'}, 'cwd': str(away),
-                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+                'session_id': f'w9-{Path(self.tmp.name).name}', 'permission_mode': 'bypassPermissions'}
         with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
             self.assertIn('outside what its sandbox', hooks.gate_why(call) or '')
             call['tool_input']['file_path'] = str(self.tree / 'src/app.py')
@@ -5301,7 +5301,7 @@ class ItemText(DispatchWorld):
         written = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
         self.assertIn(str(self.item().parent.resolve()), written['sandbox']['filesystem']['denyWrite'])
         call = {'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / '.trampo/state/items/W-2.md'), 'content': 'x'},
-                'cwd': str(self.tree), 'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+                'cwd': str(self.tree), 'session_id': f'w9-{Path(self.tmp.name).name}', 'permission_mode': 'bypassPermissions'}
         with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
             self.assertIn('outside what its sandbox', hooks.gate_why(call) or '')
 
@@ -6214,7 +6214,7 @@ class Caches(DispatchWorld):
 
     def write_as_worker(self, path, item='W-1'):
         call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
-                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+                'session_id': f'w9-{Path(self.tmp.name).name}', 'permission_mode': 'bypassPermissions'}
         with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
             return hooks.gate_why(call) or ''
 
