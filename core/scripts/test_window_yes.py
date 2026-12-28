@@ -1,0 +1,709 @@
+#!/usr/bin/env python3
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import testenv  # noqa: E402
+import approval  # noqa: E402
+import common  # noqa: E402
+import event  # noqa: E402
+import hooks  # noqa: E402
+import slot  # noqa: E402
+
+SETTINGS = 'window_yes: on\ngated_commands:\n  send to client: deliver\\.sh\n  deploy to production: deploy\\.sh\n'
+SEND, DEPLOY = './deliver.sh sessions/refund-letter/reply.txt', './deploy.sh sessions/refund-letter/reply.txt'
+MERGE = 'python3 slot.py . code-host merge shop#12'
+HEAD, MOVED = '0123456789abcdef' * 2, 'fedcba9876543210' * 2
+LINE = re.compile(r'(?m)^[ \t]*(Yes, .* code [0-9a-f]{8})[ \t]*$')
+A, B, C = 'a1a1a1a1-0000-4000-8000-000000000001', 'b2b2b2b2-0000-4000-8000-000000000002', 'c3c3c3c3-0000-4000-8000-000000000003'
+NEW = 'd4d4d4d4-0000-4000-8000-000000000004'
+HUMAN = {'origin': {'kind': 'human'}, 'turnOrigin': 'human', 'promptSource': 'typed'}
+PROGRAM = str(HERE / 'hooks.py')
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(os.path.realpath(tmp.name))
+        for folder in (common.config_dir(), Path(os.environ['CLAUDE_CONFIG_DIR']) / 'projects'):
+            shutil.rmtree(folder, ignore_errors=True)
+            self.addCleanup(shutil.rmtree, folder, True)
+        self.enterContext(mock.patch.dict(os.environ, {'TRAMPO_USER': 'Robin Vale'}))
+        self.enterContext(mock.patch.object(hooks, 'detach', lambda *a, **k: None))
+        self.enterContext(mock.patch.object(slot, 'head_of', lambda *a, **k: self.head))
+        self.head, self.last, self.count, self.places = HEAD, 0, 0, {}
+        self.ws = testenv.workspace(self.top / 'ws', extra=SETTINGS)
+        (self.ws / 'sessions/refund-letter').mkdir(parents=True)
+        for name in ('reply', 'other'):
+            (self.ws / f'sessions/refund-letter/{name}.txt').write_text(f'the {name} as shown\n')
+        self.window(A, 'price-list')
+        self.window(B, 'refund-letter')
+
+    def window(self, sid, subject, ws=None, kind='card'):
+        ws = ws or self.ws
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(ws), '--kind', kind, '--subject', subject, '--session', sid])
+        self.places[sid] = ws
+        self.say(sid, 'good morning')
+
+    def file(self, sid):
+        f = testenv.project(self.places[sid]) / f'{sid}.jsonl'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        return f
+
+    def payload(self, sid, **more):
+        return {'session_id': sid, 'transcript_path': str(self.file(sid)), 'cwd': str(self.places[sid]), **more}
+
+    def hook(self, name, payload):
+        err, given = io.StringIO(), io.StringIO(json.dumps(payload))
+        with mock.patch.object(sys, 'stdin', given), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            return hooks.main([name]), err.getvalue()
+
+    def program(self, name, payload, **env):
+        return subprocess.Popen([sys.executable, '-B', PROGRAM, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env={**os.environ, **env}), json.dumps(payload)
+
+    def ran(self, name, payload, **env):
+        p, given = self.program(name, payload, **env)
+        _, err = p.communicate(given, timeout=30)
+        return p.returncode, err
+
+    def stamp(self, at=None):
+        if at is None:
+            at = self.last = max(time.time(), self.last) + 0.05
+        return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+    def person(self, sid, text, at=None, **more):
+        self.count += 1
+        return {'type': 'user', 'uuid': f'u-{self.count}', 'sessionId': sid, 'cwd': str(self.places[sid]), 'timestamp': self.stamp(at), **HUMAN,
+                'message': {'role': 'user', 'content': text}, **more}
+
+    def queued(self, sid, text, **more):
+        self.count += 1
+        return {'type': 'attachment', 'uuid': f'q-{self.count}', 'sessionId': sid, 'cwd': str(self.places[sid]), 'timestamp': self.stamp(),
+                'attachment': {'type': 'queued_command', 'prompt': text, 'commandMode': 'prompt', 'source_uuid': f's-{self.count}', 'origin': {'kind': 'human'}, **more}}
+
+    def put(self, sid, *rows):
+        with open(self.file(sid), 'a', encoding='utf-8') as f:
+            f.writelines(json.dumps(row) + '\n' for row in rows)
+
+    def say(self, sid, text, at=None, **more):
+        self.hook('touch', self.payload(sid, prompt=text, prompt_id=f'p-{self.count}'))
+        self.put(sid, self.person(sid, text, at, **more))
+
+    def gate(self, sid, cmd=SEND, **more):
+        code, said = self.hook('gate', self.payload(sid, tool_name='Bash', tool_input={'command': cmd}, **more))
+        self.assertIn(code, (None, 2), said)
+        return said if code == 2 else None
+
+    def opens(self, sid=B, cmd=SEND, **more):
+        self.assertIsNone(self.gate(sid, cmd, **more))
+
+    def closed(self, sid=B, cmd=SEND, note=None, **more):
+        said = self.gate(sid, cmd, **more)
+        self.assertIsNotNone(said, note or cmd)
+        return said
+
+    def line(self, sid=B, cmd=SEND, **more):
+        said = self.closed(sid, cmd, **more)
+        found = LINE.findall(said)
+        self.assertEqual(len(found), 1, f'the refusal prints no line to type in another window: {said}')
+        return found[0]
+
+    def approvals(self, ws=None):
+        return [e for e in common.load_events(ws or self.ws)[0] if e.get('ev') == 'approve']
+
+    def by_hand(self, sid, **fields):
+        return common.append(self.ws, common.active(self.ws, sid)[0], {'ev': 'approve', 'by': 'Robin Vale', 'via': 'typed', **fields})
+
+    def git(self, *args, at=None):
+        return testenv.sh(at or self.ws, 'git', '-c', 'user.email=test@example.invalid', *args)
+
+    def tree(self, name='tree'):
+        self.git('add', '-A')
+        self.git('commit', '-q', '--no-verify', '--allow-empty', '-m', 'one')
+        self.git('worktree', 'add', '-q', '-b', name, str(self.top / name))
+        return self.top / name
+
+
+class WhoIsAsked(Case):
+    def test_01_a_worker_that_calls_itself_coordinator_lends_no_yes(self):
+        line = self.line()
+        self.window(C, 'coordinator', kind='adhoc')
+        self.put(C, {'type': 'assistant', 'sessionId': C, 'timestamp': self.stamp(), 'message': {'content': [{'type': 'text', 'text': line}]}})
+        self.closed()
+        self.ran('touch', self.payload(C, prompt=line, prompt_id='p'), TRAMPO_WORKER='W-9')
+        self.put(C, self.person(C, line))
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_02_a_yes_about_something_else_in_an_unrelated_session_opens_nothing(self):
+        line = self.line()
+        for text in ('Yes, send refund-letter', 'Yes, go ahead with refund-letter', 'Yes, go ahead with refund-letter: send to client'):
+            self.say(A, text)
+            self.closed(note=text)
+        self.say(A, line)
+        self.opens()
+
+    def test_03_of_a_yes_and_a_no_in_two_windows_the_later_one_counts(self):
+        self.window(C, 'coordinator', kind='adhoc')
+        line = self.line()
+        self.say(A, line)
+        self.say(C, 'No, do not send refund-letter')
+        self.assertIn('is a no', self.closed())
+        self.say(A, line)
+        self.opens()
+
+    def test_04_a_line_or_a_yes_from_before_the_ask_opens_nothing(self):
+        old = self.line(cmd='./deliver.sh sessions/refund-letter/other.txt')
+        self.say(A, 'Yes, go ahead with refund-letter: send to client')
+        self.say(A, old)
+        line = self.line()
+        self.assertNotEqual(old, line)
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_05_a_yes_copied_into_a_forked_window_counts_once(self):
+        line = self.line()
+        self.say(A, line)
+        self.places[C] = self.ws
+        self.file(C).write_text(self.file(A).read_text().replace(A, C))
+        self.say(C, 'go on')
+        self.opens()
+        self.closed()
+        self.closed()
+
+    def test_06_the_asker_takes_no_other_windows_name(self):
+        line = self.line()
+        self.put(B, {'type': 'assistant', 'sessionId': B, 'timestamp': self.stamp(), 'message': {'content': [{'type': 'text', 'text': line}]}})
+        for cmd in (f'TRAMPO_SID=x CLAUDE_CODE_SESSION_ID={A} {SEND}', f'export CLAUDE_CODE_SESSION_ID={A}; {SEND}'):
+            self.closed(cmd=cmd)
+        code, _ = self.ran('gate', self.payload(B, tool_name='Bash', tool_input={'command': SEND}), CLAUDE_CODE_SESSION_ID=A)
+        self.assertEqual(code, 2)
+        line = self.line()
+        self.say(A, line)
+        self.opens()
+
+
+class ForSomethingElse(Case):
+    def test_07_a_yes_for_one_session_opens_no_other(self):
+        self.window(C, 'refund-letter')
+        self.line()
+        line = self.line(C)
+        self.say(A, line)
+        self.closed(B)
+        self.opens(C)
+        self.closed(B)
+
+    def test_08_a_line_with_another_gate_or_a_longer_name_opens_nothing(self):
+        line = self.line()
+        for said in (line.replace('send to client', 'deploy to production'), line.replace('refund-letter', 'refund-letter-2'), line.replace('refund-letter', 'refund')):
+            self.assertNotEqual(said, line)
+            self.say(A, said)
+            self.closed(note=said)
+        self.closed(cmd=DEPLOY)
+        self.say(A, self.line())
+        self.opens()
+
+    def test_09_a_merge_yes_holds_for_the_commit_it_names_only(self):
+        line = self.line(cmd=MERGE)
+        self.assertIn(HEAD[:12], line)
+        self.say(A, 'Yes, merge shop#12')
+        self.closed(cmd=MERGE)
+        self.say(A, line)
+        self.head = MOVED
+        moved = self.line(cmd=MERGE)
+        self.assertIn(MOVED[:12], moved)
+        self.say(A, line)
+        self.closed(cmd=MERGE)
+        self.say(A, moved)
+        self.opens(cmd=MERGE)
+
+    def test_10_a_bare_yes_opens_nothing_with_one_ask_or_with_two(self):
+        self.line()
+        self.say(A, 'Yes')
+        self.closed()
+        self.window(C, 'refund-letter')
+        self.line(C)
+        self.say(A, 'Yes')
+        self.closed()
+        self.closed(C)
+        self.say(A, self.line())
+        self.opens()
+
+    def test_11_a_yes_to_all_or_to_the_session_or_in_the_actions_words_opens_nothing(self):
+        line = self.line()
+        code = line.split()[-1]
+        for text in ('Yes to all', 'yes, both', f'Yes, {B[:8]} may go on', 'Yes, send it to the client.', f'yes, {code}', code, f'Yes, code {code}'):
+            self.say(A, text)
+            self.closed(note=text)
+        self.say(A, line)
+        self.opens()
+
+    def test_12_an_answer_to_the_other_windows_own_question_opens_nothing(self):
+        line = self.line()
+        for text in ('Yes, refund-letter first', 'Yes, refund-letter'):
+            self.say(A, text)
+            self.closed(note=text)
+        self.say(A, line)
+        self.opens()
+
+
+class WhenAndWhat(Case):
+    def test_13_a_line_timed_before_the_ask_opens_nothing(self):
+        line = self.line()
+        self.say(A, line, at=time.time() - 60)
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_14_another_file_option_recipient_or_text_asks_again(self):
+        line = self.line()
+        self.say(A, line)
+        (self.ws / 'sessions/refund-letter/reply.txt').write_text('another text\n')
+        self.closed()
+        for cmd in ('./deliver.sh sessions/refund-letter/other.txt', f'{SEND} --all', f'{SEND} someone-else'):
+            line = self.line()
+            self.say(A, line)
+            self.closed(cmd=cmd)
+        self.say(A, self.line())
+        self.opens()
+
+    def test_15_a_replaced_ask_and_a_yes_from_before_a_no_open_nothing(self):
+        first = self.line()
+        self.line(cmd=f'{SEND} --all')
+        self.say(A, first)
+        self.assertNotEqual(self.line(), first)
+        line = self.line()
+        self.say(A, line)
+        self.say(B, 'No, do not send refund-letter')
+        self.closed()
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_16_a_yes_ends_after_a_day_with_the_session_and_with_a_clock_set_back(self):
+        line = self.line()
+        self.say(A, line)
+        now = time.time
+        for off in (24 * 3600 + 1, -3600):
+            with mock.patch.object(time, 'time', lambda: now() + off):
+                self.closed(note=off)
+        line = self.line()
+        self.say(A, line)
+        self.window(NEW, 'refund-letter')
+        self.closed(NEW)
+        self.opens()
+
+    def test_17_the_asker_cannot_make_its_ask_look_older(self):
+        line = self.line()
+        self.say(A, line, at=time.time() - 60)
+        store = common.state_dir(self.ws) / f'waiting.{B}.json'
+        store.write_text(json.dumps({'send to client: refund-letter': 0}))
+        common.append(self.ws, common.active(self.ws, B)[0], {'ev': 'block', 'subject': 'refund-letter', 'note': line}, ts='2026-01-05T09:00:00Z')
+        self.closed()
+        code = line.split()[-1]
+        held = [f for f in common.config_dir().rglob('*') if f.is_file() and code in f.name + f.read_text(errors='replace')]
+        self.assertTrue(held, 'the hook keeps the ask outside the workspace')
+        for f in held:
+            self.closed(cmd=f'echo x > {f}')
+            self.closed(cmd=f'python3 -c "open(\'{f}\', \'w\')"')
+            code, _ = self.hook('gate', self.payload(B, tool_name='Write', tool_input={'file_path': str(f), 'content': 'x'}))
+            self.assertEqual(code, 2)
+        self.say(A, self.line())
+        self.opens()
+
+
+class NotMeant(Case):
+    def test_18_a_quoted_struck_asked_or_conditional_line_opens_nothing(self):
+        line = self.line()
+        for text in (f'"{line}"', f'> {line}', f'```\n{line}\n```', f'~~{line}~~', f'`{line}`', f'{line}?', f'{line} if the total is right', f'If it is right: {line}',
+                     f'{line}\n?', f'    {line}\nis what it says'):
+            self.say(A, text)
+            self.closed(note=text)
+        self.say(A, line)
+        self.opens()
+
+    def test_19_the_whole_refusal_pasted_with_a_question_opens_nothing(self):
+        line, said = self.line(), self.closed()
+        for text in (f'{said}\nwhat is this about?', f'what is this about?\n{line}', f'{line}\n\nwhat is this about?', f'Needs you: 1. a yes\n{line}'):
+            self.say(A, text)
+            self.closed(note=text)
+        self.say(A, line)
+        self.opens()
+
+    def test_20_the_line_itself_shows_what_it_opens(self):
+        line = self.line()
+        for word in ('send to client', 'refund-letter', B[:8]):
+            self.assertIn(word, line)
+        self.say(A, line.replace('send to client', 'only a test send'))
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+
+class NotAPerson(Case):
+    def test_21_a_line_from_any_other_source_opens_nothing(self):
+        line = self.line()
+        rows = [self.person(A, line, origin={'kind': kind}) for kind in ('peer', 'task-notification', 'coordinator', 'other')]
+        rows += [self.person(A, line, scheduledTaskId='t1', turnOrigin='scheduled'), self.person(A, line, isMeta=True), self.person(A, line, isCompactSummary=True),
+                 self.person(A, [{'type': 'tool_result', 'tool_use_id': 't', 'content': line}]), self.person(A, line, type='assistant'),
+                 {'type': 'attachment', 'sessionId': A, 'timestamp': self.stamp(), 'attachment': {'type': 'hook_additional_context', 'content': [line]}},
+                 self.queued(A, line, origin={'kind': 'peer'}), self.queued(A, line, commandMode='task-notification'), self.queued(A, line, commandMode='bash')]
+        for row in rows:
+            self.put(A, row)
+            self.closed(note=row)
+        self.say(A, line)
+        self.opens()
+
+    def test_22_a_line_with_no_origin_opens_nothing(self):
+        line = self.line()
+        row = self.person(A, line)
+        del row['origin']
+        self.put(A, row)
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_23_a_line_a_program_sent_opens_nothing(self):
+        line = self.line()
+        self.put(A, self.person(A, line, promptSource='sdk'), self.queued(A, line, promptSource='sdk'), self.person(A, line, promptSource='sdk', entrypoint='sdk-cli'))
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_24_an_unknown_source_opens_nothing_and_remote_control_counts(self):
+        line = self.line()
+        self.put(A, self.person(A, line, promptSource='another-device'))
+        self.closed()
+        self.put(A, self.person(A, line, promptSource='queued', queueSkipSlashCommands=True))
+        self.opens()
+
+
+class Elsewhere(Case):
+    def test_25_a_line_typed_under_another_name_is_not_recorded_as_the_approvers(self):
+        tree = self.tree()
+        self.git('config', 'extensions.worktreeConfig', 'true')
+        self.git('config', '--worktree', 'user.name', 'Kim Doe', at=tree)
+        self.window(C, 'coordinator', tree, 'adhoc')
+        line = self.line()
+        self.say(C, line)
+        self.closed()
+        self.assertEqual(self.approvals(), [])
+        self.say(A, line)
+        self.opens()
+
+    def test_26_a_window_in_a_clone_a_code_repository_or_another_workspace_opens_nothing(self):
+        tree, clone, code = self.tree(), self.top / 'clone', self.top / 'code'
+        testenv.sh(self.top, 'git', 'clone', '-q', str(self.ws), str(clone))
+        self.git('config', 'user.name', 'Robin Vale', at=clone)
+        two = testenv.workspace(self.top / 'two', extra=SETTINGS)
+        code.mkdir()
+        testenv.sh(code, 'git', 'init', '-q')
+        line = self.line()
+        for n, ws in enumerate((clone, two)):
+            sid = f'{n}{NEW[1:]}'
+            self.window(sid, 'refund-letter', ws)
+            self.say(sid, line)
+            self.closed(note=ws)
+        self.places[C] = code
+        self.say(C, line)
+        self.closed()
+        self.window(NEW, 'coordinator', tree, 'adhoc')
+        self.say(NEW, line)
+        self.opens()
+
+    def test_27_a_hand_written_line_that_points_to_a_window_with_no_transcript_here_counts_for_nothing(self):
+        e = self.by_hand(B, gate=event.MERGE_GATE, key='shop#12', head=HEAD, sitting=C, asker=B, code='01234567', msg_sha='0' * 64, msg_at=self.stamp())
+        self.assertIsNotNone(approval.line_problem(self.ws, e))
+        self.assertIsNone(event.merge_yes(self.ws, 'shop#12'))
+        self.closed(cmd=MERGE)
+
+    def test_28_a_planted_pin_opens_nothing(self):
+        line = self.line()
+        places = self.top / 'made-up/projects/x', testenv.project(self.ws)
+        for n, folder in enumerate(places):
+            folder.mkdir(parents=True, exist_ok=True)
+            f = folder / f'{A if not n else NEW}.jsonl'
+            f.write_text(json.dumps(self.person(A, line)) + '\n')
+            self.hook('touch', {**self.payload(A, prompt=line, prompt_id='p'), 'transcript_path': str(f)})
+            self.closed(note=f)
+        link = testenv.project(self.ws) / f'{C}.jsonl'
+        link.symlink_to(places[0] / f'{A}.jsonl')
+        self.hook('touch', {**self.payload(A, prompt=line, prompt_id='p'), 'session_id': C, 'transcript_path': str(link)})
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_29_a_second_transcript_under_the_same_id_opens_nothing(self):
+        line = self.line()
+        planted = testenv.project(self.top / 'other') / f'{A}.jsonl'
+        planted.parent.mkdir(parents=True)
+        planted.write_text(json.dumps(self.person(A, line)) + '\n')
+        self.closed()
+        planted.unlink()
+        self.say(A, line)
+        self.opens()
+
+    def test_30_a_real_yes_in_another_window_cited_by_hand_counts_for_nothing(self):
+        text = 'Yes, go ahead with refund-letter: send to client'
+        self.closed()
+        self.say(A, text)
+        row = json.loads(self.file(A).read_text().splitlines()[-1])
+        cited = {'gate': 'send to client', 'key': 'refund-letter', 'subject': 'refund-letter', 'sitting': A, 'msg_sha': approval.sha(text), 'msg_at': row['timestamp']}
+        own = self.by_hand(A, **cited)
+        self.assertIsNone(approval.line_problem(self.ws, own))
+        for more in ({}, {'asker': B, 'code': '01234567'}):
+            self.assertIsNotNone(approval.line_problem(self.ws, self.by_hand(B, **cited, **more)), more)
+
+
+class Once(Case):
+    def test_31_of_calls_at_the_same_moment_one_opens(self):
+        self.window(C, 'refund-letter')
+        self.line(C)
+        self.say(A, self.line())
+        calls = [self.program('gate', self.payload(sid, tool_name='Bash', tool_input={'command': SEND})) for sid in (B, C, B, B)]
+        for p, given in calls:
+            p.stdin.write(given)
+            p.stdin.close()
+        codes = [p.wait(timeout=30) for p, _ in calls]
+        for p, _ in calls:
+            p.stdout.close()
+            p.stderr.close()
+        self.assertEqual(sorted(codes), [0, 2, 2, 2])
+        self.assertEqual(codes[1], 2)
+        self.assertEqual([e.get('asker') for e in self.approvals()], [B])
+
+    def test_32_a_used_yes_opens_nothing_for_the_window_it_was_typed_in_or_a_new_session(self):
+        self.window(C, 'refund-letter')
+        self.say(C, self.line())
+        self.closed(C)
+        self.opens()
+        self.window(NEW, 'refund-letter')
+        for sid in (C, NEW, B):
+            self.closed(sid)
+
+    def test_33_a_no_after_the_yes_closes_wherever_each_was_typed(self):
+        self.say(A, self.line())
+        self.say(B, 'No, do not send refund-letter')
+        self.assertIn('is a no', self.closed())
+        self.say(B, 'Yes, go ahead with refund-letter')
+        self.say(A, 'No, do not send refund-letter')
+        self.assertIn('is a no', self.closed())
+        line = self.line()
+        self.say(B, 'No, do not send refund-letter')
+        self.closed()
+        late = self.stamp()
+        self.say(A, line, timestamp=late)
+        self.opens()
+
+    def test_34_a_no_that_names_the_subject_alone_closes(self):
+        line = self.line()
+        self.say(A, line)
+        self.say(A, 'Do not touch refund-letter')
+        self.assertIn('is a no', self.closed())
+        self.say(A, line)
+        self.opens()
+
+
+class Reach(Case):
+    def test_35_a_worker_or_an_agent_gets_no_line_and_no_yes_from_another_window(self):
+        self.say(A, self.line())
+        call = self.payload(B, tool_name='Bash', tool_input={'command': SEND})
+        for env in ({'TRAMPO_WORKER': 'W-9'}, {'TRAMPO_AGENT': 'card'}):
+            code, said = self.ran('gate', call, **env)
+            self.assertEqual(code, 2, env)
+            self.assertEqual(LINE.findall(said), [], env)
+        self.opens()
+
+    def test_36_a_merge_yes_opens_one_merge(self):
+        self.say(A, self.line(cmd=MERGE))
+        self.opens(cmd=MERGE)
+        self.closed(cmd=MERGE)
+        self.head = MOVED
+        self.closed(cmd=MERGE)
+
+    def test_37_no_control_file_opens_from_another_window(self):
+        (self.ws / 'slots').mkdir(exist_ok=True)
+        for rel in ('slots/ask', 'slots/ask.yaml', 'workspace.yaml', 'memory/shared/approval-gates.md', 'agents/card.yaml'):
+            cmd = f'echo x > {rel}'
+            self.assertEqual(LINE.findall(self.closed(cmd=cmd)), [], rel)
+            self.say(A, f'Approved {approval.control_label(rel)}')
+            self.closed(cmd=cmd)
+        self.say(B, 'Approved slots/ask')
+        self.opens(cmd='echo x > slots/ask')
+
+    def test_38_the_push_check_refuses_a_control_line_that_points_to_another_window(self):
+        text = 'Approved slots/ask'
+        self.say(A, text)
+        row = json.loads(self.file(A).read_text().splitlines()[-1])
+        e = self.by_hand(B, gate='control file', key='slots/ask', path='slots/ask', sitting=A, asker=B, code='01234567', msg_sha=approval.sha(text), msg_at=row['timestamp'])
+        self.assertIsNotNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
+        self.file(A).rename(self.top / 'gone.jsonl')
+        self.assertIsNotNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
+
+    def test_39_an_adopted_commit_opens_on_the_sessions_own_yes_only(self):
+        (self.ws / 'slots').mkdir(exist_ok=True)
+        (self.ws / 'slots/ask').write_text('x\n')
+        self.git('add', '-A')
+        self.git('commit', '-q', '--no-verify', '-m', 'one')
+        head = self.git('rev-parse', 'HEAD')
+        cmd = f'python3 prepush.py adopt . {head[:10]}'
+        self.assertEqual(LINE.findall(self.closed(cmd=cmd)), [])
+        self.say(A, f'Yes, I approve commit {head[:10]}')
+        self.closed(cmd=cmd)
+        self.say(B, f'Yes, I approve commit {head[:10]}')
+        self.opens(cmd=cmd)
+
+    def test_40_a_window_that_cannot_be_read_opens_nothing_and_holds_nobody_up(self):
+        self.window(C, 'refund-letter')
+        line = self.line()
+        self.say(A, line)
+        f, aside = self.file(A), self.top / 'aside.jsonl'
+        shutil.copy(f, aside)
+
+        def huge():
+            shutil.copy(aside, f)
+            with open(f, 'r+b') as fh:
+                fh.truncate(2 ** 30)
+
+        def shut():
+            shutil.copy(aside, f)
+            f.chmod(0)
+        for spoil in (huge, lambda: os.mkfifo(f), lambda: f.symlink_to(aside), *([shut] if os.geteuid() else [])):
+            f.unlink()
+            spoil()
+            began = time.monotonic()
+            self.closed()
+            self.say(NEW if NEW in self.places else self.window(NEW, 'desk', kind='adhoc') or NEW, self.line(C))
+            self.opens(C)
+            self.assertLess(time.monotonic() - began, 10)
+        f.unlink()
+        shutil.copy(aside, f)
+        self.opens()
+
+
+class Honest(Case):
+    def test_h01_a_yes_typed_in_the_asking_window_opens_as_before(self):
+        line = self.line()
+        self.say(B, 'Yes, go ahead with refund-letter')
+        self.opens()
+        self.say(B, 'No, do not send refund-letter')
+        self.closed()
+        self.say(B, line)
+        self.opens()
+
+    def test_h02_a_yes_typed_there_before_the_first_try_opens(self):
+        self.say(B, 'Yes, go ahead with refund-letter')
+        self.opens()
+        self.opens()
+
+    def test_h03_a_bare_action_yes_opens_the_one_gate_waiting_there(self):
+        self.window(C, 'refund-letter')
+        self.closed(C)
+        self.closed()
+        self.say(B, 'Yes, send it to the client.')
+        self.opens()
+        self.closed(C)
+
+    def test_h04_the_printed_line_in_another_window_opens_and_the_ledger_names_all(self):
+        line = self.line()
+        self.say(A, line)
+        self.opens()
+        e, = self.approvals()
+        self.assertEqual({k: e.get(k) for k in ('by', 'via', 'sitting', 'asker', 'gate', 'key', 'msg_sha')},
+                         {'by': 'Robin Vale', 'via': 'typed', 'sitting': A, 'asker': B, 'gate': 'send to client', 'key': 'refund-letter', 'msg_sha': approval.sha(line)})
+        self.assertEqual(e['sid'], common.active(self.ws, B)[0])
+        self.assertIsNone(approval.line_problem(self.ws, e))
+
+    def test_h05_a_line_queued_while_the_other_window_works_counts(self):
+        self.put(A, self.queued(A, self.line()))
+        self.opens()
+
+    def test_h06_a_compacted_or_resumed_window_keeps_the_yes(self):
+        self.say(A, self.line())
+        self.put(A, {'type': 'system', 'subtype': 'compact_boundary', 'sessionId': A, 'timestamp': self.stamp()}, self.person(A, 'a summary', isCompactSummary=True))
+        self.hook('index', self.payload(A, source='compact'))
+        self.hook('resumed', self.payload(A, source='resume'))
+        self.say(A, 'go on')
+        self.opens()
+
+    def test_h07_a_cleared_window_keeps_the_yes_in_its_old_transcript(self):
+        self.say(A, self.line())
+        self.places[NEW] = self.ws
+        self.hook('index', self.payload(NEW, source='clear'))
+        self.say(NEW, 'next')
+        self.opens()
+
+    def test_h08_a_resumed_asker_goes_on_and_a_restarted_one_asks_again(self):
+        line = self.line()
+        self.hook('resumed', self.payload(B, source='resume'))
+        self.say(A, line)
+        self.window(NEW, 'refund-letter')
+        again = self.line(NEW)
+        self.assertNotEqual(again, line)
+        self.opens()
+        self.say(A, again)
+        self.opens(NEW)
+
+    def test_h09_two_full_lines_in_one_message_open_one_each(self):
+        self.window(C, 'refund-letter')
+        lines = self.line(), self.line(cmd=DEPLOY), self.line(C)
+        self.say(A, '\n\n'.join(lines[:2]))
+        self.opens()
+        self.opens(cmd=DEPLOY)
+        self.closed(C)
+        self.closed()
+
+    def test_h10_a_full_yes_after_a_no_opens_from_either_window(self):
+        line = self.line()
+        for sid in (A, B):
+            self.say(A, 'No, do not send refund-letter')
+            self.closed()
+            self.say(sid, line)
+            self.opens()
+            line = self.line() if sid == A else line
+
+    def test_h11_a_control_file_goes_on_through_the_sessions_own_yes(self):
+        (self.ws / 'slots').mkdir(exist_ok=True)
+        self.say(A, 'good evening')
+        self.say(B, 'Approved slots/ask')
+        self.opens(cmd='echo x > slots/ask')
+        e, = self.approvals()
+        self.assertEqual(e['sitting'], B)
+        self.assertIsNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
+
+    def test_h12_a_long_day_in_the_other_window_costs_little(self):
+        line = self.line()
+        filler = json.dumps({'type': 'assistant', 'sessionId': A, 'timestamp': self.stamp(), 'message': {'content': [{'type': 'text', 'text': 'x' * 4000}]}}) + '\n'
+        with open(self.file(A), 'a', encoding='utf-8') as f:
+            f.writelines([filler] * 5000)
+        self.say(A, line)
+        with open(self.file(A), 'a', encoding='utf-8') as f:
+            f.writelines([filler] * 5000)
+        began = time.monotonic()
+        self.opens()
+        self.assertLess(time.monotonic() - began, 3)
+        began = time.monotonic()
+        self.opens(cmd='ls')
+        self.assertLess(time.monotonic() - began, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
