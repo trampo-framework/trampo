@@ -411,10 +411,13 @@ def pinned_transcript(session):
 BLOCK = 256 * 1024
 
 
-def lines_back(path):
-    with open(path, 'rb') as f:
+def lines_back(path, most=None):
+    with open_plain(path) as f:
         at, parts = f.seek(0, os.SEEK_END), []
+        end = at
         while at:
+            if most and end - at >= most:
+                raise OSError(errno.EFBIG, 'too much was added to it', str(path))
             size = min(BLOCK, at)
             at -= size
             f.seek(at)

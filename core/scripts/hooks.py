@@ -404,26 +404,24 @@ def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
     accept, seen, home = fields.pop('accept', None), fields.pop('seen', {}), fields.pop('home', ws)
     cfg, anywhere = approval.approved_config(ws), fields.pop('anywhere', False)
-    asked = window_ask(ws, data, gate, key, cfg, fields.get('head')) if anywhere and window.on(cfg) else None
+    asked = window_ask(ws, data, gate, key, cfg, fields.get('head'), action) if anywhere and window.on(cfg) else None
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, asked=asked)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
-        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-                     **proof, **fields, **seen, **{binding.MARK: True})
-    if why and asked and READING and common.is_approver(ws, common.identity(ws), cfg):
-        READING[0].asks.append((asked, why))
+        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, asker=data.get('session_id') if proof.get('code') else None,
+                     **{'sitting': data.get('session_id'), **proof}, **fields, **seen, **{binding.MARK: True})
+    if asked and READING and (not why or common.is_approver(ws, common.identity(ws), cfg)):
+        READING[0].asks.append((asked, why, proof.get('code')))
     return why
 
 
-def window_ask(ws, data, gate, key, cfg, head):
-    if not window.of_a_person(ws, data):
-        return None
-    return window.Ask(ws, data, gate, key, slot.head_of(ws, key) if gate == event.OWNER_GATE else head)
+def window_ask(ws, data, gate, key, cfg, head, action):
+    return window.Ask(ws, data, gate, key, slot.head_of(ws, key) if gate == event.OWNER_GATE else head, action)
 
 
 NOT_A_WORD = re.compile(r'\d?>&\s*\d(?=[\s;&|)]|$)|\d?>>?\s*[^\s;&|<>()"\']+')
@@ -2229,13 +2227,17 @@ def settle(why, held):
     for ws, sid, _ in yeses:
         lost = common.ledger_refusal(ws, sid)
         why = why or (UNRECORDED + shown(lost, 500) if lost and hook_mode(ws, 'gate') != 'log' else None)
+    if not why:
+        answered = {a.name: (a, code) for r in held for a, its, code in r.asks if not its}
+        gone = [a for a, code in answered.values() if not a.over(code)]
+        why = window.USED if gone and hook_mode(gone[0].ws, 'gate') != 'log' else None
     for ws, sid, line in [] if why else yeses:
         lost = None if why else approve(ws, sid, line)
         why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)
     for (ws, store), now in [w for r in held for w in r.waits.items()]:
         was = waits_at(store)
         keep_waiting(ws, store, {**now, **was} if why else {k: v for k, v in was.items() if k in now})
-    printed = guarded(None, 'window_line', lambda: next((a.printed() for r in held for a, its in r.asks if its in why), '')) if why else ''
+    printed = guarded(None, 'window_line', lambda: next((a.printed() for r in held for a, its, _ in r.asks if its and its in why), '')) if why else ''
     return why + printed if printed else why
 
 

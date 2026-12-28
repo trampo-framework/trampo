@@ -574,16 +574,16 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
 
 
 def proof_of(said):
-    return {'via': said['via'], **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
+    return {'via': said['via'], **{k: said[k] for k in ('sitting', 'code') if said.get('code')}, **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
 
 
-def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None):
+def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None, asked=None):
     # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
     approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
     me = common.identity(ws)
     mine = any(same(me, a) for a in approvers)
     read = [(t, read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
-            for t in said_by_person(transcript)]
+            for t in (asked.own(said_by_person(transcript)) if asked else said_by_person(transcript))]
     unnamed = [t for t, v in read if t['midturn'] and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
     read = [(t, v) for t, v in read if t not in unnamed]
     said = [{**t, 'yes': v == 'yes', 'who': me or 'the person here', 'via': 'typed'} for t, v in read if v]
@@ -605,6 +605,7 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
                      and any(same(e.get('by', ''), a) for a in approvers)]
     except (OSError, ValueError, StopIteration):
         why = f'reply {rid} could not be read from the bridge records'
+    said = asked.beside(said, me) if asked and mine else said
     last = latest(said)
     if last and last['yes'] and not why:
         # every yes since the last no still stands, so one used up hides no older one
@@ -614,7 +615,7 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     if last and last['yes'] and not why and accept:
         why = accept(str(last['text']))
     if last and last['yes'] and not why:
-        proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at')}
+        proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at', 'sitting', 'code')}
         return None, last['who'], last['via'], last.get('ref'), proof
     if last and not last['yes'] and not why:
         why = (f"{shown(last['who'], 60)}'s latest message on {key}, {json.dumps(str(last['text'])[:80])}, is a no; it decides "
