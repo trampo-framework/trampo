@@ -471,7 +471,8 @@ class Proof(Case):
         self.report('## Pass 1, 2026-12-16 01:01 UTC, base abc1234 head abc1234', '',
                     'Verdict: SKIPPED: no way to check it now, runs only on the test site')
         sid = common.active(self.ws, 'c1')[0]
-        common.append(self.ws, sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter'})
+        common.append(self.ws, sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'key': 'refund-letter',
+                                     **testenv.typed_yes(self.ws, 'Yes, close refund-letter as done without QA.')})
         self.assertIsNone(self.push())
         self.assertIn(f'Pushed feature at {sha} on an approved skip: no way to check it now, runs only on the test site.', self.log())
 
@@ -664,7 +665,8 @@ class SelfReviewProof(Case):
         self.report('## Pass 1, 2026-12-16 01:01 UTC, base abc1234 head abc1234', '',
                     'Verdict: SKIPPED: no way to check it now, runs only on the test site', reviewed=False)
         sid = common.active(self.ws, 'c1')[0]
-        common.append(self.ws, sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter'})
+        common.append(self.ws, sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'key': 'refund-letter',
+                                     **testenv.typed_yes(self.ws, 'Yes, close refund-letter as done without QA.')})
         why = self.push()
         self.assertIn(f'No self review at {sha}.', why)
         self.assertNotIn('No passing check', why)

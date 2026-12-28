@@ -326,6 +326,7 @@ def approve(ws, sid, line):
         return None
     try:
         common.append(ws, sid, {'ev': 'approve', **line})
+        binding.keep_first(ws, line)
         return None
     except (OSError, SystemExit) as e:
         return f'the approval could not be recorded, so it opens nothing: {shown(getattr(e, "strerror", None) or e, 500)}'
@@ -339,6 +340,7 @@ def record(ws, session, **fields):
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
     accept, seen = fields.pop('accept', None), fields.pop('seen', {})
+    approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
     why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
@@ -983,7 +985,7 @@ def skip_close_why(ws, data, cmd):
         if why:
             return (f'QA for {subject} was recorded as skipped, so closing it as done waits for an approver\'s yes naming '
                     f'{subject}{binding.such_as(event.SKIP_GATE, subject)}, or for a QA pass that ends '
-                    f'"Verdict: PASS".\n{why}')
+                    f'"Verdict: PASS".\n{why}{event.not_counted(ws, event.SKIP_GATE, subject)}')
     return None
 
 
@@ -1062,7 +1064,7 @@ def review_yes_why(ws, data, cmd):
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
             why = ask(ws, data, gate, key, cmd, **fields)
         if why:
-            return f'{gate}{binding.such_as(gate, key)}: {why}'
+            return f'{gate}{binding.such_as(gate, key)}: {why}{event.not_counted(ws, gate, key)}'
     return None
 
 
@@ -2723,6 +2725,8 @@ def start(data):
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
     said, left = [], []
+    if ws:
+        approval.keep_folder(ws, data.get('transcript_path'))
     install_checks(ws, cwd, data, said, left, STOP_SECONDS)
     said += [not_reached(left)] if left else []
     if not ws or common.storage_of(ws) != 'git':

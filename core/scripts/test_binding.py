@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -131,6 +132,102 @@ class OneGate(Case):
         self.assertLess(time.monotonic() - began, 5)
 
 
+class TheFirstGateIsTheHooksOwnRecord(Case):
+    GENERAL = said(1, 'Yes, go ahead with refund-letter')
+    NAMES = said(1, 'Yes, go ahead with refund-letter, also deploy to production.')
+    GATES = {SEND: 'send to client', DEPLOY: 'deploy to production'}
+
+    def records(self):
+        return list((common.proof_dir(self.ws) / binding.FIRST).glob('*'))
+
+    def line(self, yes, cmd, ts='2026-01-05T09:01:00Z', name='x'):
+        text = yes['message']['content']
+        e = {'ev': 'approve', 'gate': self.GATES[cmd], 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter', 'subject': 'refund-letter', 'msg_sha': approval.sha(text),
+             'msg_at': yes['timestamp'], 'sitting': 'c1', 'sid': name, 'event_id': f'{name}-1', 'ts': ts, 'one_gate': True}
+        self.put(f'telemetry/events/{name}.jsonl', json.dumps(e) + '\n')
+        return e
+
+    def counting(self):
+        lines = common.load_events(self.ws)[0]
+        return {e['gate'] for e in lines if e.get('ev') == 'approve' and not approval.line_problem(self.ws, e)}
+
+    def test_a_line_with_an_earlier_time_takes_no_gate(self):
+        self.opens(SEND, self.GENERAL)
+        self.assertEqual(len(self.records()), 1)
+        planted = self.line(self.GENERAL, DEPLOY)
+        self.assertIn(OTHER, approval.line_problem(self.ws, planted) or 'counts')
+        self.asks(DEPLOY, self.GENERAL)
+        self.opens(SEND, self.GENERAL)
+        self.assertEqual(self.counting(), {'send to client'})
+
+    def test_send_deploy_send_with_the_record_and_in_one_command(self):
+        for cmds in ((SEND, DEPLOY, SEND), (f'{SEND}; {DEPLOY}; {SEND}',)):
+            with self.subTest(cmds):
+                for cmd in cmds:
+                    self.opens(cmd, self.NAMES)
+                self.assertEqual(self.counting(), set(self.GATES.values()))
+                self.assertEqual([f.read_text() for f in self.records()], ['send to client'])
+
+    def test_a_record_that_is_gone_or_unreadable_opens_no_more_and_one_gate_alone_goes_on(self):
+        for spoil in (lambda f: f.unlink(), lambda f: f.write_text(''), lambda f: (f.unlink(), f.mkdir()), lambda f: (f.unlink(), f.symlink_to(self.ws / 'workspace.yaml'))):
+            self.tearDown()
+            self.setUp()
+            self.opens(SEND, self.GENERAL)
+            spoil(self.records()[0])
+            self.asks(DEPLOY, self.GENERAL)
+            self.assertEqual(self.counting(), {'send to client'})
+            self.opens(SEND, self.GENERAL)
+            for f in self.records():
+                f.rmdir() if f.is_dir() and not f.is_symlink() else f.unlink()
+            planted = self.line(self.GENERAL, DEPLOY)
+            self.assertIn(OTHER, approval.line_problem(self.ws, planted) or 'counts')
+            self.asks(DEPLOY, self.GENERAL)
+
+    def test_without_a_record_the_named_gate_still_opens(self):
+        self.opens(SEND, self.NAMES)
+        self.records()[0].unlink()
+        self.opens(DEPLOY, self.NAMES)
+        self.assertIn('deploy to production', self.counting())
+
+    def test_two_at_once_give_one_winner_that_stays(self):
+        lines = [self.line(self.GENERAL, cmd, name=name) for cmd, name in ((SEND, 'x'), (DEPLOY, 'y')) for _ in range(8)]
+        testenv.sitting(self.ws, 'c1', self.GENERAL)
+        at_once = threading.Barrier(len(lines))
+        threads = [threading.Thread(target=lambda e=e: (at_once.wait(), binding.keep_first(self.ws, e))) for e in lines]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        kept = [f.read_text() for f in self.records()]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(self.counting(), set(kept))
+        for e in lines:
+            binding.keep_first(self.ws, e)
+        self.assertEqual([f.read_text() for f in self.records()], kept)
+
+    def test_each_subject_of_a_message_has_a_first_gate_of_its_own(self):
+        yes = self.line(self.GENERAL, SEND)
+        binding.keep_first(self.ws, yes)
+        binding.keep_first(self.ws, {**yes, 'key': 'other', 'gate': 'deploy to production'})
+        binding.keep_first(self.ws, {**yes, 'key': 'Refund-Letter', 'gate': 'deploy to production'})
+        self.assertEqual(sorted(f.read_text() for f in self.records()), ['deploy to production', 'send to client'])
+
+    def test_a_refused_call_and_a_grant_leave_no_record(self):
+        self.assertIsNotNone(self.bash(f'{SEND}; echo x > telemetry/events/a.jsonl', self.GENERAL))
+        binding.keep_first(self.ws, {'ev': 'approve', 'gate': 'send to client', 'by': 'grant', 'via': 'grant', 'ref': 'x'})
+        self.assertEqual(self.records(), [])
+
+    def test_no_session_writes_the_record(self):
+        self.opens(SEND, self.GENERAL)
+        f = f'.trampo/state/proof/{binding.FIRST}/{self.records()[0].name}'
+        for cmd in (f'cp a {f}', f'mv a {f}', f'mv {f} a', f'rm {f}', f'rm -r .trampo/state/proof/{binding.FIRST}', f'ln -s a {f}', f'ln -f a {f}', f'echo x > {f}',
+                    f'cd .trampo && cp a state/proof/{binding.FIRST}/x'):
+            with self.subTest(cmd):
+                self.assertIn('Read them, never change them', self.bash(cmd) or 'ran')
+        self.assertIsNotNone(self.gate('Write', {'file_path': str(self.ws / f), 'content': 'x'}))
+        self.assertIsNone(self.bash(f'cat {f}'))
+
+
 class TheWordsTwoGatesAlwaysNeed(Case):
     def report(self):
         self.put('sessions/refund-letter/qa-report.md', '## Pass 1\n\nVerdict: SKIPPED: no way to check it now, the test site is down\n')
@@ -160,7 +257,8 @@ class TheWordsTwoGatesAlwaysNeed(Case):
 
     def test_an_older_record_of_a_skipped_qa_stands(self):
         self.report()
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter', 'msg_sha': 'a'})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter',
+                                          **testenv.typed_yes(self.ws, 'Yes, refund-letter is fine')})
         self.opens(CLOSE)
 
 

@@ -120,7 +120,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `run.py state`, which says when the owner's yes is missing. A "from" in a move must be a phase.
 - With that gate on, a review request whose name holds no digit, or is also the name of an item, needs "Yes, validate <review>" as a sentence of
   its own, and one named like an item also needs its commit there, or its repository in its name when the code host
-  gives no commit. For every other request any yes that names it counts, as before.
+  gives no commit. For every other request a yes that names it and says "validate" counts.
 - At every gate, a yes naming `W-1.2` no longer counts for `W-1`, and a no naming only `W-1.2` no longer cancels a yes for `W-1`.
   **Upgrade:** with the gate on, an item that stands at Merged or Released without the owner's yes needs one before its next move. A team
   whose code-host slot can't report a merge needs the yes to record it. Your own `modes/run.md` doesn't change: take over
@@ -129,6 +129,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   workspace too, and the health check lists the failures of the last 7 days. When the check for secrets, the ledger, control files or a gated action fails, or the gate as a whole, a shell
   command or a write is refused, and the refusal says what a person does. `Read` and `Grep` go on, and any other check that fails lets the call through as before.
   **Upgrade:** nothing to set. Should every command be refused with "failed with an error", follow "When a check fails" in `docs/wiki/Adopting-it.md` in a terminal of your own.
+- A recorded yes opens a merge, an owner's validation, a close without QA or a gated slot call only when it can be tied to the message a person
+  typed, or, on a machine without that conversation, when the line stands in the team's shared copy or on a shared folder (new). When it doesn't count, the
+  refusal says why. A merge yes names its commit in the message itself, and a record of a standing grant counts while that grant stands. Conversations are looked for in the folders
+  the runtime named to the workspace's hooks, not in one a command names. **Upgrade:** start a new session once in each config folder of the runtime you use. A yes whose
+  transcript was deleted before the line was shared is typed again, in the same words or others.
 
 ## [0.20.2] - 2026-12-28
 

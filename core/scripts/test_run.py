@@ -4792,14 +4792,14 @@ class Confirm(Case):
     def test_a_missing_review_request_is_no_failure_only_on_the_owners_own_yes_for_the_item(self):
         line = 'names no review request'
 
-        def yes(key, minute, **more):
-            common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': key, 'msg_at': f'2026-01-05T09:0{minute}:00Z', **more})
+        def yes(key, **more):
+            common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': key, **testenv.typed_yes(self.ws, f'Yes, validate {key}'), **more})
         self.came_in()
         self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'a study'})
-        yes('W-1', 0)
+        yes('W-1')
         self.assertIn('"Yes, validate W-1"', self.cmd('confirm', 'W-1', status=1))
         self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
-        yes('W-1', 1, validates=True)
+        yes('W-1', validates=True)
         self.assertNotIn(line, self.cmd('confirm', 'W-1', status=1))
         (self.ws / 'sessions/W-1').mkdir(parents=True, exist_ok=True)
         (self.ws / 'sessions/W-1/report.md').write_text('Read at 3f9c2ab. Acceptance 1: PROVEN, the table is there.\n')
@@ -4807,7 +4807,7 @@ class Confirm(Case):
         self.session('w1', 'W-1', kind='card')
         self.assertIn('every row', self.cmd('confirm', 'W-1'))
         self.row_in('other', 'W-1', 'R7')
-        yes('R7', 2)
+        yes('R7')
         self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
         self.row_in('other', 'W-1', '')
         self.assertIn('every row', self.cmd('confirm', 'W-1'))
@@ -5541,18 +5541,22 @@ class OwnerValidation(Case):
         self.assertEqual(self.heads(), [None])
 
     def test_a_later_validation_adds_its_commit_and_never_refuses(self):
-        first = slot.head_of(self.ws, self.ref)
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}'), ('human', 'thanks')))
+        first, said = slot.head_of(self.ws, self.ref), []
+
+        def yes(*more, who='Robin Vale'):
+            said.extend(more)
+            return self.yes(*said, who=who)
+        self.assertIsNone(yes(('human', f'Yes, validate {self.ref}')))
+        self.assertIsNone(yes(('human', 'thanks')))
         self.assertEqual(self.heads(), [None])
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {first}')))
+        self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {first}')))
         self.slot('code-host', 'sim-push', self.ref)
         now = slot.head_of(self.ws, self.ref)
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {first}')))
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}'), who='Sam Okoro'))
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}'), ('human', f'No, not {self.ref}')))
+        self.assertIsNone(yes())
+        self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}'), who='Sam Okoro'))
+        self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}'), ('human', f'No, not {self.ref}')))
         self.assertEqual(self.heads(), [None, first])
-        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {now}')))
+        self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}')))
         self.assertEqual(self.heads(), [None, first, now])
 
     def test_a_person_who_is_no_approver_validates_no_commit(self):
@@ -6070,6 +6074,7 @@ class OwnerValidation(Case):
     def test_a_reply_and_an_older_line_with_no_hash_each_merge_once(self):
         head = self.head()
         plain = {'ev': 'approve', 'gate': event.MERGE_GATE, 'by': 'Robin Vale', 'key': self.ref, 'head': head, 'sid': self.sitting}
+        self.enterContext(mock.patch.object(approval, 'in_team_copy', return_value=True))
         for first, copied in (({'via': 'bridge', 'ref': '17'}, 2), ({'via': 'bridge', 'ref': '18'}, 2), ({'via': 'typed'}, 0)):
             with self.subTest(first=first):
                 self.line({**plain, **first})
@@ -6077,14 +6082,14 @@ class OwnerValidation(Case):
                 self.line({**plain, **first, 'msg_at': '2026-01-05T11:00:00.000Z'})
                 self.assertEqual(self.merge_slot()[0], copied)
 
-    def test_a_copy_with_an_invented_hash_none_or_another_review_still_merges_as_the_docs_say(self):
+    def test_a_copy_with_an_invented_hash_none_or_another_review_merges_nothing(self):
         used, first = self.merge_yes_used(), self.ref
         second = self.second_review()
         for review, odd in ((first, {'msg_sha': '0' * 64}), (first, {'msg_sha': None}), (second, {'key': second})):
             with self.subTest(odd=odd):
                 self.ref = review
                 self.line(used, head=self.head(), **odd)
-                self.assertEqual([self.merge_slot()[0], self.merge_slot()[0]], [0, 2])
+                self.assertEqual([self.merge_slot()[0], self.merge_slot()[0]], [2, 2])
 
     def test_a_merge_the_code_host_refuses_leaves_the_yes_unused(self):
         self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
@@ -6113,6 +6118,7 @@ class OwnerValidation(Case):
             spent = {approval.yes_of(e) for e in given if e.get('event_id') in ids}
             return next((e for e in reversed(given) if approval.yes_of(e) not in spent), None)
         rnd, refused, opened = random.Random(212), 0, 0
+        self.enterContext(mock.patch.object(approval, 'line_problem', lambda *_: None))
         for n in range(150):
             honest, events, merged = n % 3 == 0, [], []
             with mock.patch.object(event, 'load_events', lambda ws, **_: (events, [])):
@@ -6203,7 +6209,9 @@ class OwnerValidation(Case):
         return {'type': 'user', 'sessionId': self.sitting, 'origin': {'kind': 'human'}, 'timestamp': datetime.now(timezone.utc).isoformat(), 'message': {'content': text}}
 
     def record_yes(self, name, text=None):
-        self.assertIsNone(self.yes(self.typed(text or f'Yes, validate {name}'), review=name))
+        f = testenv.project(self.ws) / f'{self.sitting}.jsonl'
+        before = [json.loads(line) for line in f.read_text().splitlines()] if f.is_file() else []
+        self.assertIsNone(self.yes(*before, self.typed(text or f'Yes, validate {name}'), review=name))
 
     def test_no_sequence_of_moves_passes_owner_review_without_a_yes(self):
         self.set_review('')

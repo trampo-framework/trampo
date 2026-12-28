@@ -1183,7 +1183,8 @@ class TeamSlotWrites(Case):
         self.assertEqual(code, 2)
         self.assertIn(self.GATE, said)
         self.assertEqual(self.run_slot('release')[0], 0)
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': self.GATE, 'key': 'R-1', 'by': 'Robin Vale', 'via': 'typed'})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': self.GATE, 'key': 'R-1', 'by': 'Robin Vale',
+                                          **testenv.typed_yes(self.ws, 'Yes, go ahead with R-1.')})
         self.assertEqual(self.run_slot('mark-released', 'R-1')[0], 0)
 
     def test_a_direct_run_of_a_slot_program_is_refused_however_the_verb_is_typed(self):

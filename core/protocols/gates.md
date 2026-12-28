@@ -209,7 +209,12 @@ another file of the subject or another text. So one yes to send covers a second 
 merge yes and a control-file commit are used once, by their own rule. On a shared folder a yes to a proposal covers the proposal's text, not the
 text that is written into the file. Two calls that run at the same moment may each take the same yes for another gate.
 
-The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. The gate can't see a use
+The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. Whoever acts on a line later, the
+push check too, asks the same again of the message it points to: the gate that used the message first counts, and so does each gate the message names; a line of any other gate doesn't.
+Which gate was first is not read from the times on the lines: the gate hook writes it down once, when it first records the yes, in `.trampo/state/proof/first-gate/`.
+Where that record is missing or can't be read, as in another copy of the workspace, and lines of several gates point to the message, only the gates it names count. A line without the mark
+is held to this when its message was given after the first hook with this rule ran in the workspace (`.trampo/state/proof/one-gate-since`), and counts as it did when it is older. So when a session still runs an older version after that, a
+close without QA or a validation that it records on general words ("Yes, go ahead with W-1") doesn't count: the approver types the words those two gates need. The gate can't see a use
 that is lost: when a ledger file can't be read, or the line is gone before it was committed (`git stash`, `git reset --hard`, `git checkout -- telemetry`, a last line
 written only half), the same yes can open another gate. A gate whose name is one everyday word (`deploy`) counts as named wherever the agreeing sentence
 holds that word, "the deploy comes later" too, so give a gate a name of several words. It does not see which item those words are about either: "Yes, send W-1, W-2 went
@@ -298,7 +303,7 @@ A gate the team wrote for the call itself stays closed.
 
 **What this does not show.** The ledger and the runtime's session id prove which session holds the run open, not that it dispatched
 the workers: any session of a person that opens the run counts as its controller, and so does a helper inside the controller's own session,
-which shares its id. A process that sets another session's id in its environment, or a hand-written ledger line, passes, as for any approval.
+which shares its id. A process that sets another session's id in its environment passes, and so does a hand-written line of the run itself.
 Two copies of the workspace that have not shared their ledgers can each merge up to the ceiling. A colour does not prove that a person
 gave it. Nothing asks a person whether the answers in the entry are right. The code host's row does not say into which branch the request
 merges, and the address of origin is the one in the clone's own settings. When main renamed a file that the item changes, only the name the item uses is looked at.
@@ -417,10 +422,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
   and a comment name none, and two different commits for one review and action name neither. Not caught: a sentence that says yes to one thing and
   retells such words about another, as in "Yes to R2, someone asked: merge R1 at <head>".
   A merge yes is used once for each review it names, by the message's hash or the reply's id, whatever time its record
-  carries: a merge does not read the transcript, so the time proves nothing there. The same words typed again are no new
-  yes for that review, whoever types them: the approver types it in other words, such as with the full head commit. A
-  record made by hand still opens a merge: one with an invented hash or none, or a copy under the id of the line that
-  records the use, which hides that use.
+  carries. The same words typed again are no new yes for that review, whoever types them: the approver types it in other words,
+  such as with the full head commit. A merge reads the yes in the transcript of its sitting (new): a record with an invented hash, with
+  none, or with another commit than the message names merges nothing. Not caught: a copy of a used record under the id of the line
+  that records the use, which hides that use; and, where the transcript isn't on this machine, a record in the team's shared copy
+  or on `storage: files`, which is taken at its word, its commit too.
   **After an upgrade that adds a file to the list**, as with `AGENTS.md`: commits already on the team
   branch need nothing. A commit made before the upgrade and not pushed yet is refused at the push, and the refusal
   spells out the way: an approver types `Yes, I approve commit <commit>` in a session, `prepush.py adopt <workspace>
@@ -724,6 +730,22 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
 - Setup reads the founding yes only from the transcript the session start pinned for its sitting. Anything that can
   run the hook with a payload of its own before that sitting's first hook ran could pin a file of its own choosing; the
   pin stays once made, and a later path replaces it only from a folder no session writes to.
+- A recorded yes counts for a merge, an owner's validation, a close without QA or a gated slot call by one rule (new), `line_problem` in
+  `core/scripts/approval.py`. A typed one counts when a transcript of its sitting on this machine, in any project folder of the
+  runtime, holds a message a person typed with its text and time that says yes to its subject. A record that carries a commit counts only when that message
+  names the commit for that act, and a merge record always needs one. The runtime's folders are the ones it named to the hooks of this workspace, kept in
+  `.trampo/state/proof/transcripts` (the last 20): a reader takes none from its environment, and a person with two config folders goes on in both. A
+  folder that no hook here has seen yet is seen at the next session start. A grant's record counts while a grant with its title stands for that gate. With no transcript of that sitting here it counts when
+  the line stands in the team's shared copy, or on `storage: files`. A reply through the ask slot counts by its bridge record, or in the same way when that
+  record and the transcript are both elsewhere. A transcript that is there and can't be read is named, and the line doesn't count. The refusal says why, and an approver
+  types the yes again. So a yes whose transcript was deleted before it was shared is typed again.
+  What stays open: a line that somebody shared, or one on a shared folder, whose conversation isn't on this machine is taken at its word; what was
+  shared stands in the team's history. A yes that no gate used yet and that names a subject and no act can stand behind
+  hand-made lines without the mark for several gates, until the hook records its first gate. That opens gated slot calls inside a script, never
+  a merge, a validation or a close without QA; only the outside system's own permissions stop it. A grant's line is read against the grant's title and gate, and not again against its scope and
+  holder. The list of folders, the time of the first hook and the record of a yes's first gate are files on the machine like the transcripts below. The
+  hook can't tell who started it: a session that runs `hooks.py` itself, with a payload it wrote, adds a folder of its own to the list, and a yes made up there counts.
+  Removing a ledger file is not seen, and it takes away the marks that a yes was used.
 - The transcript and the bridge records a yes is read from are ordinary files on the machine, and so is git's hook
   file with the transcript folder written in it. The guard on them is a hook that reads commands: a folder copied
   or moved into place, a path reached after a `cd`, and a write from another language all get past it.

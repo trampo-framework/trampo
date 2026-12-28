@@ -66,8 +66,9 @@ line to the ledger with a hash of the message it read. An unanswered ask is a no
 
 **One yes opens one gate for each subject.** The first gated act that uses a yes decides which gate. Another gate asks again, unless the yes names it by its
 full name. The same gate opens again on the same yes, also with another option or text: that is a limit. So is a lost record: when a ledger file
-can't be read, or its newest lines are gone before they were committed (`git stash`, `git reset --hard`), the same yes can open another gate. See "One yes opens one gate" in
-`core/protocols/gates.md`.
+can't be read, or its newest lines are gone before they were committed (`git stash`, `git reset --hard`), the same yes can open another gate. Whoever acts on
+the record later asks the same of its message; a record from before this rule counts as it did, while one that an older version
+still writes afterwards needs the words "validate" or "without QA" for those two gates. See "One yes opens one gate" in `core/protocols/gates.md`.
 
 ## What is gated
 
@@ -147,9 +148,15 @@ A merge yes is used once for each review it names. It counts as used by the mess
 and the review, in any letter case, so a copy of a used record opens no second merge because its time, session or
 approver was changed. The same words typed again are no new yes, whoever types them: the refused merge asks for other
 words, such as the full head commit. A yes is used up when the code host reports the merge done, not when it refuses or
-fails. A merge reads the ledger alone and never the transcript, so that it also runs on a machine without it. These
-still pass: a record written by hand, which a copy with an invented hash, with its hash removed or given another
-review's id is; a used record copied under the id of the line that records its use, which hides that use because the
+fails. Whoever acts on a recorded yes (a merge, an owner's validation, a close without QA, a gated slot call) reads it against the
+conversation it came from: a message a person typed with that text and time, which says yes to that subject and, for a merge or where the record
+carries a commit, names that act and commit. The conversation is looked for only in folders the runtime named to the workspace's hooks, whatever the environment
+of the command says. A session that runs the hook program itself with a payload it wrote can add a folder of its own, and this is not stopped. A record that points to a standing grant counts while that grant stands for the gate. On a machine without
+that conversation a record counts when it stands in the team's shared copy, so a merge also runs there. A record that somebody shared, or one
+on a shared folder (`storage: files`), whose conversation isn't on this machine is taken at its word; what was shared stands in the team's
+history. A record that does not count opens nothing, and the refusal says why and asks for the yes again. Taking a ledger file away is not
+seen, and with it goes the mark that a yes was used. These
+still pass: a used record copied under the id of the line that records its use, which hides that use because the
 first of two lines with one id counts; a copy of a record whose use this clone has not received; one message for a review
 written in two ways that differ in more than letter case, such as `#R1` and `R1`, on a code host that takes both; and
 two merges of one review started at the same moment, which both reach the code host. What stands before the first is the gate hook, which keeps a session from

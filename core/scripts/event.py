@@ -673,12 +673,30 @@ def mutation_gap(ws, card):
     return None if proved else reason
 
 
-def approvals_of(ws, gate, key):
-    # only the gate hook writes approve lines, so this is the same trust as any other approval
+def on_record(ws, gate, key):
+    # not yet a yes: a line is a file's text, and `approvals_of` says which of them count
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
     return [e for e in load_events(ws, naming=(b'approve',))[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
             and any(common.same(e.get('by') or '', a) for a in approvers)]
+
+
+def approvals_of(ws, gate, key, left_out=None):
+    import approval
+    judged = [(e, approval.line_problem(ws, e)) for e in on_record(ws, gate, key)]
+    if left_out is not None:
+        left_out += [why for _, why in judged if why]
+    return [e for e, why in judged if not why]
+
+
+def not_counted(ws, gate, key):
+    left_out = []
+    counted = approvals_of(ws, gate, key, left_out)
+    return left_out_said(key, left_out) if left_out and not counted else ''
+
+
+def left_out_said(key, left_out):
+    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. An approver types it again'
 
 
 def approver_of(ws, gate, key):
@@ -704,7 +722,7 @@ def merge_yes(ws, review):
 def spent_merge_approver(ws, review, head):
     # `head` is the one the code host reports now, so a yes for an older head is not named
     spent = [e for e in load_events(ws, naming=(b'spend',))[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
-    by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
+    by = [y.get('by') for y in on_record(ws, MERGE_GATE, review)
           if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
     return by[-1] if by else None
 
@@ -737,7 +755,7 @@ def qa_problem(ws, subject):
     if last == 'SKIPPED':
         return (f'QA for {subject} was recorded as skipped ("Verdict: SKIPPED: <reason>") in {rel}, and no approver\'s yes to closing it that way is on '
                 'record. Either QA runs and its last line is "Verdict: PASS", or an approver says yes to closing '
-                f'{subject} as done with QA skipped, typed in this session (the close command then asks for it). {park}')
+                f'{subject} as done with QA skipped, typed in this session (the close command then asks for it){not_counted(ws, SKIP_GATE, subject)}. {park}')
     if last is None:
         return (f'{rel} holds no line "Verdict: PASS": each QA pass ends with one line, "Verdict: " and one of '
                 f'{", ".join(VERDICTS)}, at the start of the line. {park}')

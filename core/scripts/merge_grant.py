@@ -432,7 +432,7 @@ def validated(run, items, review, row):
     if at:
         return at[-1].get('by'), None
     last = given[-1].get('head') if given else None
-    why = f"the one on record is for {shown(str(last)[:12], 40)}" if last else 'the one on record names no commit' if given else 'none is on record'
+    why = f"the one on record is for {shown(str(last)[:12], 40)}" if last else 'the one on record names no commit' if given else 'none is on record' + event.not_counted(run.ws, event.OWNER_GATE, review)
     head = row['head'][:hooks.HEAD_WORDS] if row else '<head>'
     return None, (f"{review} waits for its owner's validation at its newest commit ({why}): an approver types "
                   f'"Yes, validate {review} at {head}", and `{runs.typed(run)} validate {review}` then records it')

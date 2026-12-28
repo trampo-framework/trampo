@@ -594,7 +594,7 @@ def owner_yes(run, item, ledger, log):
         return None, (f'{ahead}a yes naming {key}, and no sentence or command can name it so that it is read: a person gives it a name of ASCII letters, digits and '
                       'hyphens that is no word of an answer')
     old = '. The yes on record was typed before the item came into this run or lost its review request, so it no longer counts' if counts and not ahead else ''
-    return None, f'{ahead}an approver\'s yes naming {what}: have them type "{line}", then run {typed(run)} validate {shlex.quote(key)}{old}'
+    return None, f'{ahead}an approver\'s yes naming {what}: have them type "{line}", then run {typed(run)} validate {shlex.quote(key)}{old}{event.not_counted(run.ws, event.OWNER_GATE, key)}'
 
 
 def past_already(item, phase):
@@ -2831,9 +2831,10 @@ def publish(run, item):
     def tracker(verb, *args):
         import slot
         call = [verb, item, *args]
-        gate = slot.unapproved(run.ws, 'tracker', call)
+        left_out = []
+        gate = slot.unapproved(run.ws, 'tracker', call, left_out=left_out)
         if gate:
-            return None, f'"{gate}" is a gated action and this session holds no recorded yes for it'
+            return None, f'"{gate}" is a gated action and this session holds no recorded yes for it{"".join(left_out[-1:])}'
         rows = slot_rows(run.ws, 'tracker', *call)
         return rows, None if rows is not None else 'the tracker refused it'
     early = early_request(run, item, ledger[item].get('review'))

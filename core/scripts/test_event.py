@@ -1903,7 +1903,8 @@ class QaSkipped(Case):
             self.assertIn(w, str(cm.exception.code))
 
     def approve(self, by='Robin Vale', key='item-12'):
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'close a card with QA skipped', 'by': by, 'via': 'typed', 'key': key})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'close a card with QA skipped', 'by': by, 'key': key,
+                                          **testenv.typed_yes(self.ws, f'Yes, close {key} as done without QA.')})
 
     def test_an_approvers_typed_yes_naming_the_card_lets_it_close(self):
         self.assertIsNone(self.gate(('human', 'Yes, close item-12 as done without QA.')))

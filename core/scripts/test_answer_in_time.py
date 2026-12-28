@@ -449,7 +449,8 @@ class ReadsWhatItNeeds(Case):
             self.assertLess(count, 10)
 
     def test_a_line_whose_id_was_taken_by_another_kind_counts_as_it_did(self):
-        approve = {'sid': self.sid, 'ts': '2026-02-01T00:00:00Z', 'ev': 'approve', 'gate': event.MERGE_GATE, 'key': 'R-1', 'by': 'Robin Vale', 'head': 'abc', 'event_id': 'e1'}
+        approve = {'sid': self.sid, 'ts': '2026-02-01T00:00:00Z', 'ev': 'approve', 'gate': event.MERGE_GATE, 'key': 'R-1', 'by': 'Robin Vale', 'head': 'a' * 40, 'event_id': 'e1',
+                   **testenv.typed_yes(self.ws, f'Yes, merge R-1 at {"a" * 40}.')}
         spend = {**approve, 'ev': 'spend', 'approval': 'e1', 'event_id': 'e2'}
         note = lambda name: {'sid': self.sid, 'ts': '1', 'ev': 'note', 'event_id': name}
         for rows, given in (([approve], 1), ([note('e1'), approve], 0), ([approve, spend], 0), ([approve, note('e2'), spend], 1), ([note('a b'), {**approve, 'event_id': 'a b'}], 0)):
@@ -467,11 +468,12 @@ class ReadsWhatItNeeds(Case):
         self.assertEqual(hooks.subject_of(self.ws, 'nobody'), '')
 
     def test_an_approval_is_found_among_lines_that_are_not_read(self):
+        yes = testenv.typed_yes(self.ws, 'Yes, merge R-1.')
         self.fill({'ev': 'touch', 'kind': 'card'}, 1)
         with self.ledger.open('a') as f:
-            f.write('{"ev": "\\u0061pprove", "sid": "card-1", "gate": "merge", "key": "R-1", "by": "Robin Vale"}\n')
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'merge', 'key': 'R-1', 'by': 'Robin Vale', 'why': 'a\u2028b'})
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'merge', 'key': 'R-1', 'by': 'Robin Vale'})
+            f.write('{"ev": "\\u0061pprove", "sid": "card-1", "gate": "merge", "key": "R-1", "by": "Robin Vale", ' + json.dumps(yes)[1:] + '\n')
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'merge', 'key': 'R-1', 'by': 'Robin Vale', 'why': 'a\u2028b', **yes})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'merge', 'key': 'R-1', 'by': 'Robin Vale', **yes})
         said, count = self.parsed(lambda: event.approvals_of(self.ws, 'merge', 'R-1'))
         self.assertEqual(said, [e for e in common.load_events(self.ws)[0] if e.get('ev') == 'approve'])
         self.assertLess(count, 10)

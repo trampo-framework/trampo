@@ -18,7 +18,8 @@ import hashlib
 import json
 import os
 import re
-from datetime import date, datetime
+import stat
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import common
@@ -781,7 +782,10 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         return 'it is not an approve line'
     if e.get('via') == 'bridge':
         try:
-            return thread_refusal(str(e.get('ref')), str(e.get('key', '')), bridge_events(ws), approvers)
+            import binding
+            threads, rid = bridge_events(ws), str(e.get('ref'))
+            why = thread_refusal(rid, str(e.get('key', '')), threads, approvers, binding.line_for(e.get('gate'), str(e.get('key', ''))))
+            return why or next(binding.borrowed(ws, e, str(x.get('text')), when(x)) for es in threads for x in es if x.get('ev') == 'answer' and str(x.get('id')) == rid)
         except (OSError, ValueError):
             return 'its bridge reply cannot be read from the bridge records'
     if e.get('via') != 'typed':
@@ -801,8 +805,125 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
     for t in (t for text in texts for t in said_by_person(text)):
         if t['sitting'] == sitting and sha(t['text']) == digest and e.get('msg_at', None if strict else t['stamp']) == t['stamp'] \
                 and read_yes(ws, t['text'], str(e.get('key') or '')) == 'yes':
-            return None
+            import binding
+            return binding.borrowed(ws, e, t['text'], t['at'])
     return 'no message a person typed in that sitting matches the text and time in the approve line, so it is not a typed message'
+
+
+FOLDERS, MOST_FOLDERS, RULE_SINCE = 'transcripts', 20, 'one-gate-since'
+
+
+def folders_seen(ws):
+    # what the runtime told the hooks of this workspace, never the environment: whoever starts a command can set that
+    return [Path(f) for f in (common.read_record(common.proof_dir(ws) / FOLDERS) or '').splitlines() if os.path.isabs(f)]
+
+
+def keep_folder(ws, transcript):
+    since = common.proof_dir(ws) / RULE_SINCE
+    if not os.path.lexists(since):
+        common.write_record(since, datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
+    if not isinstance(transcript, str) or not os.path.isabs(transcript) or not transcript.endswith('.jsonl'):
+        return
+    folder, held = Path(os.path.realpath(Path(transcript).parent.parent)), folders_seen(ws)
+    if folder.name == 'projects' and '\n' not in str(folder) and folder not in held:
+        common.write_record(common.proof_dir(ws) / FOLDERS, ''.join(f'{f}\n' for f in [*held, folder][-MOST_FOLDERS:]))
+
+
+def transcripts_named(ws, sitting):
+    # in every project folder: a workspace can move, and a session can begin in another folder
+    found, shut, name = [], [], f'{sitting}.jsonl'
+    if not re.fullmatch(r'[\w-]{1,100}', sitting):
+        return found, shut
+    for root in folders_seen(ws):
+        try:
+            folders = sorted(os.listdir(root))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            shut.append(root)
+            continue
+        for folder in folders:
+            f = root / folder / name
+            try:
+                kind = os.lstat(f).st_mode
+                plain = stat.S_ISREG(kind) and not f.parent.is_symlink() and name in os.listdir(f.parent)
+                (found if plain else shut).append(f)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                shut.append(f)
+    return found, shut
+
+
+def typed_at(path, stamp):
+    # only the lines that hold the time are parsed: a transcript can be far larger than a check has time for
+    with common.open_plain(path) as fh:
+        raw = fh.read()
+    lines, at = [], raw.find(stamp.encode()) if stamp else -1
+    while at >= 0:
+        end = raw.find(b'\n', at)
+        end = len(raw) if end < 0 else end
+        lines.append(raw[raw.rfind(b'\n', 0, at) + 1:end])
+        at = raw.find(stamp.encode(), end)
+    return [t for t in said_by_person(b'\n'.join(lines).decode('utf-8', 'replace')) if t['stamp'] == stamp]
+
+
+def in_team_copy(ws, e):
+    sid, ident = str(e.get('sid') or ''), str(e.get('event_id') or '')
+    if not common.valid_sid(sid) or not re.fullmatch(r'\w[\w.-]*', ident):
+        return False
+    lines = git(ws, 'grep', '-h', '--no-color', '--no-line-number', '--no-column', '--text', '-F', '-e', ident, common.team_ref(ws), '--',
+                f':(literal)telemetry/events/{sid}.jsonl')[1].splitlines()
+    return any(common.ledger_event(line) == e for line in lines)
+
+
+OTHER_COMMIT = 'the message it points to does not name, for this act, the commit that the line carries'
+
+
+def names_head(text, e):
+    # a merge yes names its commit, while a validation may name none
+    if not e.get('head') and not same(str(e.get('gate')), MERGE_GATE):
+        return True
+    named = commit_named(text, str(e.get('key') or ''), str(e.get('gate') or '-'))
+    return bool(named) and str(e.get('head') or '').lower().startswith(named)
+
+
+def line_problem(ws, e, also=(), action=()):
+    # the one rule for each reader that opens something on an approve line; the push check and the journal are stricter
+    if e.get('via') == e.get('by') == 'grant':
+        held = any(same(g['gate'], str(e.get('gate'))) and shown(g['title'], 100) == e.get('ref') for g in standing(ws))
+        return None if held else f'no grant that stands now for this gate has the title it names, "{shown(e.get("ref"), 100)}"'
+    found, shut = transcripts_named(ws, str(e.get('sitting') or ''))
+    if e.get('via') == 'bridge':
+        approvers, reply = listed(approved_config(ws), 'approvers'), str(e.get('ref'))
+        why = proof_problem(ws, e, approvers)
+        try:
+            said = [str(x.get('text')) for thread in bridge_events(ws) for x in thread if x.get('ev') == 'answer' and str(x.get('id')) == reply]
+            if said:
+                return why or (None if names_head(said[0], e) else OTHER_COMMIT)
+        except (OSError, ValueError):
+            return why
+    else:
+        why = 'no message a person typed in that sitting matches its text and time and says yes to it'
+        for f in found:
+            try:
+                said = [t for t in typed_at(f, str(e.get('msg_at') or '')) if sha(t['text']) == e.get('msg_sha')
+                        and read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes']
+                import binding
+                for t in said:
+                    why = binding.borrowed(ws, e, t['text'], t['at']) if names_head(t['text'], e) else OTHER_COMMIT
+                    if not why:
+                        return None
+            except OSError:
+                shut.append(f)
+    if shut:
+        return f'the transcript of its sitting, {shown(shut[0], 300)}, is there and can not be read'
+    if found:
+        return why
+    if storage_of(ws) == 'files' or in_team_copy(ws, e):
+        return None
+    return ("the transcript of its sitting is not on this machine, in a folder that the runtime named to this workspace's hooks, "
+            "and the line is not in the team's shared copy")
 
 
 def by_approver(e, approvers):

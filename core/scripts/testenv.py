@@ -3,6 +3,7 @@ import atexit
 import collections
 import contextlib
 import io
+import hashlib
 import json
 import os
 import re
@@ -164,7 +165,16 @@ def sitting(ws, sid, *lines):
     f = project(ws) / f'{sid}.jsonl'
     f.parent.mkdir(parents=True, exist_ok=True)
     pin(sid, f)
+    if (Path(ws) / 'workspace.yaml').is_file():
+        import approval
+        approval.keep_folder(ws, str(f))
     return transcript(f, *lines)
+
+
+def typed_yes(ws, text):
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    sitting(ws, f'yes-{digest[:12]}', ('human', text))
+    return {'via': 'typed', 'sitting': f'yes-{digest[:12]}', 'msg_sha': digest, 'msg_at': '2026-01-05T09:00:00.000Z'}
 
 
 def in_process_slots():

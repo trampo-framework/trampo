@@ -376,7 +376,7 @@ def merge_check(ws, args, use=None):
         if skipped:
             return f'merge of {review}: a ledger file was skipped, and it may hold a used yes: {skipped[0]}. Nothing was merged', None, None
         again = (f'. A yes for it is on record and used, and the same words are the same yes, whoever types them: the approver types it '
-                 f'in other words, for example "Yes, merge {review} at <the full head commit>"') if event.approvals_of(ws, event.MERGE_GATE, review) else ''
+                 f'in other words, for example "Yes, merge {review} at <the full head commit>"') if event.approvals_of(ws, event.MERGE_GATE, review) else event.not_counted(ws, event.MERGE_GATE, review)
         return (f"merge needs an approver's yes naming the review request {review} that no merge has used yet: they type it in a "
                 f'session and the gate hook records it, with the head commit they saw, when the merge command is run{again}. Nothing was merged'), None, None
     head = head_of(ws, review)
@@ -463,18 +463,28 @@ def not_agents(ws, name, call):
     return why and f'This clone acts as the agent {who}, and the {call[0]} is refused: {why}'
 
 
-def unapproved(ws, name, call, opened=()):
+def unapproved(ws, name, call, opened=(), left_out=None):
     # the gate hook reads the line as typed; these are the arguments the shell made of it, variables included
+    import event
     import hooks
     import prepush
     if not any(os.environ.get(v) for v in prepush.SESSION_MARKS) or hooks.hook_mode(ws, 'gate') != 'block':
         return None
     said = ' '.join(call)
     here = common.active(ws, os.environ.get('CLAUDE_CODE_SESSION_ID'))
-    done = {e.get('gate') for e in (common.session_events(ws, here[0]) if here else [])
-            if e.get('ev') == 'approve' and approval.names(said, str(e.get('key') or e.get('subject') or ''))} | {*opened}
-    return next((gate for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws)
-                 if gate not in done and (pattern.search(f'slot.py WS {name} {said}') or pattern.search(f'slots/{name} {said}'))), None)
+    lines = [e for e in (common.session_events(ws, here[0]) if here else [])
+             if e.get('ev') == 'approve' and approval.names(said, str(e.get('key') or e.get('subject') or ''))]
+    for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws):
+        if gate in opened or not (pattern.search(f'slot.py WS {name} {said}') or pattern.search(f'slots/{name} {said}')):
+            continue
+        # the hook also takes a yes that names the action and not the subject
+        words, mine = approval.action_words(gate), [e for e in lines if e.get('gate') == gate]
+        whys = [approval.line_problem(ws, e, words, words) for e in mine]
+        if None not in whys:
+            if whys and left_out is not None:
+                left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys))
+            return gate
+    return None
 
 
 def main(argv=None, use=None):
@@ -525,10 +535,11 @@ def main(argv=None, use=None):
         print(f'the {name} slot is not filled in: the team writes {rel} (contract: protocols/slots.md). Until then, ask the '
               'person to do this step and tell you the result', file=sys.stderr)
         return NOT_FILLED
-    gate = unapproved(ws, name, call, (approval.MERGE_GATE,) if use else ())
+    left_out = []
+    gate = unapproved(ws, name, call, (approval.MERGE_GATE,) if use else (), left_out)
     if gate:
         print(f'"{gate}" is a gated action and this session holds no recorded yes for it that names what this call names. '
-              'Type the command plainly so the gate can ask an approver, and run it again after their yes', file=sys.stderr)
+              'Type the command plainly so the gate can ask an approver, and run it again after their yes' + ''.join(left_out), file=sys.stderr)
         return 2
     why = not_agents(ws, name, call)
     if why:
