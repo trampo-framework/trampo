@@ -156,8 +156,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
   one gates needs a yes there too: start a new session in the second. A command that names or stands in more than 6 workspaces is refused: split it.
 - The checks read a path in a shell command by the file it leads to (new). That holds for control files, the ledger, the records under `.trampo/state/`,
-  skills, git's own files, the machine's config folder and gated commands. **Upgrade:** nothing to set. A script that
-  joins folder names with a doubled slash waits for the same yes as with one.
+  skills, git's own files, the machine's config folder and gated commands. **Upgrade:** Nothing to set.
 - After a person moves a workspace's folder, or removes the clone or worktree a session began in, the session goes on inside a workspace that stood
   before it, by that workspace's rules, and refuses its commands elsewhere (new). **Upgrade:** nothing to set. Elsewhere, start a new session.
 

@@ -145,17 +145,26 @@ class Honest(Case):
         self.assertEqual(said, self.bash('./deliver.sh refund-letter'))
         self.assertIsNone(self.bash('.//deliver.sh refund-letter', ('human', 'yes, send refund-letter')))
 
-    def test_many_changes_of_folder_are_read_in_time(self):
+    def grows_in_step(self, read, text, short):
+        def cost(n):
+            spent = []
+            for _ in range(2):
+                began = time.process_time()
+                read(text(n))
+                spent.append(time.process_time() - began)
+            return min(spent)
+        self.assertLess(cost(4 * short), 9 * cost(short) + 0.02, text(3)[:40])
+
+    def test_many_changes_of_folder_are_read_in_step_with_their_number(self):
+        def gate(text):
+            hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': text}, 'cwd': str(self.ws.parent), 'session_id': 'c1'})
         for line in ('cd a && rm b; ', 'cd a//x && rm ./b/../c; ', f'cd {self.ws}//a && rm b//c; ', 'cd there && rm b; '):
-            began = time.monotonic()
-            hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': line * 2500}, 'cwd': str(self.ws.parent), 'session_id': 'c1'})
-            self.assertLess(time.monotonic() - began, 5, line)
+            self.grows_in_step(gate, lambda n: line * n, 625)
 
     def test_a_long_run_is_read_in_step_with_its_length(self):
-        for text in ('/' * 200000, 'a/../' * 60000, '../' * 60000, './' * 100000, 'a/' * 60000 + '../' * 60000, 'a' * 300000, '[a]' * 60000, 'a:' * 100000, ' '.join(f'/x{n}/y/z' for n in range(20000)), ' '.join(f'x{n}/y/z' for n in range(20000))):
-            began = time.monotonic()
-            hooks.one_spelling(text, str(self.ws))
-            self.assertLess(time.monotonic() - began, 1, text[:9])
+        for text in (lambda n: '/' * 3 * n, lambda n: 'a/../' * n, lambda n: '../' * n, lambda n: './' * 2 * n, lambda n: 'a/' * n + '../' * n, lambda n: 'a' * 5 * n,
+                     lambda n: '[a]' * n, lambda n: 'a:' * 2 * n, lambda n: ' '.join(f'/x{i}/y/z' for i in range(n // 3)), lambda n: ' '.join(f'x{i}/y/z' for i in range(n // 3))):
+            self.grows_in_step(lambda t: hooks.one_spelling(t, str(self.ws)), text, 15000)
 
 
 if __name__ == '__main__':

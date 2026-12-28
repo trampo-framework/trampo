@@ -514,8 +514,8 @@ put in a session record, in a checkout or above the workspace can add a refusal 
   `push-proof` or `card-check` is `block`. The checks at the end of a turn, the notes and a worker's marks go on without it.
 - **More than 5 folders with such a file** above one call, or more than 6 with those it names: the call is refused. Split the command, or name fewer
   of these folders in it. Leaving some out could leave out the real one.
-- **A git worktree of a workspace.** A session that goes on in one has its record open there. The workspace it began in still asks for its gated
-  commands by its own settings and approvers, and takes the session and the typed yes of the worktree. A reply through the ask slot counts only in the
+- **A git worktree of a workspace.** A session has its record open in one checkout of the workspace, the main one or a worktree. Each checkout still asks for its
+  gated commands by its own settings and approvers, and takes the session and the typed yes of the other, wherever the call runs. A reply through the ask slot counts only in the
   folder it was asked from.
 - **Stop checks, the QA note and the prompt count** go by the folders above the session's folder in the same way. The
   memory index said at the start comes from the nearest one.
