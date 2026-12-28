@@ -259,9 +259,16 @@ class TakenByGit(test_approval.Case):
 
     def test_no_answer_in_time_lets_it_through_and_leaves_the_other_checks_standing(self):
         many = ''.join(f'git clean -f a{n}; git reset --hard no-commit-{n}; ' for n in range(3000))
-        began = time.monotonic()
-        self.assertIn('constitution.md is a control file', self.bash(many + 'echo a > constitution.md'))
-        self.assertLess(time.monotonic() - began, 5)
+        asked, real = [], subprocess.run
+
+        def slow(cmd, *args, **kw):
+            if 'clean' in cmd or 'diff-index' in cmd:
+                asked.append(cmd)
+                time.sleep(.05)
+            return real(cmd, *args, **kw)
+        with mock.patch.object(hooks, 'TAKES_SECONDS', .5), mock.patch.object(hooks.subprocess, 'run', slow):
+            self.assertIn('constitution.md is a control file', self.bash(many + 'echo a > constitution.md'))
+        self.assertTrue(0 < len(asked) <= 20, len(asked))
         (self.ws / 'constitution.md').write_text('x')
         for odd in ("git clean -f $'a\\0b'", 'git -C "$X" stash', 'git', 'git restore -s', 'git reset --hard ' + 'a' * 300_000):
             with self.subTest(odd[:20]):
