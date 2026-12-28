@@ -27,6 +27,17 @@ repository.
    part, the seeded workspace and the leak scans succeeded. `scripts/test_times.json` holds the seconds of the slow classes and
    only balances the parts: a new test needs no entry. When one part takes much longer than the others, a maintainer saves the logs of
    a few runs with `gh run view <id> --log` and gives them to `scripts/test.py --learn`. A push to a branch runs the leak scans only.
+   **On a Mac, `scripts/test.py --linux` runs them in a Linux container**, about ten times faster, since starting a program costs
+   far less there. It needs docker. It tests the working tree as it stands, uncommitted and new files too, without network and
+   without rights over your files, and takes `--part` and file names as usual. It gets 2 cores and 2 GB; more with, for instance,
+   `--cpus 4 --memory 3g`. The first run builds an image from `scripts/linux.Dockerfile`. It prints the machine's load, since
+   tests with a time limit can fail on a busy one: a run on a quiet machine then decides.
+   A green run there doesn't show what only a Mac has: file names that ignore letter case, Apple's git, its `bash`, `zsh` and `ps`,
+   and the delay when a security program checks each new file. Python 3.10 and 3.11 are missing there too. So run these on
+   the Mac itself, with both Pythons installed:
+   `scripts/test.py test_approval test_one_workspace test_prepush test_sync test_shellagrees test_slots test_python_version test_compiled test_answer_in_time test_gate_time test_gate_isolation`
+   Two things no suite covers: `/usr/bin/git`, Apple's forwarder, which the tests go around to save time, and `sandbox-exec`. Try a change that
+   touches them by hand.
    One suite, `test_prose_check.py`, fails on a comment block or docstring over one line in a script, each 120 characters
    counted as a line: delete it, rename the code, or move the fact to `docs/`. A module docstring the script prints with
    `__doc__` is usage text and is not counted. A test file holds no other docstring and no comment: let the name of the
