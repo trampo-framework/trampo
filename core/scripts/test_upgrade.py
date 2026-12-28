@@ -104,6 +104,7 @@ class Case(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
+        (self.ws / '.gitignore').write_text((SEEDS / '.gitignore').read_text())
         self.pin('0.13.1')
         for _, steps in upgrade.releases():
             for step in steps:

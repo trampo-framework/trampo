@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
 ### Added
 
 - A part `mode-coordinator` with the skill `/trampo:coordinator` (new, issue #398): one list of every session of the workspace
