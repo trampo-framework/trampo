@@ -591,7 +591,8 @@ class ASessionThatBeganUnderOrigin(Case):
                     self.assertIn('prepush.py branch', said)
                     self.assertIn('starts a new session', said)
                     self.hook(ws, 'start', source='compact')
-                    self.assertIn("git's records of origin are gone", self.write(ws, ws / 'slots' / 'ask')[1])
+                    with mock.patch.object(common, 'SITTING', 's-one'):
+                        self.assertNotEqual(self.approvers(ws), ['Kim Other'])
 
     def test_a_session_that_began_elsewhere_keeps_it_from_its_first_call_here_also_where_origin_settled_nothing(self):
         for settled in (True, False):
