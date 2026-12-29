@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,15 +16,19 @@ import common
 import event
 import shellread
 
-FOLDER, TIES, SINCE, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 'ties', 'window-yes-since', 24 * 3600, 4096, 600
-MOST_FILES, MOST_READ, LOOK_SECONDS = 16 * 2 ** 20, 64 * 2 ** 20, 2.0
+FOLDER, TIES, SINCE, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 'window-ties', 'window-yes-since', 24 * 3600, 4096, 600
+MOST_FILES, MOST_READ, PIECE, LOOK_SECONDS = 16 * 2 ** 20, 256 * 2 ** 20, 4 * 2 ** 20, 2.0
 TYPED = ('typed', 'queued')
-STAMP = re.compile(rb'"timestamp": ?"([^"]{1,40})"')
-SHAPE = re.compile(r'yes, .+\. asked by session [\w-]{1,8}, code ([0-9a-f]{8})', re.I)
+ONE = r'yes, (?:(?!asked by session).)+\. asked by session [\w-]{1,8}, code [0-9a-f]{8}(?![\w-])'
+WHOLE = re.compile(rf'{ONE}\.?(?: {ONE}\.?)*')
+# its words, or a code whole or damaged: a word of 8 such signs, or of 6 to 10 with a digit and a letter among them
+LOOKS = re.compile(r'\basked by session\b|\bcode\W{1,3}(?=\w*\d)[0-9a-f]\w*'
+                   r'|(?<![\w-])(?:[0-9a-f]{8}|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{6,10})(?![\w-])')
+TAKEN_BACK = re.compile(rf'\b(?:{approval.TAKE}|scratch|undo|forget|ignore|(?:take|took) (?:it|that|this) back)\b', re.I)
 # the call as the runtime gave it, since the gate reads one call in several forms
 CALL = {}
 SAID = ('\nOr an approver types the line below in any window of this workspace on this machine, alone in a message, within 24 hours. It opens this one '
-        'call once. If a window does not take it, type it in the window that asks.\n')
+        'call once. If that opens nothing, they type a yes in the window that asks.\n')
 FOREIGN = 'it points to a message typed in another session, and no hook wrote down that it answers this one'
 USED = 'that yes from another window opened its one call at this same moment, so this call asks again'
 
@@ -32,14 +37,23 @@ def on(cfg):
     return str(cfg.get('window_yes', '')).strip().lower() == 'on'
 
 
-def plain(line):
-    return ' '.join(str(line).split()).casefold()
+def plain(text):
+    return ' '.join(unicodedata.normalize('NFKC', str(text)).translate(approval.LEVEL).split()).casefold()
 
 
 def lines_of(text):
     # one other word in the message, and it may be a paste or a question
-    said = [plain(line) for line in str(text).split('\n') if line.strip()]
-    return said if said and all(map(SHAPE.fullmatch, said)) else []
+    said = plain(text)
+    return re.findall(ONE, said) if WHOLE.fullmatch(said) else []
+
+
+def looks(text, key=''):
+    return bool(LOOKS.search(plain(text).replace(plain(key), ' ') if key else plain(text)))
+
+
+def says_no(text):
+    said = str(text).translate(approval.LEVEL)
+    return not lines_of(text) and bool(approval.NO.search(said) or TAKEN_BACK.search(said))
 
 
 def line_for(gate, key, head, session, code):
@@ -54,18 +68,51 @@ def folder():
     return common.config_dir() / FOLDER
 
 
-def tie_file(e, sid):
+def tie_name(e, sid):
     # which ledger a yes was written into, since a session that goes on with an open ledger leaves no line of its own there
     told = [e.get(k) for k in ('sitting', 'asker', 'code', 'gate', 'key', 'msg_sha', 'msg_at')] if e.get('code') else [e.get('sitting')]
-    return folder() / TIES / approval.sha(json.dumps([*told, sid]))[:32]
+    return approval.sha(json.dumps([*told, sid]))[:32]
 
 
-def tie(ws, sid, line):
-    since = common.proof_dir(ws) / SINCE
-    if line.get('via') != 'typed' or not (line.get('code') or os.path.lexists(since)):
+def tie(ws, sid, line, calls=()):
+    if line.get('via') != 'typed' or not (line.get('code') or os.path.lexists(common.proof_dir(ws) / SINCE)):
         return True
-    f = tie_file(line, sid)
-    return os.path.lexists(f) or common.write_record(f, sid)
+    f = common.proof_dir(ws) / TIES / tie_name(line, sid)
+    uses = [f.with_name(f'{f.name}.{digest}.{n}') for n, digest in enumerate(slot_act(ws, call) for call in calls) if digest] if line.get('code') else []
+    return all(os.path.lexists(each) or common.write_record(each, sid) for each in (*uses, f))
+
+
+def tied(ws, e, sid):
+    # not in the config folder, since whoever starts a command can name another one
+    return any(os.path.lexists(common.proof_dir(top) / TIES / tie_name(e, sid)) for top in (ws, *approval.checkouts(str(ws))))
+
+
+def slot_act(ws, call):
+    left, seen = MOST_FILES, []
+    try:
+        for word in call:
+            f = os.path.join(ws, word)
+            if '\0' not in word and os.path.isfile(f):
+                with common.open_plain(f) as fh:
+                    held = fh.read(left + 1)
+                left -= len(held)
+                if left < 0:
+                    return None
+                seen.append(approval.hashlib.sha256(held).hexdigest())
+    except OSError:
+        return None
+    return approval.sha(json.dumps([list(call), seen]))[:32]
+
+
+def slot_problem(ws, e, call):
+    # each slot call of the opened command takes one use, and of two at one moment only one removes the file
+    digest = slot_act(ws, call)
+    for f in sorted((common.proof_dir(ws) / TIES).glob(f"{tie_name(e, str(e.get('sid')))}.{digest}.*")) if digest else []:
+        with contextlib.suppress(OSError):
+            f.unlink()
+            return None
+    return ('a line with a code opens the one call it was printed for, and this is another one, a second one, or one whose arguments '
+            'the command did not write out')
 
 
 def begin(ws):
@@ -74,16 +121,20 @@ def begin(ws):
         common.write_record(since, datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
 
 
+def line_of(e):
+    return line_for(e.get('gate'), str(e.get('key') or ''), e.get('head'), e.get('asker'), e['code']) if e.get('code') else None
+
+
 def problem(ws, e, text, at):
     # why a line cites a message that was not typed for its own session, or None
     sid = str(e.get('sid') or '')
     if e.get('code') or e.get('asker'):
-        line = line_for(e.get('gate'), str(e.get('key') or ''), e.get('head'), e.get('asker'), e.get('code'))
-        return None if line and plain(line) in lines_of(text) and os.path.lexists(tie_file(e, sid)) else FOREIGN
+        line = line_of(e)
+        return None if line and plain(line) in lines_of(text) and tied(ws, e, sid) else FOREIGN
     since = common.proof_dir(ws) / SINCE
     if not os.path.lexists(since) or not 0 < approval.when({'at': common.read_record(since)}) < at or not on(approval.approved_config(ws)):
         return None
-    if os.path.lexists(tie_file(e, sid)):
+    if tied(ws, e, sid):
         return None
     mine = {x.get('sitting') for x in common.session_events(ws, sid, (b'"sitting"',)) if x.get('ev') in ('start', 'end')}
     return FOREIGN if any(mine) and e.get('sitting') not in mine else None
@@ -119,8 +170,16 @@ def of_a_person(ws, data):
     import reader
     import run
     name = re.sub(r'[^\w-]', '', str(data.get('session_id') or ''))
-    return bool(name) and not (any(os.environ.get(v) for v in (run.WORKER_ENV, agent.AGENT_ENV, reader.ENV)) or common.unread_bindings()
-                               or common.bound_workspace(data.get('cwd') or os.getcwd()) or a_workers(ws, name) or agent.acting(ws))
+    return bool(name) and not (any(os.environ.get(v) for v in (run.WORKER_ENV, agent.AGENT_ENV, reader.ENV))
+                               or bound(ws, data.get('cwd') or os.getcwd()) or a_workers(ws, name) or agent.acting(ws))
+
+
+def bound(ws, cwd):
+    # a binding that can't be read counts when it is of a folder above, or when its text names this workspace
+    here = Path(os.path.realpath(cwd))
+    names = {common.binding_name(d) for d in (here, *here.parents)}
+    return bool(common.bound_workspace(cwd)) or any(f.name in names or any(str(top) in (common.read_record(f) or '') for top in {ws, os.path.realpath(ws)})
+                                                    for f in common.unread_bindings())
 
 
 def a_workers(ws, session):
@@ -136,7 +195,8 @@ class Ask:
         self.act = None if self.barred else act_of(CALL or data, head)
         self.places = {ws: common.checkout_of(ws)}
         self.name = approval.sha(json.dumps([self.places[ws], self.session, gate, self.key.casefold()]))[:32]
-        self.root, self.action, self.lost = Path(os.path.realpath(str(data.get('transcript_path') or ''))).parent.parent, action, False
+        self.root, self.action, self.lost = Path(os.path.realpath(str(data.get('transcript_path') or ''))).parent.parent, action, ''
+        self.notes, self.until, self.taken = [], 0, []
 
     def standing(self):
         # newest first; one from a clock that was set back since is over too
@@ -160,59 +220,100 @@ class Ask:
     def answers(self, t, held):
         return bool(held) and held['at'] < t['sent'] and plain(held['line']) in lines_of(t['text'])
 
+    def yes(self, t, held):
+        return {**t, 'code': held['code'], 'line': held['line']}
+
     def own(self, said):
-        # a line in the asking window opens its own ask only, and any other text there is read as before
-        for t in said:
-            if not lines_of(t['text']):
+        # what looks like a coded line opens its own ask or nothing, and any other text here is read as before
+        typed, held = None, self.held()
+        for n, t in enumerate(said, 1):
+            if self.answers(t, held):
+                typed = t
+                yield self.yes(t, held)
+            elif not looks(t['text'], self.key):
+                if typed and says_no(t['text']):
+                    self.taken.append(self.no(t, typed))
                 yield t
-            elif self.answers(t, held := self.held()):
-                yield {**t, 'code': held['code']}
+            elif n == len(said):
+                self.notes.append('The last message here holds a code or the words of a printed line, but it is not the line of this ask alone, so it opens nothing.')
+
+    def no(self, t, typed=None):
+        return {**t, 'at': max(t['at'], typed['sent'] if typed else 0) if t['at'] else float('inf'), 'yes': False, 'via': 'typed'}
 
     def beside(self, said, me):
         # the latest word decides, wherever it was typed: a tie or a missing time closes
-        asked, held = self.standing(), self.held()
+        asked = self.standing()
         if not asked:
             return said
-        others = [t for w in self.windows(min(a['at'] for a in asked)) for t in self.words(*w, held, me)]
+        others = [*self.taken, *(t for w in self.windows() for t in self.words(*w, min(a['at'] for a in asked), self.held(), me))]
         refused = [t for t in (*said, *others) if not t['yes']]
+        if self.lost:
+            self.notes.append(f'Session {self.lost} of this workspace could not be read to its end and may hold a no, so a line typed in another window '
+                              'opens nothing now. A yes typed in the window that asks still counts.')
         opens = [t for t in others if t['yes'] and not self.lost and all(n['at'] < t['sent'] for n in refused)]
-        return [*said, *opens, *(t for t in others if not t['yes'])]
+        return [*said, *opens, *({**t, 'who': me} for t in others if not t['yes'])]
 
-    def windows(self, since):
-        # (session, the rows it typed since then, its file), newest first; one that can't be read is left out alone
-        found, until = [], time.monotonic() + LOOK_SECONDS
-        with contextlib.suppress(OSError):
+    def windows(self):
+        # newest first; a file that did not change since the ask holds no word on it
+        found, self.until, since = [], time.monotonic() + LOOK_SECONDS, min(a['at'] for a in self.standing())
+        with contextlib.suppress(FileNotFoundError):
             for pin in (common.config_dir() / 'pinned').iterdir():
                 f = Path(common.read_record(pin) or '')
-                with contextlib.suppress(OSError):
-                    if pin.name != self.session and f.name == f'{pin.name}.jsonl' and f.stat().st_mtime >= since:
-                        found.append((f.stat().st_mtime, pin.name, f))
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    st = f.lstat()
+                    if pin.name != self.session and f.name == f'{pin.name}.jsonl' and max(st.st_mtime, st.st_ctime) >= since:
+                        found.append((st.st_mtime, pin.name, f))
         for _, session, f in sorted(found, reverse=True):
-            if time.monotonic() >= until:
-                # an unread window may hold a no
-                self.lost = True
-                return
-            with contextlib.suppress(OSError):
-                if f.is_symlink() or f.parent.is_symlink() or Path(os.path.realpath(f)).parent.parent != self.root:
+            rows = []
+            try:
+                if f.is_symlink() or f.parent.is_symlink():
+                    raise OSError('it is a link')
+                if Path(os.path.realpath(f)).parent.parent != self.root:
                     continue
-                rows = typed_since(f, since, until)
-                if rows and any(self.same(w) for w in ran_in(session, rows[-1])):
-                    yield session, rows, f
+                typed_rows(f, self.until, rows)
+            except OSError:
+                if self.concerns(session, f, rows):
+                    self.lost = self.lost or session[:8]
+                continue
+            if rows and any(self.same(w) for w in ran_in(session, rows[-1])):
+                yield session, rows, f
 
-    def words(self, session, rows, f, held, me):
+    def concerns(self, session, f, rows):
+        # a window of another workspace may be unreadable, and this one goes on
+        folders = {d.name for top in approval.checkouts(str(self.ws)) for d in approval.project_dirs(top, self.root)}
+        return f.parent.name in folders or any(self.same(w) for w in ran_in(session, rows[-1] if rows else {}))
+
+    def words(self, session, rows, f, since, held, me):
+        typed = None
         for row in rows:
+            if time.monotonic() >= self.until:
+                self.lost = self.lost or session[:8]
+                return
             for t in approval.said_by_person(json.dumps(row)):
-                read = approval.read_yes(self.ws, t['text'], self.key, (self.key,) if t['midturn'] else (), self.action)
-                if read == 'no':
-                    yield {**t, 'at': t['at'] or float('inf'), 'yes': False, 'who': me, 'via': 'typed'}
-                elif read == 'yes' and self.answers(t, held) and t['sitting'] == session \
-                        and by_hand(row) and self.a_persons(session, row, me) and self.only_file(f):
-                    yield {**t, 'yes': True, 'who': me, 'via': 'typed', 'code': held['code']}
+                if self.answers(t, held):
+                    why = self.unfit(session, row, t, f, me)
+                    if why:
+                        self.notes.append(f'The line of this ask stands in session {session[:8]}, but {why}, so it opens nothing.')
+                    else:
+                        typed = t
+                        yield {**self.yes(t, held), 'yes': True, 'who': me, 'via': 'typed'}
+                elif typed and says_no(t['text']):
+                    yield self.no(t, typed)
+                elif not 0 < t['at'] < since and not lines_of(t['text']):
+                    if approval.read_yes(self.ws, t['text'], self.key, (self.key,) if t['midturn'] else (), self.action) == 'no':
+                        yield self.no(t)
+                    elif looks(t['text'], self.key) and (held and held['code'] in plain(t['text']) or approval.names(plain(t['text']), plain(self.key))):
+                        self.notes.append(f'A message in session {session[:8]} looks like the line of this ask, but it is not that line alone and whole, so it opens nothing.')
 
-    def a_persons(self, session, row, me):
+    def unfit(self, session, row, t, f, me):
         here = [w for w in ran_in(session, row) if self.same(w)]
-        return bool(here) and common.same(typing(here[0]), me) and not any(a_workers(w, session) for w in {self.ws, *here}) \
-            and not common.bound_workspace(str(row.get('cwd') or '/'))
+        if t['sitting'] != session or not self.only_file(f):
+            return 'that conversation is not the one the runtime keeps for it'
+        if not by_hand(row):
+            return 'the runtime does not say that it was typed'
+        if not here or any(a_workers(w, session) for w in {self.ws, *here}) or bound(self.ws, str(row.get('cwd') or '/')):
+            return "that window is a worker's or of another workspace"
+        return None if common.same(typing(here[0]), me) else 'another person is at the keyboard there'
 
     def only_file(self, f):
         with os.scandir(self.root) as folders:
@@ -227,19 +328,20 @@ class Ask:
             return False
 
     def printed(self):
+        notes = ''.join(f'\n{note}' for note in dict.fromkeys(self.notes))
         if self.barred:
-            return ''
+            return notes
         end_old()
         held = self.held()
         for f in folder().glob(f'{self.name}.*'):
             if not held or f != held['file']:
                 f.unlink(missing_ok=True)
         if held:
-            return SAID + held['line']
+            return notes + SAID + held['line']
         code = secrets.token_hex(4)
         line = self.act and line_for(self.gate, self.key, self.head, self.session, code)
         kept = line and common.write_record(folder() / f'{self.name}.{code}', json.dumps({'at': time.time(), 'act': self.act, 'line': line}))
-        return SAID + line if kept else ''
+        return notes + (SAID + line if kept else '')
 
 
 def end_old():
@@ -268,16 +370,32 @@ def by_hand(row):
         and all(e.get('turnOrigin') in (None, 'human') for e in (row, queued or {}))
 
 
-def typed_since(f, since, until):
-    rows, moment = [], datetime.fromtimestamp(since, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z').encode()
-    for raw in common.lines_back(f, MOST_READ):
-        if time.monotonic() >= until:
-            raise OSError('there was no time to read it')
-        stamps = STAMP.findall(raw)
-        if stamps and max(stamps) < moment:
-            break
-        if b'"human"' in raw and (b'"user"' in raw or b'"queued_command"' in raw):
-            with contextlib.suppress(ValueError, RecursionError):
-                row = json.loads(raw)
-                rows += [row] if isinstance(row, dict) else []
-    return rows[::-1]
+def typed_rows(f, until, rows):
+    # to the end, whatever the times in it say, or an error: a word further on may be a no
+    with common.open_plain(f) as fh:
+        if os.fstat(fh.fileno()).st_size > MOST_READ:
+            raise OSError('it is too large')
+        rest = b''
+        while True:
+            if time.monotonic() >= until:
+                raise OSError('there was no time to read it')
+            piece = fh.read(PIECE)
+            held = rest + piece
+            cut = held.rfind(b'\n') + 1 if piece else len(held)
+            rows += typed_in(held[:cut])
+            rest = held[cut:]
+            if not piece:
+                return
+
+
+def typed_in(raw):
+    at = raw.find(b'"human"')
+    while at >= 0:
+        end = raw.find(b'\n', at)
+        end = len(raw) if end < 0 else end
+        line = raw[raw.rfind(b'\n', 0, at) + 1:end]
+        with contextlib.suppress(ValueError, RecursionError):
+            row = json.loads(line)
+            if isinstance(row, dict):
+                yield row
+        at = raw.find(b'"human"', end)

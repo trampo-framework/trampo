@@ -266,28 +266,31 @@ machine's config folder: the line, the time and a hash of the call. The hash cov
 plain file the command names. A session's file tool and the plain commands that write or remove are refused there, as for `sittings/`. When the named files hold more than
 16 MB together, or one can't be read, no line is printed. A file behind a pattern, a variable or a folder's name isn't looked at, so a change in it goes unseen.
 
-**What opens the call.** A message that is made of such lines and nothing else, letter for letter apart from case and spaces. A quotation mark, a question or any other word in it, and it
-opens nothing. Two lines in one message answer two asks. All of this has to hold:
+**What opens the call.** A message that is made of such lines and nothing else. Case, spaces, a line break where the terminal wrapped it and a full stop at the end don't matter. With a quotation mark, a question or any other
+word in it, it opens nothing. Two lines in one message answer two asks. A message with the words of such a line, or with a code in it, whole or damaged, is never read as an ordinary yes, in any window: it opens the ask it
+fits, or nothing. When it looks like the line of this ask and doesn't count, the next refusal says why and prints the line again. All of this has to hold:
 
 - The runtime marks the message as a person's (`origin` human, `promptSource` typed or queued). Another source, or none, opens nothing across windows. The rules for a yes in
   the asking session hold for its words too.
 - It was typed after the refusal and within 24 hours of it, in a session that ran in this workspace. Another checkout of the workspace's repository counts, a clone or another workspace doesn't.
 - That window has the same person at the keyboard as the session that asks, by the git user name of its checkout. On a shared folder that is the name in the machine's `user` file, never one set in `TRAMPO_USER`.
 - Its conversation is a plain file that the runtime named to the hooks, in the runtime's folder, and no other project folder holds one of the same name.
-- Neither side is a worker or an unattended agent. A worker's refusal prints no line.
+- Neither side is a worker or an unattended agent. A worker's refusal prints no line. A binding file that can't be read bars a window when it is for that window's folder or one above it, or names this workspace.
 - The call is the same as the refused one. Another command, option or file content asks again with a new line, and the old one opens nothing.
 
-It opens that call once. The same call a second time asks again, and so does a merge that the code host refused. A line opens no other session's ask and not the action of the window it was typed in.
-Typed in the asking window, the line opens its call once too. Any other yes there counts as it does without the setting.
+The gate lets that call through once. The same call a second time asks again, and so does a merge that the code host refused. A gated slot call that the command writes out may run once, with the same arguments and file contents.
+One that a script makes, or whose arguments come from a variable, needs a yes typed in the session itself. A line opens no other session's ask and not the action of the window it was typed in. Typed in the asking window, the
+line opens its call once too. Any other yes there counts as it does without the setting.
 
-**The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. A tie or a missing time closes it. A no that names nothing counts only in the
-session that asks, or typed while that window's assistant works. While no ask is open, no other window is read.
+**The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. After the line, any no in the window it was typed in
+closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the call has run. A tie or a missing time closes it. While no ask is open, no other window is read.
 
-**When another window can't be read,** the answer is the one without it: no permission, a pipe, a link, or more than 64 MB written there since the ask. A no in such a window isn't seen. When all windows together take more than 2 seconds,
-no yes from another window counts for that call.
+**When another window can't be read to its end,** no line from another window opens anything, since a no may stand there, and the refusal names that session. That holds for no permission, a pipe, a link, a file over 256 MB, and
+for the windows left when the reading has taken about 2 seconds. A yes typed in the session that asks still counts. A window whose file did not change since the ask isn't read, and neither is one whose file is gone.
 
 **The record.** The `approve` line stands in the ledger of the session that asked, with that session as `asker` and the other as `sitting`. Whoever reads it later holds it to the same line, and to a record that the hook
-wrote beside the asks (`open-asks/ties/`). With the setting on, a line written by hand that cites a yes from another session counts for nothing, when the message is younger than the first call with the setting on.
+wrote in the workspace (`.trampo/state/proof/window-ties/`), so another config folder set on a command changes nothing. With the setting on, a line written by hand that cites a yes from another session counts for nothing, when
+the message is younger than the first call with the setting on.
 
 **Who can approve this way.** A line sent through the runtime's remote control counts like one typed on the computer, and the two can't be told apart. So whoever holds the person's unlocked phone, or can use their account, can approve.
 A message from the phone while that window's assistant works was looked at and counts. One sent to an idle window was not measured: if the runtime marks it otherwise, it is refused, and the person types the line in the window that asks.

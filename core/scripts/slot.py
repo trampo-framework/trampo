@@ -468,6 +468,7 @@ def unapproved(ws, name, call, opened=(), left_out=None):
     import event
     import hooks
     import prepush
+    import window
     if not any(os.environ.get(v) for v in prepush.SESSION_MARKS) or hooks.hook_mode(ws, 'gate') != 'block':
         return None
     said = ' '.join(call)
@@ -479,8 +480,13 @@ def unapproved(ws, name, call, opened=(), left_out=None):
             continue
         # the hook also takes a yes that names the action and not the subject
         words, mine = approval.action_words(gate), [e for e in lines if e.get('gate') == gate]
-        whys = [approval.line_problem(ws, e, words, words) for e in mine]
-        if None not in whys:
+        # one from another window is used up here, so any other comes first
+        whys = []
+        for e in sorted(mine, key=lambda e: bool(e.get('code'))):
+            whys.append(approval.line_problem(ws, e, words, words) or e.get('code') and window.slot_problem(ws, e, [name, *call]))
+            if not whys[-1]:
+                break
+        if not whys or whys[-1]:
             if whys and left_out is not None:
                 left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys))
             return gate

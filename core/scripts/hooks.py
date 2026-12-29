@@ -390,9 +390,16 @@ def approve(ws, sid, line):
     try:
         common.append(ws, sid, {'ev': 'approve', **line})
         binding.keep_first(ws, line)
-        return None if window.tie(ws, sid, line) else UNRECORDED + 'its record in the machine\'s config folder could not be written'
+        return None if window.tie(ws, sid, line, slots_opened(line)) else UNRECORDED + 'the hook could not keep its own record of it'
     except (OSError, SystemExit) as e:
         return UNRECORDED + shown(getattr(e, 'strerror', None) or e, 500)
+
+
+def slots_opened(line):
+    # the slot runner sees the arguments and not the command, so it is told which calls the line opened
+    cmd = shell_text(str(window.CALL.get('tool_name') or ''), window.CALL.get('tool_input') or {}) if line.get('code') else None
+    found = [slot_call(words) for _, words in shellread.calls(cmd)] if cmd else []
+    return [[w for w in call[2:] if w != '--rows'] for call in found if call]
 
 
 def record(ws, session, **fields):

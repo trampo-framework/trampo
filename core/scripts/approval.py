@@ -577,14 +577,23 @@ def proof_of(said):
     return {'via': said['via'], **{k: said[k] for k in ('sitting', 'code') if said.get('code')}, **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
 
 
+def read_as(said):
+    # a line with a code may have been wrapped by the terminal
+    return str(said.get('line') or said['text'])
+
+
 def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None, windows=None):
     # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
-    approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
-    me = common.identity(ws)
+    import window
+    cfg = cfg if cfg is not None else approved_config(ws)
+    approvers = listed(cfg, 'approvers')
+    me, heard = common.identity(ws), said_by_person(transcript)
+    if windows or window.on(cfg):
+        heard = list(windows.own(heard)) if windows else [t for t in heard if not window.looks(t['text'], key)]
     mine = any(same(me, a) for a in approvers)
-    read = [(t, read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
-            for t in (windows.own(said_by_person(transcript)) if windows else said_by_person(transcript))]
-    unnamed = [t for t, v in read if t['midturn'] and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
+    read = [(t, 'yes' if t.get('code') else read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
+            for t in heard]
+    unnamed = [t for t, v in read if t['midturn'] and not t.get('code') and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
     read = [(t, v) for t, v in read if t not in unnamed]
     said = [{**t, 'yes': v == 'yes', 'who': me or 'the person here', 'via': 'typed'} for t, v in read if v]
     # an untimed typed line cannot be placed against a bridge reply, so it is placed where it fails closed
@@ -609,11 +618,11 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     last = latest(said)
     if last and last['yes'] and not why:
         # every yes since the last no still stands, so one used up hides no older one
-        why = fits(proof_of(last), str(last['text']))
+        why = fits(proof_of(last), read_as(last))
         standing = sorted((t for t in said if t['yes'] and latest([t, *(n for n in said if not n['yes'])]) is t), key=lambda t: -t['at']) if why else ()
-        last, why = next(((t, None) for t in standing if not fits(proof_of(t), str(t['text']))), (last, why))
+        last, why = next(((t, None) for t in standing if not fits(proof_of(t), read_as(t))), (last, why))
     if last and last['yes'] and not why and accept:
-        why = accept(str(last['text']))
+        why = accept(read_as(last))
     if last and last['yes'] and not why:
         proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at', 'sitting', 'code')}
         return None, last['who'], last['via'], last.get('ref'), proof
@@ -933,11 +942,12 @@ def line_problem(ws, e, also=(), action=()):
         for f in found:
             try:
                 said = [t for t in typed_at(f, str(e.get('msg_at') or '')) if sha(t['text']) == e.get('msg_sha')
-                        and read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes']
+                        and (e.get('code') or read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes')]
                 import binding
                 import window
                 for t in said:
-                    why = (window.problem(ws, e, t['text'], t['at']) or binding.borrowed(ws, e, t['text'], t['at'])) if names_head(t['text'], e) else OTHER_COMMIT
+                    text = window.line_of(e) or t['text']
+                    why = (window.problem(ws, e, t['text'], t['at']) or binding.borrowed(ws, e, text, t['at'])) if names_head(text, e) else OTHER_COMMIT
                     if not why:
                         return None
             except OSError:
