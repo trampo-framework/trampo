@@ -305,7 +305,7 @@ One that a script makes, or whose arguments come from a variable, needs a yes ty
 line opens its call once too. Any other yes there counts as it does without the setting.
 
 **The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. After the line, any no in the window it was typed in
-or in the one that asks closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the call has run. So does a no that names the code, in any window. A tie or a missing time closes it. While no ask is open, no other window is read.
+or in the one that asks closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the gate has let the call through. From then until a merge or a gated slot call has run, only a no that names the subject stops it, as for any yes on record. So does a no that names the code, in any window. A tie or a missing time closes it. While no ask is open, no other window is read.
 
 **When another window can't be read to its end,** no line from another window opens anything, since a no may stand there, and the refusal names that session. That holds for no permission, a pipe, a link, a single row over 32 MB, a
 record in `pinned/` that names no conversation, and for the windows left when the reading has taken about 2 seconds. When the list of windows itself can't be read, the refusal says that. A yes typed in the session that asks still counts.
