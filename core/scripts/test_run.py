@@ -53,7 +53,7 @@ BRIEF = '# Brief: W-1\n\n## Goal\nAdd the export.\n\n## Done when\nThe suite pas
         '## Rails\nYou cannot ask.\n\n## Park\nSay what is missing.\n\n## Report\nsessions/W-1/report.md\n'
 
 
-GOAL_CHARS = 1435
+GOAL_CHARS = 1585
 
 
 class Case(unittest.TestCase):
@@ -4722,6 +4722,23 @@ class Fence(DispatchWorld):
         for path in sorted((str(Path(self.tmp.name).resolve()), str(self.tmp.name)), key=len, reverse=True):
             goal = goal.replace(path, '')
         self.assertLessEqual(len(goal), GOAL_CHARS)
+
+    def test_the_goal_keeps_the_rule_on_refusals_apart_from_the_condition_and_a_past_breach_does_not_hold_it_open(self):
+        for sender in ('/tmp/socks/42.sock', ''):
+            with self.subTest(sender=sender), mock.patch.dict(os.environ, {'CLAUDE_CODE_MESSAGING_SOCKET': sender}):
+                self.tearDown()
+                self.setUp()
+                self.ready()
+                self.go()
+                goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
+                self.assertEqual((goal.count('Done when its'), goal.count(run.AFTER_REFUSAL)), (1, 1))
+                before, _, rest = goal.partition('Done when its')
+                condition, mark, rules = rest.partition('Rules for the work, no part of that condition: ')
+                self.assertTrue(mark, goal)
+                self.assertTrue(rules.startswith(run.AFTER_REFUSAL), rules)
+                self.assertTrue(condition.endswith("A past breach of a rule, written in the record and put to the controller, doesn't keep this goal open. "), condition)
+                for word in ('Never', 'refusal'):
+                    self.assertNotIn(word, before + condition)
 
     def test_a_worker_that_follows_no_message_is_not_told_that_it_may_wait_for_one(self):
         self.ready()
