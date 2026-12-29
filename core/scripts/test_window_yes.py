@@ -167,6 +167,14 @@ class WhoIsAsked(Case):
         self.say(A, line)
         self.opens()
 
+    def test_02b_the_refusal_says_to_send_the_line_without_a_mark_or_quotes_since_neither_opens(self):
+        line = self.line()
+        for text in ('! ' + line, '!' + line, f"'{line}'", f'"{line}"'):
+            self.say(A, text)
+            self.assertIn('alone in a message, with no ! in front and no quotes, within 24 hours', self.closed(note=text))
+        self.say(A, line)
+        self.opens()
+
     def test_03_of_a_yes_and_a_no_in_two_windows_the_later_one_counts(self):
         self.window(C, 'coordinator', kind='adhoc')
         line = self.line()
