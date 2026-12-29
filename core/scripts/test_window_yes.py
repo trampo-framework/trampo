@@ -1157,6 +1157,55 @@ class ReviewTwo(Case):
         old.write_text('{}\n{}\n')
         self.assertIn(f'Session {NEW[:8]} of this workspace could not be read', self.closed())
 
+    def test_a_session_of_another_runtime_that_goes_on_in_a_new_file_closes_the_others(self):
+        other = self.top / 'other-runtime'
+        other.mkdir()
+        first, second = other / f'1_{NEW}.jsonl', other / f'2_{NEW}.jsonl'
+        first.write_text('{}\n')
+        self.places[NEW] = self.ws
+        self.hook('touch', {'session_id': NEW, 'transcript_path': str(first), 'cwd': str(self.ws), 'prompt': 'hello', 'prompt_id': 'p-1'})
+        time.sleep(0.05)
+        self.say(A, self.line())
+        self.opens()
+        self.say(A, self.line())
+        second.write_text(json.dumps(self.person(NEW, 'No, do not send refund-letter')) + '\n')
+        self.hook('touch', {'session_id': NEW, 'transcript_path': str(second), 'cwd': str(self.ws), 'prompt': 'No, do not send refund-letter', 'prompt_id': 'p-2'})
+        self.assertIn(f'Session {NEW[:8]} of this workspace could not be read', self.closed())
+
+    def behind_a_link(self, sid, link):
+        target = self.top / 'target.jsonl'
+        target.write_text('{}\n')
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        (common.config_dir() / 'pinned' / sid).write_text(str(link))
+        time.sleep(0.05)
+        self.say(A, self.line())
+        self.opens()
+        self.say(A, self.line())
+        target.write_text(json.dumps(self.person(sid, 'No, do not send refund-letter')) + '\n')
+        self.assertIn(f'Session {sid[:8]} of this workspace could not be read', self.closed())
+
+    def test_a_conversation_behind_an_old_link_closes_the_others_when_it_changed_since_the_ask(self):
+        self.window(C, 'desk', kind='adhoc')
+        self.behind_a_link(C, self.file(C))
+
+    def test_one_of_another_runtime_behind_an_old_link_does_too(self):
+        self.places[NEW] = self.ws
+        (self.top / 'other-runtime').mkdir()
+        self.behind_a_link(NEW, self.top / f'other-runtime/1_{NEW}.jsonl')
+
+    def test_what_is_no_plain_file_closes_the_others_however_old(self):
+        other, pins = self.top / 'other-runtime', common.config_dir() / 'pinned'
+        other.mkdir()
+        for n, make in enumerate((os.mkdir, os.mkfifo)):
+            path = other / f'{n}_{NEW}.jsonl'
+            make(path)
+            (pins / NEW).write_text(str(path))
+            time.sleep(0.05)
+            with self.subTest(n):
+                self.say(A, self.line())
+                self.assertIn(f'Session {NEW[:8]} of this workspace could not be read', self.closed())
+
     def test_a_large_window_is_read_and_one_with_an_endless_row_is_not(self):
         line = self.line()
         with open(self.file(A), 'ab') as f:
