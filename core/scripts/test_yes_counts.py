@@ -532,5 +532,93 @@ class Readers(Case):
         self.assertLess(parsed.call_count, 10)
 
 
+
+class LaterNo(Case):
+    NO = 'No, do not validate R-1.'
+
+    def heard(self, *said, first=SAY):
+        rows = [person(text=text, stamp=f'2026-01-05T09:{n:02d}:00.000Z') for n, text in enumerate((first, *said))]
+        return testenv.sitting(self.ws, 'c1', *rows)
+
+    def test_a_no_on_the_subject_after_the_yes_closes_it(self):
+        self.yes()
+        self.assertTrue(self.counts())
+        for said in ((self.NO,), ('thanks', self.NO, 'and the price list'), ('Stop R-1', 'go on with R-2'), ('Cancel R-1',)):
+            with self.subTest(said):
+                self.heard(*said)
+                self.refused('a later message', 'is a no')
+        self.heard(self.NO, 'Yes, R-2 is next')
+        self.refused('a later message')
+
+    def test_other_words_change_nothing(self):
+        self.yes()
+        for text in ('No, do not validate R-2.', 'No, do not validate R-10.', 'No, not R-1-old', 'thanks, R-1 looks fine', 'No', 'no rush with the price list'):
+            with self.subTest(text):
+                self.heard(text)
+                self.assertTrue(self.counts())
+
+    def test_a_no_from_before_the_yes_changes_nothing(self):
+        self.yes(lines=[person(text=self.NO, stamp='2026-01-05T08:00:00.000Z'), person()])
+        self.assertTrue(self.counts())
+
+    def test_a_no_with_no_time_or_typed_while_the_assistant_works_closes(self):
+        f = self.yes()
+        untimed = {**person(text=self.NO), 'timestamp': None}
+        queued = {'type': 'attachment', 'uuid': 'q-1', 'sessionId': 'c1', 'timestamp': '2026-01-05T09:05:00.000Z',
+                  'attachment': {'type': 'queued_command', 'prompt': self.NO, 'commandMode': 'prompt', 'origin': {'kind': 'human'}}}
+        for row in (untimed, queued):
+            testenv.transcript(f, person(), row)
+            self.refused('a later message')
+
+    def test_a_no_nobody_typed_changes_nothing(self):
+        f = self.yes()
+        testenv.transcript(f, person(), ('injected', self.NO), ('assistant', self.NO))
+        self.assertTrue(self.counts())
+
+    def test_a_no_in_the_same_sitting_continued_in_another_folder_closes(self):
+        self.yes()
+        other = testenv.project(self.top / 'code')
+        other.mkdir(parents=True)
+        testenv.transcript(other / 'c1.jsonl', person(text=self.NO, stamp='2026-01-05T09:05:00.000Z'))
+        self.refused('a later message')
+
+    def test_a_no_in_another_sitting_or_gone_with_its_conversation_is_not_seen(self):
+        f = self.yes()
+        testenv.sitting(self.ws, 'c2', person('c2', self.NO, '2026-01-05T09:05:00.000Z'))
+        self.assertTrue(self.counts())
+        self.heard(self.NO)
+        self.share()
+        f.unlink()
+        self.assertTrue(self.counts())
+
+    def test_a_reply_through_the_ask_slot_stays(self):
+        folder = common.state_dir(self.ws) / 'ask'
+        folder.mkdir(parents=True)
+        rows = [{'ev': 'ask', 'key': 'k1', 'subject': KEY, 'at': '2026-01-05T08:00:00Z'},
+                {'ev': 'answer', 'key': 'k1', 'id': 'r1', 'by': 'Robin Vale', 'text': 'yes', 'at': '2026-01-05T09:00:00Z'}]
+        (folder / 'a.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        self.plant(via='bridge', ref='r1')
+        self.heard(self.NO)
+        self.assertTrue(self.counts())
+
+    def test_a_close_without_qa(self):
+        said = 'Yes, close W-1 as done without QA.'
+        self.plant(gate=event.SKIP_GATE, key='W-1', msg_sha=approval.sha(said))
+        self.heard('thanks', first=said)
+        self.assertTrue(event.skip_approved(self.ws, 'W-1'))
+        self.heard('No, do not close W-1 without QA.', first=said)
+        self.assertFalse(event.skip_approved(self.ws, 'W-1'))
+
+    def test_a_gated_slot_call(self):
+        for said in ('Yes, send refund-letter to the client.', 'Yes, send it to the client.'):
+            for more, gate in (('thanks', None), ('No, do not send the price-list', None), ('No, do not send refund-letter.', SEND)):
+                with self.subTest(said=said, more=more):
+                    self.heard(more, first=said)
+                    found, whys = Readers.gated(self, msg_sha=approval.sha(said))
+                    self.assertEqual(found, gate)
+                    self.assertEqual('a later message' in ''.join(whys), bool(gate))
+                    (self.ws / 'telemetry/events/card-1.jsonl').unlink()
+
+
 if __name__ == '__main__':
     unittest.main()
