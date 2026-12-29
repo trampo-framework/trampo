@@ -1143,6 +1143,20 @@ class ReviewTwo(Case):
         (pins / C).write_text(before)
         self.opens()
 
+    def test_a_conversation_of_another_naming_pattern_closes_the_others_only_when_it_changed_since_the_ask(self):
+        pins, other = common.config_dir() / 'pinned', self.top / 'other-runtime/sessions'
+        other.mkdir(parents=True)
+        old, gone = other / f'2026-12-13_{NEW}.jsonl', other / f'2026-12-13_{C}.jsonl'
+        old.write_text('{}\n')
+        time.sleep(0.05)
+        (pins / NEW).write_text(str(old))
+        (pins / C).write_text(str(gone))
+        self.say(A, self.line())
+        self.opens()
+        self.say(A, self.line())
+        old.write_text('{}\n{}\n')
+        self.assertIn(f'Session {NEW[:8]} of this workspace could not be read', self.closed())
+
     def test_a_large_window_is_read_and_one_with_an_endless_row_is_not(self):
         line = self.line()
         with open(self.file(A), 'ab') as f:
