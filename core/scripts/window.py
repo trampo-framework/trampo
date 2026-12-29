@@ -25,8 +25,8 @@ WHOLE = re.compile(rf'{ONE}\.?(?: {ONE}\.?)*')
 TAKEN_BACK = re.compile(rf'\b(?:{approval.TAKE}|scratch|undo|forget|ignore|(?:take|took) (?:it|that|this) back)\b', re.I)
 # the call as the runtime gave it, since the gate reads one call in several forms
 CALL = {}
-SAID = ('\nOr an approver types the line below in any window of this workspace on this machine, alone in a message, within 24 hours. It opens this one '
-        'call once. If that opens nothing, they type a yes in the window that asks.\n')
+SAID = ('\nOr an approver types the line below in any window of this workspace on this machine, alone in a message, '
+        'with no ! in front and no quotes, within 24 hours. It opens this one call once. If that opens nothing, they type a yes in the window that asks.\n')
 IN_SESSION = 'For such a call an approver types a yes in the session that asks'
 FOREIGN = 'it points to a message typed in another session, and no hook wrote down that it answers this one'
 NOT_ALONE = ('A yes here holds the words of a printed line or the code of another ask, and is not the line of this ask alone, so it opens nothing. '

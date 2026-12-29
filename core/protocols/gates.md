@@ -19,7 +19,7 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   these commands pass; an `osascript` notification whose text says "keystroke" before another word is refused. A team whose terminal manager can type
   into a window adds a gate with that command's own words. After an approver's yes the command opens only when it names the session's
   subject, like every gated command, so a team whose sessions drive their own panes with `tmux` takes the entry out or narrows it, on an
-  approver's yes. What passes, by kind, and there is more than is named here:
+  approver's yes. What can pass, by kind, and there is more than is named here:
   - the same command behind another program or with options before it, inside a function, a loop or a condition, or handed over through
     a pipe or a heredoc; other words of the same tools that type; a script, another language, `ssh`.
   - A command that the person starts with `!` hasn't been tried.
@@ -288,7 +288,7 @@ machine's config folder: the line, the time and a hash of the call. The hash cov
 plain file the command names. A session's file tool and the plain commands that write or remove are refused there, as for `sittings/`. When the named files hold more than
 16 MB together, or one can't be read, no line is printed. A file behind a pattern, a variable or a folder's name isn't looked at, so a change in it goes unseen.
 
-**What opens the call.** A message that is made of such lines and nothing else. Case, spaces, a line break where the terminal wrapped it and a full stop at the end don't matter. With a quotation mark, a question or any other
+**What opens the call.** A message that is made of such lines and nothing else. Case, spaces, a line break where the terminal wrapped it and a full stop at the end don't matter. With a quotation mark, a ! in front, a question or any other
 word in it, it opens nothing. Two lines in one message answer two asks. A no is read first, as without the setting. In the session that asks, an ordinary yes counts as without the setting too,
 also with a date, a commit or another number in it. Only one that holds the words "asked by session", or the code of another ask that is still open, whole or with one sign wrong, opens nothing there but the ask it fits. All of this has to hold:
 
