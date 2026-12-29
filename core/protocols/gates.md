@@ -894,9 +894,11 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   a person set to another folder gets no hook until they unset it, and the session start says so.
 - After the install, at the session start too, and in the health check, git is asked which pre-push hook it would run (new). When that isn't
   the one in the repository's own hooks folder, for example because `core.hooksPath` is empty or names a folder of another tool, the text says
-  which one runs or that none does, and what a person does. A session that starts in a linked worktree puts no hook in and asks the same.
+  which one runs or that none does, and what a person does. A session that starts in a linked worktree asks the same. Where the check isn't in place yet, it
+  puts it in for the main folder, since a worktree can be removed; one that is there it leaves alone. When the main folder holds no `workspace.yaml`, on
+  another branch for example, nothing is put in, and the session start and the health check say so.
   A hook of another folder that calls Trampo's is told too, since git's answer doesn't show that. Nothing is repaired and no push is refused. The health check says nothing where
-  that folder just has no pre-push hook yet, since the next session start puts it in. A setting given to one push alone isn't seen.
+  that folder just has no pre-push hook yet and the next session start puts it in. A setting given to one push alone isn't seen.
 - Where git runs another hook first and that hook keeps the pushed refs to itself, the check has nothing to judge and the
   push goes on. It then says that it judged nothing, which hook runs first and what puts the check first: a command a
   person pastes, or to push without the `core.hooksPath` setting given to that push. This stays a gap: it is told, not

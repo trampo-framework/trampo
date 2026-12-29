@@ -30,6 +30,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - An empty `core.hooksPath`, or one that names another folder, no longer switches the push check off without a word: after the install, at the
   session start and in the health check, Trampo says which pre-push hook git runs when it isn't its own, and what a person does. Nothing is
   repaired by itself. **Upgrade:** nothing to do, unless the health check says so.
+- A clone whose first session starts in a linked worktree gets the push check too. Until now it had none until a session started in its main folder, and
+  nothing said so. **Upgrade:** nothing, the next session start puts it in.
 
 ## [0.21.1] - 2026-12-29
 

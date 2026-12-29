@@ -738,6 +738,20 @@ def guarded(ws):
     return {hooks_dir(ws), resolved if resolved.is_absolute() else Path(ws) / resolved} | {f for f in (recorded(ws),) if f}
 
 
+def main_folder(ws):
+    # a linked worktree can be removed, and a check that names it would then refuse every push
+    dot = Path(ws) / '.git'
+    if dot.is_dir():
+        return Path(ws)
+    shared = common_git_dir(ws)
+    return Path(ws) if same_folder(git(ws, 'rev-parse', '--absolute-git-dir').strip(), shared) else shared.parent
+
+
+def in_place(ws):
+    hook = hooks_dir(ws) / 'pre-push'
+    return os.access(hook, os.X_OK) and MARK in head_of(hook)
+
+
 def git_runs(ws):
     r = subprocess.run(['git', '-C', str(ws), 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'],
                        capture_output=True, text=True, timeout=5, env=own_env(ws))
@@ -746,16 +760,19 @@ def git_runs(ws):
 
 def not_first(ws):
     try:
-        first, home = git_runs(ws), hooks_dir(ws)
-        runs = bool(first) and first.is_file() and os.access(first, os.X_OK)
-        if not first or same_folder(first.parent, home) and (not os.path.lexists(first) or runs and MARK in head_of(first)):
+        first, home, main = git_runs(ws), hooks_dir(ws), main_folder(ws)
+        if not first:
+            return []
+        runs = first.is_file() and os.access(first, os.X_OK)
+        next_start_puts_it_in = not os.path.lexists(first) and (main == Path(ws) or (main / 'workspace.yaml').is_file())
+        if same_folder(first.parent, home) and (in_place(ws) or next_start_puts_it_in):
             return []
     except Exception:
         return []
     what = (f"git runs {shown(first, 300)} before a push and not the pre-push check in Trampo's own place, so pushes from this repository are "
             'checked only if that hook calls it' if runs else
             f'pushes from this repository are not checked: git runs no pre-push hook here, since it looks for {shown(first, 300)}')
-    return [f'{what}. A person starts a new session in the workspace, which puts the check in. If this is said again, also when that hook calls it, '
+    return [f'{what}. A person starts a session in {shown(main, 300)}, with the workspace in it, which puts the check in. If this is said again, also when that hook calls it, '
             '`git config --show-origin --get-all core.hooksPath` names the file that sets core.hooksPath: a person takes the setting out there, '
             f'moves the hooks they keep to {shown(home, 300)}, a pre-push as pre-push.next, which then runs after the check, and starts another session']
 

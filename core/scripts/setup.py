@@ -411,7 +411,8 @@ def remote_state(ws, a):
 
 def slots_line(ws, a):
     use = slot.needed_by(a['parts'])
-    there = [s for s in use if f'slots/{s}' in named_files(ws, a)]
+    folds, names = os.path.exists(str(ws).swapcase()), named_files(ws, a)
+    there = [s for s in use if any((rel.casefold() if folds else rel) == f'slots/{s}' for rel in names)]
     said = [f"{', '.join(s for s in use if use[s] is needed)} {word}" for needed, word in ((True, 'needed'), (False, 'optional'))
             if needed in use.values()]
     return (f"Slots the chosen ways of working use ({'; '.join(said)}): "

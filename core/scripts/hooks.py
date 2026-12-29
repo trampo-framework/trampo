@@ -2792,24 +2792,33 @@ def install_hooks(ws, beside, data, when='session start'):
 
 def install_checks(ws, cwd, data, said, left, seconds, when='session start'):
     # `said` and `left` are filled as it goes, for a caller that stops it halfway
-    repositories, others, missed = {}, also_asked(ws, cwd), []
+    repositories, linked, others, missed = {}, [], also_asked(ws, cwd), []
     left[:] = [*([ws] if ws else []), *others]
 
     def sort(w):
         home = _git_main_dir(w) if common.storage_of(w) == 'git' else None
         if home:
             repositories.setdefault(common.folder_id(home), []).append(w)
-        elif common.storage_of(w) == 'git':
-            import prepush
-            said.extend(f'Trampo: {note}. Tell the person.' for note in prepush.not_first(w))
+        elif common.storage_of(w) == 'git' and common.git(w, 'rev-parse', '--git-dir')[0]:
+            linked.append(w)
     in_turn(seconds, ws, others, sort, missed)
-    left[:] = [*missed, *(w for same in repositories.values() for w in same)]
+    left[:] = [*missed, *(w for same in repositories.values() for w in same), *linked]
     for w, *beside in repositories.values():
         try:
             said.extend(install_hooks(w, beside, data, when))
         except Exception as e:
             said.append(f'Trampo: the git hooks could not be installed ({e}); pushes from here are not checked. Tell the person.')
         left[:] = [x for x in left if x not in (w, *beside)]
+    for w in linked:
+        try:
+            import prepush
+            main = prepush.main_folder(w)
+            if (main / 'workspace.yaml').is_file() and not prepush.in_place(w):
+                said.extend(install_hooks(main, [], data, when))
+            said.extend(line for note in prepush.not_first(w) if (line := f'Trampo: {note}. Tell the person.') not in said)
+        except Exception as e:
+            said.append(f'Trampo: the git hooks could not be installed ({e}); pushes from here are not checked. Tell the person.')
+        left[:] = [x for x in left if x != w]
 
 
 def not_reached(left):

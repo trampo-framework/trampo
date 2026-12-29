@@ -674,6 +674,15 @@ class FilesAlreadyThere(Case):
         self.put('slots/code-host', self.PLANTED['slots/code-host'])
         self.assertIn('not connected yet, except code-host: the file in this folder runs as it is', self.run_setup('show'))
 
+    def test_a_slot_in_other_letter_case_is_named_in_the_slots_line_where_the_disk_ignores_case(self):
+        self.put_answers(self.answers.read_text().replace('slots: mock\n', '').replace('  - adhoc\n', '  - card\n'))
+        self.put('Slots/Code-host', self.PLANTED['slots/code-host'])
+        folds = (self.ws / 'slots/code-host').exists()
+        self.assertEqual('not connected yet, except code-host' in self.run_setup('show'), folds)
+        (self.ws / 'Slots').rename(Path(self.tmp.name) / 'was')
+        self.first_files({'README.md': 'x\n', 'Slots/Code-host': self.PLANTED['slots/code-host']})
+        self.assertEqual('not connected yet, except code-host' in self.run_setup('show'), folds)
+
     def test_practice_slots_are_written_over_a_slot_that_is_there(self):
         self.put_answers(self.answers.read_text().replace('  - adhoc\n', '  - card\n'))
         self.put('slots/code-host', self.PLANTED['slots/code-host'])
