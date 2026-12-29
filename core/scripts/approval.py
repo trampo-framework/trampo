@@ -1026,9 +1026,50 @@ def unapproved_control_writes(ws, events):
 ANOTHER_FILE = "names {0} by a path that is not this workspace's own {0}, so it opens nothing"
 
 
-def shortest_yes(key):
+def shortest_yes(*keys):
     # shown on a line of its own: an explanation beside it that holds a refusal or condition word reads as a no
-    return f'Approved {key}'
+    return f"Approved {' and '.join(filter(None, (', '.join(keys[:-1]), keys[-1])))}"
+
+
+# more names than this are not read before they are agreed to, and each is checked against the whole line
+MOST_IN_A_LINE = 10
+
+
+def one_line(ws, labels):
+    labels = list(dict.fromkeys(labels))
+    if not 0 < len(labels) <= MOST_IN_A_LINE or storage_of(ws) == 'files' or any(skill_problem(k) or folder_problem(ws, k) for k in labels):
+        return None
+    line = shortest_yes(*labels)
+    return line if all(read_yes(ws, line, k) == 'yes' for k in labels) else None
+
+
+BETWEEN_NAMES = re.compile(r"""[\s,;|()\[\]{}<>"'`\u2013\u2014\u2018-\u201d\u2026]+""")
+
+
+def named_controls(ws, text):
+    found = []
+    for word in BETWEEN_NAMES.split(own_paths_short(ws, str(text))):
+        word = word.strip('*').rstrip('.:!?')
+        path = os.path.normpath(word) + '/' * word.endswith('/')
+        label = control_label(f'.claude/{path}' if path.startswith('skills/') else path)
+        found.append(label or (path if path != 'skills/' and is_label(path) else None))
+    return list(dict.fromkeys(filter(None, found)))
+
+
+def ask_lines(ws, text):
+    found = named_controls(ws, text)
+    if found and storage_of(ws) == 'files':
+        return [f'On a shared folder {shown(", ".join(found), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
+                'a yes that names that proposal']
+    barred = {k: why for k in found if (why := skill_problem(k) or folder_problem(ws, k))}
+    out, left = [shown(why, 600) for why in barred.values()], [k for k in found if k not in barred]
+    line = one_line(ws, left)
+    if line:
+        out.append(f'If the ask is for a change to {", ".join(left)}, end it with this line for the approver to type, alone, with no ! in front and no quotes:\n{line}')
+    elif left:
+        out.append('No one line opens these files together. Ask for them one at a time, and make each change before the next line is typed:\n'
+                   + '\n'.join(map(shortest_yes, left)))
+    return out
 
 
 TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'

@@ -438,6 +438,13 @@ merges, and the address of origin is the one in the clone's own settings. When m
   A record an older version wrote for the whole folder (`slots/`) covers at the push check what it covered then, one commit. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. After such a yes the refusal names the line to ask for.
+  **The line to type (new).** An ask gives the exact line, `Approved slots/ask and grants.md` for two files. The refusal of one file shows the
+  line for that file, and says that an ask for more gets one line naming each. The refusal of a command that changes several shows the line for
+  all of them, though each still changes in a command of its own; it shows none when a script on the command may only read one of them. `run.py write`
+  prints the line after a `block` record with an `ask` whose `missing` or `resume` names control files, one line for all of that batch. The line is
+  read as the gate reads a typed yes, once for each file, before it is printed, and it names 10 files at most. When no one line opens them together (a file name that
+  holds a refusal word, such as `agents/no-reply.yaml`, refuses the others), `run.py write` prints a line for each, to be typed one at a time; for a name no yes can
+  name it says what to do instead. "Yes for both" names no file and opens nothing. A reply through the ask-a-person slot is a yes to one subject, so there each file is an ask of its own.
   A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
   commit carries `Approved-by: <approver> <reference>`, where the reference is the id `event.py approvals` shows. A

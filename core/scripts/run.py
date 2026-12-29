@@ -63,7 +63,8 @@ A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record 
                                                   worker is its session's id, or gone when it is known that none runs
 Nothing is written unless the whole batch passes. A move to the phase the item is at already passes the same
 checks and is then left out, with a line that says so; one that parks a parked item for a new reason is written. The
-clock stamps every line.
+clock stamps every line. After a block with an ask that names control files, write prints the line an approver types for
+all of them.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -3234,6 +3235,11 @@ def main(argv=None):
                         for f in unread:
                             print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
                 print('\n'.join([*skipped, *moved, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
+                asked = ' ; '.join(f"{r['missing']} ; {r['resume']}" for r in batch['records'] if r.get('op') == 'block' and r.get('ask'))
+                # the records are written: an error here would have them written twice
+                with contextlib.suppress(Exception):
+                    for line in approval.ask_lines(run.ws, asked):
+                        print(line)
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':

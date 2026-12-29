@@ -2020,6 +2020,99 @@ class Tripwire(Case):
 
 
 
+class OneLineForAll(Case):
+    FILES = ('slots/code-host', 'memory/shared/grants.md')
+
+    def write(self, rel, *said):
+        return self.gate('Write', {'file_path': f'{self.ws}/{rel}', 'content': 'x'}, *said)
+
+    def line(self, *files):
+        return approval.one_line(self.ws, [approval.control_label(f) for f in files])
+
+    def test_yes_for_both_names_no_file_and_the_line_opens_each_file_it_names(self):
+        for vague in ('yes for both', 'Yes to both files', 'Approved', 'yes, all of them'):
+            for rel in self.FILES:
+                self.assertIn('needs a yes', self.write(rel, ('human', vague)) or 'opened', vague)
+        said = ('human', self.line(*self.FILES))
+        self.assertEqual(said[1], 'Approved slots/code-host and grants.md')
+        for rel in self.FILES:
+            self.assertIsNone(self.write(rel, said))
+        for rel in ('slots/tracker', 'slots/code-host.yaml', 'AGENTS.md', 'workspace.yaml', 'memory/shared/approval-gates.md'):
+            self.assertIn('needs a yes', self.write(rel, said) or 'opened', rel)
+
+    def test_each_line_opens_its_own_files_and_no_other(self):
+        every = ('slots/ask', 'agents/no-reply.yaml', 'AGENTS.md', '.claude/CLAUDE.md', 'CLAUDE.md', '.claude/settings.json', '.claude/agents/a.md', 'agents/a.md', '.claude/skills/tidy-up/SKILL.md')
+        for group in (every[:1], every[8:], every[2:5], every[5:], (every[7], every[6]), (every[4], every[2])):
+            said = ('human', self.line(*group))
+            self.assertEqual({f for f in every if self.write(f, said) is None}, set(group), said)
+
+    def test_no_line_is_given_when_it_would_not_open_every_file(self):
+        self.put('slots/tracker', 'x')
+        for group in (('slots/ask', 'slots/a b'), ('slots/ask', 'slots/Tracker'), ('slots/ask', '.claude/skills/my_skill/SKILL.md'), ('slots/ask', 'agents/no-reply.yaml'), (),
+                      [f'slots/s{n}' for n in range(approval.MOST_IN_A_LINE + 1)]):
+            self.assertIsNone(self.line(*group), group)
+        self.assertIsNone(approval.one_line(self.ws, ['slots/ask', 'slots/']))
+        with mock.patch.object(approval, 'storage_of', return_value='files'):
+            self.assertIsNone(self.line(*self.FILES))
+
+    def test_the_refusal_of_one_file_says_that_one_line_may_name_more(self):
+        self.assertIn('one line that names each of them', self.write('slots/ask'))
+
+    def test_a_command_that_changes_several_shows_the_line_for_all_and_stays_refused(self):
+        cmd = 'echo x > slots/code-host; echo x > memory/shared/grants.md'
+        why = self.bash(cmd)
+        self.assertIn('one command for each', why)
+        said = ('human', re.search(r'show the line "([^"]+)"', why)[1])
+        self.assertIn('more than one control file', self.bash(cmd, said))
+        for part in cmd.split('; '):
+            self.assertIsNone(self.bash(part, said))
+
+    def test_a_script_that_may_only_read_one_of_them_gets_no_line_for_both(self):
+        why = self.bash("python3 -c \"open('AGENTS.md','w').write(open('constitution.md').read())\"")
+        self.assertIn('more than one control file', why)
+        self.assertNotIn('show the line', why)
+
+    def test_a_failure_while_the_line_is_built_keeps_the_refusal(self):
+        with mock.patch.object(approval, 'one_line', side_effect=RuntimeError):
+            why = self.bash('echo x > slots/ask; echo x > AGENTS.md')
+        self.assertIn('one command for each', why)
+        self.assertNotIn('show the line', why)
+
+
+class LinesForAnAsk(Case):
+    def lines(self, text):
+        return approval.ask_lines(self.ws, text)
+
+    def test_the_files_a_text_names_are_found_as_a_person_writes_them(self):
+        for text, want in (('slots/code-host: a new verb, and an entry in grants.md.', ['slots/code-host', 'grants.md']), ('`memory/shared/grants.md` (and grants.md)', ['grants.md']),
+                           ('**./slots/ask**, "AGENTS.md"', ['slots/ask', 'AGENTS.md']), (f'{self.ws}/slots/ask', ['slots/ask']), ('.claude/skills/tidy-up/SKILL.md and skills/tidy-up', ['skills/tidy-up']),
+                           ('code/AGENTS.md, ~/.claude/settings.json, ../slots/ask, https://x.invalid/slots/ask', []), ('an answer about the slots and the agents', []), ('slots/', ['slots/']),
+                           ('slots/$name', ['slots/$name'])):
+            self.assertEqual(approval.named_controls(self.ws, text), want, text)
+
+    def test_the_line_stands_by_itself_for_one_file_and_for_two(self):
+        self.assertEqual(self.lines('the key of the test site'), [])
+        for text, want in (('a change to slots/ask', 'Approved slots/ask'), ('slots/code-host and grants.md', 'Approved slots/code-host and grants.md')):
+            self.assertEqual(self.lines(text)[-1].split('\n')[-1], want)
+
+    def test_a_name_no_yes_can_name_gets_what_to_do_instead_and_the_others_their_line(self):
+        said = self.lines('slots/$name, slots/ask')
+        self.assertIn('no yes can name', said[0])
+        self.assertEqual(said[-1].split('\n')[-1], 'Approved slots/ask')
+        self.assertIn('never the folder', self.lines('something in slots/')[0])
+
+    def test_files_no_one_line_opens_together_get_a_line_each(self):
+        said = self.lines('slots/ask and agents/no-reply.yaml')[-1]
+        self.assertIn('one at a time', said)
+        self.assertEqual(said.split('\n')[1:], ['Approved slots/ask', 'Approved agents/no-reply.yaml'])
+
+    def test_on_a_shared_folder_it_points_to_the_proposal_and_gives_no_line(self):
+        with mock.patch.object(approval, 'storage_of', return_value='files'):
+            said = '\n'.join(self.lines('slots/ask and grants.md'))
+        self.assertIn('event.py journal --approval', said)
+        self.assertNotIn('Approved', said)
+
+
 class CheckCommand(unittest.TestCase):
     def test_an_explanation_with_a_refusal_word_reads_as_no_and_the_plain_line_as_yes(self):
         explained = 'Approved slots/tracker (yes unlocks writing it; no leaves slots/tracker untouched)'

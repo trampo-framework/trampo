@@ -235,6 +235,24 @@ class IdleItems(Case):
         self.checked('W-1')
 
 
+class TheLineForAnAsk(Case):
+    def block(self, missing, **more):
+        return {'op': 'block', 'missing': missing, 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the change is on main', 'ask': 'access', **more}
+
+    def test_blockers_that_name_control_files_give_one_line_for_all_of_them(self):
+        said = self.write(self.block('a verb in slots/code-host'), self.block('an entry in memory/shared/grants.md'))
+        self.assertIn('wrote 2 records', said)
+        self.assertEqual(said.rstrip().splitlines()[-1], 'Approved slots/code-host and grants.md')
+
+    def test_a_blocker_that_names_none_or_asks_nobody_gives_no_line(self):
+        for record in (self.block('the test site login'), self.block('a verb in slots/code-host', ask=None, no_ask='asked already')):
+            self.assertNotIn('Approved', self.write(record))
+
+    def test_a_failure_while_the_line_is_built_leaves_the_write_as_done(self):
+        with mock.patch.object(run.approval, 'ask_lines', side_effect=RuntimeError):
+            self.assertIn('wrote 1 records', self.write(self.block('a verb in slots/code-host')))
+
+
 class RunMessages(Case):
     def setUp(self):
         super().setUp()

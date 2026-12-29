@@ -873,9 +873,11 @@ def written_controls(ws, cmd, cwd=None):
     if len(dict(taken)) > 1:
         return labels, f'git would take these control files off the disk together: {shown(", ".join(sorted({path for _, path in taken})), 600)}. A yes covers one, so a person runs this command'
     if len(labels) > 1 and labels not in instructions:
+        by_script = any(script_names(ws, typed, labels - set(removed), False))
+        line = None if by_script else guarded(ws, 'one_line', lambda: approval.one_line(ws, sorted(labels)))
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
-                        'own yes: one command for each'
-                        + (ONE_BY_SCRIPT if any(script_names(ws, typed, labels - set(removed), False)) else ''))
+                        'own yes: one command for each' + (ONE_BY_SCRIPT if by_script else '')
+                        + (f'. One typed message can say yes to all of them: when you ask, show the line "{line}" by itself' if line else ''))
     return labels, None
 
 
@@ -943,7 +945,9 @@ def label_why(ws, data, cmd, rel, label):
     return why and (f'{own}{label} is a control file (it decides what the assistant may do). It changes on an approver\'s yes naming '
                     f'{label}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
-                    f'or condition word in it reads as a no (`approval.py check` tells you how a line reads).\n{why}'
+                    f'or condition word in it reads as a no (`approval.py check` tells you how a line reads). '
+                    'An ask for more control files gets one line that names each of them, with a comma or "and" between.'
+                    f'\n{why}'
                     + (f'\n{note}' if (note := common.branch_note(ws)) else ''))
 
 

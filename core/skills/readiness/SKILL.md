@@ -74,7 +74,16 @@ line puts one decision and gives a worked example: one concrete case from this i
 ("a: the card ships Monday with the test data; b: it waits for the owner's own data"). Collecting every question in one
 sitting stays the rule: the example changes how a line is written, never how many are asked at once. Then
 the defaults that apply unless the owner objects, then the gates: for each gated action an item reaches before it is
-done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it. When the run is to merge under a grant, ask an approver for each item's colour before work and before
+done, ask an approver for the yes or a standing grant now, so no worker stops halfway for it.
+
+**The line to type.** An ask that needs an approver's yes for control files ends with the exact line to type, from its first
+showing: one line that names every file of the ask, `Approved slots/code-host and grants.md`. A file in a control folder is
+named by its whole path, a skill as `skills/<name>`. Take the line `run.py write` or the gate's refusal printed. Where
+none did, write it in that form and run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/approval.py check <file> "<line>"` for each file: it must say yes. Show it alone on
+its line, with no "!" in front, no quotes and nothing after it. "Yes for both" names no file, so it opens nothing. Through the ask
+slot a reply covers one file: send one ask for each.
+
+When the run is to merge under a grant, ask an approver for each item's colour before work and before
 release (`docs/colours.md`), and write what they said, never your own view, with `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/colours.py --ws . set <item> in <colour>`
 and the same with `out`: an item with no colour on a side is not merged under the grant and waits for a typed yes. The owner may answer tersely ("1 yes, 3 b, rest
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
@@ -165,5 +174,6 @@ run's full record.
 
 A gap found while a run is going parks the item that found it; every other item keeps moving. Before anyone is asked,
 walk the remaining steps of every item (steps 1 to 3 over what is still ahead), so the questions that would come
-tomorrow go out today, in one ask. Each point in it is a readiness defect: record it as one, naming the step above that
+tomorrow go out today, in one ask. When it asks for changes to control files, it ends with the one line to type for all of
+them (step 4). Each point in it is a readiness defect: record it as one, naming the step above that
 should have caught it, or "found by the work" when nothing could have.
