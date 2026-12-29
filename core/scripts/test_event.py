@@ -964,6 +964,71 @@ class CardClose(Case):
         self.assertFalse((Path(self.ws) / 'runbooks/systems/README.md').exists())
         self.assertFalse((Path(self.ws) / 'runbooks/systems/readme.md').exists())
 
+    def test_a_runtime_folder_with_no_file_beside_the_staged_runbooks_is_left_out_without_a_word(self):
+        self.card('runbook: sessions/item-12/runbooks/billing.md')
+        self.stage('billing.md', '- the export moved\n')
+        made = Path(self.ws) / 'sessions/item-12/runbooks/.claude'
+        for inside in ('', '.cc-writes', 'a/b/c'):
+            (made / inside).mkdir(parents=True, exist_ok=True)
+            with self.subTest(inside):
+                self.assertEqual([name for name, *_ in event.staged(self.ws, 'item-12')], ['billing.md'])
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('promoted runbooks/systems/billing.md', out)
+        self.assertNotIn('.claude', out)
+        self.assertTrue(made.is_dir())
+
+    def test_a_runtime_folder_that_holds_a_file_or_a_link_or_is_one_is_reported_and_never_promoted(self):
+        self.card('runbook: none learned')
+        folder = Path(self.ws) / 'sessions/item-12/runbooks'
+        empty = Path(self.tmp.name) / 'empty'
+        empty.mkdir()
+        self.stage('billing.md', '- the export moved\n')
+
+        def file(at):
+            at.mkdir()
+            (at / 'ledger.md').write_text('- hidden\n')
+
+        def deep(at):
+            (at / '.cc-writes/a').mkdir(parents=True)
+            (at / '.cc-writes/a/x').write_text('')
+
+        def endless(at):
+            at.mkdir()
+            fd = os.open(at, os.O_RDONLY)
+            for _ in range(60):
+                os.mkdir('a', dir_fd=fd)
+                below = os.open('a', os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = below
+            os.close(fd)
+
+        def linked(at):
+            at.mkdir()
+            (at / 'a').symlink_to(empty)
+
+        def pipe(at):
+            at.mkdir()
+            os.mkfifo(at / 'a')
+
+        def closed(at):
+            (at / 'a').mkdir(parents=True)
+            (at / 'a').chmod(0)
+        for n, make in enumerate((file, deep, linked, pipe, closed, endless, lambda at: at.symlink_to(empty), lambda at: at.write_text(''))):
+            make(folder / '.claude')
+            with self.subTest(n):
+                told = {name: (text, why) for name, text, why in event.staged(self.ws, 'item-12')}
+                self.assertEqual(set(told), {'.claude', 'billing.md'})
+                self.assertIsNone(told['.claude'][0])
+                self.assertIn('is neither a system file nor the flows folder', told['.claude'][1])
+            (folder / '.claude').rename(Path(self.tmp.name) / f'was-{n}')
+        (Path(self.tmp.name) / 'was-4/a').chmod(0o700)
+        (folder / '.other').mkdir()
+        file(folder / '.claude')
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('/.claude is neither a system file nor the flows folder', out)
+        self.assertIn('/.other is neither a system file nor the flows folder', out)
+        self.assertEqual([f.name for f in Path(self.ws).glob('runbooks/**/*ledger*')], [])
+
     def test_a_new_system_is_created_with_the_promoters_front_matter_even_when_the_worker_staged_its_own(self):
         self.card('runbook: sessions/item-12/runbooks/ledger.md, sessions/item-12/runbooks/audit.md')
         ledger = Path(self.ws) / 'runbooks/systems/ledger.md'

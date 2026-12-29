@@ -38,12 +38,13 @@ import pushcheck
 import python_version
 import shellread
 import slot
+import window
 from untrusted import shown
 
 FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
 DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
-MACHINE_RECORDS = ('user', 'areas', 'pinned', 'versions', 'branches', 'sittings', 'bound')
+MACHINE_RECORDS = ('user', 'areas', 'pinned', 'versions', 'branches', 'sittings', 'bound', 'open-asks')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
@@ -372,7 +373,7 @@ def subject_of(ws, sid):
 
 class Reading:
     def __init__(self):
-        self.yeses, self.waits, self.unnamed = [], {}, None
+        self.yeses, self.waits, self.asks, self.unnamed = [], {}, [], None
 
 
 READING = []
@@ -389,9 +390,16 @@ def approve(ws, sid, line):
     try:
         common.append(ws, sid, {'ev': 'approve', **line})
         binding.keep_first(ws, line)
-        return None
+        return None if window.tie(ws, sid, line, slots_opened(line)) else UNRECORDED + 'the hook could not keep its own record of it'
     except (OSError, SystemExit) as e:
         return UNRECORDED + shown(getattr(e, 'strerror', None) or e, 500)
+
+
+def slots_opened(line):
+    # the slot runner sees the arguments and not the command, so it is told which calls the line opened
+    cmd = shell_text(str(window.CALL.get('tool_name') or ''), window.CALL.get('tool_input') or {}) if line.get('code') else None
+    found = [slot_call(words) for _, words in shellread.calls(cmd)] if cmd else []
+    return [[w for w in call[2:] if w != '--rows'] for call in found if call]
 
 
 def record(ws, session, **fields):
@@ -402,17 +410,29 @@ def record(ws, session, **fields):
 def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
     accept, seen, home = fields.pop('accept', None), fields.pop('seen', {}), fields.pop('home', ws)
+    cfg, anywhere = approval.approved_config(ws), fields.pop('anywhere', False)
+    # a yes from another window is what such a command could type
+    anywhere = anywhere and not common.same(gate, common.TYPING)
+    asked = window_ask(ws, data, gate, key, cfg, fields.get('head'), action) if anywhere and window.on(cfg) else None
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept, fits=fits, line=line)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
+    if window.on(cfg):
+        window.begin(ws)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
     if not why:
-        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, sitting=data.get('session_id'),
-                     **proof, **fields, **seen, **{binding.MARK: True})
+        why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, asker=data.get('session_id') if proof.get('code') else None,
+                     **{'sitting': data.get('session_id'), **proof}, **fields, **seen, **{binding.MARK: True})
+    if asked and READING and (not why or common.is_approver(ws, common.identity(ws), cfg)):
+        READING[0].asks.append((asked, why, proof.get('code')))
     return why
+
+
+def window_ask(ws, data, gate, key, cfg, head, action):
+    return window.Ask(ws, data, gate, key, slot.head_of(ws, key) if gate == event.OWNER_GATE else head, action)
 
 
 NOT_A_WORD = re.compile(r'\d?>&\s*\d(?=[\s;&|)]|$)|\d?>>?\s*[^\s;&|<>()"\']+')
@@ -442,17 +462,17 @@ def takes_away(cmd, cwd, kept):
 
 
 def declared_why(cmd, path, cwd='/'):
-    said = ('who is at the keyboard, which folders are working areas, which branch is the team branch and where each sitting\'s transcript is are declared by a '
+    said = ('who is at the keyboard, which folders are working areas, which branch is the team branch, where each sitting\'s transcript is and which ask each code answers are declared by a '
             f'person or the runtime, in {common.config_dir()}: the assistant never writes them. Ask the person to do it')
     if path and inside(path, common.config_dir()):
         return said
     if cmd and (DECLARES.search(shellread.live(cmd)) or shellread.shell_write(cmd, DECLARED_FILES)
                 or shellread.shell_write(cmd, [str(common.config_dir() / n) for n in ('user', 'areas')])
-                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound)(?:/[^\s;&|<>"\']*)?'], raw=True)
+                or shellread.shell_write(cmd, [r'trampo/(?:pinned|versions|branches|sittings|bound|open-asks)(?:/[^\s;&|<>"\']*)?'], raw=True)
                 or takes_away(cmd, cwd, common.config_dir())
-                or re.search(r'trampo/(?:pinned|sittings|bound)(?![\w-])', cmd) and writer_named(cmd)
+                or re.search(r'trampo/(?:pinned|sittings|bound|open-asks)(?![\w-])', cmd) and writer_named(cmd)
                 or any(folder and leads_into(folder, common.config_dir()) for folder, _ in shellread.placed_within(cmd, cwd))
-                and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/)?[\w.-]+'], raw=True))
+                and (writer_named(cmd) or shellread.shell_write(re.sub(r'\d?>(?:&\s*\d|\s*/dev/null)', '', cmd), [r'(?:sittings/|bound/|open-asks/)?[\w.-]+'], raw=True))
                 or names_team_branch(cmd)):
         return said
     if cmd and (shellread.sets_git_name(cmd) or shellread.shell_write(cmd, GIT_CONFIG_FILES, raw=True)):
@@ -595,7 +615,7 @@ def stub_why(ws, cmd, path, cwd):
 def script_note(named):
     return ('. This line runs an interpreter with a write call, and an interpreter on this line could write any file the '
             'line names, so the call is refused whatever the rest of it does. If the interpreter writes another file, run '
-            f'it and the command that names {named} as separate calls')
+            f'it and the command that names {named} as separate calls, or write a text that only names it with the file tool')
 
 
 # any other field, or another tool, may join texts or bring a shell with quotes of its own
@@ -1124,8 +1144,8 @@ def note_validation(ws, data, key, cmd):
         if strict and not head:
             seen['validates'] = True
         return None
-    why = ask(ws, data, event.OWNER_GATE, key, cmd, accept=accept, seen=seen, used=used)
-    return None if given else why
+    why = ask(ws, data, event.OWNER_GATE, key, cmd, anywhere=True, accept=accept, seen=seen, used=used)
+    return None if any(not e.get('code') for e in given) else why
 
 
 def review_yes_why(ws, data, cmd):
@@ -1147,7 +1167,7 @@ def review_yes_why(ws, data, cmd):
                 return (f'{gate}: the head commit of {key} could not be read from the code-host slot (status), and a merge yes is '
                         'given at the head the approver saw')
             given = event.merge_yes(ws, key)
-            if given and given.get('head') == head:
+            if given and given.get('head') == head and not given.get('code'):
                 continue
             words = f'Yes, merge {key} at {head[:HEAD_WORDS]}'
 
@@ -1157,7 +1177,7 @@ def review_yes_why(ws, data, cmd):
                 return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, right after the review it is for, so that nobody '
                         f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
             fields = {'accept': accept, 'head': head, 'used': {x for e in event.used_merge_yeses(ws, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
-            why = ask(ws, data, gate, key, cmd, **fields)
+            why = ask(ws, data, gate, key, cmd, anywhere=True, **fields)
         if why:
             return f'{gate}{binding.such_as(gate, key)}: {why}{event.not_counted(ws, gate, key)}'
     return None
@@ -1266,7 +1286,7 @@ def session_home(ws, data, cmd):
     near = dict.fromkeys(filter(None, [here, *common.seen_in(session), *common.workspaces_named(cmd, [cwd])]))
     # a record that names no session counts only from inside its checkout, or a command could borrow it
     held = [w for w in near if common.active(w, session) and (w == here or common.read_record(common.state_dir(w) / f'active-sid.{session}'))]
-    mine, *theirs = [held and common.git(w, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix') for w in (ws, *held)]
+    mine, *theirs = [held and common.git(w, *common.CHECKOUT) for w in (ws, *held)]
     return next((w for w, its in zip(held, theirs) if mine[0] and its == mine), ws)
 
 
@@ -1304,7 +1324,7 @@ def gated_why(ws, cfg, data, cmd):
         store, waiting = waiting_in(ws, data)
         mine, words = f'{gate}: {subject}', approval.action_words(gate)
         alone = set(waiting) <= {mine}
-        why = ask(ws, data, gate, subject, cmd, home=home, subject=subject, action=words, also=words if alone else (),
+        why = ask(ws, data, gate, subject, cmd, home=home, anywhere=True, subject=subject, action=words, also=words if alone else (),
                   since=waiting.get(mine, len(approval.typed(transcript_of(data)))))
         if why:
             waiting.setdefault(mine, len(approval.typed(transcript_of(data))))
@@ -2138,7 +2158,7 @@ def secret_why(data, cwd, basis=None, named=()):
         return mode == 'block'
     ws = None if basis else common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
-    mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
+    mentioned = 'file' if what == SECRET_READ else 'command' if what in (LISTING, FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
     note = INCLUDE_COUNTS if tracked and '--include' in (shell_text(tool, given) or '') else ''
     note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '
@@ -2165,6 +2185,8 @@ def gate_said(data):
 def gate_why(data, last=lambda *call: None):
     PENDING.clear()
     FAILED.clear()
+    window.CALL.clear()
+    window.CALL.update(data)
     began, one, held = time.monotonic(), guarded(None, 'as_shells_read', lambda: joined_call(data)), []
     misread = guarded(None, 'as_shells_read', lambda: misread_calls(data)) or []
     same = guarded(None, 'respelled', lambda: [call for call in map(respelled, filter(None, (data, one, *misread))) if call]) or []
@@ -2216,13 +2238,18 @@ def settle(why, held):
     for ws, sid, _ in yeses:
         lost = common.ledger_refusal(ws, sid)
         why = why or (UNRECORDED + shown(lost, 500) if lost and hook_mode(ws, 'gate') != 'log' else None)
+    if not why:
+        answered = {a.name: (a, code) for r in held for a, its, code in r.asks if not its}
+        gone = [a for a, code in answered.values() if not a.over(code)]
+        why = window.USED if gone and hook_mode(gone[0].ws, 'gate') != 'log' else None
     for ws, sid, line in [] if why else yeses:
         lost = None if why else approve(ws, sid, line)
         why = why or (lost if hook_mode(ws, 'gate') != 'log' else None)
     for (ws, store), now in [w for r in held for w in r.waits.items()]:
         was = waits_at(store)
         keep_waiting(ws, store, {**now, **was} if why else {k: v for k, v in was.items() if k in now})
-    return why
+    printed = guarded(None, 'window_line', lambda: next((a.printed() for r in held for a, its, _ in r.asks if its and its in why), '')) if why else ''
+    return why + printed if printed else why
 
 
 def push_check(ws, data, cmds, cwd):
@@ -3113,6 +3140,7 @@ def filed_under(data):
 def touch(data):
     # counted here, because a count typed at the close is a count forgotten
     guarded(None, 'mark_worker', lambda: mark_worker(data, prompted=True))
+    window.end_old()
     ws, here = filed_under(data)
     if not here:
         had = ws and (common.state_dir(ws) / ('filed.' + re.sub(r'[^\w-]', '', str(data.get('session_id'))))).exists()

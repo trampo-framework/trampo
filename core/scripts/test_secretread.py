@@ -1127,6 +1127,15 @@ class ListingsInTextThatIsOnlyWritten(unittest.TestCase):
             with self.subTest(tool):
                 self.assertEqual(hooks.secret_what(tool, given, str(self.ws)), LISTING)
 
+    def test_a_note_that_quotes_a_search_is_told_of_the_file_tool_and_a_search_is_not(self):
+        (self.ws / '.env').write_text('TOKEN=made-up\n')
+        for search in ('W=/work/tree; cd $W; grep -n "a" -r core/src', 'cd $W && grep -rn a .'):
+            for cmd in (f"cat > n.md <<'E'\n  `{search}`\nE", f"python3 - <<'E'\nt = \'\'\'\n`{search}`\n\'\'\'\nopen('n.md', 'w').write(t)\nE"):
+                with self.subTest(cmd):
+                    self.assertIn("a text that only mentions such a command is written with the runtime's file tool", self.why(cmd))
+            with self.subTest(search):
+                self.assertNotIn('file tool', self.why(search))
+
     def test_a_listing_piped_as_the_refusal_says_passes_and_a_heredoc_is_told_of_the_file_tool(self):
         for cmd in ('env', 'set', 'export -p', 'printenv'):
             with self.subTest(cmd):

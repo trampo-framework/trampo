@@ -52,6 +52,7 @@ def machine_zone():
     return at[1] if at and known_zone(at[1]) else ''
 
 
+TYPING = 'type into another window'
 NOTHING_YET = (None, '', [], '{}', 'null', '~')
 # the lists under run: that hold a worker back: an item lost from one leaves it less guarded than the team believes
 GUARD_LISTS = ('credential_dirs', 'credential_env', 'denied_env', 'forbidden_domains', 'outward_tools', 'probe_must_fail', 'probe_must_pass')
@@ -861,6 +862,15 @@ def git(ws, *args, timeout=8, strip=True):
     except (OSError, subprocess.SubprocessError):
         return False, ''
     return r.returncode == 0, r.stdout.strip() if strip else r.stdout
+
+
+CHECKOUT = ('rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix')
+
+
+def checkout_of(ws):
+    # the same for each checkout of one workspace, and another one for a clone
+    ok, said = git(ws, *CHECKOUT)
+    return said if ok else os.path.realpath(ws)
 
 
 def config_dir():

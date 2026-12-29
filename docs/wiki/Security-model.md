@@ -57,7 +57,7 @@ Known limits.
 
 1. **A typed yes.** A message a person typed in this session that names the subject and agrees. A message with a
    refusal or a condition is a no, and the subject's own name is not read as either. The agreeing sentence opens with its yes,
-   and a question or a quoted text never agrees. Pasted text with no mark that it is one is still read as typed. When in doubt it is a no. It counts only when the person at the keyboard is an
+   and a question or a quoted text never agrees. With `window_yes: on` in `workspace.yaml` (new, off by default) the line a refusal prints may be typed in another window of the same workspace on that machine, and opens that one call once within 24 hours. It counts from the runtime's remote control too, so whoever holds the person's unlocked phone or can use their account can approve. Pasted text with no mark that it is one is still read as typed. When in doubt it is a no. It counts only when the person at the keyboard is an
    approver.
    A message typed while the assistant is working counts once it is delivered, placed by when it was typed.
    A yes typed that way must name the subject.
@@ -78,6 +78,9 @@ still writes afterwards needs the words "validate" or "without QA" for those two
 
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
   words of a shell command. A matching command waits for a yes.
+- **A command that types into another window.** A line that a program types into another session's window looks like a person's in the
+  record. Setup gives a new workspace a gate on the plain forms of the common commands that do it. Other forms and a script pass, and
+  afterwards nothing tells the two apart; `core/protocols/gates.md`, "What is gated", names the limits.
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything
   under `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`,

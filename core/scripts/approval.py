@@ -574,17 +574,26 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
 
 
 def proof_of(said):
-    return {'via': said['via'], **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
+    return {'via': said['via'], **{k: said[k] for k in ('sitting', 'code') if said.get('code')}, **({'msg_sha': sha(str(said['text'])), 'msg_at': said.get('stamp')} if said['via'] == 'typed' else {'ref': said.get('ref')})}
 
 
-def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None):
+def read_as(said):
+    # a line with a code may have been wrapped by the terminal
+    return str(said.get('line') or said['text'])
+
+
+def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None, windows=None):
     # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
-    approvers = listed(cfg if cfg is not None else approved_config(ws), 'approvers')
+    import window
+    cfg = cfg if cfg is not None else approved_config(ws)
+    approvers = listed(cfg, 'approvers')
     me = common.identity(ws)
     mine = any(same(me, a) for a in approvers)
     read = [(t, read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
             for t in said_by_person(transcript)]
-    unnamed = [t for t, v in read if t['midturn'] and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
+    if window.on(cfg):
+        read = list(window.screened(read, windows))
+    unnamed = [t for t, v in read if t['midturn'] and not t.get('code') and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
     read = [(t, v) for t, v in read if t not in unnamed]
     said = [{**t, 'yes': v == 'yes', 'who': me or 'the person here', 'via': 'typed'} for t, v in read if v]
     # an untimed typed line cannot be placed against a bridge reply, so it is placed where it fails closed
@@ -605,16 +614,17 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
                      and any(same(e.get('by', ''), a) for a in approvers)]
     except (OSError, ValueError, StopIteration):
         why = f'reply {rid} could not be read from the bridge records'
+    said = windows.beside(said, me) if windows and mine else said
     last = latest(said)
     if last and last['yes'] and not why:
         # every yes since the last no still stands, so one used up hides no older one
-        why = fits(proof_of(last), str(last['text']))
+        why = fits(proof_of(last), read_as(last))
         standing = sorted((t for t in said if t['yes'] and latest([t, *(n for n in said if not n['yes'])]) is t), key=lambda t: -t['at']) if why else ()
-        last, why = next(((t, None) for t in standing if not fits(proof_of(t), str(t['text']))), (last, why))
+        last, why = next(((t, None) for t in standing if not fits(proof_of(t), read_as(t))), (last, why))
     if last and last['yes'] and not why and accept:
-        why = accept(str(last['text']))
+        why = accept(read_as(last))
     if last and last['yes'] and not why:
-        proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at')}
+        proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at', 'sitting', 'code')}
         return None, last['who'], last['via'], last.get('ref'), proof
     if last and not last['yes'] and not why:
         why = (f"{shown(last['who'], 60)}'s latest message on {key}, {json.dumps(str(last['text'])[:80])}, is a no; it decides "
@@ -811,6 +821,8 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
             return 'its bridge reply cannot be read from the bridge records'
     if e.get('via') != 'typed':
         return f"an approval of a control file is a typed yes or a bridge reply, not {shown(e.get('via'), 20)!r}"
+    if e.get('code') or e.get('asker'):
+        return 'a yes typed in another window opens no control file'
     digest = str(e.get('msg_sha') or '')
     if not re.fullmatch(r'[0-9a-f]{64}', digest):
         return 'the approve line is not tied to a typed message: it carries no hash of one'
@@ -827,7 +839,8 @@ def proof_problem(ws, e, approvers, strict=True, transcripts=None):
         if t['sitting'] == sitting and sha(t['text']) == digest and e.get('msg_at', None if strict else t['stamp']) == t['stamp'] \
                 and read_yes(ws, t['text'], str(e.get('key') or '')) == 'yes':
             import binding
-            return binding.borrowed(ws, e, t['text'], t['at'])
+            import window
+            return window.problem(ws, e, t['text'], t['at']) or binding.borrowed(ws, e, t['text'], t['at'])
     return 'no message a person typed in that sitting matches the text and time in the approve line, so it is not a typed message'
 
 
@@ -941,11 +954,13 @@ def line_problem(ws, e, also=(), action=(), until=float('inf')):
         for f in found:
             try:
                 said = [t for t in typed_at(f, str(e.get('msg_at') or '')) if sha(t['text']) == e.get('msg_sha')
-                        and read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes']
+                        and (e.get('code') or read_yes(ws, t['text'], str(e.get('key') or ''), also, action) == 'yes')]
                 import binding
+                import window
                 for t in said:
-                    why = binding.borrowed(ws, e, t['text'], t['at']) if names_head(t['text'], e) else OTHER_COMMIT
-                    why = why or later_no(ws, t, found, str(e.get('key') or ''), action, until)
+                    text = window.line_of(e) or t['text']
+                    why = (window.problem(ws, e, t['text'], t['at']) or binding.borrowed(ws, e, text, t['at'])) if names_head(text, e) else OTHER_COMMIT
+                    why = why or later_no(ws, t, dict.fromkeys([*found, *transcripts_named(ws, str(e.get('asker') or ''))[0]]), str(e.get('key') or ''), action, until)
                     if not why:
                         return None
             except OSError:

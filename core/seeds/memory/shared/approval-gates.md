@@ -21,7 +21,7 @@ wait. A narrower change inside the ask needs no yes.
 
 ## A yes is one approver's own words about one subject (seed)
 
-A gate opens on a message an approver typed in this session naming the subject and saying yes, on their bare yes
+A gate opens on a message an approver typed in this session naming the subject and saying yes (with `window_yes: on` in `workspace.yaml` also on the printed line, typed in another window), on their bare yes
 through the ask-a-person slot, or on a standing grant. The assistant writes none of these. A later no decides over an
 earlier yes, and an unanswered ask is a no.
 

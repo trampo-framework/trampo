@@ -4,7 +4,7 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.21.1
+core_version: 0.22.0
 telemetry: off
 
 # People hours: when asks, sign-off requests and pings go to a person. days is a range such as mon-fri or a list such as
@@ -47,6 +47,11 @@ repositories: []
 owner_validation: on
 # decisions:
 #   owner_validation: <who decided to switch it off, when and why>
+
+# Off by default. With `on`, a refused gated command, merge or owner validation also prints one line with a code, and an approver may type
+# that line in any window of this workspace on the same machine, by the runtime's remote control too: it opens that one call once, within
+# 24 hours. Whoever holds the person's unlocked phone or can use their account can then approve.
+# window_yes: on
 
 # Gated actions, one per line: `<plain name>: <pattern over the words of a shell command>`. The gate hook asks for an
 # approver's yes before a matching command runs. Each gate names its backstop, the control outside the hook.

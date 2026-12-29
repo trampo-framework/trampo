@@ -695,8 +695,8 @@ def not_counted(ws, gate, key):
     return left_out_said(key, left_out) if left_out and not counted else ''
 
 
-def left_out_said(key, left_out):
-    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. An approver types it again'
+def left_out_said(key, left_out, then='An approver types it again'):
+    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. {then}'
 
 
 def approver_of(ws, gate, key):
@@ -858,6 +858,7 @@ def named_runbooks(ws, item):
 SYSTEM_FILE = re.compile(r'(?!(?i:readme)\.md\Z)\w[\w.-]*\.md')
 FLOW_FILE = re.compile(r'\w[\w.-]{0,79}\.md')
 STAGED_FOLDERS = {'flows': (FLOW_FILE, 'is not a flow file name'), 'systems': (SYSTEM_FILE, 'is neither a system file nor the flows folder')}
+RUNTIME_FOLDER = '.claude'
 SAFE_ITEM = re.compile(r'[\w.-]+')
 # a staged runbook fact file: anything bigger is not a card's notes
 STAGED_MAX = 64 * 1024
@@ -891,6 +892,17 @@ def staged_file(dfd, name):
         os.close(fd)
 
 
+def no_file_in(parent, name, levels=20):
+    try:
+        dfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError:
+        return False
+    try:
+        return levels > 0 and all(no_file_in(dfd, n, levels - 1) for n in os.listdir(dfd))
+    finally:
+        os.close(dfd)
+
+
 def staged(ws, item):
     # read on its open descriptor: a worker still running may swap in a link
     if not item or '/' in item or item in ('.', '..'):
@@ -910,6 +922,8 @@ def staged(ws, item):
         for name in sorted(os.listdir(fds[-1])):
             if name in STAGED_FOLDERS:
                 out += staged_folder(fds[-1], name)
+            elif name == RUNTIME_FOLDER and no_file_in(fds[-1], name):
+                continue
             elif not SYSTEM_FILE.fullmatch(name):
                 out.append((name, None, STAGED_FOLDERS['systems'][1]))
             else:

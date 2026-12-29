@@ -63,17 +63,19 @@ def container(name, told, files):
     with tempfile.TemporaryFile() as listed:
         listed.write(files)
         listed.seek(0)
-        ran = subprocess.Popen(told, stdin=listed, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        ran = None
         try:
+            ran = subprocess.Popen(told, stdin=listed, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
             for line in ran.stdout:
                 print(line, end='', flush=True)
             return ran.wait()
         finally:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
-            ran.stdout.close()
-            ran.terminate()
-            ran.wait()
+            if ran:
+                ran.stdout.close()
+                ran.terminate()
+                ran.wait()
 
 
 def main(cpus, memory, given):

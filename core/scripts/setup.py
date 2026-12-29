@@ -17,6 +17,7 @@ ANSWERS is a file in the workspace.yaml subset:
   team: <name>                 storage: git | files        branch: main        remote: <address of the shared repository>
   approvers: (list)            parts: (list)                repositories: (list)
   gated_commands: (name: pattern)                           backstops: (name: what stops it outside the assistant)
+                               setup adds the gate "type into another window" with its backstop to these
   outside: ask-first           slots: mock | stub           mock_home: <shared folder of the mock>
   rules: (list, the team's own rules, in their words)
   repository_facts: workspace | repository, where lasting facts about a code repository are kept (workspace when left out);
@@ -58,6 +59,15 @@ FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory"
 FACTS_IN_REPOSITORY = CORE / 'templates' / 'memory-in-repository.md'
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
+TYPING = common.TYPING
+SHIPPED = {
+    'gated_commands': {TYPING: (
+        r'^((env|sudo)\s+)?(\w+=\S*\s+)*([\w.~/-]*/)?'
+        r'(tmux(\s+-[LSf]\s*\S+)*\s+(send-keys|send|paste-buffer|pasteb)(?!\S)'
+        r'|screen\s(.*\s)?-X\s+(stuff|paste)(?!\S)'
+        r'|osascript\s[\s\S]*\b(keystroke\s+\S|key code\s+\d))')},
+    'backstops': {TYPING: 'none in the record itself, where such a line looks like one a person typed'},
+}
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer
 LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry')
 LITE_PARTS = ('mode-card', 'runbooks')
@@ -180,7 +190,7 @@ def answers_of(path):
         a[key] = common.listed(a, key)
     a['parts'] = [p for p in common.chosen_parts(a) if p != 'core']
     for key in ('gated_commands', 'backstops'):
-        a[key] = a[key] if isinstance(a.get(key), dict) else {}
+        a[key] = {**SHIPPED[key], **(a[key] if isinstance(a.get(key), dict) else {})}
     shipped = installed_parts()
     unknown = [p for p in a['parts'] if p not in shipped]
     if unknown:
@@ -308,7 +318,7 @@ def summary(ws, a):
              f"Who may approve an action that waits for a person: {', '.join(a['approvers'])}",
              'Actions that wait for an approver:']
     lines += [f"  - {g}" + (f" (what stops it outside the assistant: {a['backstops'][g]})" if a['backstops'].get(g) else
-                            ' (nothing stops it outside the assistant yet)') for g in a['gated_commands']] or ['  - none yet']
+                            ' (nothing stops it outside the assistant yet)') for g in a['gated_commands']]
     lines += [f"A file change outside the workspace waits for an approver: {'yes' if a.get('outside') == 'ask-first' else 'no'}",
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
@@ -405,7 +415,7 @@ def write_control_files(ws, a):
     for key in hours.DEFAULTS:
         if a.get(key):
             text = re.sub(rf'(?m)^{key}:.*\n(?:  .*\n)*', lambda m: block(key, a[key]) if isinstance(a[key], dict) else f'{key}: {a[key]}\n', text, 1)
-    extra = ''.join(block(k, a[k]) for k in ('gated_commands', 'backstops') if a[k])
+    extra = ''.join(block(k, a[k]) for k in ('gated_commands', 'backstops'))
     extra += 'outside: ask-first\n' if a.get('outside') == 'ask-first' else ''
     if a.get('telemetry'):
         text = re.sub(r'(?m)^telemetry: off$', f"telemetry:\n  endpoint: {a['telemetry']}", text)
@@ -423,7 +433,8 @@ def write_control_files(ws, a):
     gates = (CORE / 'seeds' / 'memory' / 'shared' / 'approval-gates.md').read_text(encoding='utf-8').rstrip('\n') + '\n'
     for g in a['gated_commands']:
         stop = a['backstops'].get(g) or 'nothing yet; the health check warns until one is named'
-        gates += (f'\n## {g} waits for an approver (setup)\n\nThe team chose this at setup. What stops it outside the assistant: {stop}.\n\n'
+        origin = 'Setup adds this for every team' if g in SHIPPED['gated_commands'] else 'The team chose this at setup'
+        gates += (f'\n## {g} waits for an approver (setup)\n\n{origin}. What stops it outside the assistant: {stop}.\n\n'
                   f'**How to apply:** draft it, show the exact command, and wait for an approver to agree to "{g}".\n')
     (ws / 'memory' / 'shared' / 'approval-gates.md').write_text(gates, encoding='utf-8')
     if a.get('setup') == 'lite':
