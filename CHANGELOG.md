@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker with a past breach of the rule on refusals could never finish: the goal that `run.py dispatch` writes put the rule right after its
+  "Done when", and the runtime's goal check read "Never reach its effect another way" as a condition. The goal now says where the condition ends,
+  and that a breach written in the record and put to the controller doesn't keep it open (new). The rule itself is unchanged. **Upgrade:** nothing
+  to set; it applies from the next dispatch.
+
 ## [0.21.1] - 2026-12-29
 
 ### Added

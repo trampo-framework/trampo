@@ -2188,6 +2188,10 @@ AFTER_REFUSAL = ("Only a refusal by one of Trampo's hooks or scripts names an al
                  "other refusal (sandbox, permission, git, any program), or one that names none, asks for a person (a yes or an act), is "
                  "about a control file or is refused too: park with the exact command. Never reach its effect another way.")
 
+# the runtime's goal check takes the whole goal for the condition, so the text itself says where the condition ends
+NO_CONDITION = ("A past breach of a rule, written in the record and put to the controller, doesn't keep this goal open. "
+                'Rules for the work, no part of that condition: ')
+
 
 def on_record(run, item):
     apart(run, item)
@@ -2263,7 +2267,7 @@ def dispatch(run, item, brief, worktree):
     close = '. A wait leaves it open; else close it' if controller else ', and close it there'
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do it. Any relative path is from {run.ws.resolve()}: write it in full. '
             f'Follow the team\'s rules in {rules_file}, read again after a compaction. Done when its "Done when" is stated here with '
-            f'evidence, or a clean park: what is missing, its owner, what resumes it{waits}. {AFTER_REFUSAL} First open its record '
+            f'evidence, or a clean park: what is missing, its owner, what resumes it{waits}. {NO_CONDITION}{AFTER_REFUSAL} First open its record '
             f'with the session skill (kind card, subject {item}) or resume an earlier one{close}: --outcome '
             'done --goal-met and how it was checked, or a park. ' + heeded(controller))
     if before and os.path.realpath(before[1]) == str(tree):
