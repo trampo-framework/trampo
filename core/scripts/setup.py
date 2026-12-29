@@ -372,18 +372,42 @@ def in_the_way(ws, rel):
     return 'its name or its content could not be written here'
 
 
-def take_shared_files(ws):
-    # never over a file that is there; what is still missing afterwards would be committed as removed
+def ask_git(ws, *args):
+    return subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, timeout=60)
+
+
+def same_content(ws, rel):
+    # git can call a file it just wrote changed, for example over line ends
+    r = ask_git(ws, 'cat-file', '--filters', f':0:{rel}')
+    try:
+        return r.returncode == 0 and r.stdout == (Path(ws) / rel).read_bytes()
+    except OSError:
+        return False
+
+
+def take_shared_files(ws, named):
+    # never over a file that is there; the commit would hold a missing one as removed and a different one as changed
     said = git(ws, 'checkout-index', '-a')[1]
-    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), 'diff', '--no-ext-diff', '--no-renames', '--diff-filter=D', '--name-only', '-z'],
-                       capture_output=True, timeout=60)
-    lost = [os.fsdecode(f) for f in r.stdout.split(b'\0') if f]
+    git(ws, 'update-index', '-q', '--refresh')
+    r = ask_git(ws, 'diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=dirty', '--raw', '-z')
+    lost, other, parts = [], [], r.stdout.split(b'\0')
+    for head, rel in zip(parts[::2], map(os.fsdecode, parts[1::2])):
+        was, now, *_, kind = head.decode().lstrip(':').split()
+        if kind == 'D':
+            lost.append(rel)
+        elif rel not in named and (was != now or was == '120000' or not same_content(ws, rel)):
+            other.append(rel)
     if lost or r.returncode:
         raise Refused((f"{len(lost)} of the shared repository's files could not be put into this folder. The first is {shown(lost[0], 200)}: {in_the_way(ws, lost[0])}"
                        if lost else "git could not say whether the shared repository's files are all in this folder")
                       + f". Nothing was committed or shared. A person moves what stands in the way out of this folder. Then show the summary again and wait "
                       'for their answer. When the name is what this disk refuses, they rename the file in the shared repository and setup starts in a new folder. '
                       f'What git said: {shown(said, 300)}')
+    if other:
+        raise Refused(f"this folder and the shared repository hold different files of the same name: {', '.join(shown(rel, 200) for rel in other[:20])}"
+                      f"{' and others' if other[20:] else ''}. Nothing was committed or shared. A person decides for each: keep the shared one and delete their own, or "
+                      'move their own out of this folder and bring it in as a change after setup. Then show the summary again and wait for their answer. When two names '
+                      'in the shared repository differ only in case, this disk holds one of them: they rename one there and setup starts in a new folder')
 
 
 def remote_state(ws, a):
@@ -621,6 +645,10 @@ def share(ws, a):
                        f'match. What a person arranges: an empty shared repository made with {mine}, or, where the code host offers '
                        f'only {theirs}, a word to the assistant to build the workspace again with {theirs}. Then ask the assistant to '
                        'share again.')
+    if git(ws, 'fetch', '-q', 'origin', branch)[0] and git(ws, 'merge-base', 'HEAD', 'FETCH_HEAD')[0] and not git(ws, 'merge-base', '--is-ancestor', 'FETCH_HEAD', 'HEAD')[0]:
+        return False, (f'The workspace is built and saved on this machine, and it is not shared yet: the shared repository at {origin} changed since setup '
+                       'took its copy. Nothing is lost on either side. Ask the assistant to sync the workspace: that puts it on top of the newer '
+                       'state and shares it.')
     return False, (f'The workspace is built and saved on this machine, and the first share to {origin} did not go through. What a '
                    'person arranges: that the address is right, that the repository exists and is empty, and that this machine is '
                    f'allowed to write to it. Then ask the assistant to share again. What the code host said: {shown(said, 300)}')
@@ -644,7 +672,7 @@ def build(ws, a, sitting):
             git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
     if a['storage'] == 'git' and a.get('remote'):
-        take_shared_files(ws)
+        take_shared_files(ws, before)
         refuse_unnamed({**control_tree(ws), **before}, named)
         refuse_links(ws, a)
     if a['storage'] == 'git' and not git_name(ws):

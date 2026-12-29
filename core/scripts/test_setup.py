@@ -925,21 +925,78 @@ class SharedFilesStay(Case):
         self.assertIn('  - slots/extra: kept as it is', self.run_setup('show'))
         self.finished()
 
-    def test_a_file_a_person_deleted_in_their_clone_comes_back_and_an_edit_stays(self):
+    def test_a_file_a_person_deleted_in_their_clone_comes_back_at_the_first_share_only(self):
         testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(self.ws))
         (self.ws / 'zeta/b.md').unlink()
-        (self.ws / 'README.md').write_text('edited\n')
-        self.assertIn('The workspace is shared at', self.built())
-        self.assertEqual((self.on_team_copy('zeta/b.md'), self.on_team_copy('README.md')), ('d', 'edited'))
+        self.finished()
+        (self.ws / 'zeta/b.md').unlink()
+        self.assertIn('already holds a workspace', self.run_setup('build', status=1))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sync.main([str(self.ws)])
+        self.assertFalse((self.ws / 'zeta/b.md').exists())
 
-    def test_a_shared_repository_that_moved_on_between_two_tries_loses_nothing(self):
+    def test_a_local_file_with_other_content_never_replaces_a_shared_one_without_a_word(self):
+        mine = self.ws / 'README.md'
+        for name, change in (('content', lambda: mine.write_text('mine\n')), ('right to run', lambda: (mine.write_text('shared\n'), mine.chmod(0o755))),
+                             ('a link', lambda: mine.symlink_to('setup-answers.yaml')), ('a clone', lambda: mine.write_text('edited\n'))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                mine = self.ws / 'README.md'
+                if name == 'a clone':
+                    testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(self.ws))
+                    mine.unlink()
+                change()
+                before = setup.stamp(mine)
+                self.stopped('README.md', 'keep the shared', 'move their own')
+                self.assertEqual(setup.stamp(mine), before)
+                mine.rename(Path(self.tmp.name) / 'aside')
+                self.finished()
+
+    def test_a_local_file_like_the_shared_one_and_a_control_file_the_summary_named_do_not_stop_it(self):
+        (self.ws / 'README.md').write_text('shared\n')
+        (self.seed / 'AGENTS.md').write_text('the shared one\n')
+        self.push_seed('first files')
+        (self.ws / 'AGENTS.md').write_text('the local one\n')
+        with mock.patch.object(setup, 'same_content', side_effect=setup.same_content) as asked:
+            self.finished()
+        self.assertEqual(asked.call_count, 0)
+        self.assertEqual(self.on_team_copy('AGENTS.md'), 'the local one')
+
+    def test_line_ends_that_git_changes_itself_do_not_stop_it(self):
+        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=self.seed, input=b'a\r\nb\r\n', capture_output=True, check=True).stdout.strip()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tends.txt\0')
+        (self.seed / '.gitattributes').write_text('*.txt text eol=lf\n')
+        testenv.sh(self.seed, 'git', 'add', '.gitattributes')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        self.finished()
+
+    def test_two_shared_names_that_differ_only_in_case_stop_it_where_the_disk_holds_one(self):
+        blob = testenv.sh(self.seed, 'git', 'rev-parse', 'HEAD:docs/a.md').encode()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tReadme.md\0')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '--amend', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
+        if os.path.exists(str(self.ws).swapcase()):
+            self.stopped('Readme.md', 'differ only in case', 'setup starts in a new folder')
+        else:
+            self.finished()
+        self.assertEqual((self.on_team_copy('README.md'), self.on_team_copy('Readme.md')), ('shared', 'b'))
+
+    def test_a_shared_repository_that_moved_on_between_two_tries_loses_nothing_and_setup_says_so(self):
         (self.ws / 'docs').write_text('mine\n')
         self.stopped('docs is no folder')
         (self.ws / 'docs').unlink()
         (self.seed / 'README.md').write_text('newer\n')
         self.push_seed('newer')
-        self.built()
+        said = self.built()
+        for words in ('is not shared yet', 'changed since setup took its copy', 'sync the workspace'):
+            self.assertIn(words, said)
+        self.assertNotIn('the repository exists and is empty', said)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sync.main([str(self.ws)]), 0)
         self.assertEqual(self.on_team_copy('README.md'), 'newer')
+        self.assertIn('Harbour Books', self.on_team_copy('workspace.yaml'))
         self.assertLessEqual(set(self.FILES), set(self.on_the_remote()))
 
 
