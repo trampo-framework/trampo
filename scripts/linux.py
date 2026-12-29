@@ -1,5 +1,4 @@
 """The part of scripts/test.py that runs the suites in a Linux container: scripts/test.py --linux."""
-import ast
 import hashlib
 import os
 import re
@@ -24,9 +23,6 @@ git init -q -b main
 git add -A -f
 git -c user.name=tests -c user.email=tests@example.invalid commit -q -m "the tree as it stands"
 exec python3 -B scripts/test.py "$@" < /dev/null'''
-FAILED = re.compile(r'^(?:FAIL|ERROR): (.+)$', re.M)
-TEST = re.compile(r'(test_\w+) \((test_\w+)\.(\w+)\.\1\)')
-TIMED = re.compile(r'monotonic|perf_counter|process_time|time\.time\(|[Tt]imeout|SECONDS|signal\.alarm')
 
 
 def problem(cpus, memory, jobs):
@@ -63,46 +59,15 @@ def command(name, made, cpus, memory, given):
             made, 'bash', '-c', INSIDE, 'tests', *given]
 
 
-def timed(module, test):
-    try:
-        text = (ROOT / 'core/scripts' / f'{module}.py').read_text(encoding='utf-8')
-        parts = {n.name: ast.get_source_segment(text, n) for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef)}
-    except (OSError, SyntaxError):
-        return False
-    todo, seen = [test], set()
-    while todo:
-        name = todo.pop()
-        if name in seen or name not in parts:
-            continue
-        seen.add(name)
-        if TIMED.search(parts[name]):
-            return True
-        todo += re.findall(r'\b(\w+)\(', parts[name])
-    return False
-
-
-def only_timed(output):
-    classes = re.split(r'^===== .+ =====$', output, flags=re.M)[1:]
-    if not classes:
-        return False
-    for text in classes:
-        found = [TEST.match(line) for line in FAILED.findall(text)]
-        if not found or not all(m and timed(m[2], m[1]) for m in found):
-            return False
-    return True
-
-
 def container(name, told, files):
-    lines = []
     with tempfile.TemporaryFile() as listed:
         listed.write(files)
         listed.seek(0)
         ran = subprocess.Popen(told, stdin=listed, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         try:
             for line in ran.stdout:
-                lines.append(line)
                 print(line, end='', flush=True)
-            return ran.wait(), ''.join(lines)
+            return ran.wait()
         finally:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
@@ -127,10 +92,9 @@ def main(cpus, memory, given):
         return 1
     name = f'trampo-suite-{uuid.uuid4().hex[:12]}'
     try:
-        code, output = container(name, command(name, made, cpus, memory, given), tree())
+        code = container(name, command(name, made, cpus, memory, given), tree())
     except KeyboardInterrupt:
         return 130
-    if code and only_timed(output):
-        print(f'Only tests that measure time or hold a time limit failed. The load was {load:.1f} at the start and is '
-              f'{os.getloadavg()[0]:.1f} now: a run on a quiet machine decides.')
+    if code:
+        print(f'Tests with a time limit can fail on a busy machine. The load of this one: {load:.1f} at the start, {os.getloadavg()[0]:.1f} now.')
     return code

@@ -31,29 +31,6 @@ case "$1" in
   run) printf '%s\\n' "$@" > "{top}/run"; tr '\\0' '\\n' > "{top}/files"; [ -z "$STOPS" ] || {{ kill -$STOPS $PPID; sleep 5; }}; cat "{top}/says"; exit $(cat "{top}/code");;
   rm) echo "Error: No such container" >&2; exit 1;;
 esac'''
-TIMED = '''import time
-import unittest
-
-LIMIT = 2
-
-
-class A(unittest.TestCase):
-    def test_ends_in_time(self):
-        self.assertLess(time.monotonic(), 2)
-
-    def test_uses_little_of_the_processor(self):
-        self.assertLess(time.process_time(), 2)
-
-    def test_answers(self):
-        self.assertEqual(1, 2)
-
-    def test_calls_a_helper_that_measures(self):
-        self.within(3)
-
-    def within(self, n):
-        self.assertLess(time.perf_counter(), n)
-'''
-
 
 class Case(unittest.TestCase):
     def setUp(self):
@@ -65,7 +42,7 @@ class Case(unittest.TestCase):
         (self.root / 'core/scripts').mkdir(parents=True)
         (self.root / 'scripts').mkdir()
         (self.root / 'scripts/linux.Dockerfile').write_text('FROM made-up\n')
-        (self.root / 'core/scripts/test_made_up.py').write_text(TIMED)
+        (self.root / 'core/scripts/test_made_up.py').write_text('import unittest\n')
         (self.root / 'kept.md').write_text('one\n')
         testenv.sh(self.root, 'git', 'init', '-q', '-b', 'main')
         testenv.sh(self.root, 'git', 'add', '-A')
@@ -212,28 +189,12 @@ class Messages(Case):
             self.assertIn('Load of this machine: 12.3', said.splitlines()[0])
             self.assertIn('ok   test_x.A: 1 tests, 0.1s\n', said)
 
-    def failed(self, *tests):
-        lines = ''.join(f'{kind}: {name} (test_made_up.A.{name}){more}\n' for kind, name, more in tests)
-        self.answers(f'FAIL test_made_up.A: 2 tests, 0.1s\n\n===== test_made_up.A =====\n{lines}\nFAILED: test_made_up.A\n', 1)
-        code, said = self.go()
-        self.assertEqual(code, 1)
-        return 'a run on a quiet machine decides' in said
-
-    def test_when_only_timed_tests_fail_a_quiet_machine_decides_and_the_run_still_fails(self):
-        self.assertTrue(self.failed(('FAIL', 'test_ends_in_time', '')))
-        self.assertTrue(self.failed(('FAIL', 'test_uses_little_of_the_processor', '')))
-        self.assertTrue(self.failed(('FAIL', 'test_ends_in_time', " (n='2')"), ('ERROR', 'test_calls_a_helper_that_measures', '')))
-
-    def test_one_other_failure_or_one_that_cannot_be_read_and_nothing_is_said_of_time(self):
-        self.assertFalse(self.failed(('FAIL', 'test_answers', '')))
-        self.assertFalse(self.failed(('FAIL', 'test_ends_in_time', ''), ('FAIL', 'test_answers', '')))
-        self.assertFalse(self.failed(('FAIL', 'test_ends_in_time', ''), ('ERROR', 'test_not_there', '')))
-        self.assertFalse(self.failed())
-
-    def test_a_class_that_crashed_beside_a_timed_failure_is_no_question_of_time(self):
-        self.answers('===== test_made_up.A =====\nFAIL: test_ends_in_time (test_made_up.A.test_ends_in_time)\n'
-                     '===== test_made_up.B =====\nSegmentation fault\n', 1)
-        self.assertNotIn('quiet machine', self.go()[1])
+    def test_a_failed_run_says_the_load_again_and_judges_no_failure(self):
+        for code in (0, 1):
+            self.answers('FAIL: test_ends_in_time (test_made_up.A.test_ends_in_time)\n' * code, code)
+            with mock.patch.object(linux.os, 'getloadavg', side_effect=[(1.5, 0, 0), (9.25, 0, 0)]):
+                got, said = self.go()
+            self.assertEqual((got, '1.5 at the start, 9.2 now' in said.splitlines()[-1]), (code, bool(code)))
 
 
 class Stopped(Case):

@@ -27,11 +27,12 @@ repository.
    part, the seeded workspace and the leak scans succeeded. `scripts/test_times.json` holds the seconds of the slow classes and
    only balances the parts: a new test needs no entry. When one part takes much longer than the others, a maintainer saves the logs of
    a few runs with `gh run view <id> --log` and gives them to `scripts/test.py --learn`. A push to a branch runs the leak scans only.
-   **On a Mac, `scripts/test.py --linux` runs them in a Linux container**, about ten times faster, since starting a program costs
+   **On a Mac, `scripts/test.py --linux` runs them in a Linux container**, much faster, since starting a program costs
    far less there. It needs docker. It tests the working tree as it stands, uncommitted and new files too, without network and
    without rights over your files, and takes `--part` and file names as usual. It gets 2 cores and 2 GB; more with, for instance,
-   `--cpus 4 --memory 3g`. The first run builds an image from `scripts/linux.Dockerfile`. It prints the machine's load, since
-   tests with a time limit can fail on a busy one: a run on a quiet machine then decides.
+   `--cpus 4 --memory 3g`. Files git ignores aren't tested, but a test can read them, since the folder is mounted read-only.
+   The first run builds an image from `scripts/linux.Dockerfile`. It prints the machine's load at the start, and again when it
+   fails, since tests with a time limit can fail on a busy one: a run on a quiet machine then decides.
    A green run there doesn't show what only a Mac has: file names that ignore letter case, Apple's git, its `bash`, `zsh` and `ps`,
    and the delay when a security program checks each new file. Python 3.10 and 3.11 are missing there too. So run these on
    the Mac itself, with both Pythons installed:
