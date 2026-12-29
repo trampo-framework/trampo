@@ -319,7 +319,7 @@ the message is younger than the first call with the setting on.
 
 **Who can approve this way.** A line sent through the runtime's remote control counts like one typed on the computer, and the two can't be told apart. So whoever holds the person's unlocked phone, or can use their account, can approve.
 A message from the phone while that window's assistant works was looked at and counts. One sent to an idle window was not measured: if the runtime marks it otherwise, it is refused, and the person types the line in the window that asks.
-Two people who share one account on one machine can't be told apart either. A program that types into a terminal, or that starts or resumes a session with the line as its first words, may be marked as a person by the runtime, and the hook can't see that.
+Two people who share one account on one machine can't be told apart either. A program that types into a terminal, or that starts or resumes a session with the line as its first words, may be marked as a person by the runtime, and the hook can't see that. With this setting on, any window of the workspace is a place for such a line. The gate on commands that type into another window ("What is gated") holds their plain forms only.
 A pasted line with nothing beside it counts as typed.
 
 ## The never list
