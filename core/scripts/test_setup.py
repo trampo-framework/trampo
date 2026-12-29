@@ -1004,8 +1004,24 @@ class SharedFilesStay(Case):
         testenv.sh(self.ws, 'git', 'remote', 'add', 'backup', '/nowhere/backup.git')
         self.put_answers(self.answers.read_text().replace(str(self.remote), f'team:{self.remote.name}'))
         self.finished()
-        self.cloned('-o', 'upstream')
-        testenv.sh(self.ws, 'git', 'remote', 'add', 'backup', '/nowhere/backup.git')
+
+    def test_without_an_origin_any_other_remote_stops_setup_and_nothing_reaches_the_given_address(self):
+        self.cloned('-o', 'backup')
+        other = Path(self.tmp.name) / 'other.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'upstream', str(other))
+        first = self.answers.read_text()
+        self.put_answers(first.replace(str(self.remote), str(other)))
+        for verb in ('show', 'build'):
+            said = self.run_setup(verb, status=1)
+            for words in ('already tied to another shared repository', str(self.remote), 'new folder', 'takes the other remote out'):
+                self.assertIn(words, said)
+        self.assertFalse(setup.share(self.ws, {'branch': 'main', 'remote': str(other)})[0])
+        self.assertEqual(testenv.sh(other, 'git', 'for-each-ref'), '')
+        self.put_answers(first)
+        self.assertIn('takes the other remote out', self.run_setup('show', status=1))
+        self.assertEqual(testenv.sh(self.remote, 'git', 'log', '--format=%s', 'main'), 'first files')
+        testenv.sh(self.ws, 'git', 'remote', 'remove', 'upstream')
         self.finished()
 
     def test_a_shared_file_that_git_would_store_in_another_form_stops_it(self):

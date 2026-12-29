@@ -251,9 +251,10 @@ def tied_elsewhere(ws, remote):
     # what a folder holds from one shared repository is never shared to another
     ok, origin = git(ws, 'config', 'remote.origin.url')
     others = git(ws, 'config', '--get-regexp', r'^remote\..*\.url$')[1].splitlines()
-    urls = [origin] if ok else [line.partition(' ')[2] for line in others]
-    if remote and urls and str(remote).rstrip('/') not in [url.rstrip('/') for url in urls]:
-        return f'this folder is already tied to another shared repository ({shown(urls[0], 120)}), and for a new address setup starts in a new folder'
+    for url in [origin] if ok else [line.partition(' ')[2] for line in others]:
+        if remote and url.rstrip('/') != str(remote).rstrip('/'):
+            return (f'this folder is already tied to another shared repository ({shown(url, 120)}), and for a new address setup starts in a new folder'
+                    + ('' if ok else '. If the folder came from the given address, a person takes the other remote out with `git remote remove <name>` instead'))
     return None
 
 
