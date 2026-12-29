@@ -681,9 +681,9 @@ def on_record(ws, gate, key):
             and any(common.same(e.get('by') or '', a) for a in approvers)]
 
 
-def approvals_of(ws, gate, key, left_out=None):
+def approvals_of(ws, gate, key, left_out=None, until=float('inf')):
     import approval
-    judged = [(e, approval.line_problem(ws, e)) for e in on_record(ws, gate, key)]
+    judged = [(e, approval.line_problem(ws, e, until=until)) for e in on_record(ws, gate, key)]
     if left_out is not None:
         left_out += [why for _, why in judged if why]
     return [e for e, why in judged if not why]
@@ -704,16 +704,27 @@ def approver_of(ws, gate, key):
     return given[-1].get('by') if given else None
 
 
+def spent_marks(events, review):
+    import approval
+    mine = [e for e in events if common.same(e.get('key'), review)]
+    ids = {e.get('approval') for e in mine if e.get('ev') == 'spend' and not e.get('grant_id')}
+    return {mark for e in mine if e.get('ev') == 'approve' and e.get('gate') == MERGE_GATE and e.get('event_id') in ids for mark in approval.marks_of(e)}
+
+
+def used_merge_yeses(ws, review):
+    # a later no closes a line, and words that a merge has used stay used
+    import approval
+    spent, counted = spent_marks(load_events(ws, naming=(b'approve', b'spend'))[0], review), approvals_of(ws, MERGE_GATE, review)
+    return [e for e in on_record(ws, MERGE_GATE, review) if e in counted or approval.marks_of(e) & spent]
+
+
 def merge_yes(ws, review):
     # it holds the head its approver saw: the caller compares that with the head now, and slot.py records the use
     import approval
     events, bad = load_events(ws, naming=(b'approve', b'spend'))
     if common.skipped_files(bad):
         return None
-    events = [e for e in events if common.same(e.get('key'), review)]
-    ids = {e.get('approval') for e in events if e.get('ev') == 'spend' and not e.get('grant_id')}
-    spent = {mark for e in events if e.get('ev') == 'approve' and e.get('gate') == MERGE_GATE and e.get('event_id') in ids
-             for mark in approval.marks_of(e)}
+    spent = spent_marks(events, review)
     # a use is recorded by the line's id, so a line with none could be used again and again
     left = [e for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') and not approval.marks_of(e) & spent]
     return left[-1] if left else None
@@ -725,6 +736,12 @@ def spent_merge_approver(ws, review, head):
     by = [y.get('by') for y in on_record(ws, MERGE_GATE, review)
           if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
     return by[-1] if by else None
+
+
+def merged_at(ws, review, head):
+    # 0 for a merge made elsewhere: nothing here holds its time, so no later no is known to come before it
+    spent = [epoch(e.get('ts')) for e in load_events(ws, naming=(b'spend',))[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
+    return max(filter(None, spent), default=0)
 
 
 def spend_merge_yes(ws, given, head):

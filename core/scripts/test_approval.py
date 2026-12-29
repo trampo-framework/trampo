@@ -6,6 +6,7 @@ import json
 import os
 import random
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -43,6 +44,7 @@ class Case(unittest.TestCase):
     storage, who, extra = 'git', 'Robin Vale', GATES
 
     def setUp(self):
+        shutil.rmtree(Path(os.environ['CLAUDE_CONFIG_DIR']) / 'projects', ignore_errors=True)
         self.tmp = tempfile.TemporaryDirectory()
         self.ws = testenv.workspace(Path(self.tmp.name) / 'ws', self.storage, self.who, self.extra)
         self.env = mock.patch.dict(os.environ, {'TRAMPO_USER': self.who})

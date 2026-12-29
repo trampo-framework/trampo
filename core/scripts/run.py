@@ -557,6 +557,18 @@ def without_commit(run, item, review):
 
 def owner_yes(run, item, ledger, log):
     import event
+    found, review = yes_until(run, item, ledger, log, float('inf')), ledger.get(item, {}).get('review')
+    if not found[1] or not review or not event.on_record(run.ws, event.OWNER_GATE, review):
+        return found
+    # the code host says what is merged: anyone can write a phase line or a spend line
+    rows = slot_rows(run.ws, 'code-host', 'status', review)
+    if not rows or rows[0].get('state') != 'merged':
+        return found
+    return yes_until(run, item, ledger, log, event.merged_at(run.ws, review, rows[0].get('head')))
+
+
+def yes_until(run, item, ledger, log, until):
+    import event
     row = ledger.get(item)
     if item in NO_ROW:
         return None, (f'a yes for a row of the run ledger, and it holds none for the name {item}, a word of its table: a person gives it another name in the '
@@ -568,7 +580,7 @@ def owner_yes(run, item, ledger, log):
     if held:
         return None, held
     key, since = review or item, came_in(run, item, row, log)
-    given = event.approvals_of(run.ws, event.OWNER_GATE, key)
+    given = event.approvals_of(run.ws, event.OWNER_GATE, key, until=until)
     what, words = f'the review request {review}' if review else f'the item {item}, as it has no review request', key
     by_commit = bool(review) and is_item(review, texts)
     if by_commit:
@@ -2778,7 +2790,7 @@ def typed_way(run, item, review, lacks):
     if not head or common.review_unnamed(approval.approved_config(run.ws), review):
         return ''
     # the same words are the same yes, so after a used one the line is another
-    seen = head if event.approvals_of(run.ws, event.MERGE_GATE, review) else head[:12]
+    seen = head if event.used_merge_yeses(run.ws, review) else head[:12]
     call = shlex.join(['python3', '-B', str(Path(slot.__file__).resolve()), str(Path(run.ws).resolve()), 'code-host', 'merge', review])
     return (f'. An approver types "Yes, merge {review} at {seen}", and then `{call}` in that session records the yes and merges: '
             f'`run.py merge` records none. `{typed(run)} state` then records the merge')
