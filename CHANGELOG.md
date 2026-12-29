@@ -9,6 +9,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
   leaves out. **Upgrade:** nothing, a workspace isn't touched.
 
+### Fixed
+
+- `sync.py` no longer hangs without end, with the lock held, when an http or https network stalls: git ends a fetch or push that moves
+  no data for 40 seconds, and the sync goes on as after any failed one. A slow transfer that still moves and a long check before
+  the push aren't cut off. Over ssh there is still no limit. **Upgrade:** nothing for http and https. For ssh a person can set
+  `git config core.sshCommand 'ssh -o ServerAliveInterval=15'`.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added

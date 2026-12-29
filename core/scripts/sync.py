@@ -50,6 +50,7 @@ from untrusted import walked
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
 WAIT_SECONDS, GUARD_SECONDS, POLL = 60, 2, .5
+NET_LIMIT = ('-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=40')
 REFUSAL_MAX = 4000
 ADOPTS = re.compile(r'prepush\.py adopt <workspace> ([0-9a-f]{10})\b')
 # the session start's own --abort: it leaves a replay that holds what a person settled
@@ -200,10 +201,10 @@ class Sync:
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
     def fetch(self):
         for _ in range(5):
-            if ok(self.ws, 'fetch', '-q', 'origin'):
+            if ok(self.ws, *NET_LIMIT, 'fetch', '-q', 'origin'):
                 return
             time.sleep(2)
-        raise Stop(1, 'fetch from origin failed 5 times')
+        raise Stop(1, 'fetch from origin failed 5 times (does the network work, and does origin answer?)')
 
     @contextlib.contextmanager
     def one_at_a_time(self):
@@ -554,7 +555,7 @@ class Sync:
     def push_worktree(self):
         for attempt in range(1, PUSH_ATTEMPTS + 1):
             head = self.head(self.w)
-            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True)
+            r = subprocess.run(['git', '-C', str(self.w), *NET_LIMIT, 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True)
             if r.returncode == 0:
                 return
             text = (r.stderr + r.stdout).decode('utf-8', 'replace').strip()
