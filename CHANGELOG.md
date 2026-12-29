@@ -6,6 +6,28 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- Setup names each control file that was already in the folder or in the shared repository, such as a slot, a grant or the runtime's
+  settings, and says whether it keeps it or writes it anew. Until now the founding yes covered them without a word, and the summary called
+  a slot that was there "not connected yet". `build` refuses while there is one the summary didn't name or that changed since, and setup no longer writes through a
+  symbolic link. **Upgrade:** nothing for a workspace that is built. If its folder held files before setup, a person looks once through
+  `slots/`, `agents/`, `memory/shared/grants.md` and `.claude/`.
+- The first share no longer removes files from a shared repository that already held some. When one of them couldn't be put into the folder, for
+  example because a link or a file stood where a folder belongs, setup committed it and all after it as deleted and said that the workspace is shared.
+  Now it stops before the commit and names what stands in the way. It also stops when the folder holds a different file of the same name, such as another
+  `README.md`: the local one replaced the shared one without a word, unless the summary named it. The same holds for what a person staged or committed in
+  their clone, and a shared `setup-answers.yaml` is no longer deleted. Setup refuses another address for a folder that is tied to one: by `origin`, or without it by any remote. Setup also asks for all files where a clone is a
+  sparse checkout. **Upgrade:** nothing. If a workspace was first shared into a repository with files in
+  it, `git show --stat --diff-filter=DM <the "Set up the workspace" commit>` lists what was removed or replaced, and git's history still holds it.
+- When the shared repository changed while setup was under way, setup says so and that a sync shares the workspace. It used to ask for an empty
+  repository. **Upgrade:** nothing.
+- An empty `core.hooksPath`, or one that names another folder, no longer switches the push check off without a word: after the install, at the
+  session start and in the health check, Trampo says which pre-push hook git runs when it isn't its own, and what a person does. Nothing is
+  repaired by itself. **Upgrade:** nothing to do, unless the health check says so.
+- A clone whose first session starts in a linked worktree gets the push check too. Until now it had none until a session started in its main folder, and
+  nothing said so. **Upgrade:** nothing, the next session start puts it in.
+
 ## [0.22.1] - 2026-12-29
 
 ### Fixed

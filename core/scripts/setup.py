@@ -35,14 +35,18 @@ modes: (card, run, ...) is read when parts: is not given. The workspace lists ea
 depends on.
 The sitting is read from the runtime's own variable, or --session.
 """
+import collections
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 import approval
@@ -81,8 +85,8 @@ class Refused(Exception):
 
 def git(ws, *args, timeout=60):
     try:
-        r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True, errors='replace',
+                           timeout=timeout, stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
     except (OSError, subprocess.SubprocessError):
         return False, ''
     return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
@@ -243,6 +247,22 @@ def who(ws, a):
         return name
 
 
+def tied_elsewhere(ws, remote):
+    ok, origin = git(ws, 'config', 'remote.origin.url')
+    others = git(ws, 'config', '--get-regexp', r'^remote\..*\.url$')[1].splitlines()
+    for url in [origin] if ok else [line.partition(' ')[2] for line in others]:
+        if remote and url.rstrip('/') != str(remote).rstrip('/'):
+            return (f'this folder is already tied to another shared repository ({shown(url, 120)}), and for a new address setup starts in a new folder'
+                    + ('' if ok else '. If the folder came from the given address, a person takes the other remote out with `git remote remove <name>` instead'))
+    return None
+
+
+def refuse_part(ws):
+    if (Path(ws) / '.git').exists() and git(ws, 'config', '--bool', 'core.sparseCheckout')[1] == 'true':
+        raise Refused('this folder holds only a part of the shared files (a sparse checkout), and setup needs them all. A person runs '
+                      '`git sparse-checkout disable` in it, or setup starts in a new folder. Then show the summary again')
+
+
 def not_new(ws, a):
     # never told only from a file in the folder, which a session could empty
     ws = Path(ws)
@@ -256,9 +276,10 @@ def not_new(ws, a):
     if (ws / '.git').exists():
         if git(ws, 'log', '--all', '--format=%h', '-1', '--', 'workspace.yaml')[1]:
             return 'a commit in this folder already holds a workspace'
-        ok, origin = git(ws, 'remote', 'get-url', 'origin')
-        if ok and a.get('remote') and origin.rstrip('/') != str(a['remote']).rstrip('/'):
-            return f'this folder is already tied to another shared repository ({shown(origin, 120)})'
+        ok, origin = git(ws, 'config', 'remote.origin.url')
+        elsewhere = tied_elsewhere(ws, a.get('remote'))
+        if elsewhere:
+            return elsewhere
         a['remote'] = origin if ok else a.get('remote')
     if a.get('remote'):
         state = remote_state(ws, a)
@@ -266,6 +287,161 @@ def not_new(ws, a):
             return (f"the shared repository at {shown(a['remote'], 120)} already holds a workspace: each person clones it, and its "
                     'control files change on an approver\'s approval')
     return None
+
+
+def seed_files(a):
+    files = {p.relative_to(CORE / 'seeds').as_posix(): p for p in sorted((CORE / 'seeds').rglob('*')) if p.is_file()}
+    for part in (*LITE_PARTS, *(p for p in LITE_EXTRAS if p in installed_parts())) if a.get('setup') == 'lite' else ():
+        top = installed_parts()[part]
+        for rel in common.listed(common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1]), 'seeds'):
+            files.setdefault(Path(rel).relative_to('seeds').as_posix(), top / rel)
+    return files
+
+
+def written_anew(a):
+    slots = [f'slots/{name}' for name in (*slot.needed_by(a['parts']), 'mock-home')] if a.get('slots') == 'mock' else []
+    findings = [f"findings/{a['findings']}{end}" for end in ('.yaml', '.md') if a.get('findings') and (READY / f"{a['findings']}{end}").is_file()]
+    return ['workspace.yaml', 'constitution.md', 'memory/shared/approval-gates.md', records_check.SHARED, *slots, *findings]
+
+
+def refuse_links(ws, a):
+    if_missing = [*seed_files(a), *(f'slots/{name}' for name in slot.needed_by(a['parts']))]
+    for rel in (*written_anew(a), 'AGENTS.md', '.trampo/state/setup-shown', 'telemetry/events/setup.jsonl',
+                *(rel for rel in if_missing if not (Path(ws) / rel).exists())):
+        why = common.path_problem(ws, rel)
+        if why:
+            raise Refused(why)
+
+
+CONTROL_TOPS = (*approval.CONTROL_DIRS, *approval.SKILL_DIRS)
+CONTROL_PARENTS = {folder.as_posix() for rel in (*approval.CONTROL_FILES, *(f'{top}/x' for top in CONTROL_TOPS)) for folder in Path(rel).parents} - {'.'}
+LINK = 'link to '
+
+
+def stamp(path):
+    # its kind, rights and content, so that a file which changed after the summary was shown is told apart
+    try:
+        mode = os.lstat(path).st_mode
+        if stat.S_ISLNK(mode):
+            return LINK + os.readlink(path)
+        return f'{mode & 0o111:o} {hashlib.sha256(path.read_bytes()).hexdigest()}' if stat.S_ISREG(mode) else 'no file'
+    except OSError:
+        return 'not readable'
+
+
+def control_files(ws):
+    ws = Path(ws)
+    found = {rel for rel in approval.CONTROL_FILES if os.path.lexists(ws / rel)}
+    found |= {rel for rel in CONTROL_PARENTS if (ws / rel).is_symlink() or (ws / rel).is_file()}
+    for top in CONTROL_TOPS:
+        for folder, folders, files in os.walk(ws / top) if top not in found else ():
+            found |= {(Path(folder) / n).relative_to(ws).as_posix() for n in (*files, *(d for d in folders if (Path(folder) / d).is_symlink()))}
+    return {rel: stamp(ws / rel) for rel in found}
+
+
+def control_tree(repo, commit='HEAD'):
+    def ask(*args):
+        return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, timeout=60).stdout
+    found = {}
+    for line in filter(None, ask('ls-tree', '-r', '-z', commit).split(b'\0')):
+        (mode, _, name), rel = line.split(b'\t', 1)[0].split(), os.fsdecode(line.split(b'\t', 1)[1])
+        if approval.is_control(rel) or rel.casefold() in CONTROL_PARENTS:
+            found[rel] = LINK + os.fsdecode(ask('cat-file', 'blob', name.decode())) if mode == b'120000' else f'{mode.decode()} {name.decode()}'
+    return found
+
+
+def named_files(ws, a):
+    # a file of the folder stays when the shared repository holds one of its name
+    shared = {} if not a.get('remote') else (Path(ws) / '.git').exists() and control_tree(ws) or a.get('arriving', {})
+    return {**shared, **control_files(ws)}
+
+
+def found_lines(ws, a):
+    names, anew = named_files(ws, a), written_anew(a)
+    if not names:
+        return []
+
+    def happens(rel):
+        if rel in anew:
+            return 'written anew'
+        return 'kept, and only `<team name>` and `<core>` in it are filled in' if rel == 'AGENTS.md' else 'kept as it is'
+    return ['', 'Control files that are already in this folder or in the shared repository. They decide what the assistant may do, what it is told '
+            'or which programs run, and your yes covers them too. Look into each one you did not put there before you agree:',
+            *(f"  - {shown(rel, 200)}{f', a {shown(as_is, 200)}' if as_is.startswith(LINK) else ''}: {happens(rel)}" for rel, as_is in sorted(names.items()))]
+
+
+def refuse_unnamed(now, named):
+    late = sorted(rel for rel, as_is in now.items() if named.get(rel) != as_is)
+    if late:
+        raise Refused(f"the summary did not name {', '.join(shown(rel, 200) for rel in late[:20])}{' and others' if late[20:] else ''} as it is now: a control "
+                      'file came or changed after the summary was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
+
+
+NOT_WRITTEN = 'its name or its content could not be written here'
+OWN_COMMIT = 'a commit made in this folder changed or removed it'
+OTHER_FORM = 'a .gitattributes file makes git store it in another form'
+
+
+def in_the_way(ws, rel):
+    for part in (*reversed(Path(rel).parents[:-1]), Path(rel)):
+        here, name = ws / part, shown(part, 200)
+        if here.is_symlink():
+            return f'{name} is a link'
+        if part != Path(rel) and os.path.lexists(here) and not here.is_dir():
+            return f'{name} is no folder'
+        if here.is_dir() and part == Path(rel):
+            return f'{name} is a folder'
+        if here.is_dir() and not os.access(here, os.W_OK | os.X_OK):
+            return f'{name} takes no new file'
+    return NOT_WRITTEN
+
+
+def why_changed(ws, base, rel, kind):
+    shared = git(ws, 'rev-parse', f'{base}:{rel}')
+    if git(ws, 'rev-parse', f'HEAD:{rel}') != shared:
+        return OWN_COMMIT
+    if kind == 'D':
+        return in_the_way(ws, rel)
+    runs = git(ws, 'ls-tree', base, '--', rel)[1].startswith('100755')
+    if kind == 'M' and git(ws, 'hash-object', '--no-filters', rel) == shared and runs == os.access(Path(ws) / rel, os.X_OK):
+        return OTHER_FORM
+    return 'this folder holds a different one'
+
+
+def keep_shared_files(ws, base, named):
+    # compares the two trees and not the folder, so it holds for what is staged or committed too
+    with tempfile.TemporaryDirectory() as tmp:
+        def ask(*args):
+            return subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, timeout=60,
+                                  env={**os.environ, 'GIT_INDEX_FILE': str(Path(tmp) / 'index')})
+        ask('read-tree', 'HEAD')
+        said = ask('checkout-index', '-q', '-a').stderr
+        added = ask('add', '-A')
+        found = ask('diff-tree', '-r', '-z', '--no-renames', '--name-status', '--diff-filter=a', base, os.fsdecode(ask('write-tree').stdout.strip()))
+        held = ask('ls-tree', '-r', '-z', '--name-only', base).stdout.split(b'\0')
+    if added.returncode or found.returncode:
+        raise Refused(f'git could not take this folder in, so nothing was committed or shared. What git said: {shown(os.fsdecode(added.stderr or found.stderr), 300)}')
+    parts = [os.fsdecode(part) for part in found.stdout.split(b'\0')]
+    changed = [(kind, rel) for kind, rel in zip(parts[::2], parts[1::2]) if kind == 'D' or rel not in named]
+    if not changed:
+        return
+    whys = [f'{shown(rel, 200)}: {why_changed(ws, base, rel, kind)}' for kind, rel in changed[:20]]
+    folds = collections.Counter(unicodedata.normalize('NFC', os.fsdecode(rel)).casefold() for rel in held)
+    # git stops at the first file it cannot write, so the ones after it were not tried
+    whys = [why for why in whys if not why.endswith(NOT_WRITTEN)] or whys
+    settle = [cause for cause, applies in (
+        ('this disk refuses that name', any(why.endswith(NOT_WRITTEN) for why in whys)),
+        ('this disk holds only one of two names that differ in letter case', any(folds[unicodedata.normalize('NFC', rel).casefold()] > 1 for _, rel in changed)),
+        ('the .gitattributes file is a shared one', any(why.endswith(OTHER_FORM) for why in whys))) if applies]
+    own = [why.endswith(OWN_COMMIT) for why in whys]
+    raise Refused(f"the first share would remove or replace {len(changed)} of the shared repository's files. {'; '.join(whys)}{'; and others' if changed[20:] else ''}. "
+                  'Nothing was committed or shared.'
+                  + ('' if all(own) else ' A person decides for each: keep the shared one, or move their own, and what else stands in the way, out of this folder and '
+                     'bring it in as a change after setup.')
+                  + (' Where a commit did it, they share that commit themselves first, or take it back with a new commit.' if any(own) else '')
+                  + ' Then show the summary again and wait for their answer.'
+                  + (f" When {' or '.join(settle)}, they settle that in the shared repository and setup starts in a new folder." if settle else '')
+                  + (f' What git said: {shown(os.fsdecode(said), 300)}' if said else ''))
 
 
 def remote_state(ws, a):
@@ -276,22 +452,30 @@ def remote_state(ws, a):
     if not refs.strip():
         return 'empty'
     tmp = Path(common.state_dir(ws)) / 'setup-probe.git'
+    if common.path_problem(ws, '.trampo/state/setup-probe.git'):
+        raise Refused(common.path_problem(ws, '.trampo/state/setup-probe.git'))
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.parent.mkdir(parents=True, exist_ok=True)
     try:
         if not git(tmp.parent, 'init', '-q', '--bare', str(tmp))[0] or not git(tmp, 'fetch', '-q', '--depth', '1', str(a['remote']), a['branch'])[0]:
             return 'unreachable'
-        return 'workspace' if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0] else 'branch'
+        if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
+            return 'workspace'
+        a['arriving'] = control_tree(tmp, 'FETCH_HEAD')
+        return 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def slots_line(a):
+def slots_line(ws, a):
     use = slot.needed_by(a['parts'])
+    folds, names = os.path.exists(str(ws).swapcase()), named_files(ws, a)
+    there = [s for s in use if any((rel.casefold() if folds else rel) == f'slots/{s}' for rel in names)]
     said = [f"{', '.join(s for s in use if use[s] is needed)} {word}" for needed, word in ((True, 'needed'), (False, 'optional'))
             if needed in use.values()]
     return (f"Slots the chosen ways of working use ({'; '.join(said)}): "
-            + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
+            + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'
+               + (f", except {', '.join(there)}: the file in this folder runs as it is" if there else '')))
 
 
 def facts_lines(a):
@@ -323,7 +507,7 @@ def summary(ws, a):
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
               *facts_lines(a),
-              slots_line(a),
+              slots_line(ws, a),
               *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
                  + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
                  + ". It acts on no source until the team classes the sources its findings slot lists"] if a.get('findings') else []),
@@ -332,6 +516,7 @@ def summary(ws, a):
               f"Weekly usage counts sent to the team's own collector: {'yes, to ' + a['telemetry'] if a.get('telemetry') else 'no'}",
               "The team's own rules:"]
     lines += [f'  - {r}' for r in a['rules']] or ['  - none yet']
+    lines += found_lines(ws, a)
     lines += ['', f"You are {me or 'not known to this machine by name'}. Only an approver named above can agree to this.", '',
               f'To agree, type a sentence that says yes to the setup, for example: "{AGREE}"',
               'To change something, say what to change, and you will be shown this summary again.']
@@ -346,10 +531,12 @@ def show(ws, a, now=None):
     why = not_new(ws, a)
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet')
+    refuse_part(ws)
+    refuse_links(ws, a)
     text = summary(ws, a)
     f = shown_file(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time()}), encoding='utf-8')
+    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time(), 'named': named_files(ws, a)}), encoding='utf-8')
     return text
 
 
@@ -359,6 +546,8 @@ def agreed(ws, a, sitting):
         seen = json.loads(shown_file(ws).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         seen = {}
+    if seen.get('sha'):
+        refuse_unnamed(named_files(ws, a), seen.get('named', {}))
     if seen.get('sha') != approval.sha(text):
         raise Refused('the summary as it reads now has not been shown: run `show`, read the whole summary out to the person, and wait '
                       'for their answer. An answer given before the summary was shown, or to an earlier one, does not count')
@@ -390,8 +579,8 @@ def agreed(ws, a, sitting):
 
 def write_control_files(ws, a):
     new_agents = not (ws / 'AGENTS.md').exists()
-    for src in sorted(p for p in (CORE / 'seeds').rglob('*') if p.is_file()):
-        dst = ws / src.relative_to(CORE / 'seeds')
+    for rel, src in seed_files(a).items():
+        dst = ws / rel
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -437,14 +626,6 @@ def write_control_files(ws, a):
         gates += (f'\n## {g} waits for an approver (setup)\n\n{origin}. What stops it outside the assistant: {stop}.\n\n'
                   f'**How to apply:** draft it, show the exact command, and wait for an approver to agree to "{g}".\n')
     (ws / 'memory' / 'shared' / 'approval-gates.md').write_text(gates, encoding='utf-8')
-    if a.get('setup') == 'lite':
-        for part in (*LITE_PARTS, *(p for p in LITE_EXTRAS if p in installed_parts())):
-            top = installed_parts()[part]
-            for rel in common.listed(common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1]), 'seeds'):
-                dst = ws / Path(rel).relative_to('seeds')
-                if not dst.exists():
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(top / rel, dst)
     (ws / 'slots').mkdir(exist_ok=True)
     for name in slot.needed_by(a['parts']):
         f = ws / 'slots' / name
@@ -474,6 +655,9 @@ def add_areas(folders):
 def share(ws, a):
     branch = a['branch']
     ok, origin = git(ws, 'remote', 'get-url', 'origin')
+    elsewhere = None if ok else tied_elsewhere(ws, a.get('remote'))
+    if elsewhere:
+        return False, f'The workspace was not shared: {elsewhere}.'
     if not ok and a.get('remote'):
         ok = git(ws, 'remote', 'add', 'origin', str(a['remote']))[0]
         origin = str(a['remote'])
@@ -499,6 +683,10 @@ def share(ws, a):
                        f'match. What a person arranges: an empty shared repository made with {mine}, or, where the code host offers '
                        f'only {theirs}, a word to the assistant to build the workspace again with {theirs}. Then ask the assistant to '
                        'share again.')
+    if git(ws, 'fetch', '-q', 'origin', branch)[0] and git(ws, 'merge-base', 'HEAD', 'FETCH_HEAD')[0] and not git(ws, 'merge-base', '--is-ancestor', 'FETCH_HEAD', 'HEAD')[0]:
+        return False, (f'The workspace is built and saved on this machine, and it is not shared yet: the shared repository at {origin} changed since setup '
+                       'took its copy. Nothing is lost on either side. Ask the assistant to sync the workspace: that puts it on top of the newer '
+                       'state and shares it.')
     return False, (f'The workspace is built and saved on this machine, and the first share to {origin} did not go through. What a '
                    'person arranges: that the address is right, that the repository exists and is empty, and that this machine is '
                    f'allowed to write to it. Then ask the assistant to share again. What the code host said: {shown(said, 300)}')
@@ -510,16 +698,32 @@ def build(ws, a, sitting):
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet; from here a control file changes on an '
                       'approver\'s approval, as for any other change')
+    refuse_part(ws)
+    refuse_links(ws, a)
     me, said = agreed(ws, a, sitting)
+    named, before = named_files(ws, a), control_files(ws)
     text_sha = approval.sha(summary(ws, a))
     ws.mkdir(parents=True, exist_ok=True)
+    back = []
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
-        if a.get('remote') and remote_state(ws, a) == 'branch':
+    if a['storage'] == 'git' and a.get('remote'):
+        begun = git(ws, 'rev-parse', '-q', '--verify', 'HEAD')[0]
+        if not begun and 'arriving' in a:
+            # before the first file arrives, so that a stop or a crash leaves the folder tied to this address
+            git(ws, 'remote', 'add', 'origin', str(a['remote']))
+        fetched = git(ws, 'fetch', '-q', str(a['remote']), a['branch'])[0]
+        if fetched and not begun:
             # the shared repository was made with a first file in it: build on that commit, keeping its files
-            git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
-            git(ws, 'checkout-index', '-a')
+        if fetched or begun:
+            back = git(ws, 'diff-index', '-z', '--name-only', '--diff-filter=D', 'HEAD')[1].split('\0')[:-1] if begun else []
+            ok, base = git(ws, 'merge-base', 'HEAD', 'FETCH_HEAD' if fetched else f"refs/remotes/origin/{a['branch']}")
+            keep_shared_files(ws, base if ok else 'HEAD', before)
+        refuse_unnamed({**control_tree(ws), **before}, named)
+        refuse_links(ws, a)
+        if fetched or begun:
+            git(ws, 'read-tree', 'HEAD')
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)
@@ -532,7 +736,11 @@ def build(ws, a, sitting):
                             'msg_sha': approval.sha(said['text']), 'msg_at': said.get('stamp'), 'text_sha': text_sha})
     ref = [e for e in common.session_events(ws, sid) if e.get('ev') == 'approve'][-1]['event_id']
     out = [f'The workspace for {a["team"]} is built. {me} agreed to the setup summary, and that is recorded as the founding approval.']
-    (ws / 'setup-answers.yaml').unlink(missing_ok=True)
+    if back:
+        out.append(f"These shared files were missing in this folder and are back: {', '.join(shown(rel, 200) for rel in back[:20])}{' and others' if back[20:] else ''}. "
+                   'To remove one, a person does so after setup.')
+    if a['storage'] != 'git' or not git(ws, 'cat-file', '-e', 'HEAD:setup-answers.yaml')[0]:
+        (ws / 'setup-answers.yaml').unlink(missing_ok=True)
     if a['storage'] == 'git':
         git(ws, 'add', '-A')
         mail = [] if git(ws, 'config', 'user.email')[1] else ['-c', 'user.email=not-set@invalid']

@@ -131,7 +131,19 @@ who must be one of the approvers the summary names, typed their agreement to the
 summary as it reads now was shown. The agreement is recorded in the ledger as the founding approval (`gate: founding`),
 the first commit carries it as `Approved-by:`, and the same command makes the first share. On a machine with no git user name, the name the person gave
 in the interview is shown in the summary and set for that workspace only. Once the team's copy holds
-a workspace the command refuses, and everything below applies. A free-form write to a control file waits for an
+a workspace the command refuses, and everything below applies.
+
+The founding yes covers the control files that were there before, in the folder or in the shared repository, so the summary names
+each one and says whether setup keeps it or writes it anew (new). `build` refuses while there is one the summary didn't name, and
+one whose content, right to run or link target changed since. A link to a folder of control files is named with its target, and what the
+target holds can still change. Before `build` writes a control file, commits or shares, it compares what the first share would hold with what the shared
+branch holds, and stops and names each file that the share would remove or replace (new). That covers a file the disk couldn't take, a
+different one of the same name in the folder, and what a person staged or committed in their clone. A person keeps the shared one or moves their own aside.
+After a stop the folder holds the shared files that could be written and git's own folder, tied to that address: for another address setup
+refuses and starts in a new folder (new). The remote `origin` decides which address that is, also one a person added by hand; without one, any remote with another address counts. It refuses a sparse checkout too (new). A commit hook of the clone's own runs after the comparison and can
+still change what is shared. A control file of the folder that the summary named
+stays, and the first commit replaces the shared one with it. Where a path setup would write is or passes through a symbolic
+link, `show` and `build` refuse before they write (new). A link that setup leaves alone is named with its target. A free-form write to a control file waits for an
 approver in every state, this one included.
 
 ## How a yes is given
@@ -939,6 +951,13 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   renamed is not asked until a session starts in it again.
 - The hook is installed only in the workspace repository's own hooks folder. A repository whose own `core.hooksPath`
   a person set to another folder gets no hook until they unset it, and the session start says so.
+- After the install, at the session start too, and in the health check, git is asked which pre-push hook it would run (new). When that isn't
+  the one in the repository's own hooks folder, for example because `core.hooksPath` is empty or names a folder of another tool, the text says
+  which one runs or that none does, and what a person does. A session that starts in a linked worktree asks the same. Where the check isn't in place yet, it
+  puts it in for the main folder, since a worktree can be removed; one that is there it leaves alone. When the main folder holds no `workspace.yaml`, on
+  another branch for example, nothing is put in, and the session start and the health check say so.
+  A hook of another folder that calls Trampo's is told too, since git's answer doesn't show that. Nothing is repaired and no push is refused. The health check says nothing where
+  that folder just has no pre-push hook yet and the next session start puts it in. A setting given to one push alone isn't seen.
 - Where git runs another hook first and that hook keeps the pushed refs to itself, the check has nothing to judge and the
   push goes on. It then says that it judged nothing, which hook runs first and what puts the check first: a command a
   person pastes, or to push without the `core.hooksPath` setting given to that push. This stays a gap: it is told, not
