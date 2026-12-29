@@ -1946,11 +1946,19 @@ class Backend(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Limit:
+    def __init__(self, seconds, applies):
+        self.seconds, self.applies = seconds, applies
+
+    def __iter__(self):
+        return iter(('-c', 'http.lowSpeedLimit=1', '-c', f'http.lowSpeedTime={self.seconds if self.applies() else 60}'))
+
+
 class Stalled(Case):
     subjects, share, hook, waiting = Push.subjects, Push.share, Push.hook, Push.waiting
 
-    def limit(self, seconds):
-        patch = unittest.mock.patch.object(sync, 'NET_LIMIT', ('-c', 'http.lowSpeedLimit=1', '-c', f'http.lowSpeedTime={seconds}'))
+    def limit(self, seconds, applies=None):
+        patch = unittest.mock.patch.object(sync, 'NET_LIMIT', Limit(seconds, applies or (lambda: self.server.still)))
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -1985,14 +1993,14 @@ class Stalled(Case):
         self.assertEqual(len(self.server.stalls), 1)
 
     def test_a_push_cut_off_after_it_arrived_is_shared(self):
-        self.limit(2)
+        self.limit(5)
         self.server.still += ['/git-receive-pack']
         self.assertNotIn('rejected', self.share())
         self.assertEqual(len(self.server.stalls), 1)
 
     def test_a_check_before_the_push_that_takes_longer_than_the_limit_is_not_cut_off(self):
-        self.limit(1)
-        self.hook('sleep 3')
+        self.limit(5, lambda: True)
+        self.hook('sleep 6')
         self.share()
         self.assertEqual(self.times(), 1)
 

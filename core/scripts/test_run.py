@@ -6182,6 +6182,39 @@ class OwnerValidation(Case):
         self.assertIn("merged on the code host on Robin Vale's yes", self.cmd('state'))
         self.assertIn('already used', self.says(self.merge_call(), ('human', words), ('human', no), ('human', words)) or 'opened')
 
+    def noted_after_merge(self, before=(), after=(), elsewhere=False):
+        self.tearDown()
+        self.setUp()
+        validated, words = f'Yes, validate {self.ref}', self.words()
+        self.move('Ready')
+        self.assertIsNone(self.yes(('human', validated)))
+        self.move('Ready for release')
+        self.assertIsNone(self.says(self.merge_call(), ('human', validated), *(('human', no) for no in before), ('human', words)))
+        if elsewhere:
+            self.slot('code-host', 'sim-merge', self.ref)
+        else:
+            self.assertEqual(self.merge_slot(), (0, ''))
+        self.heard(validated, *before, words, *after)
+        f = testenv.project(self.ws) / f'{self.sitting}.jsonl'
+        rows = [json.loads(line) for line in f.read_text().splitlines()]
+        for row in rows[len(rows) - len(after):]:
+            row['timestamp'] = '2999-01-05T09:00:00.000Z'
+        f.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.assertIn('W-1: Merged', self.cmd('state'))
+        return "no owner's yes" in (self.ws / 'sessions/export/phase-log.md').read_text()
+
+    def test_only_a_no_typed_before_a_merge_changes_how_the_merge_is_recorded(self):
+        remark, no = f'thanks, no changes needed in {self.ref}', f'No, do not validate {self.ref}.'
+        for before, after, noted in (((), (), False), ((), (remark,), False), ((), (no,), False), ((no,), (), True), ((no,), (remark,), True)):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(self.noted_after_merge(before, after), noted)
+
+    def test_a_merge_made_elsewhere_has_no_time_so_no_later_no_is_noted(self):
+        remark, no = f'thanks, no changes needed in {self.ref}', f'No, do not validate {self.ref}.'
+        for before, after in (((), (remark,)), ((no,), ())):
+            with self.subTest(before=before, after=after):
+                self.assertFalse(self.noted_after_merge(before, after, elsewhere=True))
+
     def line(self, like, **odd):
         return common.append(self.ws, odd.pop('sid', like['sid']), {**like, **odd})
 

@@ -1761,6 +1761,15 @@ class AdoptedCommit(Case):
         r = self.share()
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_an_adopted_commit_stays_accepted_after_a_later_no(self):
+        yes, no = ('human', f'Yes, I approve commit {self.short}.'), ('human', f'No, do not approve commit {self.short}.')
+        self.assertIn('is a no', self.adopt(yes, no) or 'opened')
+        self.assertIsNone(self.adopt(yes))
+        self.assertIsNone(self.adopt(yes, no))
+        self.assertEqual(len(self.records()), 1)
+        r = self.share()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_nothing_is_recorded_without_the_approvers_own_yes_naming_that_commit(self):
         self.assertIn('needs a yes', self.adopt(('human', 'please sort out that push')))
         for command in (f'2>&1 {self.short}', f'{self.short} > 0123abcd', f'{self.short}>out.txt', f'> 0123abcd {self.short} 2>&1', f'{self.short})'):
