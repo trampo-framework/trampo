@@ -62,15 +62,20 @@ class Case(unittest.TestCase):
     def setUp(self):
         for records in ('sittings', 'bound'):
             shutil.rmtree(common.config_dir() / records, ignore_errors=True)
+        shutil.rmtree(Path(os.environ['CLAUDE_CONFIG_DIR']) / 'projects', ignore_errors=True)
         self.tmp = tempfile.TemporaryDirectory(prefix=self.folder)
         top = Path(self.tmp.name)
+        self.tree = Path(testenv.copied(top, (type(self).made, type(self).repo), self.made))
+        self.code, self.ws = top / 'code', top / 'ws'
+
+    def made(self, top):
         self.code = top / 'code'
         self.ws = mocked(testenv.workspace(top / 'ws', extra=GATES + f'repositories:\n  - {self.code.resolve()}\n'), top / 'world')
         for title, needs in (('Add the export', ''), ('Document the export', 'W-1'), ('Fix the footer', '')):
             draft = top / 'draft.md'
             draft.write_text(f'title: {title}\nneeds: {needs}\n\nbody\n')
             self.slot('tracker', 'create', str(draft))
-        self.tree = self.repo(self.code, top / 'code-w1')
+        return str(self.repo(self.code, top / 'code-w1'))
 
     def repo(self, code, tree):
         code.mkdir()
@@ -1443,9 +1448,10 @@ class Texts(unittest.TestCase):
 
 
 class DispatchWorld(Case):
-    def setUp(self):
-        super().setUp()
+    def made(self, top):
+        tree = super().made(top)
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
+        return tree
 
     def settle(self, item='W-1'):
         if any(b.get('item') == item and os.path.realpath(b['workspace']) == os.path.realpath(self.ws) for b in common.bindings()):
@@ -4818,6 +4824,16 @@ class Confirm(Case):
         self.row_in('other', 'W-1', 'R7')
         self.assertIn(line, self.cmd('confirm', 'W-1', status=1))
 
+    def test_a_later_no_closes_the_owners_yes_that_an_item_without_a_review_closes_on(self):
+        self.came_in()
+        self.write({'op': 'move', 'item': 'W-1', 'to': 'Ready', 'why': 'a study'})
+        said = 'Yes, validate W-1'
+        proof = testenv.typed_yes(self.ws, said)
+        common.append(self.ws, 'lead', {'ev': 'approve', 'gate': event.OWNER_GATE, 'by': 'Robin Vale', 'key': 'W-1', 'validates': True, **proof})
+        for more, closed in ((('human', 'No, do not close W-10'), False), (('human', 'No, W-1 is not done.'), True)):
+            testenv.sitting(self.ws, proof['sitting'], ('human', said), more)
+            self.assertEqual('names no review request' in self.cmd('confirm', 'W-1', status=1), closed, more)
+
     def test_with_owner_validation_off_an_item_with_no_review_request_still_waits_for_the_owners_yes_for_it(self):
         self.gate_off()
         self.came_in()
@@ -5588,7 +5604,7 @@ class OwnerValidation(Case):
             self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref} at {"a" * 40}')))
         self.assertEqual(self.heads(), [None])
 
-    def test_a_later_validation_adds_its_commit_and_never_refuses(self):
+    def test_a_later_validation_adds_its_commit_and_only_a_later_no_refuses(self):
         first, said = slot.head_of(self.ws, self.ref), []
 
         def yes(*more, who='Robin Vale'):
@@ -5602,7 +5618,7 @@ class OwnerValidation(Case):
         now = slot.head_of(self.ws, self.ref)
         self.assertIsNone(yes())
         self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}'), who='Sam Okoro'))
-        self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}'), ('human', f'No, not {self.ref}')))
+        self.assertIn('is a no', yes(('human', f'Yes, validate {self.ref} at {now}'), ('human', f'No, not {self.ref}')) or 'opened')
         self.assertEqual(self.heads(), [None, first])
         self.assertIsNone(yes(('human', f'Yes, validate {self.ref} at {now}')))
         self.assertEqual(self.heads(), [None, first, now])
@@ -6112,6 +6128,59 @@ class OwnerValidation(Case):
         self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         self.assertEqual(self.merge_slot()[0], 0)
         return self.merge_events()[0]
+
+    def heard(self, *said):
+        testenv.sitting(self.ws, self.sitting, *(('human', text) for text in said))
+
+    def test_a_later_no_closes_a_merge_yes_at_the_gate_and_in_the_slot(self):
+        words, no = self.words(), f'No, do not merge {self.ref}.'
+        self.assertIsNone(self.says(self.merge_call(), ('human', words)))
+        self.assertIn('is a no', self.says(self.merge_call(), ('human', words), ('human', no)) or 'opened')
+        code, said = self.merge_slot()
+        self.assertEqual((code, self.state_of()), (2, 'open'))
+        self.assertIn('a later message', said)
+        self.assertIsNone(self.says(self.merge_call(), ('human', words), ('human', no), ('human', words)))
+        self.assertEqual((self.merge_slot()[0], self.state_of()), (0, 'merged'))
+
+    def test_a_later_no_closes_the_merge_of_the_run(self):
+        self.at_ready_for_release()
+        words = self.words()
+        self.assertIsNone(self.says(self.merge_call(), ('human', words)))
+        self.heard(words, f'No, do not merge {self.ref}.')
+        self.assertIn('a later message', self.cmd('merge', 'W-1', status=1))
+        self.assertEqual(self.state_of(), 'open')
+        self.heard(words, 'No, do not merge R99.', 'thanks, the export looks fine')
+        self.cmd('merge', 'W-1')
+        self.assertEqual(self.state_of(), 'merged')
+
+    def test_a_later_no_closes_a_validation_at_the_gate_and_in_the_run_until_a_new_yes(self):
+        no = f'No, do not validate {self.ref}.'
+        for words in (f'Yes, validate {self.ref}', f'Yes, validate {self.ref} at {self.head()[:12]}'):
+            with self.subTest(words):
+                self.tearDown()
+                self.setUp()
+                self.move('Ready')
+                self.assertIsNone(self.yes(('human', words)))
+                self.assertIn('is a no', self.yes(('human', words), ('human', no)) or 'opened')
+                self.assertIn('a later message', self.cmd('validate', self.ref, status=1))
+                self.move('Ready for release', status=1)
+                self.assertIsNone(self.yes(('human', words), ('human', no), ('human', words)))
+                self.cmd('validate', self.ref)
+                self.move('Ready for release')
+
+    def test_a_validation_used_for_a_move_and_a_merge_that_happened_stay_after_a_later_no(self):
+        self.move('Ready')
+        self.assertIsNone(self.yes(('human', f'Yes, validate {self.ref}')))
+        self.move('Ready for release')
+        words, no = self.words(), f'No, do not merge {self.ref}.'
+        self.heard(f'Yes, validate {self.ref}', no)
+        self.cmd('state')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
+        self.assertIsNone(self.says(self.merge_call(), ('human', words)))
+        self.assertEqual(self.merge_slot()[0], 0)
+        self.heard(words, no)
+        self.assertIn("merged on the code host on Robin Vale's yes", self.cmd('state'))
+        self.assertIn('already used', self.says(self.merge_call(), ('human', words), ('human', no), ('human', words)) or 'opened')
 
     def line(self, like, **odd):
         return common.append(self.ws, odd.pop('sid', like['sid']), {**like, **odd})

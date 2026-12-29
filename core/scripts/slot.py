@@ -376,7 +376,7 @@ def merge_check(ws, args, use=None):
         if skipped:
             return f'merge of {review}: a ledger file was skipped, and it may hold a used yes: {skipped[0]}. Nothing was merged', None, None
         again = (f'. A yes for it is on record and used, and the same words are the same yes, whoever types them: the approver types it '
-                 f'in other words, for example "Yes, merge {review} at <the full head commit>"') if event.approvals_of(ws, event.MERGE_GATE, review) else event.not_counted(ws, event.MERGE_GATE, review)
+                 f'in other words, for example "Yes, merge {review} at <the full head commit>"') if event.used_merge_yeses(ws, review) else event.not_counted(ws, event.MERGE_GATE, review)
         return (f"merge needs an approver's yes naming the review request {review} that no merge has used yet: they type it in a "
                 f'session and the gate hook records it, with the head commit they saw, when the merge command is run{again}. Nothing was merged'), None, None
     head = head_of(ws, review)

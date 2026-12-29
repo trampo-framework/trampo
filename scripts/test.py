@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Run every suite in core/scripts, one process per test class, several at a time.
     scripts/test.py [-j JOBS] [--part I/N] [test_file ...]
+    scripts/test.py --linux [--cpus N] [--memory SIZE] [-j JOBS] [--part I/N] [test_file ...]
     scripts/test.py --learn LOG ...
 Each class runs as `python3 -B -m unittest <file>.<Class>` in its own process, so tests of one class still share
 their module and class state. A class that scripts/test_times.json calls slow runs as several processes, each with
 some of its tests. --part runs one of N shares that together hold every test. --learn reads logs of whole runs and
 writes the seconds of the slow classes to that file; a wrong or missing number costs balance, never a test.
+--linux tests the working tree as it stands in a Linux container, with docker; CONTRIBUTING.md says what that leaves out.
 Exits 1 when a class fails, crashes, runs no test or runs another number of tests than it holds, and when a share
 is empty. The bytecode it makes for the run is checked against the source at each import and removed at the end."""
 import argparse
@@ -18,6 +20,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -146,39 +149,58 @@ def bytecode(folder):
                 made[0].parent.rmdir()
 
 
-def run_one(unit):
+def run_one(unit, shared):
     start = time.monotonic()
-    env = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null'}
+    env = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'TRAMPO_TEST_SHARED': shared}
     r = subprocess.run([sys.executable, '-B', '-m', 'unittest', *unit.names], cwd=SUITES, env=env,
                        capture_output=True, text=True)
     output = r.stdout + r.stderr
     return unit, *outcome(r.returncode, output, len(unit.ids)), time.monotonic() - start, output
 
 
+def in_linux(ap, a):
+    import linux
+    cpus, memory = a.cpus or linux.CPUS, a.memory or linux.MEMORY
+    wrong = '--learn runs no test' if a.learn else linux.problem(cpus, memory, a.jobs)
+    if wrong:
+        ap.error(wrong)
+    jobs = a.jobs or max(1, round(float(cpus)))
+    return linux.main(cpus, memory, ['-j', str(jobs), *(['--part', '{}/{}'.format(*a.part)] if a.part else []), *a.files])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 2)
+    ap.add_argument('-j', '--jobs', type=int)
     ap.add_argument('--part', type=part, metavar='I/N')
     ap.add_argument('--learn', nargs='+', type=Path, metavar='LOG')
+    ap.add_argument('--linux', action='store_true')
+    ap.add_argument('--cpus')
+    ap.add_argument('--memory')
     ap.add_argument('files', nargs='*')
     a = ap.parse_args(argv)
+    if a.linux:
+        return in_linux(ap, a)
+    if a.cpus or a.memory:
+        ap.error('--cpus and --memory go only with --linux')
+    if a.jobs is None:
+        a.jobs = os.cpu_count() or 2
     if a.learn:
         TIMES.write_text(json.dumps(learned(f.read_text(encoding='utf-8') for f in a.learn), indent=1) + '\n', encoding='utf-8')
         return 0
     # a stop must still remove the bytecode
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    with bytecode(SUITES):
-        return run(a)
+    with bytecode(SUITES), tempfile.TemporaryDirectory(prefix='trampo-run-') as shared:
+        return run(a, shared)
 
 
-def run(a):
+def run(a, shared):
     start, total, failed, times = time.monotonic(), 0, [], []
     whole = units(collected(suite_files(a.files)), known_times())
     mine = share(whole, *a.part) if a.part else whole
     given = sum(len(u.ids) for u in mine)
     with ThreadPoolExecutor(max_workers=a.jobs) as pool:
         try:
-            for job in as_completed([pool.submit(run_one, u) for u in mine]):
+            for job in as_completed([pool.submit(run_one, u, shared) for u in mine]):
                 unit, ok, ran, took, output = job.result()
                 total += ran
                 times.append((took, unit.label))

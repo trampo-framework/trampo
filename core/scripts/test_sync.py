@@ -32,6 +32,10 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         top = Path(self.tmp.name)
+        testenv.copied(top, type(self).made, self.made)
+        self.ws, self.origin, self.other = top / 'ws', top / 'origin.git', top / 'other'
+
+    def made(self, top):
         self.ws = testenv.workspace(top / 'ws')
         self.origin = top / 'origin.git'
         testenv.sh(top, 'git', 'init', '-q', '--bare', '-b', 'main', str(self.origin))

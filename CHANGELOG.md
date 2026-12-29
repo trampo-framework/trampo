@@ -13,6 +13,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   workspace on that machine, and it opens that one call once, within 24 hours. A changed command or file asks again. Control files, workers and unattended agents are left out. A later no in any
   window closes it, and a window that can't be read to its end keeps it closed. A line sent through the runtime's remote control counts, so whoever holds the unlocked phone or can use the account can approve. The rules are in
   `core/protocols/gates.md`, "A yes typed in another window". **Upgrade:** nothing to do, and without the setting nothing changes. To switch it on, an approver approves the line `window_yes: on`.
+- `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
+  leaves out. **Upgrade:** nothing, a workspace isn't touched.
+- A no typed after a yes on the same subject now also counts for a merge, an owner's validation, a close without QA and a gated slot call whose yes is already on
+  record, as it did for the other gates. A new yes opens again. `core/protocols/gates.md`, "A later no closes it", says what isn't seen. **Upgrade:** nothing to do.
 
 ## [0.21.0] - 2026-12-29
 

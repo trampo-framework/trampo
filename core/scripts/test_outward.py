@@ -35,11 +35,8 @@ TEAM = 'run:\n  publish: agents/publish.sh\n  deploy: agents/deploy.sh\n  test_e
 
 
 def programs(ws, top):
-    (ws / 'agents').mkdir(exist_ok=True)
     for name, body in PROGRAMS:
-        f = ws / 'agents' / f'{name}.sh'
-        f.write_text('#!/bin/sh\n' + body.format(top=top))
-        f.chmod(0o755)
+        testenv.program(ws / 'agents' / f'{name}.sh', body.format(top=top))
 
 
 def machine(home=None):
@@ -710,9 +707,7 @@ class Rounds(test_run.Case):
         draft = Path(self.tmp.name) / 'r.md'
         draft.write_text('Add the export\n\nCloses W-1.\n')
         ref = self.slot('code-host', 'open-review', 'w-1-export', str(draft))[0]['review']
-        (self.ws / 'agents').mkdir(exist_ok=True)
-        (self.ws / 'agents/publish.sh').write_text(f'#!/bin/sh\necho {ref}\n')
-        (self.ws / 'agents/publish.sh').chmod(0o755)
+        testenv.program(self.ws / 'agents/publish.sh', f'echo {ref}')
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 'w1'])
@@ -1163,8 +1158,7 @@ class PublishNamesRepository(test_run.Case):
         hand(self.ws, 'W-1', 'aaa1111')
 
     def prints(self, last):
-        f = self.ws / 'agents/publish.sh'
-        f.write_text(f'#!/bin/sh\necho "$*" >> {self.top}/published\necho "{last}"\n')
+        testenv.program(self.ws / 'agents/publish.sh', f'echo "$*" >> {self.top}/published\necho "{last}"')
 
     def two(self):
         cfg = self.ws / 'workspace.yaml'
@@ -1225,11 +1219,7 @@ class PublishNamesRepository(test_run.Case):
         self.assertEqual(self.review(), '7')
 
 def refusing(ws, name='pre-push', body='exit 1'):
-    f = ws / '.git/hooks' / name
-    f.parent.mkdir(exist_ok=True)
-    f.write_text(f'#!/bin/sh\n{body}\n')
-    f.chmod(0o755)
-    return f
+    return testenv.program(ws / '.git/hooks' / name, body)
 
 
 def with_origin(ws, top):
@@ -1562,7 +1552,7 @@ class ReleaseEvery(test_run.Case):
         for body in (f"cp '{self.top}/newer' '{f}'; exit 1", ''):
             (self.top / 'newer').write_text(newer)
             if body:
-                refusing(self.ws, 'pre-commit', body).chmod(0o755)
+                refusing(self.ws, 'pre-commit', body)
                 self.assertIn('did not commit', claims.drop(self.ws, [name], 'x'))
                 self.ws.joinpath('.git/hooks/pre-commit').unlink()
             else:

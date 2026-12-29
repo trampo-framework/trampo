@@ -1138,5 +1138,36 @@ class ReviewTwo(Case):
         self.assertEqual(run().returncode, 0)
 
 
+
+class OnRecord(Case):
+    VALIDATE = 'python3 run.py validate shop#12'
+
+    def test_a_later_no_in_either_window_closes_a_line_on_record_and_another_window_does_not(self):
+        for where, typed in ((A, A), (B, A), (C, A), (B, B)):
+            with self.subTest(where=where[:2], typed=typed[:2]):
+                self.doCleanups()
+                self.setUp()
+                self.window(C, 'desk', kind='adhoc')
+                self.say(typed, self.line(cmd=self.VALIDATE))
+                self.opens(cmd=self.VALIDATE)
+                e, = event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12')
+                self.assertEqual((e['sitting'], e['asker']), (typed, B))
+                self.say(where, 'No, do not validate shop#1.')
+                self.assertTrue(event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12'))
+                self.say(where, 'No, do not validate shop#12.')
+                self.assertEqual(bool(event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12')), where == C)
+
+    def test_a_later_no_closes_an_ordinary_yes_on_record_with_the_setting_on(self):
+        for cmd, yes, no in ((MERGE, f'Yes, merge shop#12 at {HEAD[:12]}', 'No, do not merge shop#12'), (self.VALIDATE, 'Yes, validate shop#12', 'No, do not validate shop#12')):
+            self.closed(cmd=cmd)
+            self.say(B, yes)
+            self.opens(cmd=cmd)
+            self.opens(cmd=cmd)
+            self.say(B, no)
+            self.closed(cmd=cmd)
+            self.say(B, yes)
+            self.opens(cmd=cmd)
+
+
 if __name__ == '__main__':
     unittest.main()
