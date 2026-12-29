@@ -1058,12 +1058,41 @@ class ReviewTwo(Case):
         self.say(A, line)
         self.opens()
 
-    def test_a_yes_with_the_form_of_a_code_is_refused_with_the_way_out(self):
-        self.closed()
-        self.say(B, 'Yes, send refund-letter, see ticket 20261229')
-        self.assertIn('or the yes without that word', self.closed())
-        self.say(B, 'Yes, send refund-letter')
-        self.opens()
+    def test_every_yes_that_opens_without_the_setting_opens_with_it_in_the_asking_window(self):
+        yeses = {SEND: ('Yes, send refund-letter', 'Yes, go ahead with refund-letter: send to client'), MERGE: ('Yes, merge shop#12',), self.VALIDATE: ('Yes, validate shop#12',)}
+        more = ('', ' 20261229', ', see ticket 20261229', ' as in 1a2b3c4', ' as in 1a2b3c4d', ', code 5 is right', ', code 1a2b3c4d is right', *(f' at {HEAD[:n]}' for n in (7, 8, 12, 32)),
+                f'. It is at {HEAD[:8]}', ' with the defaced deadbeef')
+        opened = {}
+        for cmd, firsts in yeses.items():
+            for yes in (first + end for first in firsts for end in more):
+                found = {}
+                for setting in ('off', 'on'):
+                    self.doCleanups()
+                    self.setUp()
+                    self.switch(setting)
+                    self.window(C, 'refund-letter')
+                    self.gate(C, cmd)
+                    self.closed(cmd=cmd)
+                    self.say(B, yes)
+                    found[setting] = self.gate(B, cmd) is None
+                opened[cmd] = opened.get(cmd, 0) + found['off']
+                self.assertEqual(found['on'], found['off'], (cmd, yes))
+        self.assertGreater(opened[SEND], 15)
+        self.assertGreater(opened[self.VALIDATE], 5)
+        self.assertGreater(opened[MERGE], 1)
+
+    def test_a_line_or_a_code_of_another_ask_opens_nothing_in_the_window_it_was_mistyped_in(self):
+        self.window(C, 'refund-letter')
+        self.closed(C)
+        line = self.line()
+        code, yes = line[-8:], 'Yes, go ahead with refund-letter: send to client'
+        other = 'a' if code[3] != 'a' else 'b'
+        for said in (f'{yes}. {code}', f'{yes}, code {code}', f'{yes}. {code[:-1]}', f'{yes}. code {code[1:]}', f'{yes}. {code[:3]}{other}{code[4:]}', f'{yes}. {code}0', f'{yes}. {code.upper()}',
+                     f'{yes}. Asked by session b2b2b2b2, code 5', f'{yes}. Asked by session b2b2b2b2'):
+            self.say(C, said)
+            self.assertIn('a printed line', self.closed(C, note=said))
+        self.say(C, yes)
+        self.opens(C)
 
     def test_windows_that_cannot_be_listed_or_found_open_nothing_and_say_so(self):
         self.window(C, 'desk', kind='adhoc')
