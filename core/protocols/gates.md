@@ -280,7 +280,8 @@ lets an approver answer a refusal from any of their windows of the same workspac
 session's conversation is read. The code is `scripts/window.py`.
 
 **What it covers.** The team's gated commands, a merge and the owner's validation. A control file, a proposal, an adopted commit, the team copy, a close without QA,
-a write outside the workspace and setup's founding yes need a yes typed in the session itself, as before.
+a write outside the workspace and setup's founding yes need a yes typed in the session itself, as before. So does the gate `type into another window`, since a line from
+another window is what such a command could type.
 
 **The line.** The refusal ends with one line of its own, such as "Yes, go ahead with refund-letter: send to client. Asked by session b2b2b2b2, code 1a2b3c4d". It names
 the subject, the gate and the session in words, for a merge or a validation of a review request the commit too, and a random code stands last. The hook keeps the ask in `open-asks/` in the

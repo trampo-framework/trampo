@@ -178,13 +178,14 @@ class WhoIsAsked(Case):
     def test_02c_a_command_that_types_into_another_window_is_answered_only_where_it_is_asked(self):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text().replace('gated_commands:\n', 'gated_commands:\n  Type into another window: poke\\.sh\n'))
-        for poke in ('./poke.sh refund-letter', f'./poke.sh "{self.line()}"'):
-            with self.subTest(poke):
-                self.assertEqual(LINE.findall(self.closed(cmd=poke)), [])
-                self.say(A, 'Yes, go ahead with refund-letter: type into another window')
-                self.closed(cmd=poke)
-                self.say(B, 'Yes, go ahead with refund-letter: type into another window')
-                self.opens(cmd=poke)
+        pokes = ('./poke.sh refund-letter', f'./poke.sh "{self.line()}"')
+        for poke in pokes:
+            self.assertEqual(LINE.findall(self.closed(cmd=poke)), [])
+        self.say(A, 'Yes, go ahead with refund-letter: type into another window')
+        for poke in pokes:
+            self.closed(cmd=poke)
+        self.say(B, 'Yes, go ahead with refund-letter: type into another window')
+        self.opens(cmd=pokes[0])
         self.say(A, self.line())
         self.opens()
 

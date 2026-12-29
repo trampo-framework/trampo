@@ -411,6 +411,8 @@ def ask(ws, data, gate, key, text, **fields):
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
     accept, seen, home = fields.pop('accept', None), fields.pop('seen', {}), fields.pop('home', ws)
     cfg, anywhere = approval.approved_config(ws), fields.pop('anywhere', False)
+    # a yes from another window is what such a command could type
+    anywhere = anywhere and not common.same(gate, common.TYPING)
     asked = window_ask(ws, data, gate, key, cfg, fields.get('head'), action) if anywhere and window.on(cfg) else None
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]

@@ -24,6 +24,7 @@ SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'TRAMPO_SESSION_ID')
 IDENTITY_HINT = ('nobody is declared on this machine: on storage: git a person sets `git config user.name`; on storage: '
                  'files a person puts their name on the first line of ~/.config/trampo/user. Never the assistant')
 # The one list: the seeded verification method names each, and any check that accepts a proof reads it from here.
+TYPING = 'type into another window'
 PROOF_SHAPES = ('test first', 'reproduction', 'measured query', 'cited source', 'second reader')
 
 

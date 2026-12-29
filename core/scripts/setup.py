@@ -59,7 +59,7 @@ FACTS_IN_WORKSPACE = "**This workspace's `memory/` is the only memory"
 FACTS_IN_REPOSITORY = CORE / 'templates' / 'memory-in-repository.md'
 KEY = 'setup'
 AGREE = 'Yes, go ahead with the setup.'
-TYPING = 'type into another window'
+TYPING = common.TYPING
 SHIPPED = {
     'gated_commands': {TYPING: (
         r'^((env|sudo)\s+)?(\w+=\S*\s+)*([\w.~/-]*/)?'
