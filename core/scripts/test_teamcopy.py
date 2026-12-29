@@ -187,6 +187,7 @@ class Refused(Case):
         why = self.bash(cmd) or ''
         self.assertIn("it writes into git's refs or config", why)
         self.assertIn(self.SCRIPT_NOTE, why)
+        self.assertIn('write a text that only names it with the file tool', why)
         self.assertIn('needs a yes for team copy', why)
 
     def test_a_direct_write_to_a_ref_file_keeps_the_plain_message(self):
