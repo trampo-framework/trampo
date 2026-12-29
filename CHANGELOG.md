@@ -6,12 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+- `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
+  leaves out. **Upgrade:** nothing, a workspace isn't touched.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added
 
-- `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
-  leaves out. **Upgrade:** nothing, a workspace isn't touched.
 - A part `mode-coordinator` with the skill `/trampo:coordinator` (new, issue #398): one list of every session of the workspace
   with an open ledger on this machine. It says what each one does, needs next and waits on, whether it is open, parked or
   closed without an end, and which item has two sessions or a worker open at a terminal. Open asks come first, what hasn't
