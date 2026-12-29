@@ -21,7 +21,9 @@ import approval  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import release_gate  # noqa: E402
 import slot  # noqa: E402
+import window  # noqa: E402
 
 SETTINGS = 'window_yes: on\ngated_commands:\n  send to client: deliver\\.sh\n  deploy to production: deploy\\.sh\n'
 SEND, DEPLOY = './deliver.sh sessions/refund-letter/reply.txt', './deploy.sh sessions/refund-letter/reply.txt'
@@ -453,6 +455,8 @@ class Elsewhere(Case):
         self.hook('touch', {**self.payload(A, prompt=line, prompt_id='p'), 'session_id': C, 'transcript_path': str(link)})
         self.closed()
         self.say(A, line)
+        self.assertIn('could not be read to its end', self.closed())
+        link.unlink()
         self.opens()
 
     def test_29_a_second_transcript_under_the_same_id_opens_nothing(self):
@@ -856,6 +860,156 @@ class Records(Case):
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
                 self.assertNotEqual(slot.main([str(self.ws), 'code-host', 'merge', 'shop#12']), 0)
         self.assertEqual(tried.read_text(), 'x\n')
+
+
+class ReviewOne(Case):
+    COMMENT = 'python3 slot.py . tracker comment refund-letter c.md'
+
+    def test_a_coded_line_whole_or_damaged_is_no_ordinary_yes_in_any_window(self):
+        self.window(C, 'refund-letter')
+        self.closed(C)
+        line = self.line()
+        code = line[-8:]
+        for said in (line, line + '.', line[:-1], line + '0', line + ' thanks', line.replace(', code ', ' '), line.partition('. Asked')[0] + f'. {code}',
+                     line.partition(', code')[0], line.replace('code', 'c0de')):
+            self.say(C, said)
+            self.closed(C, note=said)
+            self.closed(C, './deliver.sh sessions/refund-letter/other.txt', note=said)
+        self.say(C, 'Yes, go ahead with refund-letter: send to client')
+        self.opens(C)
+
+    def test_a_row_with_an_old_time_hides_no_later_no(self):
+        old = self.stamp(time.time() - 3600)
+        self.window(C, 'desk', kind='adhoc')
+        self.say(A, self.line())
+        self.say(C, 'No, do not send refund-letter')
+        self.put(C, {'type': 'file-history-snapshot', 'snapshot': {'timestamp': old}})
+        self.assertIn('is a no', self.closed())
+
+    def slots(self):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text().replace('gated_commands:\n', 'gated_commands:\n  post to tracker: tracker comment\n'))
+        (self.ws / 'slots').mkdir()
+        (self.ws / 'slots/tracker').write_text('#!/bin/sh\necho "$@" >> tried\n')
+        (self.ws / 'slots/tracker').chmod(0o755)
+        for name in ('c.md', 'other.md'):
+            (self.ws / name).write_text('hi')
+
+    def slot(self, *call):
+        return subprocess.run([sys.executable, '-B', str(HERE / 'slot.py'), str(self.ws), 'tracker', *call], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, 'CLAUDE_CODE_SESSION_ID': B, 'CLAUDECODE': '1'}).returncode
+
+    def test_one_line_opens_one_slot_call(self):
+        self.slots()
+        self.say(A, self.line(cmd=self.COMMENT))
+        self.opens(cmd=self.COMMENT)
+        self.assertNotEqual(self.slot('comment', 'refund-letter', 'other.md'), 0)
+        self.assertEqual(self.slot('comment', 'refund-letter', 'c.md'), 0)
+        self.assertNotEqual(self.slot('comment', 'refund-letter', 'c.md'), 0)
+        self.assertEqual((self.ws / 'tried').read_text(), 'comment refund-letter c.md\n')
+
+    def test_a_slot_call_with_the_file_changed_after_the_yes_is_refused(self):
+        self.slots()
+        self.say(A, self.line(cmd=self.COMMENT))
+        self.opens(cmd=self.COMMENT)
+        (self.ws / 'c.md').write_text('another text')
+        self.assertNotEqual(self.slot('comment', 'refund-letter', 'c.md'), 0)
+
+    def test_a_window_not_read_to_its_end_opens_nothing_and_the_refusal_says_so(self):
+        self.window(C, 'desk', kind='adhoc')
+        self.say(A, self.line())
+        self.say(C, 'and the next one')
+        real = window.typed_rows
+
+        def slow(f, until, rows):
+            if f.name.startswith(C):
+                raise OSError('there was no time to read it')
+            return real(f, until, rows)
+        with mock.patch.object(window, 'typed_rows', slow):
+            self.assertIn(f'Session {C[:8]} of this workspace could not be read to its end', self.closed())
+        with mock.patch.object(window, 'LOOK_SECONDS', 0):
+            self.assertIn('could not be read to its end', self.closed())
+        self.opens()
+
+    def test_an_unreadable_window_of_another_workspace_closes_nothing(self):
+        two = testenv.workspace(self.top / 'two', extra=SETTINGS)
+        self.window(C, 'desk', two, 'adhoc')
+        line = self.line()
+        self.say(C, 'hello')
+        with open(self.file(C), 'r+b') as f:
+            f.truncate(2 ** 30)
+        self.say(A, line)
+        self.opens()
+
+    def test_any_no_after_the_line_in_that_window_closes(self):
+        for text in ('No', 'No, not that', 'Wait, stop, wrong one', 'Cancel', 'Hold on', "Don't", 'Undo that', 'I take it back', 'Scratch that'):
+            line = self.line()
+            self.say(A, line)
+            self.say(A, text)
+            self.closed(note=text)
+            self.say(A, line)
+            self.opens()
+
+    def test_other_work_after_the_line_closes_nothing(self):
+        self.say(A, self.line())
+        self.say(A, 'thanks, and now the price list')
+        self.opens()
+
+    def test_a_wrapped_line_a_final_stop_and_any_case_open(self):
+        for change in (lambda x: x + '.', lambda x: x.replace(': send to', ':\nsend  to'), lambda x: f'  {x.upper()} '):
+            self.say(A, change(self.line()))
+            self.opens()
+
+    def test_a_line_that_does_not_count_is_refused_with_the_reason_and_the_line(self):
+        line = self.line()
+        for said in (line + ' thanks', line[:-1]):
+            self.say(A, said)
+            refusal = self.closed(note=said)
+            self.assertIn('looks like the line of this ask', refusal)
+            self.assertIn(line, refusal)
+        self.say(A, line, promptSource=None)
+        self.assertIn('does not say that it was typed', self.closed())
+
+    def test_only_a_broken_binding_of_this_workspace_bars_it(self):
+        folder = common.config_dir() / 'bound'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / ('0' * 24)).write_text('{')
+        line = self.line()
+        self.say(A, line)
+        self.opens()
+        (folder / ('0' * 24)).write_text('{"workspace": "%s"' % self.ws)
+        self.assertEqual(LINE.findall(self.closed()), [])
+        (folder / ('0' * 24)).unlink()
+        (folder / common.binding_name(self.ws)).write_text('{')
+        self.assertEqual(LINE.findall(self.closed()), [])
+
+    def test_a_window_in_a_bound_folder_opens_nothing(self):
+        line = self.line()
+        with mock.patch.object(window, 'bound', lambda ws, cwd: str(cwd) == str(self.places[A]) + '/sub'):
+            self.say(A, line, cwd=str(self.ws) + '/sub')
+            self.assertIn("a worker's", self.closed())
+
+    def test_a_made_up_config_folder_revives_no_hand_written_line(self):
+        said = 'Yes, go ahead with refund-letter: send to client'
+        self.closed()
+        self.say(A, said)
+        at = json.loads(self.file(A).read_text().splitlines()[-1])['timestamp']
+        e = self.by_hand(B, gate='send to client', key='refund-letter', sitting=A, msg_sha=approval.sha(said), msg_at=at)
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.top / 'fake')}):
+            shutil.copytree(common.proof_dir(self.ws), common.config_dir() / 'open-asks/ties')
+            self.assertIsNotNone(approval.line_problem(self.ws, e))
+        folder = common.proof_dir(self.ws) / window.TIES
+        for cmd in (f'touch {folder}/x', f'echo x > {folder}/x', f'rm -r {folder}'):
+            self.closed(cmd=cmd)
+
+    def test_a_line_typed_in_the_reviewers_window_makes_it_no_author(self):
+        rows = [{'ev': 'start', 'sid': 'one', 'subject': 'W-1', 'kind': 'card', 'sitting': B, 'bound': ''},
+                {'ev': 'approve', 'sid': 'one', 'sitting': A, 'asker': B},
+                {'ev': 'start', 'sid': 'two', 'subject': 'shop#12', 'kind': 'review', 'sitting': A, 'bound': ''},
+                {'ev': 'end', 'sid': 'two', 'kind': 'review', 'outcome': 'done', 'refs': ['shop#12', HEAD], 'sitting': A, 'bound': ''}]
+        for ledger, counts in ((rows, True), ([rows[0], {'ev': 'approve', 'sid': 'one', 'sitting': A}, *rows[2:]], False)):
+            with mock.patch.object(common, 'whole_ledger', lambda ws, ledger=ledger: ledger):
+                self.assertEqual(release_gate.other_review(self.ws, 'W-1', 'shop#12', HEAD)[0], counts)
 
 
 if __name__ == '__main__':
