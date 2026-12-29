@@ -135,7 +135,8 @@ target holds can still change. Before `build` writes a control file, commits or 
 branch holds, and stops and names each file that the share would remove or replace (new). That covers a file the disk couldn't take, a
 different one of the same name in the folder, and what a person staged or committed in their clone. A person keeps the shared one or moves their own aside.
 After a stop the folder holds the shared files that could be written and git's own folder, tied to that address: for another address setup
-refuses and starts in a new folder (new). A control file of the folder that the summary named
+refuses and starts in a new folder (new). It refuses a sparse checkout too (new). A commit hook of the clone's own runs after the comparison and can
+still change what is shared. A control file of the folder that the summary named
 stays, and the first commit replaces the shared one with it. Where a path setup would write is or passes through a symbolic
 link, `show` and `build` refuse before they write (new). A link that setup leaves alone is named with its target. A free-form write to a control file waits for an
 approver in every state, this one included.

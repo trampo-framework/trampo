@@ -249,12 +249,18 @@ def who(ws, a):
 
 def tied_elsewhere(ws, remote):
     # what a folder holds from one shared repository is never shared to another
-    ok, origin = git(ws, 'remote', 'get-url', 'origin')
+    ok, origin = git(ws, 'config', 'remote.origin.url')
     others = git(ws, 'config', '--get-regexp', r'^remote\..*\.url$')[1].splitlines()
-    for url in [origin] if ok else [line.partition(' ')[2] for line in others]:
-        if remote and url.rstrip('/') != str(remote).rstrip('/'):
-            return f'this folder is already tied to another shared repository ({shown(url, 120)}), and for a new address setup starts in a new folder'
+    urls = [origin] if ok else [line.partition(' ')[2] for line in others]
+    if remote and urls and str(remote).rstrip('/') not in [url.rstrip('/') for url in urls]:
+        return f'this folder is already tied to another shared repository ({shown(urls[0], 120)}), and for a new address setup starts in a new folder'
     return None
+
+
+def refuse_part(ws):
+    if (Path(ws) / '.git').exists() and git(ws, 'config', '--bool', 'core.sparseCheckout')[1] == 'true':
+        raise Refused('this folder holds only a part of the shared files (a sparse checkout), and setup needs them all. A person runs '
+                      '`git sparse-checkout disable` in it, or setup starts in a new folder. Then show the summary again')
 
 
 def not_new(ws, a):
@@ -270,7 +276,7 @@ def not_new(ws, a):
     if (ws / '.git').exists():
         if git(ws, 'log', '--all', '--format=%h', '-1', '--', 'workspace.yaml')[1]:
             return 'a commit in this folder already holds a workspace'
-        ok, origin = git(ws, 'remote', 'get-url', 'origin')
+        ok, origin = git(ws, 'config', 'remote.origin.url')
         elsewhere = tied_elsewhere(ws, a.get('remote'))
         if elsewhere:
             return elsewhere
@@ -372,6 +378,7 @@ def refuse_unnamed(now, named):
 
 
 NOT_WRITTEN = 'its name or its content could not be written here'
+OWN_COMMIT = 'a commit made in this folder changed or removed it'
 OTHER_FORM = 'a .gitattributes file makes git store it in another form'
 
 
@@ -392,7 +399,7 @@ def in_the_way(ws, rel):
 def why_changed(ws, base, rel, kind):
     shared = git(ws, 'rev-parse', f'{base}:{rel}')
     if git(ws, 'rev-parse', f'HEAD:{rel}') != shared:
-        return 'a commit made in this folder changed or removed it, and a person shares that one themselves first'
+        return OWN_COMMIT
     if kind == 'D':
         return in_the_way(ws, rel)
     runs = git(ws, 'ls-tree', base, '--', rel)[1].startswith('100755')
@@ -426,9 +433,13 @@ def keep_shared_files(ws, base, named):
         ('this disk refuses that name', any(why.endswith(NOT_WRITTEN) for why in whys)),
         ('this disk holds only one of two names that differ in letter case', any(folds[unicodedata.normalize('NFC', rel).casefold()] > 1 for _, rel in changed)),
         ('the .gitattributes file is a shared one', any(why.endswith(OTHER_FORM) for why in whys))) if applies]
+    own = [why.endswith(OWN_COMMIT) for why in whys]
     raise Refused(f"the first share would remove or replace {len(changed)} of the shared repository's files. {'; '.join(whys)}{'; and others' if changed[20:] else ''}. "
-                  'Nothing was committed or shared. A person decides for each: keep the shared one, or move their own, and what else stands in the way, out of this '
-                  'folder and bring it in as a change after setup. Then show the summary again and wait for their answer.'
+                  'Nothing was committed or shared.'
+                  + ('' if all(own) else ' A person decides for each: keep the shared one, or move their own, and what else stands in the way, out of this folder and '
+                     'bring it in as a change after setup.')
+                  + (' Where a commit did it, they share that commit themselves first, or take it back with a new commit.' if any(own) else '')
+                  + ' Then show the summary again and wait for their answer.'
                   + (f" When {' or '.join(settle)}, they settle that in the shared repository and setup starts in a new folder." if settle else '')
                   + (f' What git said: {shown(os.fsdecode(said), 300)}' if said else ''))
 
@@ -520,6 +531,7 @@ def show(ws, a, now=None):
     why = not_new(ws, a)
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet')
+    refuse_part(ws)
     refuse_links(ws, a)
     text = summary(ws, a)
     f = shown_file(ws)
@@ -686,11 +698,13 @@ def build(ws, a, sitting):
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet; from here a control file changes on an '
                       'approver\'s approval, as for any other change')
+    refuse_part(ws)
     refuse_links(ws, a)
     me, said = agreed(ws, a, sitting)
     named, before = named_files(ws, a), control_files(ws)
     text_sha = approval.sha(summary(ws, a))
     ws.mkdir(parents=True, exist_ok=True)
+    back = []
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
     if a['storage'] == 'git' and a.get('remote'):
@@ -703,6 +717,7 @@ def build(ws, a, sitting):
             # the shared repository was made with a first file in it: build on that commit, keeping its files
             git(ws, 'reset', '-q', 'FETCH_HEAD')
         if fetched or begun:
+            back = git(ws, 'diff-index', '-z', '--name-only', '--diff-filter=D', 'HEAD')[1].split('\0')[:-1] if begun else []
             ok, base = git(ws, 'merge-base', 'HEAD', 'FETCH_HEAD' if fetched else f"refs/remotes/origin/{a['branch']}")
             keep_shared_files(ws, base if ok else 'HEAD', before)
         refuse_unnamed({**control_tree(ws), **before}, named)
@@ -721,6 +736,9 @@ def build(ws, a, sitting):
                             'msg_sha': approval.sha(said['text']), 'msg_at': said.get('stamp'), 'text_sha': text_sha})
     ref = [e for e in common.session_events(ws, sid) if e.get('ev') == 'approve'][-1]['event_id']
     out = [f'The workspace for {a["team"]} is built. {me} agreed to the setup summary, and that is recorded as the founding approval.']
+    if back:
+        out.append(f"These shared files were missing in this folder and are back: {', '.join(shown(rel, 200) for rel in back[:20])}{' and others' if back[20:] else ''}. "
+                   'To remove one, a person does so after setup.')
     if a['storage'] != 'git' or not git(ws, 'cat-file', '-e', 'HEAD:setup-answers.yaml')[0]:
         (ws / 'setup-answers.yaml').unlink(missing_ok=True)
     if a['storage'] == 'git':

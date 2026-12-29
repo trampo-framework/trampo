@@ -977,11 +977,36 @@ class SharedFilesStay(Case):
         self.finished()
         self.cloned()
         testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md')
-        self.finished()
+        said = self.built()
+        self.assertIn('missing in this folder and are back: zeta/b.md', said)
+        self.assertNotIn('README.md', said)
+        self.assertEqual(self.on_team_copy('zeta/b.md'), 'd')
         self.cloned()
         testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md', 'slots/extra')
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'mine')
-        self.stopped('zeta/b.md', 'slots/extra', 'a commit made in this folder')
+        self.stopped('zeta/b.md', 'slots/extra', 'a commit made in this folder', 'share that commit themselves first')
+        self.assertNotIn('keep the shared one', self.run_setup('build', status=1))
+
+    def test_a_sparse_clone_stops_in_plain_words(self):
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'sparse-checkout', 'set', 'docs')
+        for verb in ('show', 'build'):
+            said = self.run_setup(verb, status=1)
+            self.assertIn('holds only a part of the shared files', said)
+            self.assertIn('git sparse-checkout disable', said)
+        testenv.sh(self.ws, 'git', 'sparse-checkout', 'disable')
+        self.finished()
+
+    def test_an_address_that_git_rewrites_and_a_second_remote_are_not_another_address(self):
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'config', f'url.{self.remote.parent}/.insteadOf', 'team:')
+        testenv.sh(self.ws, 'git', 'remote', 'set-url', 'origin', f'team:{self.remote.name}')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'backup', '/nowhere/backup.git')
+        self.put_answers(self.answers.read_text().replace(str(self.remote), f'team:{self.remote.name}'))
+        self.finished()
+        self.cloned('-o', 'upstream')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'backup', '/nowhere/backup.git')
+        self.finished()
 
     def test_a_shared_file_that_git_would_store_in_another_form_stops_it(self):
         (self.ws / '.gitattributes').write_text('*.md ident\n')
@@ -1030,7 +1055,7 @@ class SharedFilesStay(Case):
                 real = subprocess.run
 
                 def crash(args, **kw):
-                    if step in args and str(self.ws) in args:
+                    if step in args and str(self.ws.resolve()) in args:
                         raise KeyboardInterrupt
                     return real(args, **kw)
                 with mock.patch.object(setup.subprocess, 'run', side_effect=crash), self.assertRaises(KeyboardInterrupt):
