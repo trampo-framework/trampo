@@ -23,8 +23,8 @@ from test_approval import Case, grant  # noqa: E402
 CTX = 'mcp__plugin_context-mode_context-mode__ctx_execute'
 
 LOADED = (('.claude/settings.local.json', '.claude/settings.local.json'), ('.mcp.json', '.mcp.json'), ('.claude/launch.json', '.claude/launch.json'),
-          ('.claude/workflows/tidy.js', '.claude/workflows/'), ('.claude/commands/notes.md', '.claude/commands/'),
-          ('.claude/rules/tone.md', '.claude/rules/'), ('.claude/output-styles/brief.md', '.claude/output-styles/'))
+          ('.claude/workflows/tidy.js', '.claude/workflows/tidy.js'), ('.claude/commands/notes.md', '.claude/commands/notes.md'),
+          ('.claude/rules/tone.md', '.claude/rules/tone.md'), ('.claude/output-styles/brief.md', '.claude/output-styles/brief.md'))
 
 OWN_FILE = "If this is a code repository's own file, write it with the file tool, which tells the two apart."
 
@@ -190,7 +190,7 @@ class EveryControlPath(Case):
             self.assertIn('control file', self.bash(cmd) or '', cmd)
 
     def test_a_typed_yes_naming_the_path_opens_it(self):
-        self.assertIsNone(self.bash('echo x > slots/tracker.md', ('human', 'yes, change slots/')))
+        self.assertIsNone(self.bash('echo x > slots/tracker.md', ('human', 'yes, change slots/tracker.md')))
         self.assertIsNone(self.bash('echo x > .claude/hooks/gate.py', ('human', 'yes, change .claude/hooks/gate.py')))
 
     def test_a_sibling_path_is_not_the_control_path(self):
@@ -208,7 +208,7 @@ class EveryControlPath(Case):
             write = ('Write', {'file_path': str(self.ws / rel), 'content': '{}'})
             with self.subTest(rel):
                 self.assertEqual(approval.control_label(rel), key)
-                self.assertEqual(approval.control_label(rel.upper()), key)
+                self.assertEqual(approval.control_label(rel.upper()).casefold(), key.casefold())
                 self.assertIn('control file', self.gate(*write) or 'opened')
                 for cmd in (f'echo x > {rel}', f'cp /tmp/x ./{rel}', f'echo x | tee {self.ws}/{rel}'):
                     self.assertIn('control file', self.bash(cmd) or 'opened', cmd)
@@ -269,7 +269,7 @@ class EveryControlPath(Case):
 
     def test_the_labels(self):
         self.assertEqual([approval.control_label(p) for p in ('workspace.yaml', 'slots/a/b.md', '.claude/hooks/x', '.claude/hooks-old/x', 'agents.yaml', 'agents.md', 'code/AGENTS.md')],
-                         ['workspace.yaml', 'slots/', '.claude/hooks/', None, None, 'AGENTS.md', None])
+                         ['workspace.yaml', 'slots/a/b.md', '.claude/hooks/x', None, None, 'AGENTS.md', None])
 
 
 class WritesInOtherLanguages(Case):

@@ -1,6 +1,6 @@
 ---
 name: mode-coordinator
-version: 0.20.3
+version: 0.21.0
 depends:
   - core
 kind: adhoc
@@ -14,6 +14,8 @@ One list of every session of the workspace on this machine, for a person with se
 
 A second view, `asks`, lists every open ask of those sessions with an id, so that the person hears each one once.
 
-It only reads, calls no slot, and runs when somebody asks for it. The coordinator's own session files under the kind `adhoc`.
+`watch` waits in the background and ends when a controller has a new ask, which wakes the coordinator.
+
+The lists only read. The watch writes one empty mark of its own. Nothing calls a slot, and nothing runs until somebody starts it. The coordinator's own session files under the kind `adhoc`.
 
 The team owns `modes/coordinator.md` once setup has copied it, and edits it directly: it wins over the skill.

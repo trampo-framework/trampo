@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
 ### Added
 
 - `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
@@ -21,7 +23,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   that acts on it, its words, its class and its age. Each has an id that stays while the ask is unchanged. `--told` leaves out
   the ids the coordinator wrote under Log in its record, so the person hears each ask once. With
   `--told`, both lists also leave out an ask that Log calls settled by a named record, and say how many. The mode file says what a
-  coordinator may answer and what never. An ask made only in a session's chat isn't in this list yet. **Upgrade:** nothing
+  coordinator may answer and what never. **Upgrade:** nothing
   more than for the part itself.
 - The card mode and a run's brief say three rules for a fix after a review (new, issue #456). Before its push, the reviewer's
   cases run on the old head and the new one, and every answer that changed belongs to a named finding. A change that no finding
@@ -29,9 +31,34 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   part goes out or the owner gets a simpler design. Nothing checks them. **Upgrade:** take over point 4 of section 3 of
   `modules/mode-card/seeds/modes/card.md` into your `modes/card.md`. The brief comes with the plugin: change a copy your team
   keeps the same way.
+- The stop hook compares a controller's "Needs you" with the open `block` lines of its ledger (new, issue #458). A turn that doesn't
+  begin with "nothing" while no ask is open, or says only "nothing" while one is open, is sent back once with the command to type. "none"
+  counts as "nothing". What an item waits for goes behind that word, as in "nothing: W-1 waits for the build", and the hook's answers say so. An
+  unrecorded ask behind "nothing ..." or beside a recorded one isn't noticed. `hooks: needs-you`
+  sets it to `log` or `off` with the rest of that check. **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says
+  under "Blockers" into your `modes/run.md`. In a run that is open now, clear the settled asks once: `event.py waiting` lists them,
+  and the hook prints their keys when a turn needs nothing.
+- `event.py emit --ev block` prints a short key for the ask, and a `clear` names it with `--note <key>` (new, issue #458). A `clear` whose
+  note is empty or matches no open ask is refused and prints the open ones. Before, an empty one cleared them all. The ask word for
+  word works as before, and so does a `clear` with no `--note`, which now says how many it cleared. **Upgrade:** nothing to do, and old ledgers are read as they are.
+- `sessions.py watch` in `mode-coordinator` (new, issue #458): a background command that ends when a controller has a new ask, and so wakes the
+  coordinator. The stop hook leaves the sign it waits for. `sessions.py asks --told` says whether one runs. **Upgrade:** if you copied
+  `modes/coordinator.md`, take over "Keep a watch running" from the part's seed.
 
 ### Fixed
 
+- The health check and the push check read each conversation once, however many approvals point to it. On a workspace with long conversations the health check took about two minutes and now takes about ten seconds.
+- `run.py confirm` closes an item without a review request on the owner's "Yes, validate <item>" with owner validation off too, and its refusal
+  names that line. It refused such an item always, also after the yes. The yes grows old as with the gate on: the run ledger now keeps the
+  time an item came into the run, or lost its request, with the setting off too. **Upgrade:** nothing to do.
+- When `run.py merge` finds no typed yes, its refusal names the words to type and the slot call that records the yes and merges. It said that
+  the yes is recorded when the merge command is run, which only the slot call does, so a yes typed for `run.py merge` was asked for again
+  and again. While the owner's validation is missing it names that line instead. **Upgrade:** take over what
+  `modules/mode-run/seeds/modes/run.md` now says under "Merging" into your `modes/run.md`.
+- A merge call that fails after the code host got it says that the merge may have happened and that `run.py state` records it, instead of
+  "did not happen". It counts under a grant as before. **Upgrade:** nothing to do.
+- `modes/run.md` and the readiness skill say that an approver gives each item its colours before a run that merges under a grant, with the command that
+  writes them, and that an item without them waits for a typed yes. **Upgrade:** take over that paragraph under "Merging" into your `modes/run.md`.
 - `event.py report` no longer counts as a stop or a typed message what was none (issue #459). A row of a run's register is one
   stop with all its items on one line, where it was one stop per item. A row whose owner is written `outside: <name>` is
   a stop only when it carries an `ask`, or names an approver or a person who owns another row. The tagged touches of a worker are
@@ -51,6 +78,89 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** take over what `modules/mode-run/seeds/modes/run.md` now says on who starts the workers into your
   `modes/run.md`, under "Readiness" and "Dispatch". Before your next run, choose as step 5 of the one-time steps says.
   On git, add the line `.claude/settings.local.json` to the workspace's `.gitignore`.
+- A message typed while the assistant works is counted as a person's (issue #460). The prompt hook reads the attachment line
+  the runtime stores it in, so it no longer goes missing after a tool result or takes the origin of a notification or
+  another session that began the turn. What a notification, another session or a schedule sends during a turn keeps its own
+  origin. A message stored twice counts once (new). A message whose line is not there 10 seconds after the hook ran, as during
+  a long tool call, still takes the origin of the prompt that began the turn, or is not counted when a tool result came
+  meanwhile. Messages with the same words in one turn can then be confused, so one is missed or takes another sender's origin.
+  No gate reads this count, so nothing new opens one.
+  **Upgrade:** nothing to do. Touches already in a ledger stay as they are, so a run may show more typed messages from now on
+  than one before the upgrade.
+- A worker's session resumed without the settings it was started with is told, once per resume, that the settings file, the added folders,
+  the plugin folder and the refused tools may be gone. It looks once, and if they are it stops, and the person reopens it from the runtime's
+  list of background sessions or dispatches the item again (issue #463) (new). It is only told, and only where the plugin is installed for that session.
+  **Upgrade:** nothing to set. Hooks are read when a session starts: one that is open now gets the new hook once a person types
+  `/reload-plugins` in it, or when it is started or resumed again.
+- Ordinary searches beside a secret file are no longer refused: `grep -rn x --include=*.py .` followed by `| cut -c1-160` or
+  `| grep -v test`, one with an `echo` of plain words on the line, and `git grep 'process\.env' -- src`. The refusal of a search
+  with an `--include` now says when one counts.
+  **Upgrade:** nothing to do.
+- A script whose text only names a control file, such as a note written from Python, is still refused, and the refusal now says to
+  write that text with the file tool. A script that changes one control file and only compares a value with the path of
+  another is told to change that one file with the file tool.
+  **Upgrade:** nothing to do.
+- `git commit -m 'main install moved' -- <record> <ledger>` is no longer refused as a write to the session ledger because a word of
+  its message (`install`, `cp`, `tee`, `mv`, `ln`, `dd`, `rsync`) is also a program's name.
+  **Upgrade:** nothing to do.
+- After a typed yes that names a control file by the path of another file, such as `~/.claude/settings.json`, the refusal and
+  `approval.py check` say so and give the short line to ask for. Such a yes still opens nothing.
+  **Upgrade:** nothing to do.
+- The brief of a worker says how to compare the output of two commands, since `diff <(a) <(b)` fails in its sandbox, and to
+  keep a command's error text in a check.
+  **Upgrade:** a team with a brief of its own adds the two lines from the run mode's `templates/brief.md`.
+- The hooks read the small records in the machine's config folder, and their own compiled modules, only up to a size no honest one
+  reaches, and a pipe in their place holds nothing up. A larger record counts as not there, but a `machine` file that can't be used is named by whatever needs it. One exception (new): when a session's own record of its workspace
+  or transcript, or a worker's dispatch binding, is larger or is no plain file, its shell commands and writes are refused, and the refusal names the file. `Read` and `Grep` go through. After its time limit the gate no longer waits for
+  its log line longer than 0.7 seconds, whatever that line needs to read.
+  **Upgrade:** nothing to set. When a call is refused this way, a person looks at the named file in a terminal of their own and takes it
+  away, or starts a new session.
+- A yes for a file in a control folder (`slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,
+  `.claude/rules/`, `.claude/output-styles/`) opens that one file, at the gate and at the push check. The refusal shows the line to type, such as "Approved slots/ask". The folder's
+  name opens none of its files, and a command that names no single plain path there is refused with how to write it.
+  **Upgrade:** nothing to set. Name each file: "Yes, change slots/ask and slots/ask.yaml" opens both, and a commit that changes both cites the approve
+  record of each. "Approved slots/" opens nothing any more: where your `memory/shared/approval-gates.md` says a folder is named with its slash, take that out. Write `cp x slots/ask`, not `cp x slots/`, and one file per command. Moving a file within a
+  control folder takes a copy and a removal, and a person removes a whole control folder. Approve records from before the upgrade count at the push check as they did.
+- A yes opens, for each subject it names, one gate: the first one that uses it. Another gate on the same subject asks again, unless the yes names that gate too by its full
+  name. Closing without QA needs a yes that says "without QA", "skip QA" or "QA skipped", and owner validation one that says "validate". A yes that gives a path to a file outside the workspace opens that path and
+  no file of the same name elsewhere. The same gate on the same subject still opens again on the same yes. The line a refusal prints also counts as a reply through the ask slot.
+  **Upgrade:** nothing to set. Where one yes used to cover two gates, name both ("Yes, send to client and deploy to production: refund-letter") or type the line the refusal prints.
+  Approve records from before the upgrade bind nothing and open what they did.
+- With the owner validation gate on, an item with no review request, such as a study or a check, can move past Owner review
+  (issue #461). An approver types "Yes, validate <item>", and `run.py validate <item>` puts it on record. The validation sheet and the refusal
+  name the words to type, and no other yes that names the item counts, such as "Yes, start <item>". Once the item has a review request
+  in the run's ledger, the yes must name that request. A yes typed before the item came into the run doesn't count, and while another run that
+  goes on holds a different request for the item, the move is refused with that run named. `run.py confirm` asks for no review request once that yes for the item is on record.
+- With that gate on, every move past Owner review asks for the owner's yes, and `run.py publish` gives an item that is past it no
+  review request without one. A merge already made on the code host is still recorded by
+  `run.py state`, which says when the owner's yes is missing. A "from" in a move must be a phase.
+- With that gate on, a review request whose name holds no digit, or is also the name of an item, needs "Yes, validate <review>" as a sentence of
+  its own, and one named like an item also needs its commit there, or its repository in its name when the code host
+  gives no commit. For every other request a yes that names it and says "validate" counts.
+- At every gate, `W-1.2` and `W-1` are two items: a yes or a no that names one says nothing of the other.
+  **Upgrade:** with the gate on, an item that stands at Merged or Released without the owner's yes needs one before its next move. A team
+  whose code-host slot can't report a merge needs the yes to record it. Your own `modes/run.md` doesn't change: take over
+  its new section "The owner's yes". With the gate off, nothing to do.
+- A check of the gate that fails with an error is reported (new, stricter than before). The end of the turn tells the person once which check failed and how often, outside a
+  workspace too, and the health check lists the failures of the last 7 days. When the check for secrets, the ledger, control files or a gated action fails, or the gate as a whole, a shell
+  command or a write is refused, and the refusal says what a person does. `Read` and `Grep` go on, and any other check that fails lets the call through.
+  **Upgrade:** nothing to set. Should every command be refused with "failed with an error", follow "When a check fails" in `docs/wiki/Adopting-it.md` in a terminal of your own.
+- A recorded yes opens a merge, an owner's validation, a close without QA or a gated slot call only when it can be tied to the message a person
+  typed, or, on a machine without that conversation, when the line stands in the team's shared copy or on a shared folder (new). When it doesn't count, the
+  refusal says why. A merge yes names its commit in the message itself, and a record of a standing grant counts while that grant stands. Conversations are looked for in the folders
+  the runtime named to the workspace's hooks, not in one a command names. **Upgrade:** start a new session once in each config folder of the runtime you use. A yes whose
+  transcript was deleted before the line was shared is typed again, in the same words or others.
+- A call is judged by every workspace it touches: the one of its folder, those that a path in the command or the tool's file lies in, and for
+  gated commands also those the session ran in before (new). The strictest answer counts, the refusal names the
+  workspace, and a yes counts with that workspace's approvers. One yes opens one gate across the workspaces a session ran in. When a workspace gives no answer in time,
+  a command or a write is refused. Plain reads by full path go on, and so do the files of a code
+  repository outside every workspace. A session goes on in a git worktree of its workspace with the record it opened there. A folder with another tool's `workspace.yaml` is not
+  recorded as the session's workspace, so removing it stops nothing. **Upgrade:** nothing to set. In a session that worked in two workspaces, a command that the first
+  one gates needs a yes there too: start a new session in the second. A command that names or stands in more than 6 workspaces is refused: split it.
+- The checks read a path in a shell command by the file it leads to (new). That holds for control files, the ledger, the records under `.trampo/state/`,
+  skills, git's own files, the machine's config folder and gated commands. **Upgrade:** Nothing to set.
+- After a person moves a workspace's folder, or removes the clone or worktree a session began in, the session goes on inside a workspace that stood
+  before it, by that workspace's rules, and refuses its commands elsewhere (new). **Upgrade:** nothing to set. Elsewhere, start a new session.
 
 ## [0.20.3] - 2026-12-28
 

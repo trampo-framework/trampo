@@ -2428,7 +2428,7 @@ def new(ws, name, kind):
         raise SystemExit(f'agent.py: agents/{name}.yaml exists already; edit it instead')
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(f'kind: {kind}\n' + fields.format(name=name), encoding='utf-8')
-    return f'wrote agents/{name}.yaml: fill in its launch program, then an approver says yes to agents/'
+    return f'wrote agents/{name}.yaml: fill in its launch program, then an approver says yes to agents/{name}.yaml'
 
 
 def main(argv=None):

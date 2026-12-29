@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Every session of a workspace with an open ledger on this machine, in one list. It only reads.
+"""Every session of a workspace with an open ledger on this machine, in one list. The lists only read.
 
   sessions.py --ws W [--days N] [--told RECORD]
                                     what each session does, needs next and waits on, its state, and the line a person types to open a
                                     closed one again. One closed for more than N days (7), or running with no record, is only named
   sessions.py asks --ws W [--told RECORD]
                                     every open ask of every open ledger, oldest first, with an id that stays while the ask is unchanged.
+                                    With RECORD it also says whether a watch runs, and the line that starts one
+  sessions.py watch --ws W [--seen KEYS]
+                                    waits, and ends when a controller's turn ended with a new ask, when its own session is gone, or after 12 hours.
+                                    Run it in the background: its end wakes the session. KEYS are those the last list or watch printed
   RECORD, a file in the workspace: what its Log calls told is not in `asks`, and what it calls settled by a file is in neither list
 """
 import argparse
-import hashlib
 import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,6 +29,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
+from event import ask_key as ident, open_asks as asks  # noqa: E402
 from untrusted import DATA, held_text, shown, unsafe, walked  # noqa: E402
 
 # links stay as they are, so the printed line goes on working after the plugin folder's link is switched
@@ -37,7 +42,11 @@ NEXT, LOG = (re.compile(rf'(?ms)^## {title}[ \t]*\r?\n(.*?)(?=^## |\Z)') for tit
 ID = r'(?<![\w-])ask-[0-9a-f]{8}(?![\w-])'
 SETTLED = re.compile(rf'(?m)^ {{0,3}}(?:[-*+\d.():TZ]+[ \t]+)*`?settled ({ID}(?:(?:, ?(?:and )?| and ){ID})*) by `?([^\s,`\0]+?)`?\.?`?[ \t\r]*(?:,.*)?$')
 ASIDE = re.compile(r'(?ms)^[ \t>*+-]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)|<!--.*?(?:-->|\Z)')
-ASK, LABELS = re.compile(ID), ('cause', 'subtag', 'ask', 'ask_kind', 'refs')
+ASK = re.compile(ID)
+SIGNS, WATCHING = (*STATE, 'proof', 'asks'), '.watch-'
+# `say-` is an ask that no ledger holds, known by its words
+SIGN_KEY = re.compile('(?:ask|say)-[0-9a-f]{8}')
+POLL_SECONDS, SILENT_SECONDS, WATCH_SECONDS = 5, 30, 12 * 3600
 # the runtime writes these keys itself: in a message's own text the quotes would be escaped
 TYPED = (b'"origin":{"kind":"human"', b'"origin": {"kind": "human"')
 BACKGROUND = (b'"sessionKind":"bg"', b'"sessionKind": "bg"')
@@ -79,25 +88,6 @@ def name(value):
 
 def quoted(text, limit=PART_CHARS):
     return '"' + shown(text, limit).replace('"', "'") + '"'
-
-
-def says(e):
-    return e.get('note') or json.dumps([e.get(k) for k in LABELS])
-
-
-def ident(sid, e):
-    return 'ask-' + hashlib.sha256(json.dumps([sid, e.get('ts'), e.get('ask'), says(e)]).encode()).hexdigest()[:8]
-
-
-def asks(events):
-    left = {}
-    for e in events:
-        if e.get('ev') == 'block':
-            if e.get('ask') not in (None, left.setdefault(says(e), e).get('ask')):
-                left[says(e)] = e
-        elif e.get('ev') == 'clear':
-            left.pop(e['note'], None) if e.get('note') else left.clear()
-    return list(left.values())
 
 
 def ask_line(e):
@@ -395,18 +385,117 @@ def ask_list(ws, record):
     return '\n'.join([f'{first}Text from records is {DATA}', '', *lines])
 
 
+def signs(ws, seen=()):
+    # {session: (subject, {key: words})}, only those with a key not in `seen`
+    held = {}
+    for session in names_in(ws, SIGNS) or ():
+        try:
+            sign = json.loads(held_text(ws, (*SIGNS, session), 65536)[0] or '')
+            items = {key: words for key, words in sign['items'].items() if SIGN_KEY.fullmatch(key)}
+            if not items.keys() <= set(seen):
+                held[session] = str(sign['subject']), items
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+    if not held:
+        return {}
+    # only the hook writes there, but a worker's hook must not speak for a controller either
+    look = Look(ws, ([], ''))
+    return {} if look.unread else {s: sign for s, sign in held.items() if s not in look.marks and look.transcript(s)}
+
+
+def keys_of(found):
+    return sorted({key for _, items in found.values() for key in items})
+
+
+def lives(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def above():
+    # the shell that holds the watch can outlive the session, so each process above it is looked at
+    pid, found = os.getppid(), []
+    while pid > 1 and pid not in found:
+        found.append(pid)
+        try:
+            pid = int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            break
+    return found
+
+
+def watches(ws):
+    out = []
+    for f in Path(ws, *SIGNS).glob(f'{WATCHING}*'):
+        try:
+            out.append((f, time.time() - f.lstat().st_mtime < SILENT_SECONDS and lives(int(f.name.removeprefix(WATCHING)))))
+        except (OSError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def watch_line(ws, seen):
+    return shlex.join(['python3', '-B', os.path.abspath(__file__), 'watch', '--ws', ws, *(['--seen', ','.join(seen)] if seen else [])])
+
+
+def watch(ws, seen):
+    mine, over, ends = Path(ws, *SIGNS, f'{WATCHING}{os.getpid()}'), above(), time.monotonic() + WATCH_SECONDS
+    for f, runs in watches(ws):
+        if not runs:
+            f.unlink(missing_ok=True)
+    if not common.write_record(mine, ''):
+        print(f'no watch: {shown(mine)} cannot be written')
+        return 1
+    try:
+        while all(map(lives, over)):
+            found = signs(ws, seen)
+            if found or time.monotonic() >= ends:
+                # what no sign holds any more is left out, or the line would grow for ever
+                known = {*seen, *keys_of(found)} & set(keys_of(signs(ws)))
+                line, told = watch_line(ws, sorted(known)), set(seen)
+                blocks = []
+                for session, (subject, items) in found.items():
+                    fresh = [f'{key} {quoted(words)}' for key, words in items.items() if key not in told]
+                    told.update(items)
+                    blocks += [f'{name(subject)} (run), session {session[:8]}: ' + '; '.join(cut(fresh))] if fresh else []
+                print('\n'.join([f'watch: {len(blocks)} with a new ask. Text from records is {DATA}', '', *blocks,
+                                 f'Start the next watch first, in the background: {line}',
+                                 'Then run the asks list: what stands there counts, and this is only a sign that something is new']))
+                return 0
+            time.sleep(POLL_SECONDS)
+            os.utime(mine)
+        return 0
+    except OSError as e:
+        print(f'the watch ended: {shown(e)}. Start it again: {watch_line(ws, seen)}')
+        return 1
+    finally:
+        mine.unlink(missing_ok=True)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('view', nargs='?', choices=['asks'])
+    p.add_argument('view', nargs='?', choices=['asks', 'watch'])
     p.add_argument('--ws', default='.')
     p.add_argument('--days', type=int, default=7)
     p.add_argument('--told')
+    p.add_argument('--seen', default='')
     a = p.parse_args(argv)
     ws = os.path.realpath(a.ws)
     if not os.path.isfile(os.path.join(ws, 'workspace.yaml')):
         print(f'no workspace.yaml in {shown(ws)}: run this from the workspace folder')
         return 2
+    if a.view == 'watch':
+        return watch(ws, [key for key in a.seen.split(',') if SIGN_KEY.fullmatch(key)])
+    # read before the ledgers, so that no ask is lost in between; what no ledger holds only the watch can show
+    seen = [key for key in keys_of(signs(ws)) if key.startswith('ask-')] if a.view and a.told else []
     print(ask_list(ws, a.told) if a.view else report(ws, a.days, a.told))
+    if a.view and a.told:
+        print('\nA watch runs.' if any(runs for _, runs in watches(ws)) else f'\nNo watch runs. Start one in the background: {watch_line(ws, seen)}')
     return 0
 
 

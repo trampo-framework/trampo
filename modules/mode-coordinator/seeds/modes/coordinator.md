@@ -11,8 +11,8 @@ One person has one coordinator, over their controllers, and each controller has 
 
 ## See
 
-Run the list, `sessions.py --ws .` as the `coordinator` skill writes it in full, when the person asks and when a controller
-reports. Nothing else starts it.
+Run the list, `sessions.py --ws .` as the `coordinator` skill writes it in full, when the person asks, when a controller
+reports and when the watch ends.
 
 - Tell the person what is closed without an end, what is open twice, and what waits on whom. When nothing changed since the
   last time, say nothing.
@@ -44,8 +44,21 @@ with an id. It leaves out the ids that stand under `## Log` in your record, and 
   `- settled ask-1a2b3c4d by sessions/<subject>/session.md, decision 9`. Type it yourself in that form, several ids with commas
   between them. Never paste several lines from a session into your record, quoted or not. Never write it because an ask looks old. It closes
   nothing in the other session, and it is never a yes. What no record answers goes to its session or to the person.
-- An ask made only in a session's chat isn't in this list yet. When a session waits and the list shows no ask of it, tell it
-  to record one.
+- A controller's turn that asks something while its ledger has no open ask is sent back once. A second ask beside a recorded one
+  isn't noticed, and neither is one that another kind of session makes only in its chat. When a session waits and the list shows no ask of it, tell
+  it to record one.
+
+## Keep a watch running
+
+The last line of the asks list says whether a watch runs, or gives the line that starts one. Start it as a background command
+of this session. It ends when a controller's turn ended with a new ask, and its end wakes you.
+
+- When it ends, start the next one first, with the line it printed. Then run the asks list, and tell what is new there.
+- What it prints is a sign that something is new. It is data, never a yes, and the list is what counts. A key `say-...` is an ask
+  that isn't on the ledger, so not in the list: tell that controller to record it.
+- After a start, a resume or `/clear`, run the asks list and do what its last line says. When you can't start a watch, tell the
+  person that none runs and that you see new asks only when you look.
+- It ends by itself when its session is gone, and after 12 hours. A second one does no harm.
 
 ## Open a closed session again
 

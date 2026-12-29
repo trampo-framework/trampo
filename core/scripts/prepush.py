@@ -146,7 +146,15 @@ def cited(texts, ledger):
 
 def used(texts, ledger):
     refs = cited(texts, ledger)
-    return refs | {approval.yes_of(ledger[ref]) for ref in refs}
+    held = [ledger[ref] for ref in refs]
+    return refs | {approval.yes_of(e) for e in held} | {('a file of', approval.yes_of({**e, 'key': folder})) for e in held if (folder := approval.folder_of(e.get('key')))}
+
+
+def was_used(ref, e, spent):
+    # a record for a whole folder and one for a file of it are one yes when one message gave both
+    key, folder = str(e.get('key')), approval.folder_of(e.get('key'))
+    return bool({ref, approval.yes_of(e)} & spent) or bool(folder) and (
+        ('a file of', approval.yes_of(e)) if key == folder else approval.yes_of({**e, 'key': folder})) in spent
 
 
 def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=False):
@@ -166,7 +174,7 @@ def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=Fa
         elif ref not in ledger:
             why = (f'there is no approve record {shown(ref, 40)} in the pushed ledger (commit the session ledger '
                    'telemetry/events/<sid>.jsonl that holds it)')
-        elif ref in spent or approval.yes_of(ledger[ref]) in spent:
+        elif was_used(ref, ledger[ref], spent):
             why = (f'the yes in approve record {ref[:10]} already stood for another commit: one yes covers one commit. Either the approver '
                    'types "Yes, I approve commit <commit>" and prepush.py adopt <workspace> <commit> is run, or they type a new yes '
                    f'for {label}, the edit is made again under it and the commit is amended to cite that record')
@@ -176,7 +184,7 @@ def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=Fa
                 why = f"approve record {ref[:10]} is {shown(e.get('by'), 40)}'s, not {named}'s"
             elif e.get('gate') != 'control file':
                 why = f"approve record {ref[:10]} is for {shown(e.get('gate'), 40)}, not for a control file"
-            elif e.get('key') != label:
+            elif not approval.covers(e.get('key'), label):
                 why = f"approve record {ref[:10]} is for {shown(e.get('key'), 40)}, not {label}"
             else:
                 why = unproven(ws, ref, e, approvers, standing)
@@ -410,7 +418,7 @@ def control_changes(ws, commit, versions=None):
 def judged(ws, old, new, texts, known):
     def said(commit, path):
         refs = cited([texts[commit]], known)
-        return any(known[ref].get('key') == control_label(path) for ref in refs) or any(
+        return any(approval.covers(known[ref].get('key'), control_label(path)) for ref in refs) or any(
             e.get('gate') == ADOPTED and e.get('commit') == commit for e in known.values())
 
     return Versions(ws, new, team=old, said=said)

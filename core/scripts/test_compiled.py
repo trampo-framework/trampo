@@ -7,12 +7,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from importlib.util import MAGIC_NUMBER, source_hash
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import compiled  # noqa: E402
 import hooks  # noqa: E402
 
 ROOT = HERE.parent.parent
@@ -74,6 +77,31 @@ class Case(unittest.TestCase):
 
 
 class Kept(Case):
+    def test_a_pipe_or_a_very_large_file_in_place_of_a_module_changes_no_answer(self):
+        want = self.answers()
+        for stem in ('intime', 'common'):
+            for name, put in (('pipe', os.mkfifo), ('large', lambda f: (f.touch(), os.truncate(f, 2 ** 30)))):
+                with self.subTest(stem=stem, put=name):
+                    self.kept(stem).unlink()
+                    put(self.kept(stem))
+                    began = time.monotonic()
+                    self.assertEqual(self.answers(), want)
+                    self.assertLess(time.monotonic() - began, 5)
+                    self.kept(stem).unlink()
+                    self.answers()
+
+    def test_no_more_of_a_kept_module_is_read_than_the_bound(self):
+        self.answers()
+        source, kept = self.scripts / 'common.py', self.kept()
+        made_from = b'%s %d %s ' % (MAGIC_NUMBER, 0, os.fsencode(os.path.realpath(source))) + source.read_bytes()
+        whole = kept.read_bytes()[compiled.CHECK_BYTES:]
+        for size, stays in ((compiled.MOST_BYTES, True), (compiled.MOST_BYTES + 1, False)):
+            with self.subTest(size):
+                body = whole + bytes(size - len(whole))
+                kept.write_bytes(source_hash(made_from + body) + body)
+                self.answers()
+                self.assertEqual(kept.stat().st_size, compiled.CHECK_BYTES + (size if stays else len(whole)))
+
     def test_the_second_call_compiles_no_module_again_under_each_python(self):
         for tag, python in pythons().items():
             with self.subTest(tag):
@@ -90,7 +118,8 @@ class Kept(Case):
         os.utime(source, ns=(was.st_atime_ns, was.st_mtime_ns))
         self.assertEqual((source.stat().st_size, source.stat().st_mtime_ns), (was.st_size, was.st_mtime_ns))
         for _ in range(2):
-            self.assertEqual(self.gate('ls')[0], 7)
+            code, _, err = self.gate('ls')
+            self.assertEqual((code, 'the check for this whole call failed' in err), (2, True), err)
         self.assertNotEqual(self.kept().read_bytes(), before)
 
     def code_names(self, scripts):

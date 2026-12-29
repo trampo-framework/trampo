@@ -70,7 +70,7 @@ A team may leave out a verb it has no use for.
    arguments and prints the rows the contract names. It holds or finds its own credentials, and never puts one in
    a program's arguments, where any user of the machine can list it: standard input or a file only it reads.
 2. **Get an approver's yes.** `slots/` is a control path. A change to it waits for an approver's yes naming
-   `slots/` with the slash, or the path of the file (`slots/tracker`), and on git its commit carries the `Approved-by:` line.
+   the path of the file (`slots/tracker`), and on git its commit carries the `Approved-by:` line.
 3. **Check it.** `python3 -B <core>/scripts/slot_contract.py <workspace>` calls each reading verb and checks what
    comes back. It names each verb an adapter fails. `--write` also creates one item, one question, one notice and
    one review request, keeps two versions of one file, and settles one open finding until tomorrow, so point it at a

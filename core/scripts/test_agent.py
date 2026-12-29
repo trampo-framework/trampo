@@ -3364,7 +3364,7 @@ class CreationGate(World):
             event.main(['open', '--ws', str(self.bot), '--kind', 'adhoc', '--subject', item, '--session', 'b1'])
         self.assertEqual(self.slot('assign', item, 'Tin Agent')[0], 2)
         common.append(self.bot, common.active(self.bot, 'b1')[0], {'ev': 'approve', 'gate': 'assign an item to an agent', 'key': item,
-                                                                   'by': 'Robin Vale', 'via': 'typed'})
+                                                                   'by': 'Robin Vale', **testenv.typed_yes(self.bot, f'Yes, assign {item}.')})
         self.assertEqual(self.slot('assign', item, 'Tin Agent')[0], 0)
         self.assertEqual(owner(), 'Tin Agent')
         self.assertEqual(self.slot('assign', self.items[1], 'Tin Agent')[0], 2)

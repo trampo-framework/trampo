@@ -43,7 +43,8 @@ The same steps in words:
 5. **Gate.** A command the team listed as gated, or a change to a control file, waits for a person. The rule is:
    draft, show, wait.
 6. **Approval.** The gate opens on an approver's own typed yes naming the subject, on their bare yes through the
-   ask slot, or on a standing grant. The hook writes the yes to the ledger when the action is tried. A yes
+   ask slot, or on a standing grant. The hook writes the yes to the ledger when the action is tried, and
+   from then on that yes opens no other gate for that subject. A yes
    with a condition is a new question. An unanswered ask is a no.
 7. **Close.** A session ends `done` only with how the goal was checked. A card session also needs a QA verdict:
    the close reads the last `Verdict:` line of `sessions/<card>/qa-report.md` and refuses a done close unless it
@@ -182,8 +183,9 @@ The stop hook holds a turn that leaves its own files, its session ledger or a fi
 uncommitted or unshared, and names each. A session start syncs in the background and installs git's hooks in the workspace
 repository's own `.git/hooks` folder: `pre-push` and `prepare-commit-msg`. A hook already there is renamed to
 `<name>.next` and still runs. A pipe, a device or a folder there is renamed to `<name>.aside`, and the person is told. Nothing outside the repository is written. When it replaces the push check of another install, it
-says which version and folder were there and which are now. The `pre-push` hook is the one check that
-refuses when it cannot tell: a control-file change needs an `Approved-by:` line tied to a recorded yes.
+says which version and folder were there and which are now. The `pre-push` hook
+refuses when it cannot tell: a control-file change needs an `Approved-by:` line tied to a recorded yes. The gate refuses a shell command or a write when its check for
+secrets, the ledger, control files or a gated action fails with an error, and the end of the turn tells the person which check failed.
 
 ## What is checked by code and what is not
 

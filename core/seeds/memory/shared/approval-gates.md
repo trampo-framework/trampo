@@ -71,7 +71,7 @@ happened and was checked.
 The settings, this file, the grants, the constitution, the workspace's own `AGENTS.md` and `CLAUDE.md` and the
 other instruction files the runtime loads, the slots, the hook, agent and command definitions and `.mcp.json` decide what the assistant may do or is told. Approving, granting and changing any of them can never be opened by a standing grant.
 
-**How to apply:** propose the change, show it, and wait for a yes that names the file. A folder is named with
-its slash (`slots/`, `agents/`) or by the file's path, and the settings as `.claude/settings.json`: an everyday word such
+**How to apply:** propose the change, show it, and wait for a yes that names the file. A file in a control folder is
+named by its path (`slots/ask`, `agents/card.yaml`; the folder's name opens nothing), and the settings as `.claude/settings.json`: an everyday word such
 as "agents" names nothing. On git its commit carries an
 `Approved-by: <approver> <reference>` line, checked when it is pushed.

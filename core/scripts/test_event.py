@@ -1903,7 +1903,8 @@ class QaSkipped(Case):
             self.assertIn(w, str(cm.exception.code))
 
     def approve(self, by='Robin Vale', key='item-12'):
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'close a card with QA skipped', 'by': by, 'via': 'typed', 'key': key})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': 'close a card with QA skipped', 'by': by, 'key': key,
+                                          **testenv.typed_yes(self.ws, f'Yes, close {key} as done without QA.')})
 
     def test_an_approvers_typed_yes_naming_the_card_lets_it_close(self):
         self.assertIsNone(self.gate(('human', 'Yes, close item-12 as done without QA.')))
@@ -2474,6 +2475,38 @@ class Report(Case):
         self.assertEqual([w['note'] for w in event.waiting(self.ws)], ['draft:r2'])
         self.emit('--ev', 'clear')
         self.assertEqual(event.waiting(self.ws), [])
+
+    def test_a_clear_names_one_ask_by_its_key_or_its_words(self):
+        self.emit('--ev', 'start', '--subject', 'agent')
+        for more in (('--note', 'the key'), ('--note', 'the list'), ('--subtag', 'x' * 40, '--refs', ','.join(f'R-{n}' for n in range(40)))):
+            self.emit('--ev', 'block', '--cause', 'tooling', *more)
+        sid = self.events()[0]['sid']
+        keys = [event.ask_key(sid, e) for e in event.open_asks(common.session_events(self.ws, sid))]
+        self.assertEqual(len(set(keys)), 3)
+        self.emit('--ev', 'clear', '--note', keys[0])
+        self.assertEqual([w['note'] for w in event.waiting(self.ws)], ['the list', None])
+        self.emit('--ev', 'clear', '--note', keys[2])
+        self.assertEqual([w['note'] for w in event.waiting(self.ws)], ['the list'])
+        for wrong in (keys[0], 'the lists', 'ask-00000000'):
+            before = len(self.events())
+            why = self.refused('--ev', 'clear', '--note', wrong)
+            self.assertIn(f'{keys[1]}  "the list"', why)
+            self.assertNotIn(keys[2], why)
+            self.assertEqual(len(self.events()), before)
+        self.emit('--ev', 'clear', '--note', 'the list')
+        self.assertIn('It has none open', self.refused('--ev', 'clear', '--note', 'the list'))
+
+    def test_a_clear_with_an_empty_note_is_refused_and_one_with_no_note_says_how_many_it_cleared(self):
+        self.emit('--ev', 'start', '--subject', 'agent')
+        for note in ('the key', 'the list'):
+            self.emit('--ev', 'block', '--cause', 'tooling', '--note', note)
+        for empty in ('', '  ', '\n'):
+            why = self.refused('--ev', 'clear', '--note', empty)
+            self.assertIn('"the key"', why)
+            self.assertIn('"the list"', why)
+        self.assertEqual(self.emit('--ev', 'clear').strip(), 'cleared 2')
+        self.assertEqual(event.waiting(self.ws), [])
+        self.assertEqual(self.emit('--ev', 'clear').strip(), 'cleared 0')
 
 
 class RunNeeds(Case):

@@ -44,6 +44,16 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py resumed",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

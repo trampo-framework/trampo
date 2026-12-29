@@ -333,6 +333,19 @@ class TypedDuringATurn(Case):
         e = [e for e in common.session_events(self.ws, self.sid) if e['ev'] == 'approve'][-1]
         self.assertIsNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
 
+    def test_a_conversation_is_read_once_for_many_lines_and_again_when_it_changed(self):
+        yes = 'Yes, change slots/tracker.'
+        self.assertIsNone(self.bash('echo x >> slots/tracker', person('draft it', 0), midturn(yes, 5)))
+        e = [e for e in common.session_events(self.ws, self.sid) if e['ev'] == 'approve'][-1]
+        with mock.patch.object(approval, 'said_by_person', side_effect=approval.said_by_person) as read:
+            for _ in range(5):
+                self.assertIsNone(approval.proof_problem(self.ws, e, ['Robin Vale']))
+            self.assertLessEqual(read.call_count, 1)
+            f = Path(testenv.sitting(self.ws, 'c1', person('draft it', 0), midturn(yes.replace('tracker', 'trackes'), 5)))
+            self.assertIn('no message a person typed', approval.proof_problem(self.ws, e, ['Robin Vale']))
+            f.unlink()
+            self.assertIn('cannot be read on this machine', approval.proof_problem(self.ws, e, ['Robin Vale']))
+
     def test_the_latest_word_by_the_time_it_was_typed_decides(self):
         self.assertIn('is a no', self.bash(SEND, person(self.YES, 0), midturn(self.NO, 5)) or 'opened')
         self.assertIn('is a no', self.bash(SEND, midturn(self.YES, 1), midturn(self.NO, 5)) or 'opened')
@@ -565,18 +578,63 @@ class ControlFolders(Case):
                           ('.claude/agents/x.md', 'Yes, change agents.')):
             self.assertIn('needs a yes', self.write(rel, ('human', said)) or 'opened', rel)
 
-    def test_the_folder_with_its_slash_opens_it_and_so_does_the_files_path(self):
-        self.assertIsNone(self.write('agents/card.yaml', ('human', 'Yes, change agents/ for the card agent.')))
+    def test_the_files_path_opens_it(self):
+        self.assertIsNone(self.write('agents/card.yaml', ('human', 'Yes, change agents/card.yaml for the card agent.')))
         self.assertIsNone(self.write('slots/tracker', ('human', 'Yes, change slots/tracker.')))
         self.assertIsNone(self.bash('cp x .claude/hooks/x.sh', ('human', 'Yes, change .claude/hooks/x.sh.')))
         self.assertEqual([e['key'] for e in common.session_events(self.ws, self.sid) if e.get('ev') == 'approve'],
-                         ['agents/', 'slots/', '.claude/hooks/'])
+                         ['agents/card.yaml', 'slots/tracker', '.claude/hooks/x.sh'])
 
     def test_a_findings_setup_is_a_control_file_like_a_slot(self):
         self.assertIn('needs a yes', self.write('findings/security.yaml', ('human', 'Go ahead, the findings look fine.')) or 'opened')
         self.assertIn('control file', self.bash('echo "cap: 9" >> findings/security.yaml') or '')
         self.assertIsNone(self.write('findings/security.yaml', ('human', 'Yes, change findings/security.yaml.')))
-        self.assertEqual(approval.control_label('findings/security.yaml'), 'findings/')
+        self.assertEqual(approval.control_label('findings/security.yaml'), 'findings/security.yaml')
+
+    ONE_ACT = ('echo x > {f}', 'tee {f}', 'cp /tmp/x ./{f}', 'cp /tmp/x WS/{f}', '(echo x > {f})', 'f={f}; echo x > $f', "python3 - <<'E'\nopen('{f}', 'w').write('x')\nE", 'sed -i "" s/a/b/ {f}')
+
+    def test_a_yes_for_one_file_of_a_control_folder_opens_no_other(self):
+        for f, others in (('slots/ask', ('slots/code-host', 'slots/ask.yaml', 'slots/ask/x', 'slots/ask-2', 'slots/lib/ask')), ('agents/a.yaml', ('agents/b.yaml', 'agents/a.yaml.sh', '.claude/agents/a.yaml')),
+                          ('.claude/hooks/x.sh', ('.claude/hooks/y.sh',)), ('findings/a.yaml', ('findings/b.yaml',))):
+            yes = ('human', f'Yes, change {f}.')
+            for cmd in self.ONE_ACT:
+                cmd = cmd.replace('WS', str(self.ws))
+                if 'python3' in cmd and f.startswith('slots/'):
+                    continue
+                with self.subTest(cmd, f=f):
+                    self.assertIsNone(self.bash(cmd.replace('{f}', f), yes))
+                    for other in others:
+                        self.assertIn(f'Approved {other}"', self.bash(cmd.replace('{f}', other), yes) or 'opened')
+            self.assertIsNone(self.write(f, yes))
+            for other in others:
+                self.assertIn('needs a yes', self.write(other, yes) or 'opened', other)
+
+    def test_the_line_a_refusal_shows_opens_that_file_and_no_other(self):
+        files = ('slots/ask', 'slots/ask.yaml', 'slots/no-reply', 'slots/lib/x.py', 'agents/stop-card.sh', 'agents/launch-card.sh', '.claude/hooks/x.sh', '.claude/agents/a.md', 'findings/only.yaml', 'slots/.keep', 'slots/if', 'agents/yes.yaml')
+        for f in files:
+            line = re.search(r'show the line "([^"]+)"', self.write(f) or 'opened')[1]
+            self.assertEqual(approval.check(f, line)[0], 0, line)
+            self.assertEqual([other for other in files if self.write(other, ('human', line)) is None], [f], line)
+
+    def test_one_yes_naming_two_control_files_opens_both(self):
+        for said in ('Yes, change slots/ask and agents/a.yaml.', 'Yes, change slots/ask, agents/a.yaml', 'Approved: `slots/ask`, **agents/a.yaml**', "Yes to slots/ask's verbs and agents/a.yaml!"):
+            for rel in ('slots/ask', 'agents/a.yaml'):
+                self.assertIsNone(self.write(rel, ('human', said)), said)
+            self.assertIn('needs a yes', self.write('slots/tracker', ('human', said)) or 'opened', said)
+
+    def test_a_folders_name_opens_no_file_of_it_and_a_write_that_names_no_file_is_told_to(self):
+        for said in ('Yes, change slots/.', 'Approved slots/', 'Yes, change slots/*'):
+            self.assertIn('needs a yes', self.write('slots/ask', ('human', said)) or 'opened', said)
+        (self.ws / 'slots/lib').mkdir(parents=True)
+        for cmd in ('cp /tmp/x slots/', 'cp /tmp/x slots/lib', 'cp /tmp/x slots/lib/', 'echo x > slots/$f', 'cp /tmp/x slots/{a,b}', 'echo x > "slots/a b"', 'rm -r slots/lib', 'rm -r slots'):
+            for said in ('Approved slots/', 'Approved slots/lib', 'Approved slots/lib/', 'Yes, slots/a b'):
+                self.assertRegex(self.bash(cmd, ('human', said)) or 'opened', 'a yes opens one file of it|no yes can name', cmd)
+        self.assertIn('reaches a file through', self.bash('echo x > slots/../slots/ask', ('human', 'Approved slots/ask')) or 'opened')
+
+    def test_a_name_that_differs_only_in_case_from_one_on_the_disk_is_refused(self):
+        self.put('slots/ask', 'x')
+        self.assertIn('differs only in letter case', self.write('slots/Ask', ('human', 'Approved slots/Ask')) or 'opened')
+        self.assertIsNone(self.write('slots/ask', ('human', 'Approved slots/ask')))
 
     def test_the_two_agents_folders_are_two_things(self):
         self.assertIn('needs a yes', self.write('agents/card.yaml', ('human', 'Yes, change .claude/agents/reviewer.md.')) or 'opened')
@@ -1138,7 +1196,8 @@ class TeamSlotWrites(Case):
         self.assertEqual(code, 2)
         self.assertIn(self.GATE, said)
         self.assertEqual(self.run_slot('release')[0], 0)
-        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': self.GATE, 'key': 'R-1', 'by': 'Robin Vale', 'via': 'typed'})
+        common.append(self.ws, self.sid, {'ev': 'approve', 'gate': self.GATE, 'key': 'R-1', 'by': 'Robin Vale',
+                                          **testenv.typed_yes(self.ws, 'Yes, go ahead with R-1.')})
         self.assertEqual(self.run_slot('mark-released', 'R-1')[0], 0)
 
     def test_a_direct_run_of_a_slot_program_is_refused_however_the_verb_is_typed(self):
@@ -1297,7 +1356,7 @@ class ACopyOutOfSlots(Case):
     def test_the_refusal_of_a_command_that_copies_a_program_out_and_edits_the_copy_names_the_form_that_passes(self):
         for copy in ('cp slots/tracker /tmp/t', 'cp -p ./slots/tracker /tmp/t', f'cp {self.ws}/slots/tracker /tmp/t', 'cp slots/tracker /tmp/t; ls'):
             why = self.bash(f'{copy} && {self.EDIT}') or 'opened'
-            self.assertIn('slots/ is a control file', why, copy)
+            self.assertIn('slots/tracker is a control file', why, copy)
             self.assertIn(self.HINT, why, copy)
             self.assertIsNone(self.bash(copy), copy)
         self.assertIsNone(self.bash(self.EDIT))
@@ -1328,7 +1387,7 @@ class ACopyOutOfSlots(Case):
 
     def test_a_long_command_keeps_its_refusal_without_the_sentence(self):
         why = self.bash('cp slots/tracker /tmp/t; echo x > slots/tracker; cp ' + 'a ' * 50000 + '/tmp/t') or 'opened'
-        self.assertIn('slots/ is a control file', why)
+        self.assertIn('slots/tracker is a control file', why)
         self.assertNotIn(self.HINT, why)
 
 
@@ -1460,7 +1519,7 @@ class APathInAYes(Case):
                 self.assertIsNone(self.gate(*call, ('human', f'Yes, change {other} and {rel}')), other)
             for own in (rel, f'./{rel}', f'{self.ws}/{rel}', f'**{rel}**', f'`{rel}`.'):
                 self.assertIsNone(self.gate(*call, ('human', f'Yes, change {own}')), own)
-        for said, rel in (('Yes, change slots/', 'slots/tracker'), ('Yes, change skills/tidy-up', '.claude/skills/tidy-up/SKILL.md'), ('Approved grants.md', 'memory/shared/grants.md')):
+        for said, rel in (('Yes, change slots/tracker', 'slots/tracker'), ('Yes, change skills/tidy-up', '.claude/skills/tidy-up/SKILL.md'), ('Approved grants.md', 'memory/shared/grants.md')):
             self.assertIsNone(self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'}, ('human', said)), said)
 
     def test_the_ways_people_write_the_files_own_path_count_and_look_alikes_do_not(self):
@@ -1955,24 +2014,24 @@ class Tripwire(Case):
 
     def test_a_hook_that_cannot_tell_lets_the_call_through(self):
         with mock.patch('sys.stdin', io.StringIO('not json')):
-            self.assertIsNone(hooks.main(['gate']))
+            self.assertIsNone(hooks.main(['needs-you']))
 
 
 
 class CheckCommand(unittest.TestCase):
     def test_an_explanation_with_a_refusal_word_reads_as_no_and_the_plain_line_as_yes(self):
-        explained = 'Approved slots/ (yes unlocks writing slots/tracker; no leaves slots/ untouched)'
-        self.assertEqual(approval.check('slots/', explained)[0], 1)
-        self.assertTrue(approval.check('slots/', explained)[1].startswith('no:'))
-        self.assertIn('Approved slots/', approval.check('slots/', explained)[1])
-        self.assertEqual(approval.check('slots/', approval.shortest_yes('slots/')), (0, f'yes: the gate reads this as agreeing to slots/. {approval.TRY_IT}'))
+        explained = 'Approved slots/tracker (yes unlocks writing it; no leaves slots/tracker untouched)'
+        self.assertEqual(approval.check('slots/tracker', explained)[0], 1)
+        self.assertTrue(approval.check('slots/tracker', explained)[1].startswith('no:'))
+        self.assertIn('Approved slots/tracker', approval.check('slots/tracker', explained)[1])
+        self.assertEqual(approval.check('slots/tracker', approval.shortest_yes('slots/tracker')), (0, f'yes: the gate reads this as agreeing to slots/tracker. {approval.TRY_IT}'))
 
     def test_a_yes_says_to_try_the_action_and_that_the_line_comes_only_then(self):
-        said = approval.check('slots/', 'Approved slots/')[1]
+        said = approval.check('slots/ask', 'Approved slots/ask')[1]
         self.assertIn('try the action', said)
         self.assertIn('at that first try, not before', said)
-        for text in ('Approved', 'Do not change slots/'):
-            self.assertNotIn(approval.TRY_IT, approval.check('slots/', text)[1])
+        for text in ('Approved', 'Do not change slots/ask'):
+            self.assertNotIn(approval.TRY_IT, approval.check('slots/ask', text)[1])
 
     def test_the_gate_protocol_says_when_a_yes_is_recorded(self):
         gates = ' '.join((Path(__file__).resolve().parent.parent / 'protocols/gates.md').read_text(encoding='utf-8').split())
@@ -1986,7 +2045,9 @@ class CheckCommand(unittest.TestCase):
                 self.assertEqual(approval.check(path, both)[0], 0)
         self.assertTrue(approval.check('memory/shared/grants.md', 'Do not change grants.md')[1].startswith('no:'))
         self.assertTrue(approval.check('memory/shared/grants.md', 'yes, change workspace.yaml')[1].startswith('none:'))
-        self.assertTrue(approval.check('slots/code-host', 'Approved slots/')[1].startswith('yes:'))
+        self.assertTrue(approval.check('slots/code-host', 'Approved slots/code-host')[1].startswith('yes:'))
+        self.assertTrue(approval.check('slots/code-host', 'Approved slots/')[1].startswith('none:'))
+        self.assertIn('never the folder', approval.check('slots/', 'Approved slots/')[1])
         self.assertTrue(approval.check('docs/grants.md', both)[1].startswith('none:'))
 
     def test_a_path_with_dots_reads_as_the_file_it_leads_to(self):
@@ -2014,7 +2075,7 @@ class CheckCommand(unittest.TestCase):
     def test_a_yes_that_names_nothing_reads_as_none(self):
         for text in ('Approved', '1. Approved 2. Approved'):
             with self.subTest(text):
-                code, said = approval.check('slots/', text)
+                code, said = approval.check('slots/ask', text)
                 self.assertEqual(code, 1)
                 self.assertTrue(said.startswith('none:'))
 
