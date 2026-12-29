@@ -95,7 +95,10 @@ class FromNothing(Case):
         self.assertIn(f'The workspace is shared at {self.remote}', said)
         cfg = common.parse_yaml(self.on_team_copy('workspace.yaml'))
         self.assertEqual(cfg['approvers'], ['Robin Vale'])
-        self.assertEqual(cfg['gated_commands'], {'send to a client': 'deliver\\.sh'})
+        self.assertEqual(cfg['gated_commands'], {**setup.SHIPPED['gated_commands'], 'send to a client': 'deliver\\.sh'})
+        self.assertEqual(cfg['backstops'], {**setup.SHIPPED['backstops'], 'send to a client': 'only two named people can send from the mail account'})
+        self.assertEqual(common.unplaced(self.on_team_copy('workspace.yaml')), [])
+        self.assertIn('## type into another window waits for an approver (setup)\n\nSetup adds this for every team.', self.on_team_copy('memory/shared/approval-gates.md'))
         self.assertEqual(cfg['repositories'], ['https://code.example.invalid/harbour/shop.git'])
         self.assertEqual(cfg['core_version'], testenv.VERSION)
         self.assertIn('- Client names never go into a commit message', self.on_team_copy('constitution.md'))
@@ -348,7 +351,10 @@ class Lite(Case):
 
     def test_an_edit_in_the_repository_goes_ahead_and_a_control_file_and_an_outside_write_still_ask(self):
         self.built()
-        self.assertEqual(common.config(self.ws).get('gated_commands'), None)
+        self.assertEqual(list(common.config(self.ws)['gated_commands']), ['type into another window'])
+        self.assertIn('  - type into another window (what stops it outside the assistant: none in the record itself', self.show_text())
+        self.assertIn('type into another window', self.gate('Bash', {'command': 'tmux send-keys -t other y'}) or 'opened')
+        self.assertIsNone(self.gate('Bash', {'command': 'tmux list-panes'}))
         self.assertIsNone(self.gate('Write', {'file_path': str(self.repo / 'shop.py'), 'content': 'x'}))
         self.assertIn('needs a yes', self.gate('Write', {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'x'}) or 'opened')
         with mock.patch.object(hooks, 'temp_dirs', return_value=[]):

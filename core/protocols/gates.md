@@ -11,6 +11,21 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   own message on a merge or a stall without such a command, so it looks at the patterns itself: while one matches the
   call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
   question that `run.py publish` puts through `ask ask` is not compared with the patterns.
+- **A command that types into another window** (new). The runtime records a line that a program types into another session's window
+  like one a person typed, so it can pass for that person's yes. Setup therefore gives every new workspace the gated command
+  `type into another window`. It is a check against a confused assistant and holds the plain forms: `tmux` with `send-keys`, `send`,
+  `paste-buffer` or `pasteb`, `screen` with `-X stuff` or `-X paste`, and `osascript` with `keystroke` or `key code` on its own command,
+  with a path, a plain `env` or `sudo` or a variable in front. Listing and reading windows, a commit message and a search that name
+  these commands pass; an `osascript` notification whose text says "keystroke" before another word is refused. A team whose terminal manager can type
+  into a window adds a gate with that command's own words. After an approver's yes the command opens only when it names the session's
+  subject, like every gated command, so a team whose sessions drive their own panes with `tmux` takes the entry out or narrows it, on an
+  approver's yes. What passes, by kind, and there is more than is named here:
+  - the same command behind another program or with options before it, inside a function, a loop or a condition, or handed over through
+    a pipe or a heredoc; other words of the same tools that type; a script, another language, `ssh`.
+  - A command that the person starts with `!` hasn't been tried.
+  - Afterwards nothing can tell the line from a typed one, so the gate has no backstop in the record, and its entry under `backstops:`
+    says so. The health check takes that entry as an answer and gives no warning.
+  - A workspace made before this has the gate only once a person adds both entries.
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything under
   `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`,

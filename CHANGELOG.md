@@ -13,6 +13,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   workspace on that machine, and it opens that one call once, within 24 hours. A changed command or file asks again. Control files, workers and unattended agents are left out. A later no in any
   window closes it, and a window that can't be read to its end keeps it closed. A line sent through the runtime's remote control counts, so whoever holds the unlocked phone or can use the account can approve. The rules are in
   `core/protocols/gates.md`, "A yes typed in another window". **Upgrade:** nothing to do, and without the setting nothing changes. To switch it on, an approver approves the line `window_yes: on`.
+- A new workspace asks for an approver's yes before a command types into another window (new): the plain forms of the sending and
+  pasting commands of `tmux` and `screen`, and of keystrokes through `osascript`. The runtime records such a line like one a person typed, so it could count as that
+  person's yes. Reading and listing windows go on. `core/protocols/gates.md`, "What is gated", names the limits: a script or a
+  less plain form passes. After a yes the command opens only when it names the session's subject, so a team whose sessions drive their own
+  panes with `tmux` takes the entry out or narrows it, on an approver's yes. **Upgrade:** a workspace that exists doesn't get it by itself. A person adds the entry `type into another window`
+  under `gated_commands:` and under `backstops:` in `workspace.yaml`, with the words `SHIPPED` in `core/scripts/setup.py` holds, and an
+  approver approves that change.
 
 ### Fixed
 
