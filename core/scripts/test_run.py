@@ -6362,7 +6362,7 @@ class OwnerValidation(Case):
             spent = {approval.yes_of(e) for e in given if e.get('event_id') in ids}
             return next((e for e in reversed(given) if approval.yes_of(e) not in spent), None)
         rnd, refused, opened = random.Random(212), 0, 0
-        self.enterContext(mock.patch.object(approval, 'line_problem', lambda *_: None))
+        self.enterContext(mock.patch.object(approval, 'line_problem', lambda *_, **__: None))
         for n in range(150):
             honest, events, merged = n % 3 == 0, [], []
             with mock.patch.object(event, 'load_events', lambda ws, **_: (events, [])):
