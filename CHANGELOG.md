@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A blocker can hold only the merge of an item (new): a `block` record for `run.py write` takes `"holds": "merge"`. The item is then dispatched and built as
+  usual, `run.py state` says what its merge waits for, and `run.py merge` refuses it while the row is open, under a grant and on a typed yes alike. Until now an open
+  blocker stopped the build too. A row without it works as before. **Upgrade:** nothing. A blocker that is open now and is only about the merge: clear it and write
+  it again with `"holds": "merge"`. A copy still on an older version reads such a row as one that stops the build, and its `run.py merge` doesn't
+  look at it, so bring all copies of a run to this version first.
+
 ## [0.22.2] - 2026-12-30
 
 ### Fixed

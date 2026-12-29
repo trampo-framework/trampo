@@ -491,6 +491,9 @@ class Use:
             r = runs.Run(ws, r.name)
             if r.phases().get(i) != 'Ready for release' or runs.outdated(r, i):
                 return f'{i} is no longer at Ready for release with {self.review} and a proof of its newest commit'
+            held = r.merge_waits(i)
+            if held:
+                return f"the merge of {i} waits for {'; '.join(held)}"
         row, lacks = stands(ws, self.review)
         if not lacks and (row['head'], row['base']) != (self.head, self.row['base']):
             lacks = [f"{self.review} moved while its proof was read: it is at {row['head'][:12]} against {row['base'][:12]} now"]

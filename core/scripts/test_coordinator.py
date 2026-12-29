@@ -112,6 +112,16 @@ class Workspace(unittest.TestCase):
 class Listed(Workspace):
     STAMP = '20261227T0900'
 
+    def test_an_item_whose_merge_alone_is_held_could_start_and_its_blocker_is_still_told(self):
+        for status, starts in (('open 2026-12-26 ask=access holds=merge', True), ('open 2026-12-26 ask=access', False), ('open 2026-12-26 holds=merg', False)):
+            with self.subTest(status):
+                self.opened(A, 'export-epic', 'run')
+                self.run_of('export-epic', [('W-15', '', '')], blockers=[('3', 'the sign-off', 'W-15', 'Robin Vale', 'it is signed', status)])
+                self.rows = [row(A, self.ws)]
+                said = self.said()
+                self.assertEqual('W-15 could start' in said, starts)
+                self.assertIn('blocker 3: "the sign-off"', said)
+
     def test_two_controllers_are_told_apart_by_what_each_does_and_waits_on(self):
         self.opened(A, 'export-epic', 'run')
         self.run_of('export-epic', [('W-12', '', ''), ('W-15', '', ''), ('W-16', '', ''), ('W-17', 'W-12', '')],

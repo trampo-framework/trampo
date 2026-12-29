@@ -415,6 +415,9 @@ commit like that, the head included, `confirm` only says that it could not compa
 instructions, hooks and build definitions. A top-level `hooks` folder, a repository inside the repository and a path under `Data-paths:`
 need one too. A build definition or instruction file with another name is not known: the approver adds it to `Data-paths:`.
 
+**A blocker on the merge** (new) closes `run.py merge` for each item it names, whatever opens it, a grant or a typed yes: an open row written with
+`"holds": "merge"` (`write.md`). It is looked at before the proof and, under a grant, again right before the merge, for every item behind the request.
+
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
 killed, or a merge the code host refuses, has used one. When the call fails, the code host may have merged all the same: the text says so, and `run.py state` records it. A second line marks a merge that went through. The count is by the entry's

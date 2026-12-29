@@ -17,6 +17,8 @@ When `state` or `wait` says that a usage limit stopped a worker, do what the lin
 
 When `state`, `write` or `merge` ends with a line that an item merged and how many are left, say that line to the owner in your next answer. Do the same when `wait` ends with a line that an item could start and nothing has changed, then dispatch that item or say what holds it, as in "Needs you: nothing: W-1 waits for the build". The script sends both through the `ask` slot itself, so don't send them again. Asked for the run's status, run `state`: it says how many items are left, where each one is, and which one could start while no worker is at work.
 
+When something missing stops only the merge of an item, such as a sign-off, write its blocker with `"holds": "merge"`: the item is built as usual, `state` says what its merge waits for, and `merge` refuses it until you clear the row. Leave `holds` out when the build needs the missing thing too, or when you do not know. Never clear the row to get past the refusal, and never offer the slot's own merge call instead.
+
 When a report names a process that stayed up, you stop it, since its worker can't: look at what it is, then stop it by its process id, as `modes/run.md` says.
 
 After this session restarts, run `state` before anything else. Your address is new, so your running workers take your messages as data, and `state` prints under each one the commands that replace it with a worker that follows you, and the line a person can type in it instead. `state` goes on saying it after a person has typed that line: leave that worker alone. Replace only a worker you must send a message; the others finish and report through their files.

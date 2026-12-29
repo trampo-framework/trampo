@@ -53,7 +53,9 @@ line opens nothing: each gate still checks for itself. Every credential probe un
 first (credentials_unproven).
 
 A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record one of:
-  {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": ..}   a new blocker row; a
+  {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": .., "holds": "merge"}
+                                                  a new blocker row, which holds the start of its items, or with
+                                                  holds only their merge by run.py merge; a
                                                   person's owns it only with an ask, or a no_ask saying why nobody is asked;
                                                   owner "outside: <name>" is only for a party that nobody of the
                                                   team can answer for
@@ -197,6 +199,32 @@ def register_of(text):
     return rows
 
 
+# right after the date and the ask, so that no note can pass for it
+MARK = re.compile(r'(?:open|cleared) \d{4}-\d\d-\d\d(?: ask=\w+)? holds=merge(?=: | no_ask: |$)')
+
+
+def mark_of(row):
+    status = row.get('status', '')
+    return ' holds=merge' if MARK.match(status) else ' holds=unclear' if re.search(r'\sholds\s*=', status.split(':')[0]) else ''
+
+
+def open_row(row):
+    # a row cut before its status may be an open one
+    return row.get('status', 'open').startswith('open')
+
+
+def holds_build(row):
+    return open_row(row) and mark_of(row) != ' holds=merge'
+
+
+def holds_merge(row):
+    return open_row(row) and ('status' not in row or bool(mark_of(row)))
+
+
+def names_item(row, item):
+    return 'items' not in row or item in re.split(r'[\s,;]+', row['items'])
+
+
 def moves_of(text):
     return [m.groups() for m in map(MOVE.match, text.splitlines()) if m]
 
@@ -320,9 +348,12 @@ class Run:
                 why.append(f'{need} is outside this run: a blocker row or a person says when it is met')
             elif phases.get(need) not in LADDER[LADDER.index('Ready'):]:
                 why.append(f"{need} is at {phases.get(need, 'Open')}, not yet Ready")
-        why += [f"blocker {b['id']}: {b['missing']}" for b in self.blockers()
-                if b['status'].startswith('open') and item in re.split(r'[\s,;]+', b['items'])]
+        why += [f"blocker {b['id']}: {b['missing']}" for b in self.blockers() if holds_build(b) and names_item(b, item)]
         return why
+
+    def merge_waits(self, item):
+        return [f"blocker {b['id']}: {b['missing']} (owner {b.get('owner')}; resumes when {b.get('resume')})"
+                for b in self.blockers() if holds_merge(b) and names_item(b, item)]
 
     def render(self, ledger, log, register):
         head = '| item | title | needs | worker | branch | review | next |\n| --- | --- | --- | --- | --- | --- | --- |\n'
@@ -647,8 +678,10 @@ def apply(run, batch, skipped=None, looked=None, host_merged=()):
             if not (r.get('ask') or str(r.get('no_ask') or '').strip() or not of_a_person(run, r['owner'])):
                 raise Refused(f"{where}: its owner is a person, so the person must be asked (an ask: {', '.join(ASKS)}) or the reason "
                               'for not asking given (no_ask)')
+            if r.get('holds') is not None and r['holds'] != 'merge':
+                raise Refused(f'{where}: holds is "merge", or left out for a row that holds the start of its items')
             row = {'id': str(max([int(b['id']) for b in register] or [0]) + 1), **{k: cell(r[k]) for k in CELLS},
-                   'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '')
+                   'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '') + (' holds=merge' if r.get('holds') else '')
                    + (f" no_ask: {cell(r['no_ask'])}" if str(r.get('no_ask') or '').strip() else '')}
             if len(' | '.join(row.values())) > REG_CAP:
                 raise Refused(f'{where}: a blocker row is at most {REG_CAP} characters; the detail belongs in the item\'s record')
@@ -659,12 +692,15 @@ def apply(run, batch, skipped=None, looked=None, host_merged=()):
                 raise Refused(f"{where}: there is no blocker {r.get('id')}")
             if r.get('ask') and not re.match(rf"\w+ \S+ ask={re.escape(str(r['ask']))}(?!\w)", row['status']):
                 raise Refused(f"{where}: an edit does not change what a row asks: write a new row with the ask, and clear this one")
+            mark = mark_of(row)
+            if r.get('holds') is not None and not (r['holds'] == 'merge' and mark == ' holds=merge'):
+                raise Refused(f"{where}: an edit does not change what a row holds: write a new row, with holds \"merge\" or without it, and clear this one")
             row.update({k: cell(r[k]) for k in CELLS if r.get(k)})
             if r.get('status'):
                 if r['status'] not in ('open', 'cleared'):
                     raise Refused(f'{where}: a status is open or cleared')
                 ask = re.search(r' ask=\w+', row['status'])
-                row['status'] = f"{r['status']} {stamp(day=True)}{ask.group(0) if ask else ''}" + (f": {cell(r['note'])}" if r.get('note') else '')
+                row['status'] = f"{r['status']} {stamp(day=True)}{ask.group(0) if ask else ''}{mark}" + (f": {cell(r['note'])}" if r.get('note') else '')
         elif op == 'move':
             item, to = str(r.get('item') or ''), str(r.get('to') or '')
             was = str(r.get('from') or phases.get(item) or 'Open')
@@ -912,12 +948,17 @@ def outdated(run, item):
 PARKED_CHARS = 120
 
 
+def merge_held(run, item, phase):
+    return [] if phase in (*PERSONS, 'Abandoned') else [f'  {item}: its merge waits for {w}' for w in run.merge_waits(item)]
+
+
 def state(run, item=None):
     ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
     if item:
         lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v and k in LEDGER_CELLS)]
         lines += [f'  {at} {was} -> {to}  {why}' for at, i, was, to, why in run.moves() if i == item]
         lines += [f'  waits: {w}' for w in run.waiting_on(item)]
+        lines += merge_held(run, item, phases.get(item, 'Open'))
         old = phases.get(item) in PROVEN and outdated(run, item)
         lines += [f'  {item}: {old}'] if old else []
         phase = phases.get(item, 'Open')
@@ -942,6 +983,7 @@ def state(run, item=None):
         reason = next((why for _, item, _, _, why in reversed(run.moves()) if item == i), '') if phase == 'parked' else ''
         at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
         lines.append(f"{i}: {at}{'' if (halted or phase in WORKED) and fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
+        lines += merge_held(run, i, phase)
         if halted or held or phase in WORKED and fate[0] != 'live' and record_left(run, i) != 'closed':
             lines.append(f'  {i}: {state_next(run, i, phase, fate)}')
         deaf = phase in WORKED and fate[0] == 'live' and not halted and unheard(run, i, fate[2])
@@ -2807,6 +2849,11 @@ def merge(run, item):
     review = run.ledger().get(item, {}).get('review')
     if run.phases().get(item) != 'Ready for release' or not review:
         raise Refused(f'{item} is not at Ready for release with a review request, so there is nothing to merge')
+    cfg = approval.approved_config(run.ws)
+    held = {i: run.merge_waits(i) for i, row in run.ledger().items() if i == item or row['review'] and merge_grant.one_review(cfg, row['review'], review)}
+    held = [(f'its merge waits for {w}' if i == item else f'the merge of {i}, behind the same review request, waits for {w}') for i, ws in held.items() for w in ws]
+    if held:
+        raise Refused(f"{item} is not merged: {'; '.join(held)}. Once that is there, clear the row with run.py write and merge again")
     old = outdated(run, item)
     if old:
         raise Refused(f'{item} is not merged: {old}')

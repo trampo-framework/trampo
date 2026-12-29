@@ -236,6 +236,53 @@ class Merges(World):
         self.assertEqual(self.uses(), [])
 
 
+class HeldMerge(World):
+    SIGNED = {'op': 'block', 'missing': 'the sign-off', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'it is signed', 'ask': 'direction'}
+
+    def test_an_open_blocker_on_the_merge_stops_it_under_a_grant_and_a_cleared_one_does_not(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        said = self.stopped('W-1 is not merged: its merge waits for blocker 1: the sign-off')
+        self.assertNotIn('code-host merge', said)
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'signed'})
+        self.merges()
+
+    def test_it_stops_a_merge_on_a_typed_yes_alike_and_leaves_the_yes_unused(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        self.typed_yes()
+        self.stopped('its merge waits for blocker 1: the sign-off')
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'signed'})
+        self.assertIn("Robin Vale's yes", self.merges())
+
+    def test_without_a_grant_or_a_yes_the_refusal_prints_no_call_that_merges(self):
+        self.grant()
+        self.assertIn('code-host merge', self.cmd('merge', 'W-1', status=1))
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        said = self.stopped('its merge waits for blocker 1')
+        self.assertNotIn('code-host merge', said)
+        self.assertNotIn('Yes, merge', said)
+
+    def test_a_blocker_without_the_mark_or_on_another_item_stops_no_merge_as_before(self):
+        self.write(self.SIGNED, {**self.SIGNED, 'items': 'W-3', 'holds': 'merge'})
+        self.merges()
+
+    def test_a_blocker_on_another_item_of_the_same_review_request_stops_it(self):
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'review': self.ref}}, {**self.SIGNED, 'items': 'W-3', 'holds': 'merge'})
+        self.typed_yes()
+        self.stopped('the merge of W-3, behind the same review request, waits for blocker 1')
+
+    def test_a_blocker_written_while_the_proof_is_read_stops_it_and_uses_nothing(self):
+        real = merge_grant.Use.start
+        with mock.patch.object(merge_grant.Use, 'start', lambda use: (self.write({**self.SIGNED, 'holds': 'merge'}), real(use))[1]):
+            self.stopped('did not happen', 'waits for blocker 1')
+
+    def test_the_slots_own_call_stays_the_approvers_decision(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        self.typed_yes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
+        self.assertEqual(self.state_of(), 'merged')
+
+
 class Entry(World):
     def test_an_entry_that_is_not_whole_or_not_in_force_opens_nothing(self):
         for name, over, words in (

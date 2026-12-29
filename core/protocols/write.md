@@ -38,6 +38,12 @@ Where things are written, in what shape, and what is checked.
 - A triage: a row in `incidents/index.md` and in `incidents/decisions.md` every time; a folder
   `incidents/<YYYY-MM-DD>-<slug>/` with `README.md`, `analysis.md` and `actions.md` once anything is investigated. The
   health check fails a folder missing a file or its index row.
+- What an open row of a run's `blockers.md` holds: the start of each item it names. A `block` record with `"holds": "merge"` (new) holds only
+  their merge: the item is dispatched and built as usual, `run.py state` says what its merge waits for, and `run.py merge` refuses it, under a grant and
+  on a typed yes alike, and so each other item of the run behind the same review request. The mark is kept in the status cell as `holds=merge`,
+  after the date and the ask. Any other value is refused when it is written, an edit never changes the mark, and a row whose mark can't be read,
+  or that is cut before its status, holds the start and the merge. An older version reads a marked row as one that holds the start. An approver's typed yes at the slot's own call
+  (`slot.py <workspace> code-host merge <review>`) stays their decision and reads no blocker.
 - A run: `run-ledger.md`, `phase-log.md` and `blockers.md` in `sessions/<run>/`, written only by `run.py`. `plan`, `write`,
   `publish`, `state` and `merge` (the last two when they record a merge) read, change, save and commit the three under one
   lock per run, `.trampo/state/proof/writing/<run>.lock`, so calls made at once on one machine each keep their change. A

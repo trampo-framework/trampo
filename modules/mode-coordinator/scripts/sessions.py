@@ -230,7 +230,7 @@ def run_lines(look, subject, asked, items):
         ('phase-log', any(line[:1].isdigit() and not run.MOVE.match(line) for line in log.splitlines()))) if damaged]
     phases, reasons = {i: to for _, i, _, to, _ in moves}, {i: why for _, i, _, _, why in moves}
     now, then, notes, parked, said, opened = [], [], [], [], set(), [b for b in whole if b['status'].startswith('open')]
-    stuck, ready = {i for b in opened for i in re.split(r'[\s,;]+', b['items'])}, run.LADDER[run.LADDER.index('Ready'):]
+    stuck, ready = {i for b in opened if run.holds_build(b) for i in re.split(r'[\s,;]+', b['items'])}, run.LADDER[run.LADDER.index('Ready'):]
     for item, cells in rows.items():
         phase, on = phases.get(item, 'Open'), look.running.get(item.casefold(), [])
         if phase == 'parked':
