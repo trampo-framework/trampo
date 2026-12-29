@@ -555,7 +555,7 @@ def without_commit(run, item, review):
             'no review request, takes it off with an item record')
 
 
-def owner_yes(run, item, ledger, log):
+def owner_yes(run, item, ledger, log, until=float('inf')):
     import event
     row = ledger.get(item)
     if item in NO_ROW:
@@ -568,7 +568,7 @@ def owner_yes(run, item, ledger, log):
     if held:
         return None, held
     key, since = review or item, came_in(run, item, row, log)
-    given = event.approvals_of(run.ws, event.OWNER_GATE, key)
+    given = event.approvals_of(run.ws, event.OWNER_GATE, key, until=until)
     what, words = f'the review request {review}' if review else f'the item {item}, as it has no review request', key
     by_commit = bool(review) and is_item(review, texts)
     if by_commit:
@@ -2478,7 +2478,7 @@ def record_merges(run):
             who = event.spent_merge_approver(run.ws, review, rows[0].get('head'))
             why = (f"merged on the code host on {who}'s yes" if who else
                    merge_grant.recorded(run.ws, review, rows[0].get('head')) or 'merged on the code host, with no yes for it on record')
-            if gated and owner_yes(run, item, ledger, log)[1]:
+            if gated and owner_yes(run, item, ledger, log, event.merged_at(run.ws, review, rows[0].get('head')))[1]:
                 why = (why if len(why) < LONG_WHY else 'merged on the code host') + NOT_VALIDATED
             moves.append({'op': 'move', 'item': item, 'to': 'Merged', 'why': why})
     if moves:

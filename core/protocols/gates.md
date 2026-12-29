@@ -241,8 +241,9 @@ That holds across the workspaces the session ran in: a gate of another name in t
 needs one yes. Not covered: a workspace the session only named and never ran in, whose record the others don't look at.
 
 **A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
-call, `run.py` for a merge, a validation and the closing check, and a close without QA. The no is read as the gate reads one, so a no on another subject, or one that names nothing, leaves the record as it is. A yes typed after
-the no opens again, for a merge also in the same words, unless a merge has used them. What already happened stays: a merge is still recorded on the yes it used, and an item that moved on a validation doesn't move back.
+call, `run.py` for a merge, a validation and the closing check, and a close without QA. The no is read as the gate reads one. One typed between turns that names nothing, or another subject, leaves the record as it is. One typed while the assistant works also closes it when it is short, with fewer than four words beside the refusal, whatever it names: "No", "no rush" and "No, not W-3" do. A no typed between turns that names only the item, and not its review request, doesn't close the merge yes. A yes typed after
+the no opens again, for a merge also in the same words, unless a merge has used them. What already happened stays: a merge is still recorded on the yes it used, and an item that moved on a validation doesn't move back. The record of a merge says "no owner's yes" for a later no only when the no was typed before the slot runner made the merge. For a merge made elsewhere no time is known here, so a later no adds nothing to its record.
+The yes that keeps a commit already made (`prepush.py adopt`) is an exception: the first call records it, and that record is what the push check accepts, so a no typed after it closes neither. To undo it before the push, a person reverts the commit.
 Not seen: a no typed in another sitting, after `/clear` too, or on another machine, and one in a conversation whose file is gone. A record of a grant or of a reply through the ask slot is not held to a typed no: a person ends
 the grant, or answers the ask again.
 

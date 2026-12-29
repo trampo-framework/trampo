@@ -8,14 +8,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
   leaves out. **Upgrade:** nothing, a workspace isn't touched.
-- A no typed after a yes on the same subject now also counts for a merge, an owner's validation, a close without QA and a gated slot call whose yes is already on
-  record, as it did for the other gates. A new yes opens again. `core/protocols/gates.md`, "A later no closes it", says what isn't seen. **Upgrade:** nothing to do.
 
 ### Fixed
 
-- `sync.py` no longer hangs without end, with the lock held, when an http or https network stalls: git ends a fetch or push that moves
-  no data for 40 seconds, and the sync goes on as after any failed one. A slow transfer that still moves and a long check before
-  the push aren't cut off. Over ssh there is still no limit. **Upgrade:** nothing for http and https. For ssh a person can set
+- A no typed after a yes on the same subject now also counts for a merge, an owner's validation, a close without QA and a gated slot call whose yes is already on
+  record, as it did for the other gates. A new yes opens again. `core/protocols/gates.md`, "A later no closes it", says what isn't seen. **Upgrade:** nothing to do.
+- `sync.py` no longer hangs without end, with the lock held, when an http or https network stalls: git ends a fetch or push that is
+  connected and moves no data for 40 seconds, and the sync goes on as after any failed one. A slow transfer that still moves and a long
+  check before the push aren't cut off. Git has no setting for the connection itself: a server that takes it and stays silent in the TLS
+  handshake holds one try for 300 seconds, the default of git's http library, and all tries of a sync together for at most about 34 minutes. Over ssh
+  there is still no limit. **Upgrade:** nothing for http and https. For ssh a person can set
   `git config core.sshCommand 'ssh -o ServerAliveInterval=15'`.
 
 ## [0.21.0] - 2026-12-29

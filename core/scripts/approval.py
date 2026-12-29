@@ -893,11 +893,11 @@ def typed_at(path, stamp):
     return [t for t in said_by_person(lines_with(path, stamp)) if t['stamp'] == stamp]
 
 
-def later_no(ws, yes, files, key, action):
+def later_no(ws, yes, files, key, action, until=float('inf')):
     # read as `decide` reads a call that nothing asked for yet, so a record opens no more and no less than the gate
     heard = [t for f in files for t in said_by_person(lines_with(f, '"human"'))]
     noes = [{**t, 'at': t['at'] or float('inf'), 'yes': False} for t in heard if read_yes(ws, t['text'], key, (key,) if t['midturn'] else (), action) == 'no']
-    last = latest([{**yes, 'yes': True}, *noes])
+    last = latest([{**yes, 'yes': True}, *(t for t in noes if t['at'] <= until)])
     return None if last['yes'] else f'a later message typed in that sitting, {json.dumps(shown(last["text"], 80))}, is a no'
 
 
@@ -921,7 +921,7 @@ def names_head(text, e):
     return bool(named) and str(e.get('head') or '').lower().startswith(named)
 
 
-def line_problem(ws, e, also=(), action=()):
+def line_problem(ws, e, also=(), action=(), until=float('inf')):
     # the one rule for each reader that opens something on an approve line; the push check and the journal are stricter
     if e.get('via') == e.get('by') == 'grant':
         held = any(same(g['gate'], str(e.get('gate'))) and shown(g['title'], 100) == e.get('ref') for g in standing(ws))
@@ -945,7 +945,7 @@ def line_problem(ws, e, also=(), action=()):
                 import binding
                 for t in said:
                     why = binding.borrowed(ws, e, t['text'], t['at']) if names_head(t['text'], e) else OTHER_COMMIT
-                    why = why or later_no(ws, t, found, str(e.get('key') or ''), action)
+                    why = why or later_no(ws, t, found, str(e.get('key') or ''), action, until)
                     if not why:
                         return None
             except OSError:
