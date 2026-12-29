@@ -2,6 +2,7 @@
 import contextlib
 import errno
 import fcntl
+import http.server
 import io
 import json
 import os
@@ -13,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -1920,6 +1922,87 @@ class Push(Case):
         code, text = self.sync()
         self.assertEqual(code, 2, text)
         self.assertRegex(text, 'commit: .*mine 1')
+
+
+class Backend(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        path, _, query = self.path.partition('?')
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        still = self.server.still and self.server.still[0] in self.path and self.server.still.pop(0)
+        if not still or self.command == 'POST':
+            env = {**os.environ, 'GIT_PROJECT_ROOT': self.server.root, 'GIT_HTTP_EXPORT_ALL': '1', 'PATH_INFO': path, 'QUERY_STRING': query,
+                   'REQUEST_METHOD': self.command, 'CONTENT_TYPE': self.headers.get('Content-Type', ''), 'CONTENT_LENGTH': str(len(body)),
+                   'HTTP_CONTENT_ENCODING': self.headers.get('Content-Encoding', ''), 'GIT_PROTOCOL': self.headers.get('Git-Protocol', '')}
+            head, _, said = subprocess.run(['git', 'http-backend'], input=body, env=env, capture_output=True).stdout.partition(b'\r\n\r\n')
+        if still:
+            self.server.stalls.append(self.path)
+            self.server.over.wait(60)
+            return
+        self.wfile.write(b'HTTP/1.0 200 OK\r\n' + head + b'\r\n\r\n' + said)
+
+    do_GET = do_POST = answer
+
+    def log_message(self, *_):
+        pass
+
+
+class Limit:
+    def __init__(self, seconds, applies):
+        self.seconds, self.applies = seconds, applies
+
+    def __iter__(self):
+        return iter(('-c', 'http.lowSpeedLimit=1', '-c', f'http.lowSpeedTime={self.seconds if self.applies() else 60}'))
+
+
+class Stalled(Case):
+    subjects, share, hook, waiting = Push.subjects, Push.share, Push.hook, Push.waiting
+
+    def limit(self, seconds, applies=None):
+        patch = unittest.mock.patch.object(sync, 'NET_LIMIT', Limit(seconds, applies or (lambda: self.server.still)))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def setUp(self):
+        super().setUp()
+        server = self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Backend)
+        server.root, server.still, server.stalls, server.over = str(self.origin.parent), [], [], threading.Event()
+        threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
+        for end in (server.server_close, server.shutdown, server.over.set):
+            self.addCleanup(end)
+        for patch in (unittest.mock.patch.object(sync.time, 'sleep'), unittest.mock.patch.dict(os.environ, {'no_proxy': '*'})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        testenv.sh(self.origin, 'git', 'config', 'http.receivepack', 'true')
+        testenv.sh(self.ws, 'git', 'remote', 'set-url', 'origin', f'http://127.0.0.1:{server.server_port}/origin.git')
+        self.share()
+        self.commit(self.ws, 'mine', **{'b.md': 'b\n'})
+
+    def test_a_network_that_stays_dead_ends_the_sync_with_the_lock_free_and_the_next_one_shares(self):
+        self.limit(1)
+        self.server.still += ['git-upload-pack'] * 5
+        code, text = self.sync()
+        self.assertEqual((code, len(self.server.stalls), self.waiting()), (1, 5, False), text)
+        self.assertFalse((self.ws / '.git' / 'trampo-sync.lock').exists())
+        self.assertIn('network', text)
+        self.share()
+
+    def test_a_fetch_that_stalls_once_is_tried_again(self):
+        self.limit(1)
+        self.server.still += ['git-upload-pack']
+        self.share()
+        self.assertEqual(len(self.server.stalls), 1)
+
+    def test_a_push_cut_off_after_it_arrived_is_shared(self):
+        self.limit(5)
+        self.server.still += ['/git-receive-pack']
+        self.assertNotIn('rejected', self.share())
+        self.assertEqual(len(self.server.stalls), 1)
+
+    def test_a_check_before_the_push_that_takes_longer_than_the_limit_is_not_cut_off(self):
+        self.limit(5, lambda: True)
+        self.hook('sleep 6')
+        self.share()
+        self.assertEqual(self.times(), 1)
 
 
 class Waits(Case):

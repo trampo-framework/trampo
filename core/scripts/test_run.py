@@ -6182,6 +6182,77 @@ class OwnerValidation(Case):
         self.assertIn("merged on the code host on Robin Vale's yes", self.cmd('state'))
         self.assertIn('already used', self.says(self.merge_call(), ('human', words), ('human', no), ('human', words)) or 'opened')
 
+    def noted_after_merge(self, before=(), after=(), elsewhere=False):
+        self.tearDown()
+        self.setUp()
+        validated, words = f'Yes, validate {self.ref}', self.words()
+        self.move('Ready')
+        self.assertIsNone(self.yes(('human', validated)))
+        self.move('Ready for release')
+        self.assertIsNone(self.says(self.merge_call(), ('human', validated), *(('human', no) for no in before), ('human', words)))
+        if elsewhere:
+            self.slot('code-host', 'sim-merge', self.ref)
+        else:
+            self.assertEqual(self.merge_slot(), (0, ''))
+        self.heard(validated, *before, words, *after)
+        f = testenv.project(self.ws) / f'{self.sitting}.jsonl'
+        rows = [json.loads(line) for line in f.read_text().splitlines()]
+        for row in rows[len(rows) - len(after):]:
+            row['timestamp'] = '2999-01-05T09:00:00.000Z'
+        f.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.assertIn('W-1: Merged', self.cmd('state'))
+        return "no owner's yes" in (self.ws / 'sessions/export/phase-log.md').read_text()
+
+    def test_only_a_no_typed_before_a_merge_changes_how_the_merge_is_recorded(self):
+        remark, no = f'thanks, no changes needed in {self.ref}', f'No, do not validate {self.ref}.'
+        for before, after, noted in (((), (), False), ((), (remark,), False), ((), (no,), False), ((no,), (), True), ((no,), (remark,), True)):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(self.noted_after_merge(before, after), noted)
+
+    def asked_at_each(self):
+        def asks(*args, **more):
+            with mock.patch.object(self, 'assertEqual'):
+                return bool(re.search('yes naming the (review request|item) ', self.cmd(*args, **more)))
+        out = {}
+        for past in self.PAST:
+            self.write(self.to('Coding'))
+            out[past] = asks('write', '-', stdin=json.dumps({'message': 'tick', 'records': [self.to(past)]})) or self.at() != past
+        return {**out, 'confirm': asks('confirm', 'W-1')}
+
+    def test_after_a_merge_only_a_no_typed_before_it_holds_a_later_move_and_the_closing_check(self):
+        remark, no = f'thanks, no changes needed in {self.ref}', f'No, do not validate {self.ref}.'
+        for before, after, elsewhere, holds in (((), (), False, False), ((), (remark,), False, False), ((), (no,), False, False), ((no,), (), False, True),
+                                                ((no,), (remark,), False, True), ((), (remark,), True, False)):
+            with self.subTest(before=before, after=after, elsewhere=elsewhere):
+                self.noted_after_merge(before, after, elsewhere)
+                self.assertEqual(self.asked_at_each(), {**dict.fromkeys(self.PAST, holds), 'confirm': False})
+
+    def test_an_item_that_only_claims_a_merge_is_held_by_a_later_no(self):
+        for claim in ('phase line', 'spend line', 'no answer', 'no request'):
+            with self.subTest(claim):
+                self.tearDown()
+                self.setUp()
+                key = self.ref
+                if claim == 'no request':
+                    self.set_review('')
+                    key = 'W-1'
+                self.move('Ready')
+                typed = [self.typed(f'Yes, validate {key}')]
+                self.assertIsNone(self.yes(*typed, review=key))
+                self.move('Merged')
+                if claim == 'spend line':
+                    common.append(self.ws, 'x', {'ev': 'spend', 'kind': 'run', 'gate': approval.MERGE_GATE, 'key': self.ref, 'approval': 'x', 'head': self.head()})
+                if claim == 'no answer':
+                    (self.ws / 'slots/code-host').unlink()
+                testenv.sitting(self.ws, self.sitting, *typed, self.typed(f'thanks, no changes needed in {key}'))
+                self.assertEqual(self.asked_at_each(), {**dict.fromkeys(self.PAST, True), 'confirm': claim == 'no request'})
+
+    def test_a_merge_made_elsewhere_has_no_time_so_no_later_no_is_noted(self):
+        remark, no = f'thanks, no changes needed in {self.ref}', f'No, do not validate {self.ref}.'
+        for before, after in (((), (remark,)), ((no,), ())):
+            with self.subTest(before=before, after=after):
+                self.assertFalse(self.noted_after_merge(before, after, elsewhere=True))
+
     def line(self, like, **odd):
         return common.append(self.ws, odd.pop('sid', like['sid']), {**like, **odd})
 
@@ -6329,7 +6400,7 @@ class OwnerValidation(Case):
             spent = {approval.yes_of(e) for e in given if e.get('event_id') in ids}
             return next((e for e in reversed(given) if approval.yes_of(e) not in spent), None)
         rnd, refused, opened = random.Random(212), 0, 0
-        self.enterContext(mock.patch.object(approval, 'line_problem', lambda *_: None))
+        self.enterContext(mock.patch.object(approval, 'line_problem', lambda *_, **__: None))
         for n in range(150):
             honest, events, merged = n % 3 == 0, [], []
             with mock.patch.object(event, 'load_events', lambda ws, **_: (events, [])):

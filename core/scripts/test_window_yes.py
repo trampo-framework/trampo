@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
 import release_gate  # noqa: E402
+import run  # noqa: E402
 import slot  # noqa: E402
 import window  # noqa: E402
 
@@ -1195,6 +1197,37 @@ class OnRecord(Case):
             self.closed(cmd=cmd)
             self.say(B, yes)
             self.opens(cmd=cmd)
+
+    def test_a_validation_typed_in_another_window_is_judged_after_the_merge_as_one_typed_here(self):
+        no, remark = 'No, do not validate shop#12.', 'thanks, no changes needed in shop#12'
+        cases = ((None, no, True), ('before', no, True), ('after', no, False), ('after', remark, False), ('elsewhere', remark, False))
+        for typed, where, (merge, said, holds) in itertools.product((A, B), (A, B), cases):
+            if typed == B and where == A:
+                continue
+            with self.subTest(typed=typed[:2], where=where[:2], merge=merge, said=said):
+                self.doCleanups()
+                self.setUp()
+                self.enterContext(mock.patch.object(run, 'slot_rows', lambda *_: [{'state': 'merged' if merge else 'open', 'head': HEAD}]))
+                self.run_says({'op': 'item', 'item': 'W-1', 'set': {'review': 'shop#12'}}, {'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'study'})
+                line = self.line(cmd=self.VALIDATE)
+                self.say(typed, line if typed == A else 'Yes, validate shop#12')
+                self.opens(cmd=self.VALIDATE)
+                self.assertEqual(self.run_says(self.DONE)[0], 0)
+                self.say(where, said)
+                if merge in ('before', 'after'):
+                    ts = datetime.fromtimestamp(self.last + (60 if merge == 'before' else -1), timezone.utc).strftime(common.TS)
+                    common.append(self.ws, 'x', {'ev': 'spend', 'gate': event.MERGE_GATE, 'key': 'shop#12', 'head': HEAD}, ts=ts)
+                self.run_says({'op': 'move', 'item': 'W-1', 'to': 'Coding', 'why': 'reopen: look'})
+                code, why = self.run_says(self.DONE)
+                self.assertEqual((code, 'yes naming the review request shop#12' in why), (1, True) if holds else (0, False), why)
+
+    DONE = {'op': 'move', 'item': 'W-1', 'to': 'Done', 'why': 'checked'}
+
+    def run_says(self, *records):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out), \
+                mock.patch.object(sys, 'stdin', io.StringIO(json.dumps({'message': 'tick', 'records': records}))):
+            code = run.main(['--ws', str(self.ws), '--run', 'export', 'write', '-'])
+        return code, out.getvalue()
 
 
 if __name__ == '__main__':
