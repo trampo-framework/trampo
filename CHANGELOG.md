@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-29
+
+### Added
+
 - `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
   leaves out. **Upgrade:** nothing, a workspace isn't touched.
 
