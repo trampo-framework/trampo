@@ -1194,7 +1194,7 @@ class ReviewTwo(Case):
         (self.top / 'other-runtime').mkdir()
         self.behind_a_link(NEW, self.top / f'other-runtime/1_{NEW}.jsonl')
 
-    def test_what_is_no_plain_file_closes_the_others_however_old(self):
+    def test_one_of_another_runtime_that_is_no_plain_file_closes_the_others_however_old(self):
         other, pins = self.top / 'other-runtime', common.config_dir() / 'pinned'
         other.mkdir()
         for n, make in enumerate((os.mkdir, os.mkfifo)):

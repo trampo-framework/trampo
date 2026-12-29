@@ -339,9 +339,10 @@ def pin_transcript(session, path, replace=False):
     if no_record(store):
         return
     held = machine_record(f'pinned/{name}')
-    if held == path or (held and not replace and os.path.isfile(held)):
+    if held == path:
         return
-    write_record(store, path, 0o666)
+    # the kept path is written again: its new time says that the session goes on where nobody reads it
+    write_record(store, held if held and not replace and os.path.isfile(held) else path, 0o666)
 
 
 def transcript_numbers(text):

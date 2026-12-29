@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -279,9 +280,13 @@ class Ask:
             try:
                 if not f.is_absolute() or f.suffix != '.jsonl':
                     raise OSError('its record names no conversation')
-                if f.lstat().st_ctime < since:
-                    continue
-                if f.name != f'{pin.name}.jsonl':
+                known = f.name == f'{pin.name}.jsonl'
+                if max(f.lstat().st_ctime, 0 if known else pin.lstat().st_ctime) < since:
+                    there = f.stat()
+                    if there.st_ctime < since and (known or stat.S_ISREG(there.st_mode)):
+                        continue
+                    raise OSError('it is no plain file, or it changed behind a link')
+                if not known:
                     raise OSError('its record names a conversation of another name')
                 if f.is_symlink() or f.parent.is_symlink():
                     raise OSError('it is a link')

@@ -9,7 +9,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - With `window_yes: on`, one old session of another runtime kept the answer from another window closed for good, since its conversation file is named
-  in another way. Such a file is now skipped when it is gone or has not changed since the ask, like any other window, and still closes it when it changed. **Upgrade:** nothing to set.
+  in another way. Such a file is now skipped when it is gone or has not changed since the ask, like any other window, and still closes it when it changed or its session went on
+  in a new file. A conversation behind an old link now closes it too when the file it points to changed since the ask. **Upgrade:** nothing to set.
 
 ## [0.22.0] - 2026-12-29
 
