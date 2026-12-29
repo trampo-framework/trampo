@@ -6,6 +6,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- A new workspace asks for an approver's yes before a command types into another window (new): the sending and pasting commands of `tmux`
+  and `screen`, and keystrokes through `osascript`. The runtime records such a line like one a person typed, so it could count as that
+  person's yes. Reading and listing windows go on. `core/protocols/gates.md`, "What is gated", names the limits: a script that holds such
+  a command passes. **Upgrade:** a workspace that exists doesn't get it by itself. A person adds the entry `type into another window`
+  under `gated_commands:` and under `backstops:` in `workspace.yaml`, with the words `SHIPPED` in `core/scripts/setup.py` holds, and an
+  approver approves that change.
+
 ## [0.21.1] - 2026-12-29
 
 ### Added

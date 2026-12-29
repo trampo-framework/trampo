@@ -11,6 +11,18 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   own message on a merge or a stall without such a command, so it looks at the patterns itself: while one matches the
   call to `ask notify`, it sends nothing and prints that. No yes and no grant opens this, since nobody sees the call. The
   question that `run.py publish` puts through `ask ask` is not compared with the patterns.
+- **A command that types into another window** (new). The runtime records a line that a program types into another session's window
+  like one a person typed, so it can pass for that person's yes. Setup therefore gives every new workspace the gated command
+  `type into another window`. It holds the commands of `tmux` and `screen` that send keys or paste, and an `osascript` that sends
+  keystrokes, also behind `env`, `sudo`, `timeout`, `xargs`, `bash -c` or `eval`. Listing and reading windows, a commit message and a
+  search that name these commands pass. A team whose terminal manager can type into a window adds a gate with that command's own words.
+  The limits:
+  - The same command inside a script file, in another language's code, over `ssh`, with its program in a variable, or handed to the
+    window program's own command input passes. So does any program the pattern doesn't name.
+  - A command that the person starts with `!` hasn't been tried.
+  - Afterwards nothing can tell the line from a typed one, so the gate has no backstop in the record, and its entry under `backstops:`
+    says so. The health check takes that entry as an answer and gives no warning.
+  - A workspace made before this has the gate only once a person adds both entries.
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything under
   `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`,

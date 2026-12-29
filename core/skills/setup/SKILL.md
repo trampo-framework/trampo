@@ -81,6 +81,9 @@ for an approver"). Write down the person's words.
    approver's recorded approval). Write each one under
    `gated_commands:` without asking whether, as soon as the slot it names is filled, the mock included, and ask only
    for its backstop.
+   Setup itself adds `type into another window`, with its backstop entry, and the summary shows it: say in one line that a line
+   typed by a program looks like a person's in the record. Ask whether the team uses a terminal manager that can type into a
+   window; if so, write a gate over that command's own words.
 7. **A backstop for each gated action.** Say plainly: the hook is a check against a confused assistant and an
    ordinary rewording gets past it. For each gate ask what stops the action outside the hook (a credential the
    assistant's account does not hold, a rule on the other system's side, a required review). Write the answer under
