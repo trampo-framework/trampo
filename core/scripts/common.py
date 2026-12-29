@@ -863,6 +863,15 @@ def git(ws, *args, timeout=8, strip=True):
     return r.returncode == 0, r.stdout.strip() if strip else r.stdout
 
 
+CHECKOUT = ('rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix')
+
+
+def checkout_of(ws):
+    # the same for each checkout of one workspace, and another one for a clone
+    ok, said = git(ws, *CHECKOUT)
+    return said if ok else os.path.realpath(ws)
+
+
 def config_dir():
     base = os.environ.get('XDG_CONFIG_HOME', '')
     return (Path(base) if os.path.isabs(base) else Path.home() / '.config') / 'trampo'

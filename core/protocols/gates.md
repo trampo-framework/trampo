@@ -118,7 +118,7 @@ approver in every state, this one included.
 
 Three things open a gate, and the assistant can write none of them.
 
-1. **A typed yes.** A message a person typed in this session (a transcript line the runtime marks as a person's) that
+1. **A typed yes.** A message a person typed in this session (a transcript line the runtime marks as a person's; with `window_yes: on` also the printed line typed in another window, see "A yes typed in another window") that
    names the subject and agrees. The reader judges the sentence that names the subject and the sentences beside it:
    the message is a yes when a sentence that opens with a yes (yes, approved, approve, I approve, do it, run it, go ahead,
    let's go ahead, you can go ahead), and holds no refusal or condition word, names the subject or is followed on the same
@@ -240,7 +240,7 @@ text that is written into the file. Two calls that run at the same moment may ea
 That holds across the workspaces the session ran in: a gate of another name in the second asks again. One call that two workspaces gate
 needs one yes. Not covered: a workspace the session only named and never ran in, whose record the others don't look at.
 
-**A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
+**A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting. For a line typed in another window that is the sitting of either window. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
 call, `run.py` for a merge, a validation and the closing check, and a close without QA. The no is read as the gate reads one. One typed between turns that names nothing, or another subject, leaves the record as it is. One typed while the assistant works also closes it when it is short, with fewer than four words beside the refusal, whatever it names: "No", "no rush" and "No, not W-3" do. An id such as W-3 counts as two words. A no typed between turns that names only the item, and not its review request, doesn't close the merge yes. A yes typed after
 the no opens again, for a merge also in the same words, unless a merge has used them. What already happened stays: a merge is still recorded on the yes it used, and an item that moved on a validation doesn't move back. Once the code host says that the review request is merged, only a no typed before the slot runner made the merge closes the validation, both for the record of the merge ("no owner's yes") and for a later move of the item, such as to Done. For a merge made elsewhere no time is known here, so no later no closes it. While the code host says that it is open, or doesn't answer, a later no closes the validation, whatever the phase log says.
 The yes that keeps a commit already made (`prepush.py adopt`) is an exception: the first call records it, and that record is what the push check accepts, so a no typed after it closes neither. To undo it before the push, a person reverts the commit, and an approver's yes covers the revert too.
@@ -257,6 +257,55 @@ that is lost: when a ledger file can't be read, or the line is gone before it wa
 written only half), the same yes can open another gate. A gate whose name is one everyday word (`deploy`) counts as named wherever the agreeing sentence
 holds that word, "the deploy comes later" too, so give a gate a name of several words. It does not see which item those words are about either: "Yes, send W-1, W-2 went
 out without QA" also closes W-1 without QA, so name one item in such a sentence.
+
+### A yes typed in another window
+
+Off by default (new). `window_yes: on` in `workspace.yaml`, changed like any control file on an approver's yes and read from the team's shared copy,
+lets an approver answer a refusal from any of their windows of the same workspace on that machine. Without it nothing in this section holds, and no other
+session's conversation is read. The code is `scripts/window.py`.
+
+**What it covers.** The team's gated commands, a merge and the owner's validation. A control file, a proposal, an adopted commit, the team copy, a close without QA,
+a write outside the workspace and setup's founding yes need a yes typed in the session itself, as before.
+
+**The line.** The refusal ends with one line of its own, such as "Yes, go ahead with refund-letter: send to client. Asked by session b2b2b2b2, code 1a2b3c4d". It names
+the subject, the gate and the session in words, for a merge or a validation of a review request the commit too, and a random code stands last. The hook keeps the ask in `open-asks/` in the
+machine's config folder: the line, the time and a hash of the call. The hash covers the tool, its input, the folder it runs in, that commit and the content of each
+plain file the command names. A session's file tool and the plain commands that write or remove are refused there, as for `sittings/`. When the named files hold more than
+16 MB together, or one can't be read, no line is printed. A file behind a pattern, a variable or a folder's name isn't looked at, so a change in it goes unseen.
+
+**What opens the call.** A message that is made of such lines and nothing else. Case, spaces, a line break where the terminal wrapped it and a full stop at the end don't matter. With a quotation mark, a question or any other
+word in it, it opens nothing. Two lines in one message answer two asks. A no is read first, as without the setting. In the session that asks, an ordinary yes counts as without the setting too,
+also with a date, a commit or another number in it. Only one that holds the words "asked by session", or the code of another ask that is still open, whole or with one sign wrong, opens nothing there but the ask it fits. All of this has to hold:
+
+- The runtime marks the message as a person's (`origin` human, `promptSource` typed or queued). Another source, or none, opens nothing across windows. The rules for a yes in
+  the asking session hold for its words too.
+- It was typed after the refusal and within 24 hours of it, in a session that ran in this workspace. Another checkout of the workspace's repository counts, a clone or another workspace doesn't.
+- That window has the same person at the keyboard as the session that asks, by the git user name of its checkout. On a shared folder that is the name in the machine's `user` file, never one set in `TRAMPO_USER`.
+- Its conversation is a plain file that the runtime named to the hooks, in the runtime's folder, and no other project folder holds one of the same name.
+- Neither side is a worker or an unattended agent. A worker's refusal prints no line. A binding file that can't be read bars a window when it is for that window's folder or one above it, or names this workspace.
+- The call is the same as the refused one. Another command, option or file content asks again with a new line, and the old one opens nothing.
+
+The gate lets that call through once. The same call a second time asks again, and so does a merge that the code host refused. A gated slot call that the command writes out may run once, with the same arguments and file contents.
+One that a script makes, or whose arguments come from a variable, needs a yes typed in the session itself. A line opens no other session's ask and not the action of the window it was typed in. Typed in the asking window, the
+line opens its call once too. Any other yes there counts as it does without the setting.
+
+**The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. After the line, any no in the window it was typed in
+or in the one that asks closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the call has run. So does a no that names the code, in any window. A tie or a missing time closes it. While no ask is open, no other window is read.
+
+**When another window can't be read to its end,** no line from another window opens anything, since a no may stand there, and the refusal names that session. That holds for no permission, a pipe, a link, a single row over 32 MB, a
+record in `pinned/` that names no conversation, and for the windows left when the reading has taken about 2 seconds. When the list of windows itself can't be read, the refusal says that. A yes typed in the session that asks still counts.
+A window whose file is gone isn't read, and neither is one whose file has a status change (ctime) older than the ask. When the clock was set back to before the
+ask, the ask opens nothing, and the next message typed in any window, or the next refusal, ends it. When it went back by less than the ask's age, the ask goes on, and a no typed after that can be read as older than a yes typed
+before it. The same holds within one session without the setting, since each message counts by the time the runtime gave it.
+
+**The record.** The `approve` line stands in the ledger of the session that asked, with that session as `asker` and the other as `sitting`. Whoever reads it later holds it to the same line, and to a record that the hook
+wrote in the workspace (`.trampo/state/proof/window-ties/`), so another config folder set on a command changes nothing. With the setting on, a line written by hand that cites a yes from another session counts for nothing, when
+the message is younger than the first call with the setting on.
+
+**Who can approve this way.** A line sent through the runtime's remote control counts like one typed on the computer, and the two can't be told apart. So whoever holds the person's unlocked phone, or can use their account, can approve.
+A message from the phone while that window's assistant works was looked at and counts. One sent to an idle window was not measured: if the runtime marks it otherwise, it is refused, and the person types the line in the window that asks.
+Two people who share one account on one machine can't be told apart either. A program that types into a terminal, or that starts or resumes a session with the line as its first words, may be marked as a person by the runtime, and the hook can't see that.
+A pasted line with nothing beside it counts as typed.
 
 ## The never list
 
@@ -601,8 +650,8 @@ read of a secret file stays refused, also where `secret-read` is `log` or `off`,
 The mode of the gate doesn't change this, for the same reason. What a worker's own sandbox hides from it is no fault.
 
 Where one of these is simply away, that looks like a new machine or a workspace without a bridge. So the gate refuses a session's file tool
-there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`
-and `bound/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
+there, and the plain commands that move, link, remove or overwrite (`mv`, `ln`, `rm`, `cp` onto one file, a redirect), for `sittings/`,
+`bound/` and `open-asks/` in the machine's config folder, the files in them, that folder itself, and `.trampo/state/ask/`. No yes opens it: a person
 does it in their own terminal. It isn't a wall: a command that copies or removes a whole folder, and a path in a variable or put
 together by a program, aren't seen (the list in the next section).
 

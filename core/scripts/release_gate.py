@@ -213,7 +213,7 @@ def other_review(ws, item, review, head):
     events, earlier, why = common.whole_ledger(ws), '', ''
     opened = [e for e in events if e.get('ev') == 'start' and e.get('subject') == item and e.get('kind') != 'review']
     wrote = {e['sid'] for e in opened}
-    own = {x for e in events if e['sid'] in wrote for x in (e['sid'], e.get('worker' if e.get('ev') == 'spawn' else 'sitting')) if x}
+    own = {x for e in events if e['sid'] in wrote and not e.get('asker') for x in (e['sid'], e.get('worker' if e.get('ev') == 'spawn' else 'sitting')) if x}
     for done in reversed([e for e in events if e.get('kind') == 'review' and e.get('ev') in ('end', 'spawn') and e.get('outcome') == 'done']):
         ledger = [e for e in events if e['sid'] == done['sid'] and e.get('ev') in ('start', 'end')]
         helper, said = done.get('worker'), ledger if done['ev'] == 'end' else [done]

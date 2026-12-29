@@ -468,6 +468,7 @@ def unapproved(ws, name, call, opened=(), left_out=None):
     import event
     import hooks
     import prepush
+    import window
     if not any(os.environ.get(v) for v in prepush.SESSION_MARKS) or hooks.hook_mode(ws, 'gate') != 'block':
         return None
     said = ' '.join(call)
@@ -479,10 +480,15 @@ def unapproved(ws, name, call, opened=(), left_out=None):
             continue
         # the hook also takes a yes that names the action and not the subject
         words, mine = approval.action_words(gate), [e for e in lines if e.get('gate') == gate]
-        whys = [approval.line_problem(ws, e, words, words) for e in mine]
-        if None not in whys:
+        # one from another window is used up here, so any other comes first
+        whys = []
+        for e in sorted(mine, key=lambda e: bool(e.get('code'))):
+            whys.append(approval.line_problem(ws, e, words, words) or e.get('code') and window.slot_problem(ws, e, [name, *call]))
+            if not whys[-1]:
+                break
+        if not whys or whys[-1]:
             if whys and left_out is not None:
-                left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys))
+                left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys, *([window.IN_SESSION] if e.get('code') else [])))
             return gate
     return None
 
@@ -553,6 +559,16 @@ def main(argv=None, use=None):
     if why:
         print(why, file=sys.stderr)
         return 2
+    if spending:
+        import event
+    once = spending and not use and spending[0].get('code')
+    if once:
+        # a yes from another window opens one try, so it is used before the call
+        try:
+            event.spend_merge_yes(ws, *spending)
+        except (OSError, SystemExit) as e:
+            print(f'the yes could not be recorded as used, so nothing was merged: {shown(getattr(e, "strerror", None) or e, 500)}', file=sys.stderr)
+            return 2
     try:
         r = subprocess.run([str(Path(ws) / rel), *to_run], cwd=ws, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -562,8 +578,7 @@ def main(argv=None, use=None):
     except OSError as e:
         print(f'the {name} slot could not be run ({e}): {rel} must be a program the machine can start', file=sys.stderr)
         return 2
-    if spending and r.returncode == 0:
-        import event
+    if spending and r.returncode == 0 and not once:
         try:
             use.done() if use else event.spend_merge_yes(ws, *spending)
         except (OSError, SystemExit) as e:

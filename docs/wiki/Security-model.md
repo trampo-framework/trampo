@@ -57,7 +57,7 @@ Known limits.
 
 1. **A typed yes.** A message a person typed in this session that names the subject and agrees. A message with a
    refusal or a condition is a no, and the subject's own name is not read as either. The agreeing sentence opens with its yes,
-   and a question or a quoted text never agrees. Pasted text with no mark that it is one is still read as typed. When in doubt it is a no. It counts only when the person at the keyboard is an
+   and a question or a quoted text never agrees. With `window_yes: on` in `workspace.yaml` (new, off by default) the line a refusal prints may be typed in another window of the same workspace on that machine, and opens that one call once within 24 hours. It counts from the runtime's remote control too, so whoever holds the person's unlocked phone or can use their account can approve. Pasted text with no mark that it is one is still read as typed. When in doubt it is a no. It counts only when the person at the keyboard is an
    approver.
    A message typed while the assistant is working counts once it is delivered, placed by when it was typed.
    A yes typed that way must name the subject.
