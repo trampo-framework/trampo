@@ -613,7 +613,7 @@ def stub_why(ws, cmd, path, cwd):
 def script_note(named):
     return ('. This line runs an interpreter with a write call, and an interpreter on this line could write any file the '
             'line names, so the call is refused whatever the rest of it does. If the interpreter writes another file, run '
-            f'it and the command that names {named} as separate calls')
+            f'it and the command that names {named} as separate calls, or write a text that only names it with the file tool')
 
 
 # any other field, or another tool, may join texts or bring a shell with quotes of its own
@@ -2156,7 +2156,7 @@ def secret_why(data, cwd, basis=None, named=()):
         return mode == 'block'
     ws = None if basis else common.find_workspace(cwd)
     tracked = f'search the files git tracks with {GIT_GREP}, ' if what in (FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) else ''
-    mentioned = 'file' if what == SECRET_READ else 'command' if what == LISTING and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
+    mentioned = 'file' if what == SECRET_READ else 'command' if what in (LISTING, FOUND_BY_SEARCH, UNKNOWN_FOLDER, TOO_LONG) and '<<' in (shell_text(tool, data.get('tool_input') or {}) or '') else ''
     note = INCLUDE_COUNTS if tracked and '--include' in (shell_text(tool, given) or '') else ''
     note += f"; a text that only mentions such a {mentioned} is written with the runtime's file tool" if mentioned else ''
     return (f'this call would print {what} into the transcript: {tracked}read one named non-secret key instead (jq \'.<key>\' <file>, '

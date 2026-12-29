@@ -27,6 +27,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   "Done when", and the runtime's goal check read "Never reach its effect another way" as a condition. The goal now says where the condition ends,
   and that a breach written in the record and put to the controller doesn't keep it open (new). The rule itself is unchanged. **Upgrade:** nothing
   to set; it applies from the next dispatch.
+- A shell call that writes a note or a script is still refused when its text quotes a search that could print secrets, or names git's file of refs. The
+  refusal now says to write such a text with the file tool; it named only ways to search, so a worker that follows a refusal had to stop. **Upgrade:**
+  nothing to do.
+- The promotion of an item's runbooks no longer reports the empty `.claude` folder the runtime makes among them. One that holds any file, or is a
+  link, is reported as before, and nothing in it is promoted. **Upgrade:** nothing to do.
 
 ## [0.21.1] - 2026-12-29
 
