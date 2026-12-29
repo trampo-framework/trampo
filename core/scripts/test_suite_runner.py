@@ -6,6 +6,7 @@ import io
 import itertools
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -205,6 +206,125 @@ class Run(unittest.TestCase):
     def test_a_part_that_holds_no_test_fails(self):
         self.suite('test_zz_good', TWO.format('pass'))
         self.assertEqual([self.said('--part', f'{n}/2')[0] for n in (1, 2)], [0, 1])
+
+
+class StandIns(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(tmp.name)
+        shared = self.top / 'shared'
+        shared.mkdir()
+        patch = mock.patch.object(testenv, 'SHARED', str(shared))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def said(self, f, *args):
+        return subprocess.run([str(f), *args], capture_output=True, text=True, check=True).stdout
+
+    def test_two_programs_are_one_file_and_each_does_its_own(self):
+        one = testenv.program(self.top / 'one/ask', 'echo "one $1 $#"')
+        two = testenv.program(self.top / 'two/ask', 'echo "two $0"')
+        self.assertTrue(one.samefile(two))
+        self.assertEqual((self.said(one, 'a b', 'c'), self.said(two)), ('one a b 2\n', f'two {two}\n'))
+        testenv.program(one, 'exit 0')
+        self.assertEqual((self.said(one), self.said(two)), ('', f'two {two}\n'))
+
+    def test_a_program_that_was_there_is_replaced_and_its_other_names_keep_their_text(self):
+        mine, other = self.top / 'ask', self.top / 'other'
+        mine.write_text('theirs')
+        os.link(mine, other)
+        self.assertEqual(self.said(testenv.program(mine, 'echo new')), 'new\n')
+        self.assertEqual(other.read_text(), 'theirs')
+
+    @unittest.skipUnless(os.geteuid(), 'the superuser may write anywhere')
+    def test_a_test_cannot_write_through_its_program_into_that_of_another(self):
+        one = testenv.program(self.top / 'one', 'exit 0')
+        with self.assertRaises(PermissionError):
+            one.write_text('#!/bin/sh\n')
+
+    def test_a_shared_file_that_was_changed_is_refused(self):
+        one = testenv.program(self.top / 'one', 'exit 0')
+        for spoil, mend in ((lambda: one.chmod(0o755), lambda: one.chmod(0o555)),
+                            (lambda: (one.chmod(0o755), one.write_text('x'), one.chmod(0o555)), lambda: None)):
+            spoil()
+            with self.assertRaisesRegex(AssertionError, 'changed the shared launcher'):
+                testenv.program(self.top / 'two', 'exit 0')
+            mend()
+
+    def test_the_processes_of_one_run_share_the_file_and_two_runs_do_not(self):
+        suite = ('import os\nimport sys\nimport unittest\nsys.path.insert(0, {here!r})\nimport testenv\n\n\n'
+                 'def note(name):\n    f = testenv.program(os.path.join({top!r}, name + str(os.getpid())), "exit 0")\n'
+                 '    with open({top!r} + "/inodes", "a") as out:\n        out.write(str(f.stat().st_ino) + " ")\n\n\n'
+                 'class A(unittest.TestCase):\n    def test_a(self):\n        note("a")\n\n\n'
+                 'class B(unittest.TestCase):\n    def test_b(self):\n        note("b")\n').format(here=str(HERE), top=str(self.top))
+        suites = self.top / 'suites'
+        suites.mkdir()
+        (suites / 'test_shared_x.py').write_text(suite)
+        self.enterContext(mock.patch.object(runner.signal, 'signal'))
+        self.addCleanup(sys.modules.pop, 'test_shared_x', None)
+        for _ in range(2):
+            with mock.patch.object(runner, 'SUITES', suites), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    mock.patch.object(sys, 'path', list(sys.path)):
+                self.assertEqual(runner.main(['-j', '2']), 0, out.getvalue())
+        made = (self.top / 'inodes').read_text().split()
+        self.assertEqual((made[0] == made[1], made[2] == made[3], made[0] == made[2]), (True, True, False))
+
+
+class Copies(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top, self.built = Path(tmp.name), 0
+        self.enterContext(mock.patch.object(testenv, 'STARTS', {}))
+
+    def build(self, top):
+        self.built += 1
+        ws = testenv.workspace(top / 'ws')
+        (ws / 'notes.md').write_text('one\n')
+        testenv.sh(ws, 'git', 'add', '-A')
+        testenv.sh(ws, 'git', 'commit', '-q', '-m', 'start')
+        testenv.sh(top, 'git', 'clone', '-q', '--bare', str(ws), str(top / 'origin.git'))
+        testenv.sh(ws, 'git', 'remote', 'add', 'origin', str(top / 'origin.git'))
+        testenv.sh(ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(top / 'side'))
+        (top / 'where').write_text(f'{top}\n{top.resolve()}\n')
+        return str((top / 'side').resolve())
+
+    def copy(self, name):
+        self.said = testenv.copied(self.top / name, 'made up', self.build)
+        return self.top / name
+
+    def test_it_is_built_once_and_each_copy_names_only_itself(self):
+        one, two = self.copy('one'), self.copy("the team's $HOME (1) ")
+        self.assertEqual((self.built, self.said), (1, str((two / 'side').resolve())))
+        for top in (one, two):
+            self.assertEqual((top / 'where').read_text(), f'{top}\n{top.resolve()}\n')
+            self.assertEqual(testenv.sh(top / 'ws', 'git', 'remote', 'get-url', 'origin'), str(top / 'origin.git'))
+            listed = testenv.sh(top / 'ws', 'git', 'worktree', 'list', '--porcelain')
+            self.assertEqual(re.findall('^worktree (.+)$', listed, re.M), [str((top / n).resolve()) for n in ('ws', 'side')])
+            self.assertEqual(testenv.sh(top / 'side', 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir'), str((top / 'ws/.git').resolve()))
+
+    def test_what_one_copy_does_reaches_no_other(self):
+        one, two = self.copy('one'), self.copy('two')
+        for n, tree in enumerate(('ws', 'side')):
+            (one / tree / 'notes.md').write_text(f'{n}\n')
+            testenv.sh(one / tree, 'git', 'commit', '-qam', f'mine {n}')
+        testenv.sh(one / 'ws', 'git', 'push', '-q', 'origin', 'main', 'side')
+        for top in (two, self.copy('three')):
+            self.assertEqual(testenv.sh(top / 'origin.git', 'git', 'log', '--all', '--format=%s'), 'start')
+            self.assertEqual((top / 'ws/notes.md').read_text() + (top / 'side/notes.md').read_text(), 'one\none\n')
+
+    def test_git_sees_a_copy_as_unchanged_also_where_it_may_not_refresh(self):
+        top = self.copy('one')
+        for tree in ('ws', 'side'):
+            self.assertEqual(testenv.sh(top / tree, 'git', 'diff-files', '--name-only'), '')
+
+    def test_a_start_with_its_path_in_a_commit_is_refused(self):
+        def build(top):
+            self.build(top)
+            testenv.sh(top / 'side', 'git', 'commit', '-q', '--allow-empty', '-m', f'made in {top}')
+        with self.assertRaisesRegex(AssertionError, 'a commit names the folder'):
+            testenv.copied(self.top / 'one', 'other', build)
 
 
 class Bytecode(unittest.TestCase):

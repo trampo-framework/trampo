@@ -15,6 +15,8 @@ from pathlib import Path
 
 DISK = collections.namedtuple('usage', 'total used free')
 ROOT = tempfile.mkdtemp(prefix='trampo-test-')
+SHARED = os.environ.pop('TRAMPO_TEST_SHARED', None) or ROOT
+LAUNCHER = '#!/bin/sh\n. "$0.does"\n'
 atexit.register(shutil.rmtree, ROOT, True)
 os.environ['XDG_CONFIG_HOME'] = os.path.join(ROOT, 'config')
 os.environ['XDG_STATE_HOME'] = os.path.join(ROOT, 'state')
@@ -51,6 +53,29 @@ def _direct_git():
 _direct_git()
 os.environ['PATH'] = STAND_IN + os.pathsep + os.environ['PATH']
 VERSION = json.loads((Path(__file__).resolve().parent.parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
+
+
+def _launcher():
+    f = Path(SHARED) / 'launcher'
+    if not f.exists():
+        new = f.with_name(f'launcher.{os.getpid()}')
+        new.write_text(LAUNCHER)
+        new.chmod(0o555)
+        with contextlib.suppress(FileExistsError):
+            os.link(new, f)
+        new.unlink()
+    if f.stat().st_mode & 0o777 != 0o555 or f.read_text() != LAUNCHER:
+        raise AssertionError(f'a test changed the shared launcher {f}')
+    return f
+
+
+def program(path, body):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    os.link(_launcher(), path)
+    path.with_name(f'{path.name}.does').write_text(f'{body}\n')
+    return path
 
 
 @contextlib.contextmanager
@@ -109,6 +134,41 @@ def workspace(path, storage='git', who='Robin Vale', extra=''):
             shutil.copytree(_repository(who), path / '.git', symlinks=True)
         (path / '.gitignore').write_text('.trampo/state/\n')
     return path
+
+
+STARTS = {}
+
+
+def _started(build):
+    top = Path(tempfile.mkdtemp(prefix='start-', dir=ROOT))
+    said = build(top)
+    names = [(str(top.resolve()), True), (str(top), False)]
+    trees = [f.parent.relative_to(top) for f in top.rglob('.git')]
+    for tree in trees:
+        if any(name in sh(top / tree, 'git', 'log', '--all', '-p', '--format=%B') for name, _ in names):
+            raise AssertionError(f'a commit names the folder {top} it was made in, so a copy of it would point there')
+    holds = [f.relative_to(top) for f in top.rglob('*') if f.is_file() and not f.is_symlink() and any(n.encode() in f.read_bytes() for n, _ in names)]
+    tracked = [tree for tree in trees if sh(top / tree, 'git', 'ls-files')]
+    return top, names, tracked, holds, said
+
+
+def copied(top, key, build):
+    top = Path(top)
+
+    def here(text):
+        for name, resolved in names:
+            text = text.replace(name, str(top.resolve() if resolved else top))
+        return text
+
+    if key not in STARTS:
+        STARTS[key] = _started(build)
+    start, names, tracked, holds, said = STARTS[key]
+    shutil.copytree(start, top, symlinks=True, dirs_exist_ok=True)
+    for f in holds:
+        (top / f).write_text(here((top / f).read_text()))
+    for tree in tracked:
+        sh(top / tree, 'git', 'update-index', '-q', '--refresh')
+    return said and here(said)
 
 
 def transcript(path, *lines):

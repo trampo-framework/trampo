@@ -64,13 +64,17 @@ class Case(unittest.TestCase):
             shutil.rmtree(common.config_dir() / records, ignore_errors=True)
         self.tmp = tempfile.TemporaryDirectory(prefix=self.folder)
         top = Path(self.tmp.name)
+        self.tree = Path(testenv.copied(top, (type(self).made, type(self).repo), self.made))
+        self.code, self.ws = top / 'code', top / 'ws'
+
+    def made(self, top):
         self.code = top / 'code'
         self.ws = mocked(testenv.workspace(top / 'ws', extra=GATES + f'repositories:\n  - {self.code.resolve()}\n'), top / 'world')
         for title, needs in (('Add the export', ''), ('Document the export', 'W-1'), ('Fix the footer', '')):
             draft = top / 'draft.md'
             draft.write_text(f'title: {title}\nneeds: {needs}\n\nbody\n')
             self.slot('tracker', 'create', str(draft))
-        self.tree = self.repo(self.code, top / 'code-w1')
+        return str(self.repo(self.code, top / 'code-w1'))
 
     def repo(self, code, tree):
         code.mkdir()
@@ -1443,9 +1447,10 @@ class Texts(unittest.TestCase):
 
 
 class DispatchWorld(Case):
-    def setUp(self):
-        super().setUp()
+    def made(self, top):
+        tree = super().made(top)
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
+        return tree
 
     def settle(self, item='W-1'):
         if any(b.get('item') == item and os.path.realpath(b['workspace']) == os.path.realpath(self.ws) for b in common.bindings()):
