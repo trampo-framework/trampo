@@ -277,10 +277,12 @@ class Ask:
         for pin in pins:
             f, rows = Path(common.read_record(pin) or ''), []
             try:
-                if f.name != f'{pin.name}.jsonl':
+                if not f.is_absolute() or f.suffix != '.jsonl':
                     raise OSError('its record names no conversation')
                 if f.lstat().st_ctime < since:
                     continue
+                if f.name != f'{pin.name}.jsonl':
+                    raise OSError('its record names a conversation of another name')
                 if f.is_symlink() or f.parent.is_symlink():
                     raise OSError('it is a link')
                 if Path(os.path.realpath(f)).parent.parent != self.root:
