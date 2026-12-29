@@ -26,7 +26,7 @@ git -c user.name=tests -c user.email=tests@example.invalid commit -q -m "the tre
 exec python3 -B scripts/test.py "$@" < /dev/null'''
 FAILED = re.compile(r'^(?:FAIL|ERROR): (.+)$', re.M)
 TEST = re.compile(r'(test_\w+) \((test_\w+)\.(\w+)\.\1\)')
-TIMED = re.compile(r'monotonic|perf_counter|time\.time\(|[Tt]imeout|SECONDS|signal\.alarm')
+TIMED = re.compile(r'monotonic|perf_counter|process_time|time\.time\(|[Tt]imeout|SECONDS|signal\.alarm')
 
 
 def problem(cpus, memory, jobs):

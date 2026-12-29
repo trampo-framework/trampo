@@ -41,6 +41,9 @@ class A(unittest.TestCase):
     def test_ends_in_time(self):
         self.assertLess(time.monotonic(), 2)
 
+    def test_uses_little_of_the_processor(self):
+        self.assertLess(time.process_time(), 2)
+
     def test_answers(self):
         self.assertEqual(1, 2)
 
@@ -218,6 +221,7 @@ class Messages(Case):
 
     def test_when_only_timed_tests_fail_a_quiet_machine_decides_and_the_run_still_fails(self):
         self.assertTrue(self.failed(('FAIL', 'test_ends_in_time', '')))
+        self.assertTrue(self.failed(('FAIL', 'test_uses_little_of_the_processor', '')))
         self.assertTrue(self.failed(('FAIL', 'test_ends_in_time', " (n='2')"), ('ERROR', 'test_calls_a_helper_that_measures', '')))
 
     def test_one_other_failure_or_one_that_cannot_be_read_and_nothing_is_said_of_time(self):
