@@ -1156,7 +1156,7 @@ def review_yes_why(ws, data, cmd):
                     return None
                 return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, right after the review it is for, so that nobody '
                         f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
-            fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
+            fields = {'accept': accept, 'head': head, 'used': {x for e in event.used_merge_yeses(ws, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
             why = ask(ws, data, gate, key, cmd, **fields)
         if why:
             return f'{gate}{binding.such_as(gate, key)}: {why}{event.not_counted(ws, gate, key)}'

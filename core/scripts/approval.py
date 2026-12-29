@@ -876,17 +876,29 @@ def transcripts_named(ws, sitting):
     return found, shut
 
 
-def typed_at(path, stamp):
-    # only the lines that hold the time are parsed: a transcript can be far larger than a check has time for
+def lines_with(path, mark):
+    # only the lines that hold the mark are parsed: a transcript can be far larger than a check has time for
     with common.open_plain(path) as fh:
         raw = fh.read()
-    lines, at = [], raw.find(stamp.encode()) if stamp else -1
+    lines, at = [], raw.find(mark.encode()) if mark else -1
     while at >= 0:
         end = raw.find(b'\n', at)
         end = len(raw) if end < 0 else end
         lines.append(raw[raw.rfind(b'\n', 0, at) + 1:end])
-        at = raw.find(stamp.encode(), end)
-    return [t for t in said_by_person(b'\n'.join(lines).decode('utf-8', 'replace')) if t['stamp'] == stamp]
+        at = raw.find(mark.encode(), end)
+    return b'\n'.join(lines).decode('utf-8', 'replace')
+
+
+def typed_at(path, stamp):
+    return [t for t in said_by_person(lines_with(path, stamp)) if t['stamp'] == stamp]
+
+
+def later_no(ws, yes, files, key, action):
+    # read as `decide` reads a call that nothing asked for yet, so a record opens no more and no less than the gate
+    heard = [t for f in files for t in said_by_person(lines_with(f, '"human"'))]
+    noes = [{**t, 'at': t['at'] or float('inf'), 'yes': False} for t in heard if read_yes(ws, t['text'], key, (key,) if t['midturn'] else (), action) == 'no']
+    last = latest([{**yes, 'yes': True}, *noes])
+    return None if last['yes'] else f'a later message typed in that sitting, {json.dumps(shown(last["text"], 80))}, is a no'
 
 
 def in_team_copy(ws, e):
@@ -933,6 +945,7 @@ def line_problem(ws, e, also=(), action=()):
                 import binding
                 for t in said:
                     why = binding.borrowed(ws, e, t['text'], t['at']) if names_head(t['text'], e) else OTHER_COMMIT
+                    why = why or later_no(ws, t, found, str(e.get('key') or ''), action)
                     if not why:
                         return None
             except OSError:

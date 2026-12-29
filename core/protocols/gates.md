@@ -234,11 +234,17 @@ Two gates open only on a yes that says so, beside the subject's name: closing wi
 word QA alone ("deploy it to QA", "QA passed") doesn't count, and neither does a word inside a subject such as `qa-dashboard`.
 
 **What a yes still opens.** The same gate opens again on the same subject and the same yes, as often as the command is run, also with another option,
-another file of the subject or another text. So one yes to send covers a second send, and one yes to deploy covers a newer build. A later no closes it. A
+another file of the subject or another text. So one yes to send covers a second send, and one yes to deploy covers a newer build. A
 merge yes and a control-file commit are used once, by their own rule. On a shared folder a yes to a proposal covers the proposal's text, not the
 text that is written into the file. Two calls that run at the same moment may each take the same yes for another gate.
 That holds across the workspaces the session ran in: a gate of another name in the second asks again. One call that two workspaces gate
 needs one yes. Not covered: a workspace the session only named and never ran in, whose record the others don't look at.
+
+**A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
+call, `run.py` for a merge, a validation and the closing check, and a close without QA. The no is read as the gate reads one, so a no on another subject, or one that names nothing, leaves the record as it is. A yes typed after
+the no opens again, for a merge also in the same words, unless a merge has used them. What already happened stays: a merge is still recorded on the yes it used, and an item that moved on a validation doesn't move back.
+Not seen: a no typed in another sitting, after `/clear` too, or on another machine, and one in a conversation whose file is gone. A record of a grant or of a reply through the ask slot is not held to a typed no: a person ends
+the grant, or answers the ask again.
 
 The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. Whoever acts on a line later, the
 push check too, asks the same again of the message it points to: the gate that used the message first counts, and so does each gate the message names; a line of any other gate doesn't.

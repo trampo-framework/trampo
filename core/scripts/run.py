@@ -2778,7 +2778,7 @@ def typed_way(run, item, review, lacks):
     if not head or common.review_unnamed(approval.approved_config(run.ws), review):
         return ''
     # the same words are the same yes, so after a used one the line is another
-    seen = head if event.approvals_of(run.ws, event.MERGE_GATE, review) else head[:12]
+    seen = head if event.used_merge_yeses(run.ws, review) else head[:12]
     call = shlex.join(['python3', '-B', str(Path(slot.__file__).resolve()), str(Path(run.ws).resolve()), 'code-host', 'merge', review])
     return (f'. An approver types "Yes, merge {review} at {seen}", and then `{call}` in that session records the yes and merges: '
             f'`run.py merge` records none. `{typed(run)} state` then records the merge')

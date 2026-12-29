@@ -8,6 +8,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - `scripts/test.py --linux` runs this repository's own tests in a Linux container (new); `CONTRIBUTING.md` says what a green run there
   leaves out. **Upgrade:** nothing, a workspace isn't touched.
+- A no typed after a yes on the same subject now also counts for a merge, an owner's validation, a close without QA and a gated slot call whose yes is already on
+  record, as it did for the other gates. A new yes opens again. `core/protocols/gates.md`, "A later no closes it", says what isn't seen. **Upgrade:** nothing to do.
 
 ## [0.21.0] - 2026-12-29
 
