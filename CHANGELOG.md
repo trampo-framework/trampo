@@ -14,6 +14,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   window closes it, and a window that can't be read to its end keeps it closed. A line sent through the runtime's remote control counts, so whoever holds the unlocked phone or can use the account can approve. The rules are in
   `core/protocols/gates.md`, "A yes typed in another window". **Upgrade:** nothing to do, and without the setting nothing changes. To switch it on, an approver approves the line `window_yes: on`.
 
+### Fixed
+
+- A worker with a past breach of the rule on refusals could never finish: the goal that `run.py dispatch` writes put the rule right after its
+  "Done when", and the runtime's goal check read "Never reach its effect another way" as a condition. The goal now says where the condition ends,
+  and that a breach written in the record and put to the controller doesn't keep it open (new). The rule itself is unchanged. **Upgrade:** nothing
+  to set; it applies from the next dispatch.
+
 ## [0.21.1] - 2026-12-29
 
 ### Added
