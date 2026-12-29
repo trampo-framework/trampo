@@ -752,12 +752,12 @@ def not_first(ws):
             return []
     except Exception:
         return []
-    what = (f"git runs {shown(first, 300)} before a push and not Trampo's pre-push check, so pushes from this repository are checked only if that "
-            'hook calls it' if runs else
+    what = (f"git runs {shown(first, 300)} before a push and not the pre-push check in Trampo's own place, so pushes from this repository are "
+            'checked only if that hook calls it' if runs else
             f'pushes from this repository are not checked: git runs no pre-push hook here, since it looks for {shown(first, 300)}')
-    return [f'{what}. A person starts a new session here, which puts the check in. If this is said again, '
+    return [f'{what}. A person starts a new session in the workspace, which puts the check in. If this is said again, also when that hook calls it, '
             '`git config --show-origin --get-all core.hooksPath` names the file that sets core.hooksPath: a person takes the setting out there, '
-            f'moves hooks they keep to {shown(home, 300)}, and starts another session']
+            f'moves the hooks they keep to {shown(home, 300)}, a pre-push as pre-push.next, which then runs after the check, and starts another session']
 
 
 def strays(ws):

@@ -2799,6 +2799,9 @@ def install_checks(ws, cwd, data, said, left, seconds, when='session start'):
         home = _git_main_dir(w) if common.storage_of(w) == 'git' else None
         if home:
             repositories.setdefault(common.folder_id(home), []).append(w)
+        elif common.storage_of(w) == 'git':
+            import prepush
+            said.extend(f'Trampo: {note}. Tell the person.' for note in prepush.not_first(w))
     in_turn(seconds, ws, others, sort, missed)
     left[:] = [*missed, *(w for same in repositories.values() for w in same)]
     for w, *beside in repositories.values():

@@ -2225,6 +2225,38 @@ class MachineWideHooks4(MachineWideHooksWorld):
         [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
         self.assertIn(f'git runs {theirs.resolve()}/pre-push', said)
 
+    def test_the_advice_settles_it_for_a_hook_that_calls_ours(self):
+        import doctor
+        prepush.install(self.ws)
+        theirs = self.ws / '.githooks'
+        theirs.mkdir()
+        self.hook('pre-push', '#!/bin/sh\nexec .git/hooks/pre-push "$@"\n', theirs)
+        testenv.sh(self.ws, 'git', 'config', '--local', 'core.hooksPath', '.githooks')
+        [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+        self.assertIn('also when that hook calls it', said)
+        self.assertIn('pre-push.next', said)
+        testenv.sh(self.ws, 'git', 'config', '--local', '--unset', 'core.hooksPath')
+        self.assertEqual(self.told(), ([], []))
+
+    def test_a_session_start_in_a_linked_worktree_tells_an_empty_hooks_path(self):
+        import hooks
+        self.point_at(None)
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'first')
+        testenv.sh(self.ws, 'git', 'config', 'extensions.worktreeConfig', 'true')
+        other = Path(self.tmp.name) / 'other'
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(other))
+
+        def said():
+            return [line for line in ((hooks.start({'cwd': str(other), 'session_id': 's1'}) or {}).get('say') or '').splitlines() if 'pre-push' in line]
+        self.assertEqual(said(), [])
+        for scope in ('--worktree', '--local'):
+            with self.subTest(scope):
+                testenv.sh(other, 'git', 'config', scope, 'core.hooksPath', '')
+                [line] = said()
+                self.assertIn('pushes from this repository are not checked', line)
+                testenv.sh(other, 'git', 'config', scope, '--unset', 'core.hooksPath')
+
     def test_a_machine_wide_folder_our_hook_goes_before_is_no_finding(self):
         self.assertEqual(self.told(), ([], []))
 

@@ -35,10 +35,12 @@ modes: (card, run, ...) is read when parts: is not given. The workspace lists ea
 depends on.
 The sitting is read from the runtime's own variable, or --session.
 """
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -292,37 +294,67 @@ def refuse_links(ws, a):
             raise Refused(why)
 
 
+CONTROL_TOPS = (*approval.CONTROL_DIRS, *approval.SKILL_DIRS)
+CONTROL_PARENTS = {folder.as_posix() for rel in (*approval.CONTROL_FILES, *(f'{top}/x' for top in CONTROL_TOPS)) for folder in Path(rel).parents} - {'.'}
+LINK = 'link to '
+
+
+def stamp(path):
+    # its kind, rights and content, so that a file which changed after the summary was shown is told apart
+    try:
+        mode = os.lstat(path).st_mode
+        if stat.S_ISLNK(mode):
+            return LINK + os.readlink(path)
+        return f'{mode & 0o111:o} {hashlib.sha256(path.read_bytes()).hexdigest()}' if stat.S_ISREG(mode) else 'no file'
+    except OSError:
+        return 'not readable'
+
+
 def control_files(ws):
     ws = Path(ws)
     found = {rel for rel in approval.CONTROL_FILES if os.path.lexists(ws / rel)}
-    for top in (*approval.CONTROL_DIRS, *approval.SKILL_DIRS):
-        if (ws / top).is_symlink() or (ws / top).is_file():
-            found.add(top)
-            continue
-        for folder, folders, files in os.walk(ws / top):
+    found |= {rel for rel in CONTROL_PARENTS if (ws / rel).is_symlink() or (ws / rel).is_file()}
+    for top in CONTROL_TOPS:
+        for folder, folders, files in os.walk(ws / top) if top not in found else ():
             found |= {(Path(folder) / n).relative_to(ws).as_posix() for n in (*files, *(d for d in folders if (Path(folder) / d).is_symlink()))}
+    return {rel: stamp(ws / rel) for rel in found}
+
+
+def control_tree(repo):
+    def ask(*args):
+        return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, timeout=60).stdout
+    found = {}
+    for line in filter(None, ask('ls-tree', '-r', '-z', 'FETCH_HEAD').split(b'\0')):
+        (mode, _, name), rel = line.split(b'\t', 1)[0].split(), os.fsdecode(line.split(b'\t', 1)[1])
+        if approval.is_control(rel) or rel.casefold() in CONTROL_PARENTS:
+            found[rel] = LINK + os.fsdecode(ask('cat-file', 'blob', name.decode())) if mode == b'120000' else f'{mode.decode()} {name.decode()}'
     return found
 
 
 def named_files(ws, a):
-    return control_files(ws) | (set() if (Path(ws) / '.git').exists() else set(a.get('arriving', ())))
+    # a file of the folder stays when the shared repository holds one of its name
+    return {**({} if (Path(ws) / '.git').exists() else a.get('arriving', {})), **control_files(ws)}
 
 
 def found_lines(ws, a):
-    names, anew = sorted(named_files(ws, a)), written_anew(a)
+    names, anew = named_files(ws, a), written_anew(a)
     if not names:
         return []
-    links = {rel: f', a link to {shown(os.readlink(Path(ws) / rel), 200)}' for rel in names if (Path(ws) / rel).is_symlink()}
+
+    def happens(rel):
+        if rel in anew:
+            return 'written anew'
+        return 'kept, and only `<team name>` and `<core>` in it are filled in' if rel == 'AGENTS.md' else 'kept as it is'
     return ['', 'Control files that are already in this folder or in the shared repository. They decide what the assistant may do, what it is told '
             'or which programs run, and your yes covers them too. Look into each one you did not put there before you agree:',
-            *(f"  - {shown(rel, 200)}{links.get(rel, '')}: {'written anew' if rel in anew else 'kept as it is'}" for rel in names)]
+            *(f"  - {shown(rel, 200)}{f', a {shown(as_is, 200)}' if as_is.startswith(LINK) else ''}: {happens(rel)}" for rel, as_is in sorted(names.items()))]
 
 
-def refuse_unnamed(ws, a, named):
-    late = sorted(named_files(ws, a) - set(named))
+def refuse_unnamed(now, named):
+    late = sorted(rel for rel, as_is in now.items() if named.get(rel) != as_is)
     if late:
-        raise Refused(f"the summary did not name {', '.join(shown(rel, 200) for rel in late[:20])}{' and others' if late[20:] else ''}: a control file "
-                      'that came after it was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
+        raise Refused(f"the summary did not name {', '.join(shown(rel, 200) for rel in late[:20])}{' and others' if late[20:] else ''} as it is now: a control "
+                      'file came or changed after the summary was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
 
 
 def remote_state(ws, a):
@@ -342,7 +374,7 @@ def remote_state(ws, a):
             return 'unreachable'
         if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
             return 'workspace'
-        a['arriving'] = [f for f in git(tmp, 'ls-tree', '-r', '-z', '--name-only', 'FETCH_HEAD')[1].split('\0') if approval.is_control(f)]
+        a['arriving'] = control_tree(tmp)
         return 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -415,7 +447,7 @@ def show(ws, a, now=None):
     text = summary(ws, a)
     f = shown_file(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time(), 'named': sorted(named_files(ws, a))}), encoding='utf-8')
+    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time(), 'named': named_files(ws, a)}), encoding='utf-8')
     return text
 
 
@@ -426,7 +458,7 @@ def agreed(ws, a, sitting):
     except (OSError, ValueError):
         seen = {}
     if seen.get('sha'):
-        refuse_unnamed(ws, a, seen.get('named', ()))
+        refuse_unnamed(named_files(ws, a), seen.get('named', {}))
     if seen.get('sha') != approval.sha(text):
         raise Refused('the summary as it reads now has not been shown: run `show`, read the whole summary out to the person, and wait '
                       'for their answer. An answer given before the summary was shown, or to an earlier one, does not count')
@@ -572,7 +604,7 @@ def build(ws, a, sitting):
                       'approver\'s approval, as for any other change')
     refuse_links(ws, a)
     me, said = agreed(ws, a, sitting)
-    named = named_files(ws, a)
+    named, before = named_files(ws, a), control_files(ws)
     text_sha = approval.sha(summary(ws, a))
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
@@ -582,7 +614,7 @@ def build(ws, a, sitting):
             git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
             git(ws, 'checkout-index', '-a')
-            refuse_unnamed(ws, a, named)
+            refuse_unnamed({**control_tree(ws), **before}, named)
             refuse_links(ws, a)
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)

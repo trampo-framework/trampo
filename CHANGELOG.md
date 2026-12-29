@@ -20,7 +20,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - Setup names each control file that was already in the folder or in the shared repository, such as a slot, a grant or the runtime's
   settings, and says whether it keeps it or writes it anew. Until now the founding yes covered them without a word, and the summary called
-  a slot that was there "not connected yet". `build` refuses while there is one the summary didn't name, and setup no longer writes through a
+  a slot that was there "not connected yet". `build` refuses while there is one the summary didn't name or that changed since, and setup no longer writes through a
   symbolic link. **Upgrade:** nothing for a workspace that is built. If its folder held files before setup, a person looks once through
   `slots/`, `agents/`, `memory/shared/grants.md` and `.claude/`.
 - An empty `core.hooksPath`, or one that names another folder, no longer switches the push check off without a word: after the install, at the

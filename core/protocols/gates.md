@@ -129,8 +129,9 @@ in the interview is shown in the summary and set for that workspace only. Once t
 a workspace the command refuses, and everything below applies.
 
 The founding yes covers the control files that were there before, in the folder or in the shared repository, so the summary names
-each one and says whether setup keeps it or writes it anew (new). `build` refuses while there is one the summary didn't name. It compares
-names and not content, so a named file that changes afterwards isn't seen. Where a path setup would write is or passes through a symbolic
+each one and says whether setup keeps it or writes it anew (new). `build` refuses while there is one the summary didn't name, and
+one whose content, right to run or link target changed since. A link to a folder of control files is named with its target, and what the
+target holds can still change. Where a path setup would write is or passes through a symbolic
 link, `show` and `build` refuse before they write (new). A link that setup leaves alone is named with its target. A free-form write to a control file waits for an
 approver in every state, this one included.
 
@@ -891,7 +892,8 @@ stop one that is trying. Known ways past, all confirmed on the system these hook
   a person set to another folder gets no hook until they unset it, and the session start says so.
 - After the install, at the session start too, and in the health check, git is asked which pre-push hook it would run (new). When that isn't
   the one in the repository's own hooks folder, for example because `core.hooksPath` is empty or names a folder of another tool, the text says
-  which one runs or that none does, and what a person does. Nothing is repaired and no push is refused. The health check says nothing where
+  which one runs or that none does, and what a person does. A session that starts in a linked worktree puts no hook in and asks the same.
+  A hook of another folder that calls Trampo's is told too, since git's answer doesn't show that. Nothing is repaired and no push is refused. The health check says nothing where
   that folder just has no pre-push hook yet, since the next session start puts it in. A setting given to one push alone isn't seen.
 - Where git runs another hook first and that hook keeps the pushed refs to itself, the check has nothing to judge and the
   push goes on. It then says that it judged nothing, which hook runs first and what puts the check first: a command a

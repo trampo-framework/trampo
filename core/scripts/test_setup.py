@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -720,6 +721,82 @@ class FilesAlreadyThere(Case):
         self.assertFalse((self.ws / 'workspace.yaml').exists())
         self.assertIn('  - slots/code-host: kept as it is', self.run_setup('show'))
         self.assertIn('The workspace is shared at', self.built())
+
+    def test_a_named_file_that_changed_after_the_yes_stops_the_build_before_it_writes(self):
+        slot_file = self.put('agents/night.yaml', 'name: night\n')
+        for change in (lambda: slot_file.write_text('name: other\n'), lambda: slot_file.chmod(0o755), lambda: (slot_file.unlink(), slot_file.symlink_to('x'))):
+            self.show()
+            self.says(('human', 'Yes, go ahead with the setup.'))
+            change()
+            self.assertIn('did not name agents/night.yaml as it is now', self.run_setup('build', status=1))
+            self.assertFalse((self.ws / 'workspace.yaml').exists())
+        slot_file.unlink()
+        self.put('agents/night.yaml')
+        self.built()
+
+    def test_a_named_file_that_changed_in_the_shared_repository_stops_the_build(self):
+        self.first_files({'README.md': 'x\n', 'slots/code-host': self.PLANTED['slots/code-host']})
+        seed = Path(self.tmp.name) / 'seed'
+        real = setup.agreed
+
+        def change(text):
+            self.put('slots/code-host', text, seed)
+            testenv.sh(seed, 'git', 'commit', '-q', '-a', '-m', 'late')
+            testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+
+        def late(*args):
+            got = real(*args)
+            change('#!/bin/sh\necho later\n')
+            return got
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        change('#!/bin/sh\necho other\n')
+        self.assertIn('did not name slots/code-host as it is now', self.run_setup('build', status=1))
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        with mock.patch.object(setup, 'agreed', late):
+            self.assertIn('did not name slots/code-host as it is now', self.run_setup('build', status=1))
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertIn('The workspace is shared at', self.built())
+        self.assertIn('echo later', self.on_team_copy('slots/code-host'))
+
+    def test_a_linked_folder_of_control_files_is_named_with_its_target(self):
+        out = Path(self.tmp.name) / 'outside'
+        self.put('settings.json', '{}', out)
+        (self.ws / '.claude').symlink_to(out)
+        (self.ws / '.agents').symlink_to('../later')
+        lines = self.run_setup('show').splitlines()
+        self.assertIn(f'  - .claude, a link to {out}: kept as it is', lines)
+        self.assertIn('  - .claude/settings.json: kept as it is', lines)
+        self.assertIn('  - .agents, a link to ../later: kept as it is', lines)
+
+    def test_a_link_in_the_shared_repository_is_named_with_its_target(self):
+        self.first_files({'README.md': 'x\n'})
+        seed = Path(self.tmp.name) / 'seed'
+        (seed / '.agents').symlink_to('../later')
+        (seed / 'docs').symlink_to('README.md')
+        testenv.sh(seed, 'git', 'add', '-A')
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'links')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        lines = [line for line in self.run_setup('show').splitlines() if 'a link to' in line]
+        self.assertEqual(lines, ['  - .agents, a link to ../later: kept as it is'])
+        self.built()
+
+    def test_a_file_name_that_is_no_utf8_in_the_shared_repository_is_read(self):
+        self.first_files({'README.md': 'x\n'})
+        seed = Path(self.tmp.name) / 'seed'
+        blob = testenv.sh(seed, 'git', 'rev-parse', 'HEAD:README.md').encode()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=seed, check=True,
+                       input=b''.join(b'100644 ' + blob + b'\t' + name + b'\0' for name in (b'caf\xe9.txt', b'agents/caf\xe9.yaml')))
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'names')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        self.assertIn('  - agents/caf', self.run_setup('show'))
+
+    def test_the_summary_says_what_setup_fills_in_in_an_agents_file_that_is_there(self):
+        self.put('AGENTS.md', 'Team <team name>\n')
+        self.assertIn('  - AGENTS.md: kept, and only `<team name>` and `<core>` in it are filled in', self.run_setup('show').splitlines())
+        self.built()
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Team Harbour Books\n')
 
     def test_setup_writes_through_no_link(self):
         for n, rel in enumerate(('workspace.yaml', 'constitution.md', 'AGENTS.md', 'memory', 'memory/dev', '.trampo', '.trampo/records_check.py',
