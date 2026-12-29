@@ -35,6 +35,7 @@ modes: (card, run, ...) is read when parts: is not given. The workspace lists ea
 depends on.
 The sitting is read from the runtime's own variable, or --session.
 """
+import collections
 import hashlib
 import json
 import os
@@ -45,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 import approval
@@ -245,6 +247,16 @@ def who(ws, a):
         return name
 
 
+def tied_elsewhere(ws, remote):
+    # what a folder holds from one shared repository is never shared to another
+    ok, origin = git(ws, 'remote', 'get-url', 'origin')
+    others = git(ws, 'config', '--get-regexp', r'^remote\..*\.url$')[1].splitlines()
+    for url in [origin] if ok else [line.partition(' ')[2] for line in others]:
+        if remote and url.rstrip('/') != str(remote).rstrip('/'):
+            return f'this folder is already tied to another shared repository ({shown(url, 120)}), and for a new address setup starts in a new folder'
+    return None
+
+
 def not_new(ws, a):
     # never told only from a file in the folder, which a session could empty
     ws = Path(ws)
@@ -259,8 +271,9 @@ def not_new(ws, a):
         if git(ws, 'log', '--all', '--format=%h', '-1', '--', 'workspace.yaml')[1]:
             return 'a commit in this folder already holds a workspace'
         ok, origin = git(ws, 'remote', 'get-url', 'origin')
-        if ok and a.get('remote') and origin.rstrip('/') != str(a['remote']).rstrip('/'):
-            return f'this folder is already tied to another shared repository ({shown(origin, 120)})'
+        elsewhere = tied_elsewhere(ws, a.get('remote'))
+        if elsewhere:
+            return elsewhere
         a['remote'] = origin if ok else a.get('remote')
     if a.get('remote'):
         state = remote_state(ws, a)
@@ -333,7 +346,7 @@ def control_tree(repo, commit='HEAD'):
 
 def named_files(ws, a):
     # a file of the folder stays when the shared repository holds one of its name
-    shared = {} if not a.get('remote') else control_tree(ws) if (Path(ws) / '.git').exists() else a.get('arriving', {})
+    shared = {} if not a.get('remote') else (Path(ws) / '.git').exists() and control_tree(ws) or a.get('arriving', {})
     return {**shared, **control_files(ws)}
 
 
@@ -358,6 +371,10 @@ def refuse_unnamed(now, named):
                       'file came or changed after the summary was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
 
 
+NOT_WRITTEN = 'its name or its content could not be written here'
+OTHER_FORM = 'a .gitattributes file makes git store it in another form'
+
+
 def in_the_way(ws, rel):
     for part in (*reversed(Path(rel).parents[:-1]), Path(rel)):
         here, name = ws / part, shown(part, 200)
@@ -369,45 +386,51 @@ def in_the_way(ws, rel):
             return f'{name} is a folder'
         if here.is_dir() and not os.access(here, os.W_OK | os.X_OK):
             return f'{name} takes no new file'
-    return 'its name or its content could not be written here'
+    return NOT_WRITTEN
 
 
-def ask_git(ws, *args):
-    return subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, timeout=60)
+def why_changed(ws, base, rel, kind):
+    shared = git(ws, 'rev-parse', f'{base}:{rel}')
+    if git(ws, 'rev-parse', f'HEAD:{rel}') != shared:
+        return 'a commit made in this folder changed or removed it, and a person shares that one themselves first'
+    if kind == 'D':
+        return in_the_way(ws, rel)
+    runs = git(ws, 'ls-tree', base, '--', rel)[1].startswith('100755')
+    if kind == 'M' and git(ws, 'hash-object', '--no-filters', rel) == shared and runs == os.access(Path(ws) / rel, os.X_OK):
+        return OTHER_FORM
+    return 'this folder holds a different one'
 
 
-def same_content(ws, rel):
-    # git can call a file it just wrote changed, for example over line ends
-    r = ask_git(ws, 'cat-file', '--filters', f':0:{rel}')
-    try:
-        return r.returncode == 0 and r.stdout == (Path(ws) / rel).read_bytes()
-    except OSError:
-        return False
-
-
-def take_shared_files(ws, named):
-    # never over a file that is there; the commit would hold a missing one as removed and a different one as changed
-    said = git(ws, 'checkout-index', '-a')[1]
-    git(ws, 'update-index', '-q', '--refresh')
-    r = ask_git(ws, 'diff', '--no-ext-diff', '--no-renames', '--ignore-submodules=dirty', '--raw', '-z')
-    lost, other, parts = [], [], r.stdout.split(b'\0')
-    for head, rel in zip(parts[::2], map(os.fsdecode, parts[1::2])):
-        was, now, *_, kind = head.decode().lstrip(':').split()
-        if kind == 'D':
-            lost.append(rel)
-        elif rel not in named and (was != now or was == '120000' or not same_content(ws, rel)):
-            other.append(rel)
-    if lost or r.returncode:
-        raise Refused((f"{len(lost)} of the shared repository's files could not be put into this folder. The first is {shown(lost[0], 200)}: {in_the_way(ws, lost[0])}"
-                       if lost else "git could not say whether the shared repository's files are all in this folder")
-                      + f". Nothing was committed or shared. A person moves what stands in the way out of this folder. Then show the summary again and wait "
-                      'for their answer. When the name is what this disk refuses, they rename the file in the shared repository and setup starts in a new folder. '
-                      f'What git said: {shown(said, 300)}')
-    if other:
-        raise Refused(f"this folder and the shared repository hold different files of the same name: {', '.join(shown(rel, 200) for rel in other[:20])}"
-                      f"{' and others' if other[20:] else ''}. Nothing was committed or shared. A person decides for each: keep the shared one and delete their own, or "
-                      'move their own out of this folder and bring it in as a change after setup. Then show the summary again and wait for their answer. When two names '
-                      'in the shared repository differ only in case, this disk holds one of them: they rename one there and setup starts in a new folder')
+def keep_shared_files(ws, base, named):
+    # compares the two trees and not the folder, so it holds for what is staged or committed too
+    with tempfile.TemporaryDirectory() as tmp:
+        def ask(*args):
+            return subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, timeout=60,
+                                  env={**os.environ, 'GIT_INDEX_FILE': str(Path(tmp) / 'index')})
+        ask('read-tree', 'HEAD')
+        said = ask('checkout-index', '-q', '-a').stderr
+        added = ask('add', '-A')
+        found = ask('diff-tree', '-r', '-z', '--no-renames', '--name-status', '--diff-filter=a', base, os.fsdecode(ask('write-tree').stdout.strip()))
+        held = ask('ls-tree', '-r', '-z', '--name-only', base).stdout.split(b'\0')
+    if added.returncode or found.returncode:
+        raise Refused(f'git could not take this folder in, so nothing was committed or shared. What git said: {shown(os.fsdecode(added.stderr or found.stderr), 300)}')
+    parts = [os.fsdecode(part) for part in found.stdout.split(b'\0')]
+    changed = [(kind, rel) for kind, rel in zip(parts[::2], parts[1::2]) if kind == 'D' or rel not in named]
+    if not changed:
+        return
+    whys = [f'{shown(rel, 200)}: {why_changed(ws, base, rel, kind)}' for kind, rel in changed[:20]]
+    folds = collections.Counter(unicodedata.normalize('NFC', os.fsdecode(rel)).casefold() for rel in held)
+    # git stops at the first file it cannot write, so the ones after it were not tried
+    whys = [why for why in whys if not why.endswith(NOT_WRITTEN)] or whys
+    settle = [cause for cause, applies in (
+        ('this disk refuses that name', any(why.endswith(NOT_WRITTEN) for why in whys)),
+        ('this disk holds only one of two names that differ in letter case', any(folds[unicodedata.normalize('NFC', rel).casefold()] > 1 for _, rel in changed)),
+        ('the .gitattributes file is a shared one', any(why.endswith(OTHER_FORM) for why in whys))) if applies]
+    raise Refused(f"the first share would remove or replace {len(changed)} of the shared repository's files. {'; '.join(whys)}{'; and others' if changed[20:] else ''}. "
+                  'Nothing was committed or shared. A person decides for each: keep the shared one, or move their own, and what else stands in the way, out of this '
+                  'folder and bring it in as a change after setup. Then show the summary again and wait for their answer.'
+                  + (f" When {' or '.join(settle)}, they settle that in the shared repository and setup starts in a new folder." if settle else '')
+                  + (f' What git said: {shown(os.fsdecode(said), 300)}' if said else ''))
 
 
 def remote_state(ws, a):
@@ -620,6 +643,9 @@ def add_areas(folders):
 def share(ws, a):
     branch = a['branch']
     ok, origin = git(ws, 'remote', 'get-url', 'origin')
+    elsewhere = None if ok else tied_elsewhere(ws, a.get('remote'))
+    if elsewhere:
+        return False, f'The workspace was not shared: {elsewhere}.'
     if not ok and a.get('remote'):
         ok = git(ws, 'remote', 'add', 'origin', str(a['remote']))[0]
         origin = str(a['remote'])
@@ -667,14 +693,22 @@ def build(ws, a, sitting):
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
         git(ws, 'init', '-q', '-b', a['branch'])
-        if a.get('remote') and remote_state(ws, a) == 'branch':
-            # the shared repository was made with a first file in it: build on that commit, keeping its files
-            git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
-            git(ws, 'reset', '-q', 'FETCH_HEAD')
     if a['storage'] == 'git' and a.get('remote'):
-        take_shared_files(ws, before)
+        begun = git(ws, 'rev-parse', '-q', '--verify', 'HEAD')[0]
+        if not begun and 'arriving' in a:
+            # before the first file arrives, so that a stop or a crash leaves the folder tied to this address
+            git(ws, 'remote', 'add', 'origin', str(a['remote']))
+        fetched = git(ws, 'fetch', '-q', str(a['remote']), a['branch'])[0]
+        if fetched and not begun:
+            # the shared repository was made with a first file in it: build on that commit, keeping its files
+            git(ws, 'reset', '-q', 'FETCH_HEAD')
+        if fetched or begun:
+            ok, base = git(ws, 'merge-base', 'HEAD', 'FETCH_HEAD' if fetched else f"refs/remotes/origin/{a['branch']}")
+            keep_shared_files(ws, base if ok else 'HEAD', before)
         refuse_unnamed({**control_tree(ws), **before}, named)
         refuse_links(ws, a)
+        if fetched or begun:
+            git(ws, 'read-tree', 'HEAD')
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)
@@ -687,7 +721,8 @@ def build(ws, a, sitting):
                             'msg_sha': approval.sha(said['text']), 'msg_at': said.get('stamp'), 'text_sha': text_sha})
     ref = [e for e in common.session_events(ws, sid) if e.get('ev') == 'approve'][-1]['event_id']
     out = [f'The workspace for {a["team"]} is built. {me} agreed to the setup summary, and that is recorded as the founding approval.']
-    (ws / 'setup-answers.yaml').unlink(missing_ok=True)
+    if a['storage'] != 'git' or not git(ws, 'cat-file', '-e', 'HEAD:setup-answers.yaml')[0]:
+        (ws / 'setup-answers.yaml').unlink(missing_ok=True)
     if a['storage'] == 'git':
         git(ws, 'add', '-A')
         mail = [] if git(ws, 'config', 'user.email')[1] else ['-c', 'user.email=not-set@invalid']

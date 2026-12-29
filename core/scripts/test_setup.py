@@ -870,6 +870,7 @@ class SharedFilesStay(Case):
             said = self.run_setup('build', status=1)
             for word in (*words, 'Nothing was committed or shared'):
                 self.assertIn(word, said)
+            self.assertEqual('letter case' in said, 'letter case' in words, said)
             self.assertFalse((self.ws / 'workspace.yaml').exists())
             self.assertEqual(testenv.sh(self.remote, 'git', 'log', '--format=%s', 'main'), 'first files')
 
@@ -909,7 +910,7 @@ class SharedFilesStay(Case):
         subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tcaf\xe9.txt\0')
         testenv.sh(self.seed, 'git', 'commit', '-q', '--amend', '-m', 'first files')
         testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
-        self.stopped('could not be written here', 'setup starts in a new folder')
+        self.stopped('could not be written here', 'refuses that name', 'setup starts in a new folder')
         testenv.sh(self.seed, 'git', 'rm', '-q', '--cached', '-r', '.')
         testenv.sh(self.seed, 'git', 'add', '-A')
         self.push_seed('renamed')
@@ -958,19 +959,91 @@ class SharedFilesStay(Case):
         (self.seed / 'AGENTS.md').write_text('the shared one\n')
         self.push_seed('first files')
         (self.ws / 'AGENTS.md').write_text('the local one\n')
-        with mock.patch.object(setup, 'same_content', side_effect=setup.same_content) as asked:
-            self.finished()
-        self.assertEqual(asked.call_count, 0)
+        self.finished()
         self.assertEqual(self.on_team_copy('AGENTS.md'), 'the local one')
 
-    def test_line_ends_that_git_changes_itself_do_not_stop_it(self):
-        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=self.seed, input=b'a\r\nb\r\n', capture_output=True, check=True).stdout.strip()
-        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tends.txt\0')
-        (self.seed / '.gitattributes').write_text('*.txt text eol=lf\n')
-        testenv.sh(self.seed, 'git', 'add', '.gitattributes')
-        testenv.sh(self.seed, 'git', 'commit', '-q', '-m', 'first files')
-        testenv.sh(self.seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+    def cloned(self, *args):
+        self.tearDown()
+        self.setUp()
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', *args, str(self.remote), str(self.ws))
+
+    def test_what_a_person_staged_or_committed_in_their_clone_does_not_reach_the_shared_files_without_a_word(self):
+        self.cloned()
+        (self.ws / 'README.md').write_text('edited\n')
+        testenv.sh(self.ws, 'git', 'add', 'README.md')
+        self.stopped('README.md', 'this folder holds a different one')
+        self.assertIn('edited', testenv.sh(self.ws, 'git', 'diff', '--cached'))
+        (self.ws / 'README.md').unlink()
         self.finished()
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md')
+        self.finished()
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md', 'slots/extra')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'mine')
+        self.stopped('zeta/b.md', 'slots/extra', 'a commit made in this folder')
+
+    def test_a_shared_file_that_git_would_store_in_another_form_stops_it(self):
+        (self.ws / '.gitattributes').write_text('*.md ident\n')
+        (self.seed / 'README.md').write_text('$Id: by hand $\n')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '-a', '--amend', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
+        self.stopped('README.md', '.gitattributes')
+
+    def test_the_answers_file_goes_and_a_shared_one_stays(self):
+        shutil.copy(self.answers, self.ws / 'setup-answers.yaml')
+        self.finished()
+        self.assertFalse((self.ws / 'setup-answers.yaml').exists())
+        self.tearDown()
+        self.setUp()
+        shutil.copy(self.answers, self.seed / 'setup-answers.yaml')
+        self.push_seed('answers')
+        self.finished()
+        self.assertIn('setup-answers.yaml', self.on_the_remote())
+
+    def test_a_folder_that_took_files_from_one_address_is_never_shared_to_another(self):
+        other = Path(self.tmp.name) / 'other.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        first = self.answers.read_text()
+
+        def refused_for_the_other():
+            self.put_answers(first.replace(str(self.remote), str(other)))
+            for verb in ('show', 'build'):
+                said = self.run_setup(verb, status=1)
+                self.assertIn('already tied to another shared repository', said)
+                self.assertIn('new folder', said)
+            self.assertEqual(testenv.sh(other, 'git', 'for-each-ref'), '')
+            self.put_answers(first)
+        (self.ws / 'docs').write_text('mine\n')
+        self.stopped('docs is no folder')
+        (self.ws / 'docs').unlink()
+        refused_for_the_other()
+        self.finished()
+        for step in ('fetch', 'reset', 'checkout-index'):
+            with self.subTest(step):
+                self.tearDown()
+                self.setUp()
+                testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+                first = self.answers.read_text()
+                self.show()
+                self.says(('human', 'Yes, go ahead with the setup.'))
+                real = subprocess.run
+
+                def crash(args, **kw):
+                    if step in args and str(self.ws) in args:
+                        raise KeyboardInterrupt
+                    return real(args, **kw)
+                with mock.patch.object(setup.subprocess, 'run', side_effect=crash), self.assertRaises(KeyboardInterrupt):
+                    self.run_setup('build')
+                refused_for_the_other()
+                self.finished()
+        self.cloned('-o', 'upstream')
+        first = self.answers.read_text()
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        refused_for_the_other()
+        ok, said = setup.share(self.ws, {'branch': 'main', 'remote': str(other)})
+        self.assertFalse(ok)
+        self.assertIn('already tied to another shared repository', said)
 
     def test_two_shared_names_that_differ_only_in_case_stop_it_where_the_disk_holds_one(self):
         blob = testenv.sh(self.seed, 'git', 'rev-parse', 'HEAD:docs/a.md').encode()
@@ -978,7 +1051,7 @@ class SharedFilesStay(Case):
         testenv.sh(self.seed, 'git', 'commit', '-q', '--amend', '-m', 'first files')
         testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
         if os.path.exists(str(self.ws).swapcase()):
-            self.stopped('Readme.md', 'differ only in case', 'setup starts in a new folder')
+            self.stopped('Readme.md', 'letter case', 'setup starts in a new folder')
         else:
             self.finished()
         self.assertEqual((self.on_team_copy('README.md'), self.on_team_copy('Readme.md')), ('shared', 'b'))

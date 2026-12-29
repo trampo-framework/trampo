@@ -26,7 +26,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The first share no longer removes files from a shared repository that already held some. When one of them couldn't be put into the folder, for
   example because a link or a file stood where a folder belongs, setup committed it and all after it as deleted and said that the workspace is shared.
   Now it stops before the commit and names what stands in the way. It also stops when the folder holds a different file of the same name, such as another
-  `README.md`: the local one replaced the shared one without a word, unless the summary named it. **Upgrade:** nothing. If a workspace was first shared into a repository with files in
+  `README.md`: the local one replaced the shared one without a word, unless the summary named it. The same holds for what a person staged or committed in
+  their clone, and a shared `setup-answers.yaml` is no longer deleted. A folder that took files from one address is never shared to another. **Upgrade:** nothing. If a workspace was first shared into a repository with files in
   it, `git show --stat --diff-filter=DM <the "Set up the workspace" commit>` lists what was removed or replaced, and git's history still holds it.
 - When the shared repository changed while setup was under way, setup says so and that a sync shares the workspace. It used to ask for an empty
   repository. **Upgrade:** nothing.
