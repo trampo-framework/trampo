@@ -1,6 +1,6 @@
 ---
 name: mode-run
-version: 0.22.1
+version: 0.22.2
 depends:
   - core
   - planning

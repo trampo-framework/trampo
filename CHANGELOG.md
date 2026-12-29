@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-30
+
 ### Fixed
 
 - Setup names each control file that was already in the folder or in the shared repository, such as a slot, a grant or the runtime's
