@@ -267,8 +267,8 @@ plain file the command names. A session's file tool and the plain commands that 
 16 MB together, or one can't be read, no line is printed. A file behind a pattern, a variable or a folder's name isn't looked at, so a change in it goes unseen.
 
 **What opens the call.** A message that is made of such lines and nothing else. Case, spaces, a line break where the terminal wrapped it and a full stop at the end don't matter. With a quotation mark, a question or any other
-word in it, it opens nothing. Two lines in one message answer two asks. A message with the words of such a line, or with a code in it, whole or damaged, is never read as an ordinary yes, in any window: it opens the ask it
-fits, or nothing. When it looks like the line of this ask and doesn't count, the next refusal says why and prints the line again. All of this has to hold:
+word in it, it opens nothing. Two lines in one message answer two asks. A no is read first, as without the setting. Then a yes with the words of such a line, or with a word that has the form of
+a code, whole or damaged, never counts as an ordinary yes: it opens the ask it fits, or nothing. That also catches a date such as 20261229, a short commit or "code 5" in a yes, and the refusal then says to type it without that word. All of this has to hold:
 
 - The runtime marks the message as a person's (`origin` human, `promptSource` typed or queued). Another source, or none, opens nothing across windows. The rules for a yes in
   the asking session hold for its words too.
@@ -280,13 +280,15 @@ fits, or nothing. When it looks like the line of this ask and doesn't count, the
 
 The gate lets that call through once. The same call a second time asks again, and so does a merge that the code host refused. A gated slot call that the command writes out may run once, with the same arguments and file contents.
 One that a script makes, or whose arguments come from a variable, needs a yes typed in the session itself. A line opens no other session's ask and not the action of the window it was typed in. Typed in the asking window, the
-line opens its call once too. Any other yes there counts as it does without the setting.
+line opens its call once too. Any other yes there counts as it does without the setting, unless it holds a word with the form of a code.
 
 **The latest word decides, wherever it was typed.** A no that names the subject, in any window of the workspace since the ask, closes it, also over a yes in the asking session. After the line, any no in the window it was typed in
-closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the call has run. A tie or a missing time closes it. While no ask is open, no other window is read.
+or in the one that asks closes it too, with or without a subject ("No, not that", "stop", "undo that"), until the call has run. So does a no that names the code, in any window. A tie or a missing time closes it. While no ask is open, no other window is read.
 
-**When another window can't be read to its end,** no line from another window opens anything, since a no may stand there, and the refusal names that session. That holds for no permission, a pipe, a link, a file over 256 MB, and
-for the windows left when the reading has taken about 2 seconds. A yes typed in the session that asks still counts. A window whose file did not change since the ask isn't read, and neither is one whose file is gone.
+**When another window can't be read to its end,** no line from another window opens anything, since a no may stand there, and the refusal names that session. That holds for no permission, a pipe, a link, a single row over 32 MB, a
+record in `pinned/` that names no conversation, and for the windows left when the reading has taken about 2 seconds. When the list of windows itself can't be read, the refusal says that. A yes typed in the session that asks still counts.
+A window whose file is gone isn't read, and neither is one whose file has a status change (ctime) older than the ask. When the clock is set back, the ask ends with the next message typed in any window, or at the next refusal,
+and until the clock has passed the time of the ask it opens nothing.
 
 **The record.** The `approve` line stands in the ledger of the session that asked, with that session as `asker` and the other as `sitting`. Whoever reads it later holds it to the same line, and to a record that the hook
 wrote in the workspace (`.trampo/state/proof/window-ties/`), so another config folder set on a command changes nothing. With the setting on, a line written by hand that cites a yes from another session counts for nothing, when

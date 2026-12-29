@@ -488,7 +488,7 @@ def unapproved(ws, name, call, opened=(), left_out=None):
                 break
         if not whys or whys[-1]:
             if whys and left_out is not None:
-                left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys))
+                left_out.append(event.left_out_said(mine[-1].get('key') or mine[-1].get('subject'), whys, *([window.IN_SESSION] if e.get('code') else [])))
             return gate
     return None
 

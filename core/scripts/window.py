@@ -17,7 +17,7 @@ import event
 import shellread
 
 FOLDER, TIES, SINCE, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 'window-ties', 'window-yes-since', 24 * 3600, 4096, 600
-MOST_FILES, MOST_READ, PIECE, LOOK_SECONDS = 16 * 2 ** 20, 256 * 2 ** 20, 4 * 2 ** 20, 2.0
+MOST_FILES, MOST_ROW, PIECE, LOOK_SECONDS = 16 * 2 ** 20, 32 * 2 ** 20, 4 * 2 ** 20, 2.0
 TYPED = ('typed', 'queued')
 ONE = r'yes, (?:(?!asked by session).)+\. asked by session [\w-]{1,8}, code [0-9a-f]{8}(?![\w-])'
 WHOLE = re.compile(rf'{ONE}\.?(?: {ONE}\.?)*')
@@ -29,7 +29,10 @@ TAKEN_BACK = re.compile(rf'\b(?:{approval.TAKE}|scratch|undo|forget|ignore|(?:ta
 CALL = {}
 SAID = ('\nOr an approver types the line below in any window of this workspace on this machine, alone in a message, within 24 hours. It opens this one '
         'call once. If that opens nothing, they type a yes in the window that asks.\n')
+IN_SESSION = 'For such a call an approver types a yes in the session that asks'
 FOREIGN = 'it points to a message typed in another session, and no hook wrote down that it answers this one'
+NOT_ALONE = ('A yes here holds a word with the form of a code, or the words of a printed line, and is not the line of this ask alone, so it opens nothing. '
+             'Type the line below, or the yes without that word.')
 USED = 'that yes from another window opened its one call at this same moment, so this call asks again'
 
 
@@ -54,6 +57,22 @@ def looks(text, key=''):
 def says_no(text):
     said = str(text).translate(approval.LEVEL)
     return not lines_of(text) and bool(approval.NO.search(said) or TAKEN_BACK.search(said))
+
+
+def screened(read, key, ask=None):
+    # the reader has judged every text by now, so this can take a yes away and never a no
+    held, dropped = ask and ask.held(), False
+    for t, v in read:
+        if v != 'no' and held and ask.answers(t, held):
+            t, v = ask.yes(t, held), 'yes'
+        elif v == 'yes' and looks(t['text'], key):
+            v, dropped = None, not lines_of(t['text'])
+        dropped = dropped and not v
+        if ask and says_no(t['text']):
+            ask.taken.append(ask.no(t))
+        yield t, v
+    if ask and dropped:
+        ask.notes.append(NOT_ALONE)
 
 
 def line_for(gate, key, head, session, code):
@@ -223,20 +242,6 @@ class Ask:
     def yes(self, t, held):
         return {**t, 'code': held['code'], 'line': held['line']}
 
-    def own(self, said):
-        # what looks like a coded line opens its own ask or nothing, and any other text here is read as before
-        typed, held = None, self.held()
-        for n, t in enumerate(said, 1):
-            if self.answers(t, held):
-                typed = t
-                yield self.yes(t, held)
-            elif not looks(t['text'], self.key):
-                if typed and says_no(t['text']):
-                    self.taken.append(self.no(t, typed))
-                yield t
-            elif n == len(said):
-                self.notes.append('The last message here holds a code or the words of a printed line, but it is not the line of this ask alone, so it opens nothing.')
-
     def no(self, t, typed=None):
         return {**t, 'at': max(t['at'], typed['sent'] if typed else 0) if t['at'] else float('inf'), 'yes': False, 'via': 'typed'}
 
@@ -245,73 +250,81 @@ class Ask:
         asked = self.standing()
         if not asked:
             return said
-        others = [*self.taken, *(t for w in self.windows() for t in self.words(*w, min(a['at'] for a in asked), self.held(), me))]
+        others = [t for w in self.windows() for t in self.words(*w, min(a['at'] for a in asked), self.held(), me)]
+        coded = [t['sent'] for t in (*said, *others) if t.get('code')]
+        others += [t for t in self.taken if coded and t['at'] >= min(coded)]
         refused = [t for t in (*said, *others) if not t['yes']]
         if self.lost:
-            self.notes.append(f'Session {self.lost} of this workspace could not be read to its end and may hold a no, so a line typed in another window '
+            self.notes.append(f'{self.lost} of this workspace could not be read to its end and may hold a no, so a line typed in another window '
                               'opens nothing now. A yes typed in the window that asks still counts.')
         opens = [t for t in others if t['yes'] and not self.lost and all(n['at'] < t['sent'] for n in refused)]
         return [*said, *opens, *({**t, 'who': me} for t in others if not t['yes'])]
 
     def windows(self):
-        # newest first; a file that did not change since the ask holds no word on it
-        found, self.until, since = [], time.monotonic() + LOOK_SECONDS, min(a['at'] for a in self.standing())
-        with contextlib.suppress(FileNotFoundError):
-            for pin in (common.config_dir() / 'pinned').iterdir():
-                f = Path(common.read_record(pin) or '')
-                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-                    st = f.lstat()
-                    if pin.name != self.session and f.name == f'{pin.name}.jsonl' and max(st.st_mtime, st.st_ctime) >= since:
-                        found.append((st.st_mtime, pin.name, f))
-        for _, session, f in sorted(found, reverse=True):
-            rows = []
+        # a file whose status is older than the ask holds no word on it; end_old covers a clock set back
+        self.until, since = time.monotonic() + LOOK_SECONDS, min(a['at'] for a in self.standing())
+        try:
+            pins = [pin for pin in (common.config_dir() / 'pinned').iterdir() if pin.name != self.session]
+        except FileNotFoundError:
+            pins = []
+        except OSError:
+            pins, self.lost = [], 'The list of the windows'
+        for pin in pins:
+            f, rows = Path(common.read_record(pin) or ''), []
             try:
+                if f.name != f'{pin.name}.jsonl':
+                    raise OSError('its record names no conversation')
+                if f.lstat().st_ctime < since:
+                    continue
                 if f.is_symlink() or f.parent.is_symlink():
                     raise OSError('it is a link')
                 if Path(os.path.realpath(f)).parent.parent != self.root:
                     continue
-                typed_rows(f, self.until, rows)
-            except OSError:
-                if self.concerns(session, f, rows):
-                    self.lost = self.lost or session[:8]
+                rows.extend(typed_rows(f, self.until))
+            except (FileNotFoundError, NotADirectoryError):
                 continue
-            if rows and any(self.same(w) for w in ran_in(session, rows[-1])):
-                yield session, rows, f
+            except (OSError, ValueError):
+                if self.concerns(pin.name, f, rows):
+                    self.lost = self.lost or f'Session {pin.name[:8]}'
+                continue
+            if rows and any(self.same(w) for w in ran_in(pin.name, rows[-1])):
+                yield pin.name, rows, f
 
     def concerns(self, session, f, rows):
-        # a window of another workspace may be unreadable, and this one goes on
+        # a window of another workspace may be unreadable, and this one goes on; one that nothing places may be of this one
         folders = {d.name for top in approval.checkouts(str(self.ws)) for d in approval.project_dirs(top, self.root)}
-        return f.parent.name in folders or any(self.same(w) for w in ran_in(session, rows[-1] if rows else {}))
+        ran = ran_in(session, rows[-1] if rows else {})
+        return f.parent.name in folders or any(self.same(w) for w in ran) or not ran and f.parent.parent != self.root
 
     def words(self, session, rows, f, since, held, me):
         typed = None
-        for row in rows:
+        for t in rows:
             if time.monotonic() >= self.until:
-                self.lost = self.lost or session[:8]
+                self.lost = self.lost or f'Session {session[:8]}'
                 return
-            for t in approval.said_by_person(json.dumps(row)):
-                if self.answers(t, held):
-                    why = self.unfit(session, row, t, f, me)
-                    if why:
-                        self.notes.append(f'The line of this ask stands in session {session[:8]}, but {why}, so it opens nothing.')
-                    else:
-                        typed = t
-                        yield {**self.yes(t, held), 'yes': True, 'who': me, 'via': 'typed'}
-                elif typed and says_no(t['text']):
-                    yield self.no(t, typed)
-                elif not 0 < t['at'] < since and not lines_of(t['text']):
-                    if approval.read_yes(self.ws, t['text'], self.key, (self.key,) if t['midturn'] else (), self.action) == 'no':
-                        yield self.no(t)
-                    elif looks(t['text'], self.key) and (held and held['code'] in plain(t['text']) or approval.names(plain(t['text']), plain(self.key))):
-                        self.notes.append(f'A message in session {session[:8]} looks like the line of this ask, but it is not that line alone and whole, so it opens nothing.')
+            quoted = bool(held) and held['code'] in plain(t['text'])
+            if 0 < t['at'] < since and not typed and not quoted:
+                continue
+            v = approval.read_yes(self.ws, t['text'], self.key, (self.key,) if t['midturn'] else (), self.action)
+            if v == 'no' or (typed or quoted) and says_no(t['text']):
+                yield self.no(t, typed)
+            elif self.answers(t, held):
+                why = self.unfit(session, t, f, me)
+                if why:
+                    self.notes.append(f'The line of this ask stands in session {session[:8]}, but {why}, so it opens nothing.')
+                else:
+                    typed = t
+                    yield {**self.yes(t, held), 'yes': True, 'who': me, 'via': 'typed'}
+            elif looks(t['text'], self.key) and not lines_of(t['text']) and (quoted or approval.names(plain(t['text']), plain(self.key))):
+                self.notes.append(f'A message in session {session[:8]} looks like the line of this ask, but it is not that line alone and whole, so it opens nothing.')
 
-    def unfit(self, session, row, t, f, me):
-        here = [w for w in ran_in(session, row) if self.same(w)]
+    def unfit(self, session, t, f, me):
+        here = [w for w in ran_in(session, t) if self.same(w)]
         if t['sitting'] != session or not self.only_file(f):
             return 'that conversation is not the one the runtime keeps for it'
-        if not by_hand(row):
+        if not t['by_hand']:
             return 'the runtime does not say that it was typed'
-        if not here or any(a_workers(w, session) for w in {self.ws, *here}) or bound(self.ws, str(row.get('cwd') or '/')):
+        if not here or any(a_workers(w, session) for w in {self.ws, *here}) or bound(self.ws, str(t['cwd'] or '/')):
             return "that window is a worker's or of another workspace"
         return None if common.same(typing(here[0]), me) else 'another person is at the keyboard there'
 
@@ -347,7 +360,7 @@ class Ask:
 def end_old():
     with contextlib.suppress(OSError):
         for f in folder().iterdir():
-            if f.is_file() and not -DAY < time.time() - f.lstat().st_mtime < DAY:
+            if f.is_file() and not 0 <= time.time() - f.lstat().st_mtime < DAY:
                 f.unlink(missing_ok=True)
 
 
@@ -370,11 +383,9 @@ def by_hand(row):
         and all(e.get('turnOrigin') in (None, 'human') for e in (row, queued or {}))
 
 
-def typed_rows(f, until, rows):
+def typed_rows(f, until):
     # to the end, whatever the times in it say, or an error: a word further on may be a no
     with common.open_plain(f) as fh:
-        if os.fstat(fh.fileno()).st_size > MOST_READ:
-            raise OSError('it is too large')
         rest = b''
         while True:
             if time.monotonic() >= until:
@@ -382,13 +393,16 @@ def typed_rows(f, until, rows):
             piece = fh.read(PIECE)
             held = rest + piece
             cut = held.rfind(b'\n') + 1 if piece else len(held)
-            rows += typed_in(held[:cut])
+            yield from typed_in(held[:cut])
             rest = held[cut:]
+            if len(rest) > MOST_ROW:
+                raise OSError('one row of it is too long')
             if not piece:
                 return
 
 
 def typed_in(raw):
+    # the text and the folder of each message only, since a row may hold pictures
     at = raw.find(b'"human"')
     while at >= 0:
         end = raw.find(b'\n', at)
@@ -396,6 +410,6 @@ def typed_in(raw):
         line = raw[raw.rfind(b'\n', 0, at) + 1:end]
         with contextlib.suppress(ValueError, RecursionError):
             row = json.loads(line)
-            if isinstance(row, dict):
-                yield row
+            for t in approval.said_by_person(line.decode()):
+                yield {**t, 'cwd': row.get('cwd'), 'by_hand': by_hand(row)}
         at = raw.find(b'"human"', end)

@@ -695,8 +695,8 @@ def not_counted(ws, gate, key):
     return left_out_said(key, left_out) if left_out and not counted else ''
 
 
-def left_out_said(key, left_out):
-    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. An approver types it again'
+def left_out_said(key, left_out, then='An approver types it again'):
+    return f'. A yes for {shown(key, 80)} is on record and does not count: {left_out[-1]}. {then}'
 
 
 def approver_of(ws, gate, key):

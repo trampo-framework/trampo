@@ -587,12 +587,12 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     import window
     cfg = cfg if cfg is not None else approved_config(ws)
     approvers = listed(cfg, 'approvers')
-    me, heard = common.identity(ws), said_by_person(transcript)
-    if windows or window.on(cfg):
-        heard = list(windows.own(heard)) if windows else [t for t in heard if not window.looks(t['text'], key)]
+    me = common.identity(ws)
     mine = any(same(me, a) for a in approvers)
-    read = [(t, 'yes' if t.get('code') else read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
-            for t in heard]
+    read = [(t, read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
+            for t in said_by_person(transcript)]
+    if window.on(cfg):
+        read = list(window.screened(read, key, windows))
     unnamed = [t for t, v in read if t['midturn'] and not t.get('code') and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
     read = [(t, v) for t, v in read if t not in unnamed]
     said = [{**t, 'yes': v == 'yes', 'who': me or 'the person here', 'via': 'typed'} for t, v in read if v]

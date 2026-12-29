@@ -3138,6 +3138,7 @@ def filed_under(data):
 def touch(data):
     # counted here, because a count typed at the close is a count forgotten
     guarded(None, 'mark_worker', lambda: mark_worker(data, prompted=True))
+    window.end_old()
     ws, here = filed_under(data)
     if not here:
         had = ws and (common.state_dir(ws) / ('filed.' + re.sub(r'[^\w-]', '', str(data.get('session_id'))))).exists()
