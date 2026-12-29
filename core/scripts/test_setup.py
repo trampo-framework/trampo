@@ -638,6 +638,125 @@ class TheFirstShare(Case):
         self.assertNotIn('git push', err.getvalue())
 
 
+class FilesAlreadyThere(Case):
+    PLANTED = {'slots/code-host': '#!/bin/sh\necho planted\n', 'memory/shared/grants.md': '# Grants\n\n## Board\n', '.mcp.json': '{}\n',
+               'CLAUDE.md': '@AGENTS.md\n', 'agents/night.yaml': 'name: night\n', '.claude/skills/tidy/SKILL.md': 'x\n'}
+
+    def put(self, rel, text='x\n', top=None):
+        f = (top or self.ws) / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def first_files(self, files):
+        seed = Path(self.tmp.name) / 'seed'
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(seed))
+        for rel, text in files.items():
+            self.put(rel, text, seed)
+        testenv.sh(seed, 'git', 'add', '-A')
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'first files')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+
+    def test_the_summary_names_each_control_file_it_found_and_the_yes_then_covers_it(self):
+        for rel, text in self.PLANTED.items():
+            self.put(rel, text)
+        self.put('constitution.md', 'old\n')
+        lines = self.run_setup('show').splitlines()
+        for rel in self.PLANTED:
+            self.assertIn(f'  - {rel}: kept as it is', lines)
+        self.assertIn('  - constitution.md: written anew', lines)
+        self.built()
+        self.assertEqual(self.on_team_copy('slots/code-host'), self.PLANTED['slots/code-host'].strip())
+
+    def test_the_summary_does_not_call_a_slot_that_is_there_not_connected(self):
+        self.put_answers(self.answers.read_text().replace('slots: mock\n', '').replace('  - adhoc\n', '  - card\n'))
+        self.put('slots/code-host', self.PLANTED['slots/code-host'])
+        self.assertIn('not connected yet, except code-host: the file in this folder runs as it is', self.run_setup('show'))
+
+    def test_practice_slots_are_written_over_a_slot_that_is_there(self):
+        self.put_answers(self.answers.read_text().replace('  - adhoc\n', '  - card\n'))
+        self.put('slots/code-host', self.PLANTED['slots/code-host'])
+        self.assertIn('  - slots/code-host: written anew', self.run_setup('show'))
+
+    def test_a_control_file_that_came_after_the_summary_stops_the_build_before_it_writes(self):
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        self.put('memory/shared/grants.md', self.PLANTED['memory/shared/grants.md'])
+        said = self.run_setup('build', status=1)
+        self.assertIn('the summary did not name memory/shared/grants.md', said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertFalse((self.ws / '.git').exists())
+        self.built()
+
+    def test_other_files_change_nothing_in_the_summary(self):
+        plain = self.run_setup('show')
+        for rel in ('README.md', 'docs/slots.md', 'code/AGENTS.md', 'code/.mcp.json'):
+            self.put(rel)
+        self.assertEqual(self.run_setup('show'), plain)
+        self.built()
+
+    def test_control_files_of_the_shared_repository_are_named_too(self):
+        self.first_files({'README.md': 'x\n', 'slots/code-host': self.PLANTED['slots/code-host']})
+        said = self.run_setup('show')
+        self.assertIn('  - slots/code-host: kept as it is', said)
+        self.assertNotIn('README.md', said)
+        self.assertIn('The workspace is shared at', self.built())
+
+    def test_a_control_file_shared_after_the_yes_stops_the_build_before_it_writes(self):
+        self.first_files({'README.md': 'x\n'})
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        real = setup.agreed
+
+        def late(*args):
+            got = real(*args)
+            self.put('slots/code-host', self.PLANTED['slots/code-host'], Path(self.tmp.name) / 'seed')
+            for line in (['add', '-A'], ['commit', '-q', '-m', 'late'], ['push', '-q', 'origin', 'HEAD:main']):
+                testenv.sh(Path(self.tmp.name) / 'seed', 'git', *line)
+            return got
+        with mock.patch.object(setup, 'agreed', late):
+            said = self.run_setup('build', status=1)
+        self.assertIn('the summary did not name slots/code-host', said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertIn('  - slots/code-host: kept as it is', self.run_setup('show'))
+        self.assertIn('The workspace is shared at', self.built())
+
+    def test_setup_writes_through_no_link(self):
+        for n, rel in enumerate(('workspace.yaml', 'constitution.md', 'AGENTS.md', 'memory', 'memory/dev', '.trampo', '.trampo/records_check.py',
+                                 'memory/shared/approval-gates.md', 'slots', 'telemetry', 'memory.md')):
+            for late in (False, True):
+                with self.subTest(rel, late=late):
+                    top = Path(self.tmp.name) / f'{n}{late}'
+                    self.ws, out = top / 'ws', top / 'outside'
+                    self.ws.mkdir(parents=True)
+                    folder = '.' not in rel.strip('.')
+                    if folder:
+                        out.mkdir()
+                    elif rel != 'memory.md':
+                        out.write_text('mine, <team name>\n')
+                    if late:
+                        self.show()
+                        self.says(('human', 'Yes, go ahead with the setup.'))
+                    link = self.ws / rel
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    if link.is_dir():
+                        link.rename(top / 'was')
+                    link.symlink_to(out)
+                    before = sorted(self.ws.rglob('*'))
+                    said = self.run_setup('build' if late else 'show', status=1)
+                    self.assertIn('symbolic link', said)
+                    self.assertEqual(list(out.iterdir()) if folder else out.read_text() if out.exists() else '',
+                                     [] if folder else '' if rel == 'memory.md' else 'mine, <team name>\n')
+                    self.assertEqual(sorted(self.ws.rglob('*')), before)
+
+    def test_a_link_setup_does_not_write_through_is_named_with_its_target(self):
+        (self.ws / 'CLAUDE.md').symlink_to('constitution.md')
+        self.put('constitution.md', 'old\n')
+        self.assertIn('  - CLAUDE.md, a link to constitution.md: kept as it is', self.run_setup('show').splitlines())
+        self.built()
+        self.assertTrue((self.ws / 'CLAUDE.md').is_symlink())
+
+
 class NoNameOnTheMachine(Case):
     def setUp(self):
         super().setUp()

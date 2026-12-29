@@ -178,6 +178,8 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not
    shorten it and do not answer for them. If they want a change, change the answers file and show it again.
+   When it names control files that were there already, ask the person whether they know each one: their yes covers them. One they
+   don't know they look into or take away, and the summary is shown again.
    With it, in lite too, compare the choice on facts about a code repository (where an `AGENTS.md` is there already, what that file
    says) with the person's own general instructions: the `CLAUDE.md` in the runtime's config folder (`~/.claude` unless it was moved) and the files it
    imports. Where they contradict it, quote the line and name the exception the person adds there: "In a session

@@ -2197,6 +2197,42 @@ class MachineWideHooks4(MachineWideHooksWorld):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('the machine says no', r.stderr)
 
+    def told(self):
+        aside = []
+        prepush.install(self.ws, aside=aside)
+        import doctor
+        return aside, [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+
+    def test_an_empty_hooks_path_is_told_at_the_install_and_by_the_health_check(self):
+        for scope in ('--local', '--global'):
+            with self.subTest(scope):
+                self.point_at(None)
+                testenv.sh(self.ws, 'git', 'config', scope, 'core.hooksPath', '')
+                for said in self.told():
+                    self.assertEqual(len(said), 1, said)
+                    self.assertIn('pushes from this repository are not checked', said[0])
+                    self.assertIn('git runs no pre-push hook', said[0])
+                    self.assertIn('core.hooksPath', said[0])
+                testenv.sh(self.ws, 'git', 'config', scope, '--unset', 'core.hooksPath')
+                self.assertEqual(self.told(), ([], []))
+
+    def test_the_health_check_names_the_hook_git_runs_in_place_of_ours(self):
+        import doctor
+        theirs = self.ws / '.githooks'
+        theirs.mkdir()
+        self.hook('pre-push', '#!/bin/sh\nexit 0\n', theirs)
+        testenv.sh(self.ws, 'git', 'config', '--local', 'core.hooksPath', '.githooks')
+        [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+        self.assertIn(f'git runs {theirs.resolve()}/pre-push', said)
+
+    def test_a_machine_wide_folder_our_hook_goes_before_is_no_finding(self):
+        self.assertEqual(self.told(), ([], []))
+
+    def test_a_repository_with_no_hook_yet_is_no_finding(self):
+        import doctor
+        self.point_at(None)
+        self.assertEqual([w for w in doctor.check(self.ws)[1] if 'pre-push' in w], [])
+
     def test_a_hooks_path_a_person_set_in_the_repository_is_not_replaced(self):
         theirs = self.ws / '.githooks'
         theirs.mkdir()

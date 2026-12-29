@@ -738,6 +738,28 @@ def guarded(ws):
     return {hooks_dir(ws), resolved if resolved.is_absolute() else Path(ws) / resolved} | {f for f in (recorded(ws),) if f}
 
 
+def git_runs(ws):
+    r = subprocess.run(['git', '-C', str(ws), 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'],
+                       capture_output=True, text=True, timeout=5, env=own_env(ws))
+    return None if r.returncode else Path(r.stdout.rstrip('\n'))
+
+
+def not_first(ws):
+    try:
+        first, home = git_runs(ws), hooks_dir(ws)
+        runs = bool(first) and first.is_file() and os.access(first, os.X_OK)
+        if not first or same_folder(first.parent, home) and (not os.path.lexists(first) or runs and MARK in head_of(first)):
+            return []
+    except Exception:
+        return []
+    what = (f"git runs {shown(first, 300)} before a push and not Trampo's pre-push check, so pushes from this repository are checked only if that "
+            'hook calls it' if runs else
+            f'pushes from this repository are not checked: git runs no pre-push hook here, since it looks for {shown(first, 300)}')
+    return [f'{what}. A person starts a new session here, which puts the check in. If this is said again, '
+            '`git config --show-origin --get-all core.hooksPath` names the file that sets core.hooksPath: a person takes the setting out there, '
+            f'moves hooks they keep to {shown(home, 300)}, and starts another session']
+
+
 def strays(ws):
     for folder in {f for f in (hooks_paths(ws)[1], recorded(ws)) if f and not same_folder(f, hooks_dir(ws))}:
         found = [n for n in STUBS if is_stub(folder / n)]
@@ -793,6 +815,8 @@ def install(ws, transcripts=None, kept=None, beside=(), aside=None):
                 f'sys.exit(prepush.main([{command!r}, {str(Path(ws).resolve())!r}, *sys.argv[1:]]'
                 f'{f", {others!r}" if others and command == "run" else ""}))\n')
         put_stub(hook, body)
+    if not any(note.startswith('pre-push ') for note in aside):
+        aside += not_first(ws)
     return hooks_dir(ws) / 'pre-push'
 
 
@@ -912,10 +936,8 @@ def message(ws, args):
 
 def say_unjudged(ws):
     try:
-        r = subprocess.run(['git', '-C', str(ws), 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'],
-                           capture_output=True, text=True, timeout=5, env=own_env(ws))
-        first = Path(r.stdout.rstrip('\n'))
-        if r.returncode or not first.is_file() or is_stub(first):
+        first = git_runs(ws)
+        if not first or not first.is_file() or is_stub(first):
             return
         given = any('hookspath' in v.lower() for k, v in os.environ.items() if k.startswith(('GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_KEY_')))
         install = shlex.join([sys.executable, '-B', str(Path(__file__).resolve()), 'install', str(ws)])

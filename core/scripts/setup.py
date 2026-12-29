@@ -268,6 +268,63 @@ def not_new(ws, a):
     return None
 
 
+def seed_files(a):
+    files = {p.relative_to(CORE / 'seeds').as_posix(): p for p in sorted((CORE / 'seeds').rglob('*')) if p.is_file()}
+    for part in (*LITE_PARTS, *(p for p in LITE_EXTRAS if p in installed_parts())) if a.get('setup') == 'lite' else ():
+        top = installed_parts()[part]
+        for rel in common.listed(common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1]), 'seeds'):
+            files.setdefault(Path(rel).relative_to('seeds').as_posix(), top / rel)
+    return files
+
+
+def written_anew(a):
+    slots = [f'slots/{name}' for name in (*slot.needed_by(a['parts']), 'mock-home')] if a.get('slots') == 'mock' else []
+    findings = [f"findings/{a['findings']}{end}" for end in ('.yaml', '.md') if a.get('findings') and (READY / f"{a['findings']}{end}").is_file()]
+    return ['workspace.yaml', 'constitution.md', 'memory/shared/approval-gates.md', records_check.SHARED, *slots, *findings]
+
+
+def refuse_links(ws, a):
+    if_missing = [*seed_files(a), *(f'slots/{name}' for name in slot.needed_by(a['parts']))]
+    for rel in (*written_anew(a), 'AGENTS.md', '.trampo/state/setup-shown', 'telemetry/events/setup.jsonl',
+                *(rel for rel in if_missing if not (Path(ws) / rel).exists())):
+        why = common.path_problem(ws, rel)
+        if why:
+            raise Refused(why)
+
+
+def control_files(ws):
+    ws = Path(ws)
+    found = {rel for rel in approval.CONTROL_FILES if os.path.lexists(ws / rel)}
+    for top in (*approval.CONTROL_DIRS, *approval.SKILL_DIRS):
+        if (ws / top).is_symlink() or (ws / top).is_file():
+            found.add(top)
+            continue
+        for folder, folders, files in os.walk(ws / top):
+            found |= {(Path(folder) / n).relative_to(ws).as_posix() for n in (*files, *(d for d in folders if (Path(folder) / d).is_symlink()))}
+    return found
+
+
+def named_files(ws, a):
+    return control_files(ws) | (set() if (Path(ws) / '.git').exists() else set(a.get('arriving', ())))
+
+
+def found_lines(ws, a):
+    names, anew = sorted(named_files(ws, a)), written_anew(a)
+    if not names:
+        return []
+    links = {rel: f', a link to {shown(os.readlink(Path(ws) / rel), 200)}' for rel in names if (Path(ws) / rel).is_symlink()}
+    return ['', 'Control files that are already in this folder or in the shared repository. They decide what the assistant may do, what it is told '
+            'or which programs run, and your yes covers them too. Look into each one you did not put there before you agree:',
+            *(f"  - {shown(rel, 200)}{links.get(rel, '')}: {'written anew' if rel in anew else 'kept as it is'}" for rel in names)]
+
+
+def refuse_unnamed(ws, a, named):
+    late = sorted(named_files(ws, a) - set(named))
+    if late:
+        raise Refused(f"the summary did not name {', '.join(shown(rel, 200) for rel in late[:20])}{' and others' if late[20:] else ''}: a control file "
+                      'that came after it was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
+
+
 def remote_state(ws, a):
     probe = ws if Path(ws).is_dir() else Path.cwd()
     ok, refs = git(probe, 'ls-remote', str(a['remote']), f"refs/heads/{a['branch']}")
@@ -276,22 +333,29 @@ def remote_state(ws, a):
     if not refs.strip():
         return 'empty'
     tmp = Path(common.state_dir(ws)) / 'setup-probe.git'
+    if common.path_problem(ws, '.trampo/state/setup-probe.git'):
+        raise Refused(common.path_problem(ws, '.trampo/state/setup-probe.git'))
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.parent.mkdir(parents=True, exist_ok=True)
     try:
         if not git(tmp.parent, 'init', '-q', '--bare', str(tmp))[0] or not git(tmp, 'fetch', '-q', '--depth', '1', str(a['remote']), a['branch'])[0]:
             return 'unreachable'
-        return 'workspace' if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0] else 'branch'
+        if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
+            return 'workspace'
+        a['arriving'] = [f for f in git(tmp, 'ls-tree', '-r', '-z', '--name-only', 'FETCH_HEAD')[1].split('\0') if approval.is_control(f)]
+        return 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def slots_line(a):
+def slots_line(ws, a):
     use = slot.needed_by(a['parts'])
+    there = [s for s in use if f'slots/{s}' in named_files(ws, a)]
     said = [f"{', '.join(s for s in use if use[s] is needed)} {word}" for needed, word in ((True, 'needed'), (False, 'optional'))
             if needed in use.values()]
     return (f"Slots the chosen ways of working use ({'; '.join(said)}): "
-            + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'))
+            + ('the practice versions that ship with the product' if a.get('slots') == 'mock' else 'not connected yet'
+               + (f", except {', '.join(there)}: the file in this folder runs as it is" if there else '')))
 
 
 def facts_lines(a):
@@ -323,7 +387,7 @@ def summary(ws, a):
               f"Parts to start with (the core is always on): {', '.join(a['parts']) or 'none chosen'}",
               f"The team's code repositories: {', '.join(a['repositories']) or 'none listed'}",
               *facts_lines(a),
-              slots_line(a),
+              slots_line(ws, a),
               *([f"The findings setup to start from: {a['findings']}, written to findings/{a['findings']}.yaml"
                  + (f", its method to findings/{a['findings']}.md" if (READY / f"{a['findings']}.md").is_file() else '')
                  + ". It acts on no source until the team classes the sources its findings slot lists"] if a.get('findings') else []),
@@ -332,6 +396,7 @@ def summary(ws, a):
               f"Weekly usage counts sent to the team's own collector: {'yes, to ' + a['telemetry'] if a.get('telemetry') else 'no'}",
               "The team's own rules:"]
     lines += [f'  - {r}' for r in a['rules']] or ['  - none yet']
+    lines += found_lines(ws, a)
     lines += ['', f"You are {me or 'not known to this machine by name'}. Only an approver named above can agree to this.", '',
               f'To agree, type a sentence that says yes to the setup, for example: "{AGREE}"',
               'To change something, say what to change, and you will be shown this summary again.']
@@ -346,10 +411,11 @@ def show(ws, a, now=None):
     why = not_new(ws, a)
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet')
+    refuse_links(ws, a)
     text = summary(ws, a)
     f = shown_file(ws)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time()}), encoding='utf-8')
+    f.write_text(json.dumps({'sha': approval.sha(text), 'at': now or time.time(), 'named': sorted(named_files(ws, a))}), encoding='utf-8')
     return text
 
 
@@ -359,6 +425,8 @@ def agreed(ws, a, sitting):
         seen = json.loads(shown_file(ws).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         seen = {}
+    if seen.get('sha'):
+        refuse_unnamed(ws, a, seen.get('named', ()))
     if seen.get('sha') != approval.sha(text):
         raise Refused('the summary as it reads now has not been shown: run `show`, read the whole summary out to the person, and wait '
                       'for their answer. An answer given before the summary was shown, or to an earlier one, does not count')
@@ -390,8 +458,8 @@ def agreed(ws, a, sitting):
 
 def write_control_files(ws, a):
     new_agents = not (ws / 'AGENTS.md').exists()
-    for src in sorted(p for p in (CORE / 'seeds').rglob('*') if p.is_file()):
-        dst = ws / src.relative_to(CORE / 'seeds')
+    for rel, src in seed_files(a).items():
+        dst = ws / rel
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -437,14 +505,6 @@ def write_control_files(ws, a):
         gates += (f'\n## {g} waits for an approver (setup)\n\n{origin}. What stops it outside the assistant: {stop}.\n\n'
                   f'**How to apply:** draft it, show the exact command, and wait for an approver to agree to "{g}".\n')
     (ws / 'memory' / 'shared' / 'approval-gates.md').write_text(gates, encoding='utf-8')
-    if a.get('setup') == 'lite':
-        for part in (*LITE_PARTS, *(p for p in LITE_EXTRAS if p in installed_parts())):
-            top = installed_parts()[part]
-            for rel in common.listed(common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1]), 'seeds'):
-                dst = ws / Path(rel).relative_to('seeds')
-                if not dst.exists():
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(top / rel, dst)
     (ws / 'slots').mkdir(exist_ok=True)
     for name in slot.needed_by(a['parts']):
         f = ws / 'slots' / name
@@ -510,7 +570,9 @@ def build(ws, a, sitting):
     if why:
         raise Refused(f'{why}. Setup builds a workspace only where there is none yet; from here a control file changes on an '
                       'approver\'s approval, as for any other change')
+    refuse_links(ws, a)
     me, said = agreed(ws, a, sitting)
+    named = named_files(ws, a)
     text_sha = approval.sha(summary(ws, a))
     ws.mkdir(parents=True, exist_ok=True)
     if a['storage'] == 'git' and not (ws / '.git').exists():
@@ -520,6 +582,8 @@ def build(ws, a, sitting):
             git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
             git(ws, 'checkout-index', '-a')
+            refuse_unnamed(ws, a, named)
+            refuse_links(ws, a)
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)
