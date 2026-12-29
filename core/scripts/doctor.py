@@ -608,7 +608,7 @@ def check(ws, rebuild=False):
         warns += check_file_types(ws)
         try:
             import prepush  # here, not at the top: prepush imports this file
-            warns += prepush.strays(ws)
+            warns += prepush.strays(ws) + prepush.not_first(ws)
         except Exception:
             pass
     fails += check_incidents(ws)

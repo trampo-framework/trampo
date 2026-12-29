@@ -2197,6 +2197,124 @@ class MachineWideHooks4(MachineWideHooksWorld):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('the machine says no', r.stderr)
 
+    def told(self):
+        aside = []
+        prepush.install(self.ws, aside=aside)
+        import doctor
+        return aside, [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+
+    def test_an_empty_hooks_path_is_told_at_the_install_and_by_the_health_check(self):
+        for scope in ('--local', '--global'):
+            with self.subTest(scope):
+                self.point_at(None)
+                testenv.sh(self.ws, 'git', 'config', scope, 'core.hooksPath', '')
+                for said in self.told():
+                    self.assertEqual(len(said), 1, said)
+                    self.assertIn('pushes from this repository are not checked', said[0])
+                    self.assertIn('git runs no pre-push hook', said[0])
+                    self.assertIn('core.hooksPath', said[0])
+                testenv.sh(self.ws, 'git', 'config', scope, '--unset', 'core.hooksPath')
+                self.assertEqual(self.told(), ([], []))
+
+    def test_the_health_check_names_the_hook_git_runs_in_place_of_ours(self):
+        import doctor
+        theirs = self.ws / '.githooks'
+        theirs.mkdir()
+        self.hook('pre-push', '#!/bin/sh\nexit 0\n', theirs)
+        testenv.sh(self.ws, 'git', 'config', '--local', 'core.hooksPath', '.githooks')
+        [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+        self.assertIn(f'git runs {theirs.resolve()}/pre-push', said)
+
+    def test_the_advice_settles_it_for_a_hook_that_calls_ours(self):
+        import doctor
+        prepush.install(self.ws)
+        theirs = self.ws / '.githooks'
+        theirs.mkdir()
+        self.hook('pre-push', '#!/bin/sh\nexec .git/hooks/pre-push "$@"\n', theirs)
+        testenv.sh(self.ws, 'git', 'config', '--local', 'core.hooksPath', '.githooks')
+        [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
+        self.assertIn('also when that hook calls it', said)
+        self.assertIn('pre-push.next', said)
+        testenv.sh(self.ws, 'git', 'config', '--local', '--unset', 'core.hooksPath')
+        self.assertEqual(self.told(), ([], []))
+
+    def linked(self):
+        self.point_at(None)
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'first')
+        other = Path(self.tmp.name) / 'other'
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(other))
+        return other
+
+    def start_in(self, folder):
+        import hooks
+        return [line for line in ((hooks.start({'cwd': str(folder), 'session_id': 's1'}) or {}).get('say') or '').splitlines()
+                if 'pre-push' in line or 'hooks could not' in line]
+
+    def test_a_first_session_in_a_linked_worktree_puts_the_check_in_for_the_main_folder(self):
+        import doctor
+        other, stub = self.linked(), self.own / 'pre-push'
+        self.hook('pre-push', '#!/bin/sh\nexit 0\n', self.own)
+        self.assertEqual(self.start_in(other), [])
+        self.assertIn(prepush.MARK, stub.read_text())
+        self.assertIn(repr(str(self.ws.resolve())), stub.read_text())
+        self.assertNotIn(str(other.resolve()), stub.read_text())
+        self.assertTrue((self.own / 'pre-push.next').is_file())
+        self.assertEqual([w for w in doctor.check(other)[1] if 'pre-push' in w], [])
+        testenv.sh(self.ws, 'git', 'worktree', 'remove', '--force', str(other))
+        self.assertEqual(self.commit_and_push().returncode, 0)
+
+    def test_a_hooks_path_of_the_repository_is_told_from_a_linked_worktree_as_from_the_main_folder(self):
+        other = self.linked()
+        testenv.sh(self.ws, 'git', 'config', '--local', 'core.hooksPath', '.githooks')
+        [said] = self.start_in(other) or [None]
+        self.assertIn('could not be installed', said or '')
+
+    def test_a_check_that_is_there_is_left_as_it_is_from_a_linked_worktree(self):
+        other, stub = self.linked(), self.own / 'pre-push'
+        prepush.install(self.ws)
+        older = stub.read_text() + '# older\n'
+        stub.write_text(older)
+        self.assertEqual(self.start_in(other), [])
+        self.assertEqual(stub.read_text(), older)
+
+    def test_a_linked_worktree_whose_main_folder_holds_no_workspace_is_told(self):
+        import doctor
+        other = self.linked()
+        (self.ws / 'workspace.yaml').unlink()
+        for said in (self.start_in(other), [w for w in doctor.check(other)[1] if 'pre-push' in w]):
+            self.assertEqual(len(said), 1, said)
+            self.assertIn('pushes from this repository are not checked', said[0])
+            self.assertIn(f'a session in {self.ws.resolve()}', said[0])
+        self.assertFalse((self.own / 'pre-push').exists())
+
+    def test_a_session_start_in_a_linked_worktree_tells_an_empty_hooks_path(self):
+        import hooks
+        self.point_at(None)
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'first')
+        testenv.sh(self.ws, 'git', 'config', 'extensions.worktreeConfig', 'true')
+        other = Path(self.tmp.name) / 'other'
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '-b', 'side', str(other))
+
+        def said():
+            return [line for line in ((hooks.start({'cwd': str(other), 'session_id': 's1'}) or {}).get('say') or '').splitlines() if 'pre-push' in line]
+        self.assertEqual(said(), [])
+        for scope in ('--worktree', '--local'):
+            with self.subTest(scope):
+                testenv.sh(other, 'git', 'config', scope, 'core.hooksPath', '')
+                [line] = said()
+                self.assertIn('pushes from this repository are not checked', line)
+                testenv.sh(other, 'git', 'config', scope, '--unset', 'core.hooksPath')
+
+    def test_a_machine_wide_folder_our_hook_goes_before_is_no_finding(self):
+        self.assertEqual(self.told(), ([], []))
+
+    def test_a_repository_with_no_hook_yet_is_no_finding(self):
+        import doctor
+        self.point_at(None)
+        self.assertEqual([w for w in doctor.check(self.ws)[1] if 'pre-push' in w], [])
+
     def test_a_hooks_path_a_person_set_in_the_repository_is_not_replaced(self):
         theirs = self.ws / '.githooks'
         theirs.mkdir()

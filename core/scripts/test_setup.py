@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -565,7 +566,7 @@ class TheGate(Case):
         shutil.copytree(HERE.parent / 'seeds', self.ws, dirs_exist_ok=True)
         self.assertIsNone(self.gate('Bash', {'command': f'python3 -B {HERE}/setup.py . build {self.answers}'}))
         self.assertIsNone(self.gate('Bash', {'command': f'python3 -B {HERE}/setup.py . show {self.answers}'}))
-        for rel in ('workspace.yaml', 'constitution.md', 'slots/tracker', 'memory/shared/approval-gates.md', 'AGENTS.md', 'CLAUDE.md'):
+        for rel in ('workspace.yaml', 'constitution.md', 'slots/extra', 'memory/shared/approval-gates.md', 'AGENTS.md', 'CLAUDE.md'):
             why = self.gate('Write', {'file_path': str(self.ws / rel), 'content': 'x'})
             self.assertIn('control file', why or '', rel)
         self.assertIn('control file', self.gate('Bash', {'command': 'echo "approvers:\n  - Tin Agent" >> workspace.yaml'}) or '')
@@ -636,6 +637,481 @@ class TheFirstShare(Case):
             self.assertNotEqual(sync.main([str(self.ws)]), 0)
         self.assertIn('setup.py', err.getvalue())
         self.assertNotIn('git push', err.getvalue())
+
+
+class FilesAlreadyThere(Case):
+    PLANTED = {'slots/code-host': '#!/bin/sh\necho planted\n', 'memory/shared/grants.md': '# Grants\n\n## Board\n', '.mcp.json': '{}\n',
+               'CLAUDE.md': '@AGENTS.md\n', 'agents/night.yaml': 'name: night\n', '.claude/skills/tidy/SKILL.md': 'x\n'}
+
+    def put(self, rel, text='x\n', top=None):
+        f = (top or self.ws) / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def first_files(self, files):
+        seed = Path(self.tmp.name) / 'seed'
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(seed))
+        for rel, text in files.items():
+            self.put(rel, text, seed)
+        testenv.sh(seed, 'git', 'add', '-A')
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'first files')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+
+    def test_the_summary_names_each_control_file_it_found_and_the_yes_then_covers_it(self):
+        for rel, text in self.PLANTED.items():
+            self.put(rel, text)
+        self.put('constitution.md', 'old\n')
+        lines = self.run_setup('show').splitlines()
+        for rel in self.PLANTED:
+            self.assertIn(f'  - {rel}: kept as it is', lines)
+        self.assertIn('  - constitution.md: written anew', lines)
+        self.built()
+        self.assertEqual(self.on_team_copy('slots/code-host'), self.PLANTED['slots/code-host'].strip())
+
+    def test_the_summary_does_not_call_a_slot_that_is_there_not_connected(self):
+        self.put_answers(self.answers.read_text().replace('slots: mock\n', '').replace('  - adhoc\n', '  - card\n'))
+        self.put('slots/code-host', self.PLANTED['slots/code-host'])
+        self.assertIn('not connected yet, except code-host: the file in this folder runs as it is', self.run_setup('show'))
+
+    def test_a_slot_in_other_letter_case_is_named_in_the_slots_line_where_the_disk_ignores_case(self):
+        self.put_answers(self.answers.read_text().replace('slots: mock\n', '').replace('  - adhoc\n', '  - card\n'))
+        self.put('Slots/Code-host', self.PLANTED['slots/code-host'])
+        folds = (self.ws / 'slots/code-host').exists()
+        self.assertEqual('not connected yet, except code-host' in self.run_setup('show'), folds)
+        (self.ws / 'Slots').rename(Path(self.tmp.name) / 'was')
+        self.first_files({'README.md': 'x\n', 'Slots/Code-host': self.PLANTED['slots/code-host']})
+        self.assertEqual('not connected yet, except code-host' in self.run_setup('show'), folds)
+
+    def test_practice_slots_are_written_over_a_slot_that_is_there(self):
+        self.put_answers(self.answers.read_text().replace('  - adhoc\n', '  - card\n'))
+        self.put('slots/code-host', self.PLANTED['slots/code-host'])
+        self.assertIn('  - slots/code-host: written anew', self.run_setup('show'))
+
+    def test_a_control_file_that_came_after_the_summary_stops_the_build_before_it_writes(self):
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        self.put('memory/shared/grants.md', self.PLANTED['memory/shared/grants.md'])
+        said = self.run_setup('build', status=1)
+        self.assertIn('the summary did not name memory/shared/grants.md', said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertFalse((self.ws / '.git').exists())
+        self.built()
+
+    def test_other_files_change_nothing_in_the_summary(self):
+        plain = self.run_setup('show')
+        for rel in ('README.md', 'docs/slots.md', 'code/AGENTS.md', 'code/.mcp.json'):
+            self.put(rel)
+        self.assertEqual(self.run_setup('show'), plain)
+        self.built()
+
+    def test_control_files_of_the_shared_repository_are_named_too(self):
+        self.first_files({'README.md': 'x\n', 'slots/code-host': self.PLANTED['slots/code-host']})
+        said = self.run_setup('show')
+        self.assertIn('  - slots/code-host: kept as it is', said)
+        self.assertNotIn('README.md', said)
+        self.assertIn('The workspace is shared at', self.built())
+
+    def test_a_control_file_shared_after_the_yes_stops_the_build_before_it_writes(self):
+        self.first_files({'README.md': 'x\n'})
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        real = setup.agreed
+
+        def late(*args):
+            got = real(*args)
+            self.put('slots/code-host', self.PLANTED['slots/code-host'], Path(self.tmp.name) / 'seed')
+            for line in (['add', '-A'], ['commit', '-q', '-m', 'late'], ['push', '-q', 'origin', 'HEAD:main']):
+                testenv.sh(Path(self.tmp.name) / 'seed', 'git', *line)
+            return got
+        with mock.patch.object(setup, 'agreed', late):
+            said = self.run_setup('build', status=1)
+        self.assertIn('the summary did not name slots/code-host', said)
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertIn('  - slots/code-host: kept as it is', self.run_setup('show'))
+        self.assertIn('The workspace is shared at', self.built())
+
+    def test_a_named_file_that_changed_after_the_yes_stops_the_build_before_it_writes(self):
+        slot_file = self.put('agents/night.yaml', 'name: night\n')
+        for change in (lambda: slot_file.write_text('name: other\n'), lambda: slot_file.chmod(0o755), lambda: (slot_file.unlink(), slot_file.symlink_to('x'))):
+            self.show()
+            self.says(('human', 'Yes, go ahead with the setup.'))
+            change()
+            self.assertIn('did not name agents/night.yaml as it is now', self.run_setup('build', status=1))
+            self.assertFalse((self.ws / 'workspace.yaml').exists())
+        slot_file.unlink()
+        self.put('agents/night.yaml')
+        self.built()
+
+    def test_a_named_file_that_changed_in_the_shared_repository_stops_the_build(self):
+        self.first_files({'README.md': 'x\n', 'slots/code-host': self.PLANTED['slots/code-host']})
+        seed = Path(self.tmp.name) / 'seed'
+        real = setup.agreed
+
+        def change(text):
+            self.put('slots/code-host', text, seed)
+            testenv.sh(seed, 'git', 'commit', '-q', '-a', '-m', 'late')
+            testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+
+        def late(*args):
+            got = real(*args)
+            change('#!/bin/sh\necho later\n')
+            return got
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        change('#!/bin/sh\necho other\n')
+        self.assertIn('did not name slots/code-host as it is now', self.run_setup('build', status=1))
+        self.show()
+        self.says(('human', 'Yes, go ahead with the setup.'))
+        with mock.patch.object(setup, 'agreed', late):
+            self.assertIn('did not name slots/code-host as it is now', self.run_setup('build', status=1))
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+        self.assertIn('The workspace is shared at', self.built())
+        self.assertIn('echo later', self.on_team_copy('slots/code-host'))
+
+    def test_a_linked_folder_of_control_files_is_named_with_its_target(self):
+        out = Path(self.tmp.name) / 'outside'
+        self.put('settings.json', '{}', out)
+        (self.ws / '.claude').symlink_to(out)
+        (self.ws / '.agents').symlink_to('../later')
+        lines = self.run_setup('show').splitlines()
+        self.assertIn(f'  - .claude, a link to {out}: kept as it is', lines)
+        self.assertIn('  - .claude/settings.json: kept as it is', lines)
+        self.assertIn('  - .agents, a link to ../later: kept as it is', lines)
+
+    def test_a_link_in_the_shared_repository_is_named_with_its_target(self):
+        self.first_files({'README.md': 'x\n'})
+        seed = Path(self.tmp.name) / 'seed'
+        (seed / '.agents').symlink_to('../later')
+        (seed / 'docs').symlink_to('README.md')
+        testenv.sh(seed, 'git', 'add', '-A')
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'links')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        lines = [line for line in self.run_setup('show').splitlines() if 'a link to' in line]
+        self.assertEqual(lines, ['  - .agents, a link to ../later: kept as it is'])
+        self.built()
+
+    def test_a_file_name_that_is_no_utf8_in_the_shared_repository_is_read(self):
+        self.first_files({'README.md': 'x\n'})
+        seed = Path(self.tmp.name) / 'seed'
+        blob = testenv.sh(seed, 'git', 'rev-parse', 'HEAD:README.md').encode()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=seed, check=True,
+                       input=b''.join(b'100644 ' + blob + b'\t' + name + b'\0' for name in (b'caf\xe9.txt', b'agents/caf\xe9.yaml')))
+        testenv.sh(seed, 'git', 'commit', '-q', '-m', 'names')
+        testenv.sh(seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        self.assertIn('  - agents/caf', self.run_setup('show'))
+
+    def test_the_summary_says_what_setup_fills_in_in_an_agents_file_that_is_there(self):
+        self.put('AGENTS.md', 'Team <team name>\n')
+        self.assertIn('  - AGENTS.md: kept, and only `<team name>` and `<core>` in it are filled in', self.run_setup('show').splitlines())
+        self.built()
+        self.assertEqual((self.ws / 'AGENTS.md').read_text(), 'Team Harbour Books\n')
+
+    def test_setup_writes_through_no_link(self):
+        for n, rel in enumerate(('workspace.yaml', 'constitution.md', 'AGENTS.md', 'memory', 'memory/dev', '.trampo', '.trampo/records_check.py',
+                                 'memory/shared/approval-gates.md', 'slots', 'telemetry', 'memory.md')):
+            for late in (False, True):
+                with self.subTest(rel, late=late):
+                    top = Path(self.tmp.name) / f'{n}{late}'
+                    self.ws, out = top / 'ws', top / 'outside'
+                    self.ws.mkdir(parents=True)
+                    folder = '.' not in rel.strip('.')
+                    if folder:
+                        out.mkdir()
+                    elif rel != 'memory.md':
+                        out.write_text('mine, <team name>\n')
+                    if late:
+                        self.show()
+                        self.says(('human', 'Yes, go ahead with the setup.'))
+                    link = self.ws / rel
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    if link.is_dir():
+                        link.rename(top / 'was')
+                    link.symlink_to(out)
+                    before = sorted(self.ws.rglob('*'))
+                    said = self.run_setup('build' if late else 'show', status=1)
+                    self.assertIn('symbolic link', said)
+                    self.assertEqual(list(out.iterdir()) if folder else out.read_text() if out.exists() else '',
+                                     [] if folder else '' if rel == 'memory.md' else 'mine, <team name>\n')
+                    self.assertEqual(sorted(self.ws.rglob('*')), before)
+
+    def test_a_link_setup_does_not_write_through_is_named_with_its_target(self):
+        (self.ws / 'CLAUDE.md').symlink_to('constitution.md')
+        self.put('constitution.md', 'old\n')
+        self.assertIn('  - CLAUDE.md, a link to constitution.md: kept as it is', self.run_setup('show').splitlines())
+        self.built()
+        self.assertTrue((self.ws / 'CLAUDE.md').is_symlink())
+
+
+class SharedFilesStay(Case):
+    FILES = {'README.md': 'shared\n', 'alpha/a.md': 'a\n', 'docs/a.md': 'b\n', 'docs/sub/c.md': 'c\n', 'slots/extra': '#!/bin/sh\n', 'zeta/b.md': 'd\n'}
+
+    def setUp(self):
+        super().setUp()
+        self.seed = Path(self.tmp.name) / 'seed'
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(self.seed))
+        for rel, text in self.FILES.items():
+            (self.seed / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.seed / rel).write_text(text)
+        self.push_seed('first files')
+
+    def push_seed(self, message):
+        testenv.sh(self.seed, 'git', 'add', '-A')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '-m', message)
+        testenv.sh(self.seed, 'git', 'push', '-q', 'origin', 'HEAD:main')
+
+    def on_the_remote(self):
+        return testenv.sh(self.remote, 'git', 'ls-tree', '-r', '-z', '--name-only', 'main').split('\0')
+
+    def stopped(self, *words):
+        for _ in range(2):
+            self.show()
+            self.says(('human', 'Yes, go ahead with the setup.'))
+            said = self.run_setup('build', status=1)
+            for word in (*words, 'Nothing was committed or shared'):
+                self.assertIn(word, said)
+            self.assertEqual('letter case' in said, 'letter case' in words, said)
+            self.assertFalse((self.ws / 'workspace.yaml').exists())
+            self.assertEqual(testenv.sh(self.remote, 'git', 'log', '--format=%s', 'main'), 'first files')
+
+    def finished(self):
+        self.assertIn('The workspace is shared at', self.built())
+        self.assertLessEqual(set(self.FILES), set(self.on_the_remote()))
+        for rel, text in self.FILES.items():
+            self.assertEqual(self.on_team_copy(rel), text.strip())
+
+    def test_what_stands_in_the_way_of_a_shared_file_stops_the_first_share_until_it_is_gone(self):
+        for name, put, away, words in (
+                ('a link', lambda: docs.symlink_to(out), lambda: docs.unlink(), 'docs is a link'),
+                ('a dead link', lambda: docs.symlink_to('../nowhere'), lambda: docs.unlink(), 'docs is a link'),
+                ('a file', lambda: docs.write_text('mine\n'), lambda: docs.unlink(), 'docs is no folder'),
+                ('a closed folder', lambda: docs.mkdir(mode=0o555), lambda: docs.chmod(0o755), 'docs takes no new file')):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                docs, out = self.ws / 'docs', Path(self.tmp.name) / 'outside'
+                out.mkdir()
+                (out / 'a.md').write_text('mine\n')
+                put()
+                self.stopped('docs/a.md', words)
+                self.assertEqual([f.name for f in out.iterdir()], ['a.md'])
+                away()
+                self.finished()
+
+    def test_a_folder_in_the_place_of_a_shared_file_stops_it(self):
+        (self.ws / 'README.md').mkdir()
+        self.stopped('README.md is a folder')
+        (self.ws / 'README.md').rmdir()
+        self.finished()
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'other systems hold any name')
+    def test_a_name_this_disk_cannot_hold_stops_it_on_each_try(self):
+        blob = testenv.sh(self.seed, 'git', 'rev-parse', 'HEAD:README.md').encode()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tcaf\xe9.txt\0')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '--amend', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
+        self.stopped('could not be written here', 'refuses that name', 'setup starts in a new folder')
+        testenv.sh(self.seed, 'git', 'rm', '-q', '--cached', '-r', '.')
+        testenv.sh(self.seed, 'git', 'add', '-A')
+        self.push_seed('renamed')
+        self.ws = Path(self.tmp.name) / 'new'
+        self.ws.mkdir()
+        self.finished()
+
+    def test_a_control_file_that_the_first_try_did_not_reach_is_named_before_it_is_taken_over(self):
+        (self.ws / 'docs').write_text('mine\n')
+        self.stopped('docs is no folder')
+        (self.ws / 'docs').unlink()
+        self.assertFalse((self.ws / 'slots/extra').exists())
+        self.assertIn('  - slots/extra: kept as it is', self.run_setup('show'))
+        self.finished()
+
+    def test_a_file_a_person_deleted_in_their_clone_comes_back_at_the_first_share_only(self):
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(self.ws))
+        (self.ws / 'zeta/b.md').unlink()
+        self.finished()
+        (self.ws / 'zeta/b.md').unlink()
+        self.assertIn('already holds a workspace', self.run_setup('build', status=1))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sync.main([str(self.ws)])
+        self.assertFalse((self.ws / 'zeta/b.md').exists())
+
+    def test_a_local_file_with_other_content_never_replaces_a_shared_one_without_a_word(self):
+        mine = self.ws / 'README.md'
+        for name, change in (('content', lambda: mine.write_text('mine\n')), ('right to run', lambda: (mine.write_text('shared\n'), mine.chmod(0o755))),
+                             ('a link', lambda: mine.symlink_to('setup-answers.yaml')), ('a clone', lambda: mine.write_text('edited\n'))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                mine = self.ws / 'README.md'
+                if name == 'a clone':
+                    testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.remote), str(self.ws))
+                    mine.unlink()
+                change()
+                before = setup.stamp(mine)
+                self.stopped('README.md', 'keep the shared', 'move their own')
+                self.assertEqual(setup.stamp(mine), before)
+                mine.rename(Path(self.tmp.name) / 'aside')
+                self.finished()
+
+    def test_a_local_file_like_the_shared_one_and_a_control_file_the_summary_named_do_not_stop_it(self):
+        (self.ws / 'README.md').write_text('shared\n')
+        (self.seed / 'AGENTS.md').write_text('the shared one\n')
+        self.push_seed('first files')
+        (self.ws / 'AGENTS.md').write_text('the local one\n')
+        self.finished()
+        self.assertEqual(self.on_team_copy('AGENTS.md'), 'the local one')
+
+    def cloned(self, *args):
+        self.tearDown()
+        self.setUp()
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', *args, str(self.remote), str(self.ws))
+
+    def test_what_a_person_staged_or_committed_in_their_clone_does_not_reach_the_shared_files_without_a_word(self):
+        self.cloned()
+        (self.ws / 'README.md').write_text('edited\n')
+        testenv.sh(self.ws, 'git', 'add', 'README.md')
+        self.stopped('README.md', 'this folder holds a different one')
+        self.assertIn('edited', testenv.sh(self.ws, 'git', 'diff', '--cached'))
+        (self.ws / 'README.md').unlink()
+        self.finished()
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md')
+        said = self.built()
+        self.assertIn('missing in this folder and are back: zeta/b.md', said)
+        self.assertNotIn('README.md', said)
+        self.assertEqual(self.on_team_copy('zeta/b.md'), 'd')
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'rm', '-q', 'zeta/b.md', 'slots/extra')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'mine')
+        self.stopped('zeta/b.md', 'slots/extra', 'a commit made in this folder', 'share that commit themselves first')
+        self.assertNotIn('keep the shared one', self.run_setup('build', status=1))
+
+    def test_a_sparse_clone_stops_in_plain_words(self):
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'sparse-checkout', 'set', 'docs')
+        for verb in ('show', 'build'):
+            said = self.run_setup(verb, status=1)
+            self.assertIn('holds only a part of the shared files', said)
+            self.assertIn('git sparse-checkout disable', said)
+        testenv.sh(self.ws, 'git', 'sparse-checkout', 'disable')
+        self.finished()
+
+    def test_an_address_that_git_rewrites_and_a_second_remote_are_not_another_address(self):
+        self.cloned()
+        testenv.sh(self.ws, 'git', 'config', f'url.{self.remote.parent}/.insteadOf', 'team:')
+        testenv.sh(self.ws, 'git', 'remote', 'set-url', 'origin', f'team:{self.remote.name}')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'backup', '/nowhere/backup.git')
+        self.put_answers(self.answers.read_text().replace(str(self.remote), f'team:{self.remote.name}'))
+        self.finished()
+
+    def test_without_an_origin_any_other_remote_stops_setup_and_nothing_reaches_the_given_address(self):
+        self.cloned('-o', 'backup')
+        other = Path(self.tmp.name) / 'other.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'upstream', str(other))
+        first = self.answers.read_text()
+        self.put_answers(first.replace(str(self.remote), str(other)))
+        for verb in ('show', 'build'):
+            said = self.run_setup(verb, status=1)
+            for words in ('already tied to another shared repository', str(self.remote), 'new folder', 'takes the other remote out'):
+                self.assertIn(words, said)
+        self.assertFalse(setup.share(self.ws, {'branch': 'main', 'remote': str(other)})[0])
+        self.assertEqual(testenv.sh(other, 'git', 'for-each-ref'), '')
+        self.put_answers(first)
+        self.assertIn('takes the other remote out', self.run_setup('show', status=1))
+        self.assertEqual(testenv.sh(self.remote, 'git', 'log', '--format=%s', 'main'), 'first files')
+        testenv.sh(self.ws, 'git', 'remote', 'remove', 'upstream')
+        self.finished()
+
+    def test_a_shared_file_that_git_would_store_in_another_form_stops_it(self):
+        (self.ws / '.gitattributes').write_text('*.md ident\n')
+        (self.seed / 'README.md').write_text('$Id: by hand $\n')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '-a', '--amend', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
+        self.stopped('README.md', '.gitattributes')
+
+    def test_the_answers_file_goes_and_a_shared_one_stays(self):
+        shutil.copy(self.answers, self.ws / 'setup-answers.yaml')
+        self.finished()
+        self.assertFalse((self.ws / 'setup-answers.yaml').exists())
+        self.tearDown()
+        self.setUp()
+        shutil.copy(self.answers, self.seed / 'setup-answers.yaml')
+        self.push_seed('answers')
+        self.finished()
+        self.assertIn('setup-answers.yaml', self.on_the_remote())
+
+    def test_a_folder_that_took_files_from_one_address_is_never_shared_to_another(self):
+        other = Path(self.tmp.name) / 'other.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        first = self.answers.read_text()
+
+        def refused_for_the_other():
+            self.put_answers(first.replace(str(self.remote), str(other)))
+            for verb in ('show', 'build'):
+                said = self.run_setup(verb, status=1)
+                self.assertIn('already tied to another shared repository', said)
+                self.assertIn('new folder', said)
+            self.assertEqual(testenv.sh(other, 'git', 'for-each-ref'), '')
+            self.put_answers(first)
+        (self.ws / 'docs').write_text('mine\n')
+        self.stopped('docs is no folder')
+        (self.ws / 'docs').unlink()
+        refused_for_the_other()
+        self.finished()
+        for step in ('fetch', 'reset', 'checkout-index'):
+            with self.subTest(step):
+                self.tearDown()
+                self.setUp()
+                testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+                first = self.answers.read_text()
+                self.show()
+                self.says(('human', 'Yes, go ahead with the setup.'))
+                real = subprocess.run
+
+                def crash(args, **kw):
+                    if step in args and str(self.ws.resolve()) in args:
+                        raise KeyboardInterrupt
+                    return real(args, **kw)
+                with mock.patch.object(setup.subprocess, 'run', side_effect=crash), self.assertRaises(KeyboardInterrupt):
+                    self.run_setup('build')
+                refused_for_the_other()
+                self.finished()
+        self.cloned('-o', 'upstream')
+        first = self.answers.read_text()
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '-b', 'main', str(other))
+        refused_for_the_other()
+        ok, said = setup.share(self.ws, {'branch': 'main', 'remote': str(other)})
+        self.assertFalse(ok)
+        self.assertIn('already tied to another shared repository', said)
+
+    def test_two_shared_names_that_differ_only_in_case_stop_it_where_the_disk_holds_one(self):
+        blob = testenv.sh(self.seed, 'git', 'rev-parse', 'HEAD:docs/a.md').encode()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=self.seed, check=True, input=b'100644 ' + blob + b'\tReadme.md\0')
+        testenv.sh(self.seed, 'git', 'commit', '-q', '--amend', '-m', 'first files')
+        testenv.sh(self.seed, 'git', 'push', '-q', '-f', 'origin', 'HEAD:main')
+        if os.path.exists(str(self.ws).swapcase()):
+            self.stopped('Readme.md', 'letter case', 'setup starts in a new folder')
+        else:
+            self.finished()
+        self.assertEqual((self.on_team_copy('README.md'), self.on_team_copy('Readme.md')), ('shared', 'b'))
+
+    def test_a_shared_repository_that_moved_on_between_two_tries_loses_nothing_and_setup_says_so(self):
+        (self.ws / 'docs').write_text('mine\n')
+        self.stopped('docs is no folder')
+        (self.ws / 'docs').unlink()
+        (self.seed / 'README.md').write_text('newer\n')
+        self.push_seed('newer')
+        said = self.built()
+        for words in ('is not shared yet', 'changed since setup took its copy', 'sync the workspace'):
+            self.assertIn(words, said)
+        self.assertNotIn('the repository exists and is empty', said)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sync.main([str(self.ws)]), 0)
+        self.assertEqual(self.on_team_copy('README.md'), 'newer')
+        self.assertIn('Harbour Books', self.on_team_copy('workspace.yaml'))
+        self.assertLessEqual(set(self.FILES), set(self.on_the_remote()))
 
 
 class NoNameOnTheMachine(Case):
