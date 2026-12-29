@@ -92,5 +92,13 @@ class TheShippedGate(Case):
         self.assertEqual([w for w in fails + warns if GATE in w], [])
 
 
+class LinesToCopy(unittest.TestCase):
+    def test_the_rules_print_both_lines_as_setup_writes_them(self):
+        rules = (Path(setup.CORE) / 'protocols/gates.md').read_text()
+        for key in ('gated_commands', 'backstops'):
+            with self.subTest(key):
+                self.assertIn(f'\n    {key}:\n      {GATE}: {setup.SHIPPED[key][GATE]}\n', rules)
+
+
 if __name__ == '__main__':
     unittest.main()

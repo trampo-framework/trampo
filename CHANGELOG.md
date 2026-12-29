@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
 ### Added
 
 - A yes may be typed in another window (new, issue #398), off until the workspace says `window_yes: on` in `workspace.yaml`. A refused gated command, merge or owner
@@ -17,9 +19,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   pasting commands of `tmux` and `screen`, and of keystrokes through `osascript`. The runtime records such a line like one a person typed, so it could count as that
   person's yes. Reading and listing windows go on. `core/protocols/gates.md`, "What is gated", names the limits: a script or a
   less plain form passes. After a yes the command opens only when it names the session's subject, so a team whose sessions drive their own
-  panes with `tmux` takes the entry out or narrows it, on an approver's yes. **Upgrade:** a workspace that exists doesn't get it by itself. A person adds the entry `type into another window`
-  under `gated_commands:` and under `backstops:` in `workspace.yaml`, with the words `SHIPPED` in `core/scripts/setup.py` holds, and an
-  approver approves that change.
+  panes with `tmux` takes the entry out or narrows it, on an approver's yes. With `window_yes: on` its own refusal
+  is answered only in the session that asks, as long as the gate keeps this name. **Upgrade:** a workspace that exists gets it by a person's edit: `gates.md` prints the two
+  lines for `workspace.yaml`, and an approver approves them.
 
 ### Fixed
 

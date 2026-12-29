@@ -17,7 +17,7 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   `paste-buffer` or `pasteb`, `screen` with `-X stuff` or `-X paste`, and `osascript` with `keystroke` or `key code` on its own command,
   with a path, a plain `env` or `sudo` or a variable in front. Listing and reading windows, a commit message and a search that name
   these commands pass; an `osascript` notification whose text says "keystroke" before another word is refused. A team whose terminal manager can type
-  into a window adds a gate with that command's own words. After an approver's yes the command opens only when it names the session's
+  into a window adds that command's own words to this entry, as one more alternative. After an approver's yes the command opens only when it names the session's
   subject, like every gated command, so a team whose sessions drive their own panes with `tmux` takes the entry out or narrows it, on an
   approver's yes. What can pass, by kind, and there is more than is named here:
   - the same command behind another program or with options before it, inside a function, a loop or a condition, or handed over through
@@ -25,7 +25,12 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   - A command that the person starts with `!` hasn't been tried.
   - Afterwards nothing can tell the line from a typed one, so the gate has no backstop in the record, and its entry under `backstops:`
     says so. The health check takes that entry as an answer and gives no warning.
-  - A workspace made before this has the gate only once a person adds both entries.
+  - A workspace made before this has the gate only once a person adds both entries. Each is one line, as it stands here:
+
+    gated_commands:
+      type into another window: ^((env|sudo)\s+)?(\w+=\S*\s+)*([\w.~/-]*/)?(tmux(\s+-[LSf]\s*\S+)*\s+(send-keys|send|paste-buffer|pasteb)(?!\S)|screen\s(.*\s)?-X\s+(stuff|paste)(?!\S)|osascript\s[\s\S]*\b(keystroke\s+\S|key code\s+\d))
+    backstops:
+      type into another window: none in the record itself, where such a line looks like one a person typed
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything under
   `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`,
@@ -281,7 +286,7 @@ session's conversation is read. The code is `scripts/window.py`.
 
 **What it covers.** The team's gated commands, a merge and the owner's validation. A control file, a proposal, an adopted commit, the team copy, a close without QA,
 a write outside the workspace and setup's founding yes need a yes typed in the session itself, as before. So does the gate `type into another window`, since a line from
-another window is what such a command could type.
+another window is what such a command could type. Only a gate of exactly this name is treated so: a gate of its own for a terminal manager's command would print a line for other windows.
 
 **The line.** The refusal ends with one line of its own, such as "Yes, go ahead with refund-letter: send to client. Asked by session b2b2b2b2, code 1a2b3c4d". It names
 the subject, the gate and the session in words, for a merge or a validation of a review request the commit too, and a random code stands last. The hook keeps the ask in `open-asks/` in the

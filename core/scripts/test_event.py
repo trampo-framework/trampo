@@ -992,6 +992,16 @@ class CardClose(Case):
             (at / '.cc-writes/a').mkdir(parents=True)
             (at / '.cc-writes/a/x').write_text('')
 
+        def endless(at):
+            at.mkdir()
+            fd = os.open(at, os.O_RDONLY)
+            for _ in range(60):
+                os.mkdir('a', dir_fd=fd)
+                below = os.open('a', os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = below
+            os.close(fd)
+
         def linked(at):
             at.mkdir()
             (at / 'a').symlink_to(empty)
@@ -1003,7 +1013,7 @@ class CardClose(Case):
         def closed(at):
             (at / 'a').mkdir(parents=True)
             (at / 'a').chmod(0)
-        for n, make in enumerate((file, deep, linked, pipe, closed, lambda at: at.symlink_to(empty), lambda at: at.write_text(''))):
+        for n, make in enumerate((file, deep, linked, pipe, closed, endless, lambda at: at.symlink_to(empty), lambda at: at.write_text(''))):
             make(folder / '.claude')
             with self.subTest(n):
                 told = {name: (text, why) for name, text, why in event.staged(self.ws, 'item-12')}

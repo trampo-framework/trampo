@@ -892,13 +892,13 @@ def staged_file(dfd, name):
         os.close(fd)
 
 
-def no_file_in(parent, name):
+def no_file_in(parent, name, levels=20):
     try:
         dfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     except OSError:
         return False
     try:
-        return all(no_file_in(dfd, n) for n in os.listdir(dfd))
+        return levels > 0 and all(no_file_in(dfd, n, levels - 1) for n in os.listdir(dfd))
     finally:
         os.close(dfd)
 

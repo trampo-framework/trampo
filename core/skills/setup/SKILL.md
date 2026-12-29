@@ -83,7 +83,7 @@ for an approver"). Write down the person's words.
    for its backstop.
    Setup itself adds `type into another window`, with its backstop entry, and the summary shows it: say in one line that a line
    typed by a program looks like a person's in the record. Ask whether the team uses a terminal manager that can type into a
-   window; if so, write a gate over that command's own words. After a yes the command opens only when it names the session's
+   window; if so, add that command's own words to this entry, as one more alternative. After a yes the command opens only when it names the session's
    subject, so a team whose sessions drive their own panes with `tmux` takes the entry out or narrows it, on an approver's yes.
 7. **A backstop for each gated action.** Say plainly: the hook is a check against a confused assistant and an
    ordinary rewording gets past it. For each gate ask what stops the action outside the hook (a credential the

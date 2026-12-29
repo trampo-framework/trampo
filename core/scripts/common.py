@@ -24,7 +24,6 @@ SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'TRAMPO_SESSION_ID')
 IDENTITY_HINT = ('nobody is declared on this machine: on storage: git a person sets `git config user.name`; on storage: '
                  'files a person puts their name on the first line of ~/.config/trampo/user. Never the assistant')
 # The one list: the seeded verification method names each, and any check that accepts a proof reads it from here.
-TYPING = 'type into another window'
 PROOF_SHAPES = ('test first', 'reproduction', 'measured query', 'cited source', 'second reader')
 
 
@@ -53,6 +52,7 @@ def machine_zone():
     return at[1] if at and known_zone(at[1]) else ''
 
 
+TYPING = 'type into another window'
 NOTHING_YET = (None, '', [], '{}', 'null', '~')
 # the lists under run: that hold a worker back: an item lost from one leaves it less guarded than the team believes
 GUARD_LISTS = ('credential_dirs', 'credential_env', 'denied_env', 'forbidden_domains', 'outward_tools', 'probe_must_fail', 'probe_must_pass')
