@@ -198,6 +198,13 @@ class Messages(Case):
 
 
 class Stopped(Case):
+    def test_a_stop_while_the_container_is_being_started_removes_it_too(self):
+        for stop in (KeyboardInterrupt, SystemExit(143)):
+            with self.subTest(stop), mock.patch.object(linux.subprocess, 'Popen', side_effect=stop), mock.patch.object(linux.subprocess, 'run') as ran:
+                with mock.patch.object(linux.signal, 'signal'), self.assertRaises((KeyboardInterrupt, SystemExit)):
+                    linux.container('trampo-suite-made-up', ['docker', 'run'], b'')
+                self.assertEqual([call.args[0] for call in ran.call_args_list], [['docker', 'rm', '-f', 'trampo-suite-made-up']])
+
     def test_a_stop_removes_the_container_and_is_no_success(self):
         (self.root / 'scripts/linux.py').write_bytes((SCRIPTS / 'linux.py').read_bytes())
         (self.root / 'scripts/test.py').write_bytes((SCRIPTS / 'test.py').read_bytes())
