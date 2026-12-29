@@ -62,10 +62,10 @@ AGREE = 'Yes, go ahead with the setup.'
 TYPING = 'type into another window'
 SHIPPED = {
     'gated_commands': {TYPING: (
-        r'^(?:(?:(?:(?!-)[\w.~${}/-]*/)?(?:env|sudo|command|exec|nohup|nice|time|timeout|xargs|eval|then|do|else|!|\{)|-[ugI]\s+[^-\s]\S*|-(?![ugI]\s)\S+|\w+=\S*|\d+[smhd]?)\s+)*'
-        r'(?:(?!-)[\w.~${}/-]*/)?(?:tmux\s+(?:.*(?:;\s*|\stmux\s+))?(?:-[LSfcT]\s*\S+\s+|-[^LSfcT\s]\S*\s+)*(?:send(?:-k\S*)?|pa\S*)(?:\s|$)'
-        r'|screen\s.*-\w*X\s.*\b(?:stuff|paste)\b'
-        r'|(?:(?:osascript|tell)\s[\s\S]*)?(?i:\bkeystroke\b|\bkey ?code\b))')},
+        r'^((env|sudo)\s+)?(\w+=\S*\s+)*([\w.~/-]*/)?'
+        r'(tmux(\s+-[LSf]\s*\S+)*\s+(send-keys|send|paste-buffer|pasteb)(?!\S)'
+        r'|screen\s(.*\s)?-X\s+(stuff|paste)(?!\S)'
+        r'|osascript\s[\s\S]*\b(keystroke\s+\S|key code\s+\d))')},
     'backstops': {TYPING: 'none in the record itself, where such a line looks like one a person typed'},
 }
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer

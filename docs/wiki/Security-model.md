@@ -79,8 +79,8 @@ still writes afterwards needs the words "validate" or "without QA" for those two
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the
   words of a shell command. A matching command waits for a yes.
 - **A command that types into another window.** A line that a program types into another session's window looks like a person's in the
-  record. Setup gives a new workspace a gate on the common commands that do it. A script that holds such a command passes, and
-  afterwards nothing tells the two apart; `core/protocols/gates.md`, "What is gated", lists the limits.
+  record. Setup gives a new workspace a gate on the plain forms of the common commands that do it. Other forms and a script pass, and
+  afterwards nothing tells the two apart; `core/protocols/gates.md`, "What is gated", names the limits.
 - **Control files.** `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` at the top of the workspace, `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything
   under `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`,
