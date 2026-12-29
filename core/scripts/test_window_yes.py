@@ -30,8 +30,7 @@ SEND, DEPLOY = './deliver.sh sessions/refund-letter/reply.txt', './deploy.sh ses
 MERGE = 'python3 slot.py . code-host merge shop#12'
 HEAD, MOVED = '0123456789abcdef' * 2, 'fedcba9876543210' * 2
 LINE = re.compile(r'(?m)^[ \t]*(Yes, .* code [0-9a-f]{8})[ \t]*$')
-A, B, C = 'a1a1a1a1-0000-4000-8000-000000000001', 'b2b2b2b2-0000-4000-8000-000000000002', 'c3c3c3c3-0000-4000-8000-000000000003'
-NEW = 'd4d4d4d4-0000-4000-8000-000000000004'
+A, B, C, NEW = (f'{sign * 4}-0000-4000-8000-{n:012}' for n, sign in enumerate(('a1', 'b2', 'c3', 'd4'), 1))
 HUMAN = {'origin': {'kind': 'human'}, 'turnOrigin': 'human', 'promptSource': 'typed'}
 PROGRAM = str(HERE / 'hooks.py')
 
