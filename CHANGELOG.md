@@ -23,6 +23,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   a slot that was there "not connected yet". `build` refuses while there is one the summary didn't name or that changed since, and setup no longer writes through a
   symbolic link. **Upgrade:** nothing for a workspace that is built. If its folder held files before setup, a person looks once through
   `slots/`, `agents/`, `memory/shared/grants.md` and `.claude/`.
+- The first share no longer removes files from a shared repository that already held some. When one of them couldn't be put into the folder, for
+  example because a link or a file stood where a folder belongs, setup committed it and all after it as deleted and said that the workspace is shared.
+  Now it stops before the commit and names what stands in the way. **Upgrade:** nothing. If a workspace was first shared into a repository with files in
+  it, `git show --stat --diff-filter=D <the "Set up the workspace" commit>` lists what was removed, and git's history still holds it.
 - An empty `core.hooksPath`, or one that names another folder, no longer switches the push check off without a word: after the install, at the
   session start and in the health check, Trampo says which pre-push hook git runs when it isn't its own, and what a person does. Nothing is
   repaired by itself. **Upgrade:** nothing to do, unless the health check says so.

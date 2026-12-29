@@ -131,7 +131,9 @@ a workspace the command refuses, and everything below applies.
 The founding yes covers the control files that were there before, in the folder or in the shared repository, so the summary names
 each one and says whether setup keeps it or writes it anew (new). `build` refuses while there is one the summary didn't name, and
 one whose content, right to run or link target changed since. A link to a folder of control files is named with its target, and what the
-target holds can still change. Where a path setup would write is or passes through a symbolic
+target holds can still change. When a file of the shared repository can't be put into the folder, `build` stops before it writes, commits or
+shares, and names what stands in the way (new): the first commit would hold that file as removed. A file of the folder still stays when the
+shared repository holds another one of its name, so the first commit replaces the shared one. Where a path setup would write is or passes through a symbolic
 link, `show` and `build` refuse before they write (new). A link that setup leaves alone is named with its target. A free-form write to a control file waits for an
 approver in every state, this one included.
 

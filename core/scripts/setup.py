@@ -83,8 +83,8 @@ class Refused(Exception):
 
 def git(ws, *args, timeout=60):
     try:
-        r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), *args], capture_output=True, text=True, errors='replace',
+                           timeout=timeout, stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
     except (OSError, subprocess.SubprocessError):
         return False, ''
     return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
@@ -320,11 +320,11 @@ def control_files(ws):
     return {rel: stamp(ws / rel) for rel in found}
 
 
-def control_tree(repo):
+def control_tree(repo, commit='HEAD'):
     def ask(*args):
         return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, timeout=60).stdout
     found = {}
-    for line in filter(None, ask('ls-tree', '-r', '-z', 'FETCH_HEAD').split(b'\0')):
+    for line in filter(None, ask('ls-tree', '-r', '-z', commit).split(b'\0')):
         (mode, _, name), rel = line.split(b'\t', 1)[0].split(), os.fsdecode(line.split(b'\t', 1)[1])
         if approval.is_control(rel) or rel.casefold() in CONTROL_PARENTS:
             found[rel] = LINK + os.fsdecode(ask('cat-file', 'blob', name.decode())) if mode == b'120000' else f'{mode.decode()} {name.decode()}'
@@ -333,7 +333,8 @@ def control_tree(repo):
 
 def named_files(ws, a):
     # a file of the folder stays when the shared repository holds one of its name
-    return {**({} if (Path(ws) / '.git').exists() else a.get('arriving', {})), **control_files(ws)}
+    shared = {} if not a.get('remote') else control_tree(ws) if (Path(ws) / '.git').exists() else a.get('arriving', {})
+    return {**shared, **control_files(ws)}
 
 
 def found_lines(ws, a):
@@ -357,6 +358,34 @@ def refuse_unnamed(now, named):
                       'file came or changed after the summary was shown. Run `show`, read the whole summary out to the person, and wait for their answer')
 
 
+def in_the_way(ws, rel):
+    for part in (*reversed(Path(rel).parents[:-1]), Path(rel)):
+        here, name = ws / part, shown(part, 200)
+        if here.is_symlink():
+            return f'{name} is a link'
+        if part != Path(rel) and os.path.lexists(here) and not here.is_dir():
+            return f'{name} is no folder'
+        if here.is_dir() and part == Path(rel):
+            return f'{name} is a folder'
+        if here.is_dir() and not os.access(here, os.W_OK | os.X_OK):
+            return f'{name} takes no new file'
+    return 'its name or its content could not be written here'
+
+
+def take_shared_files(ws):
+    # never over a file that is there; what is still missing afterwards would be committed as removed
+    said = git(ws, 'checkout-index', '-a')[1]
+    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(ws), 'diff', '--no-ext-diff', '--no-renames', '--diff-filter=D', '--name-only', '-z'],
+                       capture_output=True, timeout=60)
+    lost = [os.fsdecode(f) for f in r.stdout.split(b'\0') if f]
+    if lost or r.returncode:
+        raise Refused((f"{len(lost)} of the shared repository's files could not be put into this folder. The first is {shown(lost[0], 200)}: {in_the_way(ws, lost[0])}"
+                       if lost else "git could not say whether the shared repository's files are all in this folder")
+                      + f". Nothing was committed or shared. A person moves what stands in the way out of this folder. Then show the summary again and wait "
+                      'for their answer. When the name is what this disk refuses, they rename the file in the shared repository and setup starts in a new folder. '
+                      f'What git said: {shown(said, 300)}')
+
+
 def remote_state(ws, a):
     probe = ws if Path(ws).is_dir() else Path.cwd()
     ok, refs = git(probe, 'ls-remote', str(a['remote']), f"refs/heads/{a['branch']}")
@@ -374,7 +403,7 @@ def remote_state(ws, a):
             return 'unreachable'
         if git(tmp, 'cat-file', '-e', 'FETCH_HEAD:workspace.yaml')[0]:
             return 'workspace'
-        a['arriving'] = control_tree(tmp)
+        a['arriving'] = control_tree(tmp, 'FETCH_HEAD')
         return 'branch'
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -613,9 +642,10 @@ def build(ws, a, sitting):
             # the shared repository was made with a first file in it: build on that commit, keeping its files
             git(ws, 'fetch', '-q', str(a['remote']), a['branch'])
             git(ws, 'reset', '-q', 'FETCH_HEAD')
-            git(ws, 'checkout-index', '-a')
-            refuse_unnamed({**control_tree(ws), **before}, named)
-            refuse_links(ws, a)
+    if a['storage'] == 'git' and a.get('remote'):
+        take_shared_files(ws)
+        refuse_unnamed({**control_tree(ws), **before}, named)
+        refuse_links(ws, a)
     if a['storage'] == 'git' and not git_name(ws):
         git(ws, 'config', '--local', 'user.name', me)
     write_control_files(ws, a)
