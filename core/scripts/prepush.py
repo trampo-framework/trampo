@@ -738,17 +738,15 @@ def guarded(ws):
     return {hooks_dir(ws), resolved if resolved.is_absolute() else Path(ws) / resolved} | {f for f in (recorded(ws),) if f}
 
 
-def main_folder(ws):
+def main_folder(ws, shared):
     # a linked worktree can be removed, and a check that names it would then refuse every push
-    dot = Path(ws) / '.git'
-    if dot.is_dir():
+    if (Path(ws) / '.git').is_dir():
         return Path(ws)
-    shared = common_git_dir(ws)
     return Path(ws) if same_folder(git(ws, 'rev-parse', '--absolute-git-dir').strip(), shared) else shared.parent
 
 
-def in_place(ws):
-    hook = hooks_dir(ws) / 'pre-push'
+def in_place(home):
+    hook = home / 'pre-push'
     return os.access(hook, os.X_OK) and MARK in head_of(hook)
 
 
@@ -760,12 +758,13 @@ def git_runs(ws):
 
 def not_first(ws):
     try:
-        first, home, main = git_runs(ws), hooks_dir(ws), main_folder(ws)
-        if not first:
+        first, home = git_runs(ws), hooks_dir(ws)
+        if not first or same_folder(first.parent, home) and in_place(home):
             return []
+        main = main_folder(ws, home.parent)
         runs = first.is_file() and os.access(first, os.X_OK)
         next_start_puts_it_in = not os.path.lexists(first) and (main == Path(ws) or (main / 'workspace.yaml').is_file())
-        if same_folder(first.parent, home) and (in_place(ws) or next_start_puts_it_in):
+        if same_folder(first.parent, home) and next_start_puts_it_in:
             return []
     except Exception:
         return []

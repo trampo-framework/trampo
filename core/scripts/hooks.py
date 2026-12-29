@@ -2812,8 +2812,8 @@ def install_checks(ws, cwd, data, said, left, seconds, when='session start'):
     for w in linked:
         try:
             import prepush
-            main = prepush.main_folder(w)
-            if (main / 'workspace.yaml').is_file() and not prepush.in_place(w):
+            home = prepush.hooks_dir(w)
+            if not prepush.in_place(home) and ((main := prepush.main_folder(w, home.parent)) / 'workspace.yaml').is_file():
                 said.extend(install_hooks(main, [], data, when))
             said.extend(line for note in prepush.not_first(w) if (line := f'Trampo: {note}. Tell the person.') not in said)
         except Exception as e:
