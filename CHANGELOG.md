@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-29
+
 ### Fixed
 
 - With `window_yes: on`, one old session of another runtime kept the answer from another window closed for good, since its conversation file is named
