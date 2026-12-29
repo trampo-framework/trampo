@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A refused act's one open ask, and the line that answers it from another window of the same workspace."""
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -21,9 +22,6 @@ MOST_FILES, MOST_ROW, PIECE, LOOK_SECONDS = 16 * 2 ** 20, 32 * 2 ** 20, 4 * 2 **
 TYPED = ('typed', 'queued')
 ONE = r'yes, (?:(?!asked by session).)+\. asked by session [\w-]{1,8}, code [0-9a-f]{8}(?![\w-])'
 WHOLE = re.compile(rf'{ONE}\.?(?: {ONE}\.?)*')
-# its words, or a code whole or damaged: a word of 8 such signs, or of 6 to 10 with a digit and a letter among them
-LOOKS = re.compile(r'\basked by session\b|\bcode\W{1,3}(?=\w*\d)[0-9a-f]\w*'
-                   r'|(?<![\w-])(?:[0-9a-f]{8}|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{6,10})(?![\w-])')
 TAKEN_BACK = re.compile(rf'\b(?:{approval.TAKE}|scratch|undo|forget|ignore|(?:take|took) (?:it|that|this) back)\b', re.I)
 # the call as the runtime gave it, since the gate reads one call in several forms
 CALL = {}
@@ -31,8 +29,8 @@ SAID = ('\nOr an approver types the line below in any window of this workspace o
         'call once. If that opens nothing, they type a yes in the window that asks.\n')
 IN_SESSION = 'For such a call an approver types a yes in the session that asks'
 FOREIGN = 'it points to a message typed in another session, and no hook wrote down that it answers this one'
-NOT_ALONE = ('A yes here holds a word with the form of a code, or the words of a printed line, and is not the line of this ask alone, so it opens nothing. '
-             'Type the line below, or the yes without that word.')
+NOT_ALONE = ('A yes here holds the words of a printed line or the code of another ask, and is not the line of this ask alone, so it opens nothing. '
+             'Type the line below, or a yes without them.')
 USED = 'that yes from another window opened its one call at this same moment, so this call asks again'
 
 
@@ -50,8 +48,14 @@ def lines_of(text):
     return re.findall(ONE, said) if WHOLE.fullmatch(said) else []
 
 
-def looks(text, key=''):
-    return bool(LOOKS.search(plain(text).replace(plain(key), ' ') if key else plain(text)))
+def codes():
+    return [f.name.rpartition('.')[2] for f in folder().glob('*.*')]
+
+
+def looks(text, known):
+    # only codes of open asks are looked for, since a date or a commit has the same form
+    said = plain(text)
+    return 'asked by session' in said or any(difflib.get_close_matches(word, known, 1, 0.85) for word in re.findall(r'\b\w{6,10}\b', said))
 
 
 def says_no(text):
@@ -59,13 +63,14 @@ def says_no(text):
     return not lines_of(text) and bool(approval.NO.search(said) or TAKEN_BACK.search(said))
 
 
-def screened(read, key, ask=None):
+def screened(read, ask=None):
     # the reader has judged every text by now, so this can take a yes away and never a no
     held, dropped = ask and ask.held(), False
+    others = [code for code in codes() if not held or code != held['code']]
     for t, v in read:
         if v != 'no' and held and ask.answers(t, held):
             t, v = ask.yes(t, held), 'yes'
-        elif v == 'yes' and looks(t['text'], key):
+        elif v == 'yes' and looks(t['text'], others):
             v, dropped = None, not lines_of(t['text'])
         dropped = dropped and not v
         if ask and says_no(t['text']):
@@ -315,7 +320,7 @@ class Ask:
                 else:
                     typed = t
                     yield {**self.yes(t, held), 'yes': True, 'who': me, 'via': 'typed'}
-            elif looks(t['text'], self.key) and not lines_of(t['text']) and (quoted or approval.names(plain(t['text']), plain(self.key))):
+            elif looks(t['text'], [held['code']] if held else []) and not lines_of(t['text']) and (quoted or approval.names(plain(t['text']), plain(self.key))):
                 self.notes.append(f'A message in session {session[:8]} looks like the line of this ask, but it is not that line alone and whole, so it opens nothing.')
 
     def unfit(self, session, t, f, me):

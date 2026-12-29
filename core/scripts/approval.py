@@ -592,7 +592,7 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     read = [(t, read_yes(ws, t['text'], key, (also if t['turn'] >= since else ()) or ((key,) if t['midturn'] else ()), action))
             for t in said_by_person(transcript)]
     if window.on(cfg):
-        read = list(window.screened(read, key, windows))
+        read = list(window.screened(read, windows))
     unnamed = [t for t, v in read if t['midturn'] and not t.get('code') and v == 'yes' and verdict(t['text'], key, (), action) != 'yes']
     read = [(t, v) for t, v in read if t not in unnamed]
     said = [{**t, 'yes': v == 'yes', 'who': me or 'the person here', 'via': 'typed'} for t, v in read if v]
