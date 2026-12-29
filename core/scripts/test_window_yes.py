@@ -921,10 +921,10 @@ class ReviewOne(Case):
         self.say(C, 'and the next one')
         real = window.typed_rows
 
-        def slow(f, until, rows):
+        def slow(f, until):
             if f.name.startswith(C):
                 raise OSError('there was no time to read it')
-            return real(f, until, rows)
+            return real(f, until)
         with mock.patch.object(window, 'typed_rows', slow):
             self.assertIn(f'Session {C[:8]} of this workspace could not be read to its end', self.closed())
         with mock.patch.object(window, 'LOOK_SECONDS', 0):
@@ -1010,6 +1010,132 @@ class ReviewOne(Case):
         for ledger, counts in ((rows, True), ([rows[0], {'ev': 'approve', 'sid': 'one', 'sitting': A}, *rows[2:]], False)):
             with mock.patch.object(common, 'whole_ledger', lambda ws, ledger=ledger: ledger):
                 self.assertEqual(release_gate.other_review(self.ws, 'W-1', 'shop#12', HEAD)[0], counts)
+
+
+class ReviewTwo(Case):
+    VALIDATE = 'python3 run.py validate shop#12'
+    YES = {SEND: 'Yes, go ahead with refund-letter: send to client', MERGE: f'Yes, merge shop#12 at {HEAD[:12]}', VALIDATE: f'Yes, validate shop#12 at {HEAD[:12]}'}
+    MORE = ('', ', 1a2b3c4d is the wrong version', ', see ticket 20261229', f' at {HEAD[:8]}', ', code 5 is wrong', ', a1b2c3d broke the build', f': {HEAD}',
+            ' as in "Yes, go ahead with refund-letter: send to client. Asked by session b2b2b2b2, code 1a2b3c4d"')
+
+    def switch(self, text):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(re.sub(r'window_yes: \w+', f'window_yes: {text}', f.read_text()))
+
+    def test_every_no_that_closes_without_the_setting_closes_with_it(self):
+        noes = {SEND: ('No, do not send refund-letter', "Stop, don't send refund-letter", 'Cancel refund-letter', 'Hold refund-letter'), MERGE: ('No, do not merge shop#12',),
+                self.VALIDATE: ('No, do not validate shop#12',)}
+        closed = 0
+        for cmd, firsts in noes.items():
+            for no in (first + more for first in firsts for more in self.MORE):
+                found = {}
+                for setting in ('off', 'on'):
+                    self.switch(setting)
+                    self.gate(B, cmd)
+                    self.say(B, self.YES[cmd])
+                    self.say(B, no)
+                    found[setting] = self.gate(B, cmd) is not None
+                closed += found['off']
+                self.assertGreaterEqual(found['on'], found['off'], (cmd, no))
+        self.assertGreater(closed, 40)
+
+    def test_a_no_with_a_code_closes_a_line_typed_in_another_window(self):
+        self.window(C, 'desk', kind='adhoc')
+        for sid in (A, B, C):
+            for no in ('No, do not run this: {line}', 'No, not code {code}', 'Stop {code}', 'No, do not send refund-letter, see ticket 20261229'):
+                line = self.line()
+                self.say(A, line)
+                self.say(sid, no.format(line=line, code=line[-8:]))
+                self.closed(note=(sid, no))
+                self.say(A, line)
+                self.opens()
+
+    def test_a_bare_no_in_the_asking_window_closes_a_line_typed_in_another(self):
+        line = self.line()
+        self.say(A, line)
+        self.say(B, 'No, not that')
+        self.closed()
+        self.say(A, line)
+        self.opens()
+
+    def test_a_yes_with_the_form_of_a_code_is_refused_with_the_way_out(self):
+        self.closed()
+        self.say(B, 'Yes, send refund-letter, see ticket 20261229')
+        self.assertIn('or the yes without that word', self.closed())
+        self.say(B, 'Yes, send refund-letter')
+        self.opens()
+
+    def test_windows_that_cannot_be_listed_or_found_open_nothing_and_say_so(self):
+        self.window(C, 'desk', kind='adhoc')
+        self.say(A, self.line())
+        pins = common.config_dir() / 'pinned'
+        locked = self.top / 'locked/x'
+        locked.mkdir(parents=True)
+        real = Path.iterdir
+
+        def shut(folder):
+            if folder == pins:
+                raise PermissionError(13, 'no permission')
+            return real(folder)
+        with mock.patch.object(Path, 'iterdir', shut):
+            self.assertIn('The list of the windows of this workspace could not be read', self.closed())
+        before = (pins / C).read_text()
+        for text in ('a\0b', f'a\0b/{C}.jsonl', '', 'nonsense', str(locked / f'{C}.jsonl')):
+            (pins / C).write_text(text)
+            if os.geteuid() or 'locked' not in text:
+                (self.top / 'locked').chmod(0)
+                try:
+                    self.assertIn(f'Session {C[:8]} of this workspace could not be read', self.closed(note=text))
+                finally:
+                    (self.top / 'locked').chmod(0o755)
+        (pins / C).write_text(before)
+        self.opens()
+
+    def test_a_large_window_is_read_and_one_with_an_endless_row_is_not(self):
+        line = self.line()
+        with open(self.file(A), 'ab') as f:
+            for _ in range(70):
+                f.write(json.dumps({'type': 'assistant', 'message': 'x' * 4 * 2 ** 20}).encode() + b'\n')
+        self.say(A, line)
+        self.opens()
+        self.say(A, self.line())
+        with open(self.file(A), 'ab') as f:
+            f.write(b'{"x": "' + b'x' * 40 * 2 ** 20)
+        self.assertIn('could not be read to its end', self.closed())
+
+    def test_a_window_not_used_since_the_ask_is_not_opened(self):
+        self.window(C, 'desk', kind='adhoc')
+        self.say(A, self.line())
+        read, real = [], window.typed_rows
+        with mock.patch.object(window, 'typed_rows', lambda f, until: read.append(f.name[:2]) or real(f, until)):
+            self.opens()
+        self.assertEqual(read, [A[:2]])
+
+    def test_a_message_typed_while_the_clock_was_set_back_ends_the_ask(self):
+        self.window(C, 'desk', kind='adhoc')
+        line = self.line()
+        now = time.time
+        with mock.patch.object(time, 'time', lambda: now() - 3600):
+            self.say(C, 'No, do not send refund-letter', at=now() - 3600)
+        os.utime(self.file(C), (now() - 3600,) * 2)
+        self.say(A, line)
+        self.closed()
+
+    def test_a_slot_call_with_a_variable_is_refused_with_the_way_out(self):
+        ReviewOne.slots(self)
+        cmd = 'F=c.md; python3 slot.py . tracker comment refund-letter $F'
+        self.say(A, self.line(cmd=cmd))
+        self.opens(cmd=cmd)
+
+        def run():
+            return subprocess.run([sys.executable, '-B', str(HERE / 'slot.py'), str(self.ws), 'tracker', 'comment', 'refund-letter', 'c.md'], capture_output=True,
+                                  text=True, timeout=30, env={**os.environ, 'CLAUDE_CODE_SESSION_ID': B, 'CLAUDECODE': '1'})
+        said = run().stderr
+        self.assertIn('types a yes in the session that asks', said)
+        self.assertNotIn('types it again', said)
+        self.say(B, 'Yes, go ahead with refund-letter: post to tracker')
+        self.opens(cmd=cmd)
+        self.assertEqual(run().returncode, 0)
 
 
 if __name__ == '__main__':
