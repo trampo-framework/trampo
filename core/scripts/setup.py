@@ -248,7 +248,6 @@ def who(ws, a):
 
 
 def tied_elsewhere(ws, remote):
-    # what a folder holds from one shared repository is never shared to another
     ok, origin = git(ws, 'config', 'remote.origin.url')
     others = git(ws, 'config', '--get-regexp', r'^remote\..*\.url$')[1].splitlines()
     for url in [origin] if ok else [line.partition(' ')[2] for line in others]:
