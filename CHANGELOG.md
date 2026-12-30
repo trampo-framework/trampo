@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
 ### Added
 
 - A blocker can hold only the merge of an item (new): a `block` record for `run.py write` takes `"holds": "merge"`. The item is then dispatched and built as
