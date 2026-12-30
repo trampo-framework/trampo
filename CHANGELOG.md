@@ -13,13 +13,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The card agent's tick writes its worker's rules itself (new, stricter than before). Until now the team's launch program named a settings file written by hand, so a worker could run with no
   deny rule and no fence around its file tools. The tick now makes the item's worktree, binds it and writes the same settings as `run.py dispatch`, and hands the launch program
   the finished line in `TRAMPO_START`, for a resume too. When any of it can't be done, it starts nothing and tells a person once of each reason; trouble with one item leaves the others going. A person can
-  give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
-  when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`, and the worker's prompt in `agents/worker-prompt.md`. Replace the
+  give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. First share the commits in worktrees your launch program made,
+  since Trampo doesn't know them and the item starts again in a new one. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
+  when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`. Listed there by address, it also needs the file
+  `areas` in your own config folder (`~/.config/trampo/areas`): one full path per line, the folders where your copies of the repositories lie. The worker's prompt goes in `agents/worker-prompt.md`. Replace the
   `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see
   that. On the machine and under the account that runs the timer, a person starts
-  the runtime once in the clone of the code repository and once in the workspace folder and accepts its question: without that trust the runtime refuses each start. A person is now told once of each reason why the launch program fails.
-  Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. Trampo doesn't know worktrees your program made: share their commits
-  first, since the item starts again in a new one. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
+  the runtime once in the clone of the code repository and once in the workspace folder and accepts its question: without that trust the runtime refuses each start. When the launch program starts no worker, a person is now told: once that a folder isn't trusted, and for any other failure once per item, with the items' names. What the program said stands only in `agent.py questions <name>`.
+  Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
   the first one running: end that one as the notice says. The tick deletes nothing in the clone: a folder or branch it has no record of stays, and holds its item until a person has looked and typed the lines of the notice, which rename it and remove nothing.
 
 ### Fixed

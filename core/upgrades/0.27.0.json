@@ -2,7 +2,12 @@
  {
   "kind": "person",
   "when": "agents",
-  "say": "Only if you use the card agent, which starts nothing until this and the steps below are done: add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>` when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`. An approver says yes to each file these steps change."
+  "say": "Only if you use the card agent and its launch program made worktrees: share their commits before the version changes. Trampo doesn't know those worktrees, so the item starts again in a new one."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent, which starts nothing until this and the steps below are done: add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>` when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`. Listed there by address, it also needs the file `areas` in your own config folder (`~/.config/trampo/areas`): one full path per line, the folders where your copies of the repositories lie. An approver says yes to each file these steps change."
  },
  {
   "kind": "person",
@@ -23,11 +28,6 @@
   "kind": "person",
   "when": "agents",
   "say": "Only if you use the card agent and your own settings file for its workers opened hosts: list them under `hosts:` in `agents/<name>.yaml` and under `run: allowed_domains` in `workspace.yaml`."
- },
- {
-  "kind": "person",
-  "when": "agents",
-  "say": "Only if you use the card agent and its launch program made worktrees: share their commits before the version changes. Trampo doesn't know those worktrees, so the item starts again in a new one."
  },
  {
   "kind": "copy",
