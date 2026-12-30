@@ -13,6 +13,8 @@ the subject and the sentences beside it, and the latest message with a verdict d
   approval.py check SUBJECT TEXT   how the gate reads TEXT as a typed answer about SUBJECT: yes, no or none, and the
                                    shortest yes. Run it on any approval line before asking a person to type it.
 """
+import contextlib
+import errno
 import functools
 import hashlib
 import json
@@ -1044,49 +1046,51 @@ def one_line(ws, labels):
     return line if all(read_yes(ws, line, k) == 'yes' for k in labels) else None
 
 
-def label_named(ws, name):
-    if not isinstance(name, str) or not name:
-        return None
-    path = os.path.normpath(own_paths_short(ws, name))
-    if path in CONTROL_DIRS:
-        return f'{path}/'
-    label = control_label(f'.claude/{path}' if path.startswith('skills/') else path) \
-        or next((k for k in map(control_label, CONTROL_FILES) if k.casefold() == path.casefold()), None)
-    return label and label + '/' * bool(name.endswith('/') and folder_of(label))
+def label_asked(ws, name):
+    import hooks
+    path = os.path.normpath(own_paths_short(ws, str(name)))
+    path = f'.claude/{path}' if path.startswith('skills/') else next((f for f in CONTROL_FILES if control_label(f).casefold() == path.casefold()), path)
+    if any(len(os.fsencode(part)) > 255 for part in path.split('/')):
+        raise OSError(errno.ENAMETOOLONG, 'File name too long')
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        os.lstat(Path(ws) / path)
+    # as the gate resolves a write, so that the line names the file the gate asks for
+    real = hooks.within(Path(ws) / path, ws)
+    label, asked = control_label(path), real and control_label(real.as_posix())
+    if label and real is None:
+        return label, f'{name} leads out of the workspace, to {os.path.realpath(Path(ws) / path)}, so no line can name it'
+    if asked != label:
+        return label, f'{name} is a link to {real}' + (f': name {asked}' if asked else ', which is no control file: leave it out of "files"')
+    if path in CONTROL_DIRS or label and folder_of(label) and str(name).endswith('/'):
+        label = f'{label or path}/'
+    if not label:
+        return label, f'{shown(name, 80)} is no control file of this workspace, so no yes to it is needed: leave it out of "files", or write its path from the top of the workspace'
+    return label, skill_problem(label) or storage_of(ws) != 'files' and folder_problem(ws, label)
 
 
-def files_problem(ws, files):
-    if not isinstance(files, list):
-        return '"files" is a list of the control files the ask is about'
+def ask_line(ws, files):
+    # what to print for the ask, or why these files get no line
+    labels = []
     for name in files:
-        label = label_named(ws, name)
-        if not label:
-            return f'{shown(name, 80)} is no control file of this workspace, so no yes to it is needed: leave it out of "files", or write its path from the top of the workspace'
-        if len(shortest_yes(label)) > LONGEST_LINE:
-            return f'{shown(label, 80)} is too long a name for a line a person types'
-        why = skill_problem(label) or storage_of(ws) != 'files' and folder_problem(ws, label)
+        try:
+            label, why = label_asked(ws, name)
+        except (OSError, ValueError) as e:
+            why = f'{shown(name, 80)} cannot be looked up on this disk ({getattr(e, "strerror", None) or type(e).__name__})'
         if why:
-            return shown(why, 600)
-    return None
-
-
-def ask_lines(ws, files):
-    labels = list(dict.fromkeys(label_named(ws, f) for f in files))
+            return None, shown(why, 600)
+        labels += [label] * (label not in labels)
+        if len(labels) > MOST_IN_A_LINE:
+            return None, '"files" lists more files than one line names: name at most ten, and ask for the rest once these are changed'
     if not labels:
-        return []
+        return None, None
     if storage_of(ws) == 'files':
-        return [f'On a shared folder {shown(", ".join(labels), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
-                'a yes that names that proposal']
-    groups = [labels[i:i + MOST_IN_A_LINE] for i in range(0, len(labels), MOST_IN_A_LINE)]
-    lines = [one_line(ws, g) for g in groups]
-    if not all(lines):
-        why = 'their names are too long' if any(len(shortest_yes(*g)) > LONGEST_LINE for g in groups) else 'the name of one reads as a refusal of the others'
-        said, lines = f'These files do not go in one line, since {why}. Ask for them one at a time, and make each change before the next line is typed:', map(shortest_yes, labels)
-    elif len(lines) > 1:
-        said = f'A line names at most {MOST_IN_A_LINE} files, so this ask ends with {len(lines)} lines. The approver types each as a message of its own, with no ! in front and no quotes:'
-    else:
-        said = 'End the ask with this line for the approver to type, alone, with no ! in front and no quotes:'
-    return ['\n'.join([said, *lines])]
+        return (f'On a shared folder {shown(", ".join(labels), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
+                'a yes that names that proposal'), None
+    line = one_line(ws, labels)
+    if line:
+        return f'End the ask with this line for the approver to type, alone, with no ! in front and no quotes:\n{line}', None
+    alone = ' and '.join(k for k in labels if not one_line(ws, ['workspace.yaml', k]))
+    return None, f'these files do not share a line: ask for {alone} alone, since such a name reads as a refusal of the others' if alone else 'these names are too long for one line: name fewer files'
 
 
 TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'

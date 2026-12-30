@@ -245,22 +245,17 @@ class TheLineForAnAsk(Case):
         self.assertEqual(said.rstrip().splitlines()[-1], 'Approved slots/code-host and grants.md')
         self.assertNotIn('slots/code-host', (self.ws / 'sessions/export/blockers.md').read_text())
 
-    def test_a_file_named_only_in_the_text_gives_no_line(self):
-        said = self.write(self.block(missing='a verb in slots/code-host', resume='grants.md is on main'))
-        self.assertEqual(said.strip(), 'wrote 1 records to sessions/export/')
+    def test_a_block_that_lists_no_file_or_asks_nobody_gives_no_line(self):
+        for record in (self.block(missing='a verb in slots/code-host'), self.block('slots/ask', ask=None, no_ask='asked already')):
+            self.assertEqual(self.write(record).strip(), 'wrote 1 records to sessions/export/')
 
-    def test_a_file_that_no_yes_opens_refuses_the_batch_before_a_record_is_written(self):
-        register = self.ws / 'sessions/export/blockers.md'
-        for name, why in (('notes/a.md', 'is no control file of this workspace'), ('slots/$name', 'no yes can name')):
-            said = self.write(self.block('slots/ask'), self.block('slots/ask', name), status=1)
-            self.assertIn('record 2 (block): ', said)
+    def test_files_that_get_no_one_line_refuse_the_batch_before_a_record_is_written(self):
+        for files, why in ((['notes/a.md'], 'is no control file of this workspace'), (['slots/' + 'a' * 300], 'cannot be looked up on this disk'), ([f'slots/s{n}' for n in range(10)], 'name at most ten'),
+                           (['agents/no-reply.yaml'], 'ask for agents/no-reply.yaml alone'), ('slots/ask', '"files" is a list')):
+            said = self.write(self.block('slots/ask'), self.block(files=files), status=1)
             self.assertIn(why, said)
             self.assertNotIn('Approved', said)
-            self.assertFalse(register.exists())
-
-    def test_a_failure_while_the_line_is_built_leaves_the_write_as_done(self):
-        with mock.patch.object(run.approval, 'ask_lines', side_effect=RuntimeError):
-            self.assertIn('wrote 1 records', self.write(self.block('slots/code-host')))
+            self.assertFalse((self.ws / 'sessions/export/blockers.md').exists())
 
 
 class RunMessages(Case):

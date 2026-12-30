@@ -10,7 +10,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - An ask for changes to control files gives the exact line to type, one line for all its files, such as `Approved slots/code-host and grants.md`.
   Until now an answer such as "yes for both" opened nothing, since it names no file, and the person had to type again. `run.py write` prints the line
-  for the control files a blocker's record lists under the new field `files`, the refusal of a command that changes several shows it, and the readiness skill ends the ask with it. What counts as
+  for the control files a blocker's record lists under the new field `files` (ten at most), the refusal of a command that changes several shows it, and the readiness skill ends the ask with it. What counts as
   a yes is unchanged. **Upgrade:** nothing.
 
 ## [0.22.2] - 2026-12-30

@@ -79,7 +79,8 @@ done, ask an approver for the yes or a standing grant now, so no worker stops ha
 **The line to type.** An ask that needs an approver's yes for control files ends with the exact line to type, from its first
 showing: one line that names every file of the ask, `Approved slots/code-host and grants.md`. A file in a control folder is
 named by its whole path, a skill as `skills/<name>`. In a run, list the files in the
-blocker's record, `"files": ["slots/code-host", "grants.md"]`, before you ask: `run.py write` then prints the line. A gate's refusal
+blocker's record, `"files": ["slots/code-host", "grants.md"]`, ten at most, before you ask: `run.py write` then prints the line, or
+refuses the batch and says which name to change or to ask for alone. A gate's refusal
 shows one too. Where neither did, write it in that form and run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/approval.py check <file> "<line>"` for each file: it must say yes. Show it alone on
 its line, with no "!" in front, no quotes and nothing after it. "Yes for both" names no file, so it opens nothing. Through the ask
 slot a reply covers one file: send one ask for each.

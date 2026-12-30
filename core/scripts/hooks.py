@@ -874,13 +874,15 @@ def written_controls(ws, cmd, cwd=None):
         return labels, f'git would take these control files off the disk together: {shown(", ".join(sorted({path for _, path in taken})), 600)}. A yes covers one, so a person runs this command'
     if len(labels) > 1 and labels not in instructions:
         by_script = any(script_names(ws, typed, labels - set(removed), False))
-        line = None if by_script or len(typed) > COPY_APART_LIMIT else guarded(ws, 'one_line', lambda: approval.one_line(ws, sorted(labels)))
+        asks = not by_script and len(typed) <= COPY_APART_LIMIT and common.storage_of(ws) != 'files'
+        line = guarded(ws, 'one_line', lambda: approval.one_line(ws, sorted(labels))) if asks else None
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
                         'own yes: one command for each' + (ONE_BY_SCRIPT if by_script else '')
-                        + (f'. One typed message can say yes to all of them: when you ask, show the line "{line}" by itself' if line else ''))
+                        + (f'. One typed message can say yes to all of them: when you ask, show the line "{line}" by itself' if line else ONE_AT_A_TIME if asks else ''))
     return labels, None
 
 
+ONE_AT_A_TIME = '. Ask for them one at a time, and make each change before the next line is typed'
 ONE_BY_SCRIPT = ('. An interpreter on this line could write any file the line names, so a file it only reads or compares counts too. '
                  'If it changes one of them, change that one with the file tool')
 ONLY_IN_TEXT = '\nOnly the text of a script on this line names it. If the script writes another file, no yes is needed: write that text with the file tool.'
@@ -946,7 +948,7 @@ def label_why(ws, data, cmd, rel, label):
                     f'{label}, and its commit carries "Approved-by: <approver> <reference>", checked at push. '
                     f'When you ask, show the line "{approval.shortest_yes(label)}" by itself: an explanation on that line with a refusal '
                     f'or condition word in it reads as a no (`approval.py check` tells you how a line reads). '
-                    'An ask for more control files gets one line that names each of them, with a comma or "and" between.'
+                    'An ask for more control files gets one line that names each of them, ten at most, with a comma or "and" between.'
                     f'\n{why}'
                     + (f'\n{note}' if (note := common.branch_note(ws)) else ''))
 

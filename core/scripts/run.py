@@ -66,8 +66,9 @@ checks and is then left out, with a line that says so; one that parks a parked i
 clock stamps every line.
 
 When the ask of a block is for a change to control files, add "files": ["slots/code-host", "grants.md"] to the record:
-write then prints the exact line an approver types, one for all the files of the batch. A name there that is no control
-file of this workspace, or that no yes can name, refuses the batch. The field is not kept in the register.
+write then prints the exact line an approver types, one for all the files of the batch, ten at most. A batch whose
+files get no one line is refused, with the reason: a name that is no control file of this workspace, that is a link, that
+no yes can name, or that has to be asked for alone. The field is not kept in the register.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -651,9 +652,6 @@ def apply(run, batch, skipped=None, looked=None, host_merged=()):
             if not (r.get('ask') or str(r.get('no_ask') or '').strip() or not of_a_person(run, r['owner'])):
                 raise Refused(f"{where}: its owner is a person, so the person must be asked (an ask: {', '.join(ASKS)}) or the reason "
                               'for not asking given (no_ask)')
-            unfit = r.get('files') is not None and approval.files_problem(run.ws, r['files'])
-            if unfit:
-                raise Refused(f'{where}: {unfit}')
             row = {'id': str(max([int(b['id']) for b in register] or [0]) + 1), **{k: cell(r[k]) for k in CELLS},
                    'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '')
                    + (f" no_ask: {cell(r['no_ask'])}" if str(r.get('no_ask') or '').strip() else '')}
@@ -2397,6 +2395,17 @@ def validation_sheet(ws, item, row, by, ask):
     return '\n'.join(out).rstrip() + '\n'
 
 
+def asked_line(run, batch):
+    records = batch.get('records') if isinstance(batch, dict) else None
+    lists = [r['files'] for r in (records if isinstance(records, list) else ()) if isinstance(r, dict) and r.get('op') == 'block' and r.get('ask') and r.get('files') is not None]
+    if not all(isinstance(files, list) for files in lists):
+        raise Refused('"files" is a list of the control files the ask is about')
+    line, why = approval.ask_line(run.ws, [f for files in lists for f in files])
+    if why:
+        raise Refused(f'nothing was written: {why}')
+    return line
+
+
 def write(run, batch):
     given = batch.get('records') if isinstance(batch, dict) else None
     gone = any(isinstance(r, dict) and isinstance(r.get('set'), dict) and names_gone(r['set']) for r in (given if isinstance(given, list) else ()))
@@ -3228,6 +3237,7 @@ def main(argv=None):
                 batch = json.loads(raw)
             except ValueError as e:
                 raise Refused(f'the batch is not JSON: {e}')
+            line = asked_line(run, batch)
             with merges_told(run):
                 skipped, moved = write(run, batch)
                 for r in batch['records']:
@@ -3241,11 +3251,8 @@ def main(argv=None):
                         for f in unread:
                             print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
                 print('\n'.join([*skipped, *moved, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
-                asked = [f for r in batch['records'] if r.get('op') == 'block' for f in r.get('files') or ()]
-                # the records are written: an error here would have them written twice
-                with contextlib.suppress(Exception):
-                    for line in approval.ask_lines(run.ws, asked):
-                        print(line)
+                if line:
+                    print(line)
         elif a.cmd == 'validate':
             print(validate(run, a.review))
         elif a.cmd == 'merge':
