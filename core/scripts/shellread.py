@@ -425,13 +425,15 @@ def leads_own_git(cmd, cwd):
         words = [word for tok in toks for word in (tok.split() if printed else [tok])]
         ours = [own_script(folder, f'{word}.py' if before == '-m' else word) for before, word in zip(['', *words], words)]
         # a quoted text is free only behind the script that is run, since our path can stand in an assignment or an option too
-        run = program_at(words)
+        run = at = program_at(words)
         if run < len(words) and RUNS_A_FILE.fullmatch(words[run]):
             run = next((n for n in range(run + 1, len(words)) if not words[n].startswith('-')), len(words))
+        # a path right behind an option may be the option's value and not the program
+        frees = run < len(words) and ours[run] and not (run == at and words[at - 1:at] and words[at - 1].startswith('-'))
         for n, word in enumerate(words):
             removed = 'env' in map(os.path.basename, words[:n]) and (words[n - 1] in ('-u', '--unset') or word.startswith('--unset='))
             text = re.search(r'\s', word)
-            if not removed and not (text and n > run and ours[run]):
+            if not removed and not (text and n > run and frees):
                 names.update((m[1] or m[m.lastindex], 1) for m in (SETS_A_LEAD if text else NAMES_A_LEAD).finditer(word))
         runs = runs or bool(UNTOLD.search(file_run(words))) or any(ours)
     if names and runs:

@@ -1,0 +1,23 @@
+[
+ {
+  "kind": "copy",
+  "file": "modes/coordinator.md",
+  "from": "modules/mode-coordinator/seeds/modes/coordinator.md",
+  "new": [
+   "A coordinator keeps only small things itself",
+   "An edit to a product is building, a small one too",
+   "New work on a product goes to the controller"
+  ],
+  "say": "Take over the rule on what a coordinator does itself: the first paragraph, the two points below it and the first point under \"Unblock and delegate\". A coordinator's record that holds the old rule as the first line of its `## Goal` gets the new one there."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Before the version changes, push the commits that change a control file: a yes for one now lasts 24 hours, and the push check refuses a commit written later than that. For one that is refused, an approver types \"Yes, I approve commit <commit>\", and that session runs `prepush.py adopt <workspace> <commit>` and commits the record it names. An older yes that was not used yet is typed again."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only if you use unattended agents: before the version changes, pause each one (`agent.py --ws . pause <name>`) and wait until none of its ticks runs. After it, remove a leftover folder `.trampo/agents/agent-<name>.lock` with `rmdir` and resume the agent. Ticks of both versions must not run side by side. Have each launch program print its session's id."
+ }
+]

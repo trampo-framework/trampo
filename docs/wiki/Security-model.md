@@ -119,7 +119,8 @@ still writes afterwards needs the words "validate" or "without QA" for those two
   branch that takes changes only through review, which setup tells a team to turn on.
 
 On git a control-file change also needs an `Approved-by:` line on its commit, tied to a recorded yes. The pre-push hook
-refuses a control-file change headed for the team branch without it. One yes covers one commit. A yes is the typed
+refuses a control-file change headed for the team branch without it. A yes for a control file lasts 24 hours, at the gate
+and for the time its commit was written. One yes covers one commit. A yes is the typed
 message or the reply its record points to, with its gate and its subject, so a copy of a used record under a new id is
 refused, from any clone. Which yes was used is read from the whole history, in git's own objects: no git setting, work
 tree, current folder, graft or replace ref of the person who pushes brings one back, and a shallow clone has to fetch
@@ -188,7 +189,8 @@ the yes the hook accepts, and of any whose changed paths git cannot list. So a c
 hook, or with it off, is seen within a tick. A person reverts it or approves it by name. `agent.py monitor <name>
 --dry-run` prints it as `would tell:`. The monitor counts a used yes by its record's id alone, so that commits already
 on the branch stay valid: it does not tell of a commit that cites a copied record. In a shallow clone it knows only the
-uses in the commits that clone holds. It always tells of a merged commit with no parent that holds a control file, since
+uses in the commits that clone holds. It does not look at the age of a yes, so it does not tell of a commit written more than
+24 hours after the yes it cites, which the push hook refuses. It always tells of a merged commit with no parent that holds a control file, since
 nothing there says who the approvers were. It does not tell of a merge that settled a conflict by keeping one side whole,
 since the history does not say which side was the team's.
 

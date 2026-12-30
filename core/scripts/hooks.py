@@ -433,7 +433,8 @@ def ask(ws, data, gate, key, text, **fields):
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, person_rows(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
+    why, by, via, ref, proof = approval.decide(ws, key, person_rows(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked,
+                                               lasts=approval.CONTROL_YES_LASTS if gate == 'control file' else None)
     if window.on(cfg):
         window.begin(ws)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):

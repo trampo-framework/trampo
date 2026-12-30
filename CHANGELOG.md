@@ -8,6 +8,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Added
 
+- One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
+  check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a
+  reload. The start reads the answer of an earlier question and never waits for a new one. The question goes to Trampo's public repository, once a day
+  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
+  To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
+
+## [0.25.0] - 2026-12-31
+
+### Added
+
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
   open sessions have to reload (new, issue #481). For a workspace that pins an older version, `upgrade.py` ends with a line on the reload. When no skill,
   agent or list of hooks changed, `--switch` asks for it only in sessions that were not started or reloaded since the link moved to the version before.
@@ -16,11 +26,6 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - `upgrade.py <workspace> --to newest --switch <link>` does an update for sessions started from a link (new, issue #481). It fetches the version into a folder of its own, compares
   it with its tag, and shows the steps and the one line an approver types. Run again once `core_version` names the version, it moves the link. The comparison shows a complete copy, not
   an honest release. With the normal install it says what to type. **Upgrade:** nothing. The version you come from has to have the command, so it serves from the next update on.
-- One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
-  check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a
-  reload. The start reads the answer of an earlier question and never waits for a new one. The question goes to Trampo's public repository, once a day
-  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
-  To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
 
 ### Changed
 
@@ -31,6 +36,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   controller. Until now its text said that it does no work itself (issue #398). **Upgrade:** if your workspace has `modes/coordinator.md`, take over its first paragraph,
   the two points below it and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`. A coordinator's record that holds
   the old rule as the first line of its `## Goal` gets the new one there.
+
+### Security
+
+- A yes for a control file lasts 24 hours (stricter than before). Until now one that no commit had cited stayed open without an end, and could open a later change to the
+  same file that nobody had asked about. The gate now asks again, and the push check refuses a commit written more than 24 hours after the yes it cites.
+  **Upgrade:** push commits that change a control file before you update, or have an approver type "Yes, I approve commit <commit>" for one that is refused, run `prepush.py adopt <workspace> <commit>` in that session and commit the record it names. An older yes that was not used yet is typed again.
+- The gate that asks before a command sets a git variable for one of Trampo's scripts sees more spellings of such a command. A script run without `python3` right behind an option can now be asked about
+  when a quoted note names such a variable. **Upgrade:** nothing.
 
 ### Fixed
 
