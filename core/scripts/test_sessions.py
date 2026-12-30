@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import shlex
 import shutil
 import sys
 import time
@@ -256,9 +257,10 @@ class RecoveryWorld(StandIn):
         self.a, self.b, self.c = self.items
         for item in self.items:
             claims.take(self.bot, 'worker', f'item:{item}', item, 'agent card-agent')
+            run.slot_rows(self.lead, 'tracker', 'move', item, 'in', 'progress')
 
-    def recover(self, controller='c1', now=None):
-        return agent.recover(self.bot, 'card-agent', controller, now or time.time())
+    def recover(self, now=None):
+        return agent.recover(self.bot, 'card-agent', now or time.time())
 
 
 class Recovery(RecoveryWorld):
@@ -281,11 +283,12 @@ class Recovery(RecoveryWorld):
         agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({self.a: {'session': full(1)}}))
         claims.update(self.bot, 'worker', f'item:{self.a}', self.a, session=full(1))
         for state in ('working', 'busy', 'idle', 'waiting', 'blocked'):
-            self.listing((full(1), 'a', state))
+            self.raw(worker(1, state, pid=os.getpid()))
             self.assertEqual(agent.recovery_plan(self.bot, 'card-agent')[self.a][0], 'live', state)
 
     def test_an_unreadable_list_makes_recovery_refuse_and_change_nothing(self):
         agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({self.a: {'session': full(1)}}))
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({self.a: agent.stamp(time.time())}))
         (self.fake / 'unreadable').write_text('')
         before = (self.sent(), agent.load(self.bot, 'card-agent', 'pool'), agent.load(self.bot, 'card-agent', 'sessions'))
         word, notes = self.recover()
@@ -307,11 +310,11 @@ class Recovery(RecoveryWorld):
         with testenv.python3_says(self.top / 'bin', 'echo Python 3.9.6'):
             notes = self.recover()[1]
             self.assertTrue(any(agent.NO_PYTHON in n for n in notes), notes)
-            self.recover(None)
+            self.recover()
         self.assertEqual(self.sent(), [])
         self.assertEqual(agent.load(self.bot, 'card-agent', 'pool'), pool)
         self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[self.a]['session'], full(1))
-        self.recover(None)
+        self.recover()
         self.assertIn(f'resume={full(1)}', self.launched.read_text())
 
     def test_a_resume_records_the_new_id_and_stops_the_session_it_replaced(self):
@@ -399,15 +402,6 @@ class Recovery2(RecoveryWorld):
         self.assertEqual([r.get('session') for r in mine], [full(7)])
         self.assertTrue(any('new worker' in n and item in n for n in notes), notes)
 
-    def test_recovery_runs_once_per_controller_start(self):
-        item = self.a
-        agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({item: {'session': full(1)}}))
-        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({item: agent.stamp(time.time())}))
-        self.listing((full(1), 'a', 'busy'))
-        self.assertEqual(self.recover('c1')[0], 'recovered')
-        self.assertEqual(self.recover('c1')[0], 'already-recovered')
-        self.assertEqual(self.recover('c2')[0], 'recovered')
-
     def test_an_unknown_claim_is_judged_from_the_items_records(self):
         done, open_ = self.a, self.b
         (self.bot / 'sessions' / done).mkdir(parents=True, exist_ok=True)
@@ -468,7 +462,7 @@ class PersonsSession(RecoveryWorld):
         self.opened(self.a)
         for rows in ([worker(1, 'failed'), person(1)], [person(1)]):
             self.raw(*rows)
-            notes = self.recover(controller=str(rows))[1]
+            notes = self.recover()[1]
             self.assertTrue(any('a person has its session open' in n for n in notes), notes)
         self.assertEqual((self.sent(), self.stopped()), ([], []))
         self.assertIn(self.a, agent.load(self.bot, 'card-agent', 'pool'))
@@ -591,18 +585,18 @@ class PersonsSession(RecoveryWorld):
         for old in ('launched', None, ' ', 'deadbeef'):
             agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({item: {'session': old}}))
             agent.mark(self.bot, 'card-agent', 'opened', json.dumps({item: old} if old else {}))
-            for controller in (f'c{old}', f'c{old}'):
-                notes = self.recover(controller=controller)[1]
-                self.assertTrue(any('command in the research line' in n for n in notes), (old, notes))
+            for _ in range(2):
+                notes = self.recover()[1]
+                self.assertTrue(any(('only a short id was recorded' if old == 'deadbeef' else agent.UNSURE) in n for n in notes), (old, notes))
         self.assertEqual(len(self.sent()), sent)
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
         self.raw(worker(9, 'working'))
-        self.recover(controller='cdeadbeef')
+        self.recover()
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
         agent.mark(self.bot, 'card-agent', 'opened', '{}')
         agent.mark(self.bot, 'card-agent', 'sessions', '{}')
-        self.recover(controller='new')
-        self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'pool'))
+        self.recover()
+        self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
 
     def test_a_launch_that_hangs_is_told_once_a_day_and_no_worker_follows_it_beside_a_persons_session(self):
         claims.release(self.bot, holder='agent card-agent')
@@ -637,7 +631,8 @@ class PersonsSession(RecoveryWorld):
         self.raw(worker(1, 'failed'))
         self.assertEqual(self.recover()[0], 'recovered')
         self.assertIn(f'resume={full(1)}', self.launched.read_text())
-        self.assertEqual(self.recover()[0], 'already-recovered')
+        self.recover()
+        self.assertEqual(len(self.launched.read_text().splitlines()), 1)
 
     def test_a_stop_held_back_by_one_unread_list_runs_at_the_next_tick(self):
         self.stopper()
@@ -769,12 +764,12 @@ class PersonsSession(RecoveryWorld):
                     elif first not in ('failed', 'gone') and second != 'working':
                         (self.top / 'resume-fails').unlink()
                         self.raw(worker(1, 'failed'))
-                        self.recover(controller=None)
+                        self.recover()
                         self.assertIn(f'{self.a} resume={full(1)}', self.launched.read_text().splitlines()[-1])
                         self.assertEqual(len(self.launched.read_text().splitlines()), 2)
         self.assertEqual(fresh, [(a, b) for a in ('failed', 'gone') for b in ('working', 'failed', 'gone')])
 
-    def test_a_resume_that_fails_at_every_tick_tells_a_person_once_a_day(self):
+    def test_a_resume_that_fails_twice_parks_the_item_and_tells_a_person(self):
         self.opened(self.a)
         (self.top / 'resume-fails').write_text('')
         reads, real, now = [], runtime.sessions, int(time.time())
@@ -790,21 +785,23 @@ class PersonsSession(RecoveryWorld):
             return real(rt)
         with mock.patch.object(runtime, 'sessions', listed):
             for n in range(9):
-                self.recover('c1', now + n * agent.DAY / 3)
-        self.assertEqual(len(reads), 9)
+                self.recover(now + n * agent.DAY / 3)
+        self.assertEqual(len(reads), 2)
         sent = [n for f in agent.kept(self.bot).glob('agent-*.notices') for n in json.loads(f.read_text()).values()]
-        self.assertEqual(len(sent), 3, sent)
+        self.assertEqual(len(sent), 2, sent)
         self.assertIn('The next tick tries again', sent[0]['text'])
+        self.assertIn('its resume failed twice, so it is parked', sent[1]['text'])
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'waits'), {self.a: f'failed:{self.a}'})
         self.assertIn('launch program: printed nothing', sent[0]['research'])
 
     def test_a_resume_that_printed_no_id_is_not_resumed_again_beside_a_person(self):
         self.opened(self.a)
         (self.top / 'prints').write_text('launched\n')
         self.raw(worker(1, 'failed'), person(9))
-        self.recover('c1')
+        self.recover()
         self.assertEqual(len(self.launched.read_text().splitlines()), 1)
         self.raw(person(5))
-        self.recover('c2')
+        self.recover()
         agent.tick(self.bot, 'card-agent')
         self.assertEqual(sum(l.startswith(self.a) for l in self.launched.read_text().splitlines()), 1)
 
@@ -817,7 +814,7 @@ class PersonsSession(RecoveryWorld):
                 self.opened(self.a)
                 run.slot_rows(self.lead, 'tracker', 'move', self.a, 'in', 'progress')
                 self.raw(*blocked)
-                self.recover('c1')
+                self.recover()
                 self.raw(worker(1, 'failed'))
                 agent.tick(self.bot, 'card-agent')
                 self.assertIn(f'{self.a} resume={full(1)}', self.launched.read_text())
@@ -828,7 +825,7 @@ class PersonsSession(RecoveryWorld):
         cleared = {**worker(1, 'working'), 'sessionId': full(8)}
         stop = lambda: agent.let_go(self.bot, 'card-agent', cfg, [item], now)
         for old in ('launched', full(1)):
-            for name, act in (('stop', stop), ('recover', lambda: self.recover('x')),
+            for name, act in (('stop', stop), ('recover', lambda: self.recover()),
                               ('next', lambda: agent.start(self.bot, cfg, {}, item, now)),
                               ('prompt', lambda: agent.prompts(self.bot, 'card-agent', cfg, {item: 'x'}, {}, now)),
                               ('ended', lambda: (agent.settle(self.bot, 'card-agent', cfg, {}, now), stop()))):
@@ -842,9 +839,9 @@ class PersonsSession(RecoveryWorld):
                     self.raw(cleared, person(9))
                     act()
                     said = [n['research'].split('`')[1] for f in agent.kept(self.bot).glob('agent-*.notices')
-                            for n in json.loads(f.read_text()).values() if 'command in the research line' in n['text']]
+                            for n in json.loads(f.read_text()).values() if 'command in the research line' in n['text'] or agent.UNSURE in n['text']]
                     self.assertEqual(len(said), 1)
-                    self.assertEqual(agent.main(said[0].replace('<workspace>', str(self.bot)).split()[1:]), 0, said)
+                    self.assertEqual(agent.main(shlex.split(said[0])[3:]), 0, said)
                     self.assertFalse(agent.begun(self.bot, 'card-agent', item))
 
     def test_a_replaced_session_that_works_again_is_named_with_the_command_that_stops_it(self):
@@ -920,10 +917,11 @@ class AnyList(StandIn):
     def setUp(self):
         super().setUp()
         self.yaml = self.bot / 'agents/card-agent.yaml'
-        self.yaml.write_text(self.yaml.read_text() + 'stop: agents/stop.sh\n')
+        self.yaml.write_text(self.yaml.read_text().replace('cap: 1', 'cap: 2') + 'stop: agents/stop.sh\n')
         (self.bot / 'agents/stop.sh').write_text('')
         self.reads, self.last, self.acts = [], [], []
         self.recorded = {self.items[0]: full(1), self.items[1]: full(2)}
+        self.mine = [{'id': i, 'state': 'in progress'} for i in self.items]
 
         def call(verb, *args):
             if verb == 'agents':
@@ -980,7 +978,7 @@ class AnyList(StandIn):
             agent.mark(self.bot, 'card-agent', suffix, json.dumps(value))
         cfg, part = agent.spec(self.bot, 'card-agent'), self.rnd.randrange(5)
         if part == 0:
-            agent.recover(self.bot, 'card-agent', 'c1', now)
+            agent.recover(self.bot, 'card-agent', now, self.mine)
         elif part == 1:
             agent.prompts(self.bot, 'card-agent', cfg, agent.load(self.bot, 'card-agent', 'pool'), {}, now)
         elif part == 2:
@@ -1042,8 +1040,8 @@ class AnyList(StandIn):
                 rows = lambda: [person(int(s[:8], 16)) if self.rnd.random() < .5 else
                                 worker(int(s[:8], 16), self.rnd.choice(('failed', 'failed', 'working', 'done'))) for s in opened[-2:]]
                 self.reads = [rows()] if self.rnd.random() < .9 else [[{}]]
-                if controller or 'recover' in agent.load(self.bot, 'card-agent', 'retry').values():
-                    agent.recover(self.bot, 'card-agent', controller)
+                if controller:
+                    agent.recover(self.bot, 'card-agent', None, self.mine)
                 pool = agent.load(self.bot, 'card-agent', 'pool')
                 if item not in pool and agent.start(self.bot, agent.spec(self.bot, 'card-agent'), pool, item, time.time())[0]:
                     agent.mark(self.bot, 'card-agent', 'pool', json.dumps(pool))

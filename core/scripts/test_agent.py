@@ -193,7 +193,7 @@ class CardAgent(CardAgentWorld):
                        '{"ev": "note"}\n{"sid": 7, "ev": "note"}\n{"sid": "a b", "ev": "note"}\n')
         self.assertEqual([self.tick(), self.tick()], ['launched', 'capped'])
         self.assertEqual(self.sent(), self.items[:2])
-        self.assertEqual(agent.load(self.bot, 'card-agent', 'notices'), {})
+        self.assertEqual([n for n in agent.load(self.bot, 'card-agent', 'notices').values() if agent.UNSURE not in n['text']], [])
 
     def test_a_ledger_of_the_day_that_cannot_be_read_never_stops_a_tick_and_a_person_is_told_once(self):
         for n, how in enumerate(testenv.BAD_LEDGERS):
@@ -484,7 +484,7 @@ class CardAgent2(CardAgentWorld):
         run.slot_rows(self.lead, 'tracker', 'assign', second, 'Robin Vale')
         self.tick()
         self.tick()
-        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if second in n['text']]
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if second in n['text'] and agent.UNSURE not in n['text']]
         self.assertEqual(len(told), 1)
         self.assertIn('still running', told[0])
 
@@ -590,7 +590,7 @@ class CardAgent3(CardAgentWorld):
         run.slot_rows(self.lead, 'ask', 'sim-answer', key, 'Which file do you mean, the one for Jo Ash?')
         word, notes = agent.tick(self.bot, 'card-agent')
         self.assertEqual(word, 'waiting')
-        told = run.slot_rows(self.lead, 'ask', 'sim-notes')[0]['text']
+        told = ' '.join(n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes'))
         for said in (' '.join(notes), told):
             self.assertIn(f'Robin Vale asked back on {key}', said)
             self.assertNotIn('Jo Ash', said)
@@ -812,20 +812,23 @@ class Loop(World):
         self.assertIn('worker started', r.stdout)
         self.assertEqual(self.sent(), self.items[:2])
 
-    def test_the_lock_is_gone_after_every_tick_a_failed_one_included(self):
+    def free(self):
+        with agent.alone(self.bot, 'card-agent') as busy:
+            return not busy
+
+    def test_the_lock_is_free_after_every_tick_a_failed_one_included(self):
         import subprocess
-        lock = agent.mark(self.bot, 'card-agent', 'lock')
         self.assertEqual(self.go().returncode, 0)
-        self.assertFalse(lock.exists(), 'the lock outlived a tick that passed')
+        self.assertTrue(self.free(), 'the lock outlived a tick that passed')
         self.assertEqual(self.go().returncode, 0)
         r = subprocess.run([str(self.SCRIPT), str(self.bot), 'no-such-verb', 'card-agent'], capture_output=True, text=True,
                            env={**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null'})
         self.assertNotEqual(r.returncode, 0)
-        self.assertFalse(lock.exists(), 'the lock outlived a tick that failed')
+        self.assertTrue(self.free(), 'the lock outlived a tick that failed')
 
     def test_a_tick_still_running_makes_the_next_one_exit_without_acting(self):
-        agent.mark(self.bot, 'card-agent', 'lock').mkdir(parents=True)
-        self.assertEqual(self.go().returncode, 0)
+        with agent.alone(self.bot, 'card-agent'):
+            self.assertEqual(self.go().returncode, 0)
         self.assertEqual(self.sent(), [])
 
 

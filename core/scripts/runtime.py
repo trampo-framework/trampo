@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import functools
 import json
 import os
 import re
@@ -48,7 +49,7 @@ def rows_of(text):
             return None
         rows.append({'id': str(d.get('id') or ''), 'session': str(d.get('sessionId') or d.get('id')),
                      'name': str(d.get('name') or ''), 'state': '' if who == 'person' else d['state'], 'who': who,
-                     'process': d.get('pid') is not None or d.get('status') is not None})
+                     'pid': d.get('pid'), 'process': d.get('pid') is not None or d.get('status') is not None})
     return rows
 
 
@@ -60,6 +61,54 @@ def sessions(runtime='claude'):
         return None, why
     rows = rows_of(out)
     return (rows, '') if rows is not None else (None, 'the list of background sessions is not the JSON list expected')
+
+
+def said_by(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL, env={**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 or not (r.stdout or r.stderr).strip() else None
+
+
+@functools.cache
+def boot():
+    # an id and not a time: a corrected clock moves the time of the last boot
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip()
+    except OSError:
+        return said_by('sysctl', '-n', 'kern.bootsessionuuid') or ''
+
+
+def started(pid):
+    # '' when no such process runs, None when that cannot be told
+    if type(pid) is not int or pid < 1:
+        return None
+    if Path('/proc/self/stat').exists():
+        try:
+            fields = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8', errors='replace').rpartition(')')[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            return ''
+        except OSError:
+            return None
+        return '' if fields[0] in 'ZX' else fields[19]
+    said = said_by('ps', '-o', 'stat=', '-o', 'lstart=', '-p', str(pid))
+    return said if not said else '' if said.startswith('Z') else said.partition(' ')[2].strip()
+
+
+def pin(row):
+    pid = (row or {}).get('pid')
+    return {'boot': boot(), 'pid': pid, 'start': started(pid)}
+
+
+def lives(now, was):
+    # the runtime can go on listing a dead session as working; None when nothing proves either
+    rebooted = bool(was.get('boot') and now['boot'] and was['boot'] != now['boot'])
+    if now['pid'] is None or not now['start']:
+        return False if rebooted and now['pid'] is None or now['start'] == '' else None
+    if was.get('start') and was.get('pid') == now['pid']:
+        return was['start'] == now['start'] and not rebooted
+    return None if rebooted else True
 
 
 def config_home():
