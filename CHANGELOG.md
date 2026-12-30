@@ -17,6 +17,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   it with its tag, and shows the steps and the one line an approver types. Run again once `core_version` names the version, it moves the link. The comparison shows a complete copy, not
   an honest release. With the normal install it says what to type. **Upgrade:** nothing. The version you come from has to have the command, so it serves from the next update on.
 
+- The card agent can stop a worker that runs too long (new). With `worker_hours: 8` in its definition, a worker that has run longer than that since its last start is stopped, its item is
+  parked, and a person is told once how long it ran and how to let it start again. Time in a usage limit doesn't count, and a worker that handed over or finished is left alone. When it
+  can't be stopped safely, nothing is parked and a person is told to end it by hand. A paused agent stops nobody. The agents monitor leaves such a worker to the agent, so nobody hears of it twice.
+  **Upgrade:** a definition without the line has no limit, as before. To have one, add `worker_hours: 8` to `agents/<name>.yaml` of your card agent; an approver says yes to that file.
+  The first tick after that stops a worker already over it. `agent.py new` writes the line for a new card agent.
+
 ### Changed
 
 - The recommended install is a folder for each version and a link to the one in use, given with `--plugin-dir`. Changed programs then reach open sessions at

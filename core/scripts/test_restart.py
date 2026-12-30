@@ -21,6 +21,7 @@ import testenv  # noqa: E402
 import agent  # noqa: E402
 import colours  # noqa: E402
 import common  # noqa: E402
+import doctor  # noqa: E402
 import hooks  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
@@ -592,6 +593,231 @@ class Limit(Transcripts, Restart):
                 self.assertEqual(self.items[0] in self.pool(), keeps)
                 self.assertEqual(self.notices('its worker is blocked'), [])
                 mock.patch.stopall()
+
+
+class Hours(Transcripts, Restart):
+    MONITOR = 'kind: monitor\nwatches:\n  - card-agent\nstuck_hours: 8\n'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(agent, 'SETTLE_SECONDS', 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.t = int(time.time())
+        self.allow(8)
+
+    def again(self):
+        self.tearDown()
+        self.setUp()
+
+    def allow(self, hours):
+        yaml = self.bot / 'agents/card-agent.yaml'
+        kept = re.sub('worker_hours: .*\n', '', yaml.read_text())
+        yaml.write_text(kept if hours is None else f'{kept}worker_hours: {hours}\n')
+
+    def at(self, hours):
+        return agent.tick(self.bot, 'card-agent', self.t + hours * 3600)[1]
+
+    def held(self, suffix):
+        return agent.load(self.bot, 'card-agent', suffix)
+
+    def ended(self):
+        f = self.fake / 'stopped'
+        return f.read_text().split() if f.exists() else []
+
+    def research(self, words):
+        return [n['research'] for n in self.held('notices').values() if words in n['text']]
+
+    def stuck(self, hours):
+        (self.bot / 'agents/agents-monitor.yaml').write_text(self.MONITOR)
+        return f'stuck:{self.items[0]}' in [k for _, _, k in agent.findings(self.bot, 'agents-monitor', self.t + hours * 3600, fetch=False)]
+
+    def goes_on(self):
+        self.assertEqual((self.ended(), list(self.held('pool')), self.held('waits'), self.notices('hours')), ([], self.items[:1], {}, []))
+
+    def parked(self, times=1):
+        self.assertEqual((list(self.held('waits')), self.held('pool'), len(self.notices('so it is parked'))), (self.items[:1], {}, times))
+
+    def test_a_worker_over_its_hours_is_stopped_and_its_item_parked_and_a_person_told_once_until_let_go(self):
+        self.at(0)
+        self.at(9)
+        self.assertEqual(self.ended(), [full(1)[:8]])
+        self.row(state='stopped')
+        self.at(9.3)
+        self.parked()
+        self.assertIn('ran for 9 hours, over its limit of 8 hours, and was stopped, so it is parked', self.notices('parked')[0])
+        said = self.research('parked')[0]
+        self.assertIn(f'sessions/{self.items[0]}', said)
+        self.assertIn(agent.let_go_line(self.bot, 'card-agent', self.items[0]), said)
+        self.assertEqual(len(self.launches()), 1)
+        self.let_go()
+        self.assertIn(f'{self.items[0]}: worker started', self.at(9.6))
+
+    def test_a_worker_a_minute_under_its_hours_or_with_no_hours_in_the_definition_goes_on(self):
+        for hours, at in ((8, 8 - 1 / 60), (None, 90), (0.5, 0.4)):
+            with self.subTest(hours):
+                self.again()
+                self.allow(hours)
+                self.at(0)
+                self.at(at)
+                self.goes_on()
+
+    def test_the_hours_hold_outside_agent_hours_and_a_paused_tick_stops_nothing_until_the_agent_goes_on(self):
+        self.at(0)
+        agent.mark(self.bot, 'card-agent', 'pause', 'x')
+        self.at(9)
+        self.goes_on()
+        agent.mark(self.bot, 'card-agent', 'pause').unlink()
+        with mock.patch.object(agent.hours, 'open_now', lambda ws, key, now=None: key != 'agent_hours'):
+            self.at(9.1)
+        self.parked()
+
+    def test_the_worker_of_another_agent_or_of_nobody_known_is_left_alone(self):
+        self.at(0)
+        self.raw(json.loads((self.fake / 'list.json').read_text())[0], worker(7, 'working'))
+        self.at(9)
+        self.assertEqual(self.ended(), [full(1)[:8]])
+        self.again()
+        self.at(0)
+        (self.bot / 'agents/other.yaml').write_text('kind: card\nassignee: Other Agent\nworker_hours: 1\n')
+        agent.tick(self.bot, 'other', self.t + 7 * 3600)
+        self.goes_on()
+
+    def test_a_worker_that_cannot_be_stopped_or_told_is_not_parked_and_a_person_is_told_once_a_day(self):
+        def fails():
+            f = self.fake / 'bin/claude'
+            f.write_text(f.read_text().replace('\n', '\n[ "$1" = stop ] && exit 1\n', 1))
+
+        def no_id():
+            self.recorded_as(session=None)
+            agent.mark(self.bot, 'card-agent', 'opened', '{}')
+        for how, change in {'a person has it open': lambda: self.raw(person(1)), 'unread': lambda: (self.fake / 'unreadable').touch(),
+                            'fails': fails, 'no id': no_id}.items():
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                change()
+                for hours in (9, 9.3, 9.6):
+                    self.at(hours)
+                self.assertEqual((self.ended(), list(self.held('pool')), self.held('waits')), ([], self.items[:1], {}))
+                self.assertEqual(len(self.notices('End it by hand')), 1)
+                self.assertEqual(any('claude stop' in r for r in self.research('End it by hand')), how == 'fails')
+                self.assertEqual(len(self.launches()), 1)
+
+    def test_a_worker_a_person_ended_after_that_notice_is_parked_and_not_resumed(self):
+        self.at(0)
+        (self.fake / 'unreadable').touch()
+        self.at(9)
+        (self.fake / 'unreadable').unlink()
+        self.row(state='stopped')
+        self.at(12)
+        self.parked()
+        self.assertIn('ran for 9 hours', self.notices('parked')[0])
+        self.assertEqual(len(self.launches()), 1)
+
+    def test_a_stopped_worker_nobody_could_be_told_of_is_parked_later_and_not_resumed(self):
+        self.at(0)
+        slot = self.bot / 'slots/ask'
+        slot.rename(slot.with_suffix('.away'))
+        self.at(9)
+        self.row(state='stopped')
+        self.at(9.3)
+        self.assertEqual((self.held('waits'), len(self.launches())), ({}, 1))
+        slot.with_suffix('.away').rename(slot)
+        self.at(9.6)
+        self.parked()
+        self.assertEqual(len(self.launches()), 1)
+
+    def test_a_worker_that_handed_over_or_finished_is_not_stopped(self):
+        for how in ('word', 'word while it is stopped', 'done'):
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                say = lambda *a: agent.say(self.bot, 'card-agent', 'handover', self.items[0])
+                if how == 'word':
+                    say()
+                elif how == 'done':
+                    self.row(state='done')
+                stop = mock.patch.object(runtime, 'stop', lambda *a: (say() or True, '')) if 'while' in how else contextlib.nullcontext()
+                seen = []
+                with stop, mock.patch.object(agent.outward, 'deliver', lambda *a: seen.append(a[1]) or ('posted', '', [])):
+                    self.at(9)
+                self.assertEqual((self.ended(), self.notices('hours')), ([], []))
+                self.assertEqual(seen, [] if how == 'done' else self.items[:1])
+                self.assertNotIn(self.items[0], self.held('waits'))
+
+    def test_a_worker_that_died_before_its_hours_were_up_is_resumed_and_starts_its_time_anew(self):
+        self.at(0)
+        self.kill(self.workers()[-1])
+        self.row(state='failed')
+        self.at(9)
+        self.assertEqual(self.launches()[1:], [f'{self.items[0]} resume={full(1)}'])
+        self.at(16)
+        self.goes_on()
+        self.at(17.1)
+        self.parked()
+
+    def test_the_time_a_usage_limit_held_the_worker_does_not_count(self):
+        for how in ('sent on', 'went on by itself'):
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                pid = self.workers()[-1]
+                self.talk(1, self.limit(self.t - 60, self.t + 10 * 3600))
+                self.row(state='blocked', pid=pid)
+                self.at(7)
+                self.at(9.9)
+                self.goes_on()
+                if how != 'sent on':
+                    self.talk(1, self.limit(self.t - 60, self.t + 10 * 3600), {'type': 'user'})
+                    self.row(state='working', pid=pid)
+                self.at(10.1)
+                self.assertEqual(len(self.launches()), 2 if how == 'sent on' else 1)
+                self.ended() and (self.fake / 'stopped').unlink()
+                self.at(17.8)
+                self.goes_on()
+                self.at(18.2)
+                self.parked()
+
+    def test_the_monitor_and_the_agent_do_not_both_tell_of_a_worker_over_its_hours(self):
+        self.at(0)
+        self.assertFalse(self.stuck(8.1))
+        self.assertTrue(self.stuck(9))
+        (self.fake / 'unreadable').touch()
+        self.at(9)
+        self.assertFalse(self.stuck(9.1))
+        self.assertFalse(self.stuck(32))
+        (self.fake / 'unreadable').unlink()
+        self.at(32.5)
+        self.assertFalse(self.stuck(32.6))
+
+    def test_the_monitor_still_tells_where_the_definition_has_no_hours_or_the_worker_only_ended(self):
+        self.allow(None)
+        self.at(0)
+        self.assertTrue(self.stuck(8.1))
+        self.allow(8)
+        self.row(state='done')
+        self.at(9)
+        self.assertTrue(self.stuck(9))
+        self.allow(24)
+        self.assertTrue(self.stuck(9))
+
+    def test_hours_that_are_no_number_above_zero_are_refused_by_the_health_check_and_told_once_and_stop_nobody(self):
+        self.at(0)
+        for hours, fine in ((8, True), (0.5, True), (0, False), (-1, False), ('soon', False), ('nan', False), ('inf', False), ('', False)):
+            with self.subTest(hours):
+                self.allow(hours)
+                self.assertEqual(any('worker_hours' in f for f in doctor.check(self.bot)[0]), not fine)
+        for _ in range(2):
+            self.at(9)
+        self.assertEqual((self.ended(), len(self.notices('worker_hours'))), ([], 1))
+        self.allow(8)
+        self.at(9.1)
+        self.parked()
+
+    def test_a_new_card_agent_gets_eight_hours(self):
+        agent.new(self.bot, 'fresh', 'card')
+        self.assertEqual(common.worker_hours(agent.spec(self.bot, 'fresh')), (8, None))
 
 
 class Listed(Restart):

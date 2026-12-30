@@ -215,6 +215,9 @@ def share(ws, name, now, also=()):
     outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')), hold=freed)
     f, old = shared(ws, name)
     state = {'pool': load(ws, name, 'pool'), 'waits': load(ws, name, 'waits'), 'paused': mark(ws, name, 'pause').exists()}
+    told = load(ws, name, 'told')
+    over = sorted(u for u, at in state['pool'].items() if now - told.get(over_key(u, at), float('-inf')) < DAY)
+    state.update({'over': over} if over else {})  # what this agent tells of itself, so its monitor doesn't
     if {k: old.get(k) for k in state} != state or now - when(old.get('beat')) >= BEAT_SHARED:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({**state, 'beat': stamp(now)}, indent=1, sort_keys=True) + '\n', encoding='utf-8')
@@ -1485,7 +1488,8 @@ def tick(ws, name, now=None):
     mine = slot_rows(ws, 'tracker', 'list', '--assignee', str(cfg['assignee']))
     if mine is None:
         return finish(ws, name, 'no-tracker', ['the tracker slot gave no answer: nothing is picked up this tick'])
-    start_notes = recover(ws, name, now, mine)[1]
+    start_notes, over = over_time(ws, name, cfg, mine, now)
+    start_notes += recover(ws, name, now, mine, over)[1]
     pool, waits, notes, wrote, handed_units = load(ws, name, 'pool'), load(ws, name, 'waits'), start_notes, [], []
     for item, entry, said in heard(ws, name, list(pool), now):
         key, handed = str(said.get('key')), False
@@ -1753,6 +1757,61 @@ def park(ws, name, unit, why, pool, now, session, limit=False):
     return text
 
 
+def over_key(unit, at):
+    return f'over-time:{unit}:{at}'
+
+
+def over_time(ws, name, cfg, mine, now):
+    # before `recover`, which would resume a worker that was ended for its time
+    limit, invalid = common.worker_hours(cfg)
+    told_until(ws, name, 'worker-hours', invalid and f'its definition has a limit it cannot use: {invalid}. No worker is stopped for '
+               'its time until a person fixes it.', now)
+    pool, notes, late = load(ws, name, 'pool'), [], set()
+    if not limit or not pool:
+        return notes, late
+    plan, held = recovery_plan(ws, name, now), load(ws, name, 'sessions')
+    ours = {r['id'] for r in mine if r['state'] == 'in progress'}
+    for unit, at in list(pool.items()):
+        was, session = held.get(unit) or {}, recorded(ws, name, unit)
+        outcome, detail = (plan or {}).get(unit, ('', ''))
+        halted = common.limit_stop(session) if plan is None else None
+        if outcome == 'limited' or halted and now < halted[1]:
+            if was:
+                noted(ws, name, unit, limited=stamp(now))
+            continue
+        ran = (now - max(when(at), when(was.get('limited')))) / 3600
+        if ran <= limit or unit not in ours or outcome in ('finished', 'two') or detail == 'finished' or heard(ws, name, [unit], now):
+            continue
+        if outcome in TO_RESUME and not was.get('over'):
+            continue
+        answer, why, row, _ = judged(ws, name, unit)
+        state, ident = (row or {}).get('state'), runtime.short(session, row)
+        if answer == 'yes' and state in ('waiting', 'done'):  # `prompts` parks the one, and the other has ended
+            continue
+        over = was.get('over')
+        if answer != 'yes' or state in runtime.RUNNING or not runtime.is_id(session):
+            over = f'its worker ran for {round(ran, 1):g} hours, over its limit of {limit:g} hours'
+            if was:
+                noted(ws, name, unit, over=over)
+            late.add(unit)
+            ok, said = runtime.stop(ident, runtime.of(worker_config(ws))) if answer == 'yes' and row else (False, why or NO_ID)
+            if not ok:
+                notes.append(f'{unit}: {over}, and was not stopped ({shown(said, 120)}).')
+                tell(ws, name, [over_key(unit, at)], f'{unit}: {over}, and was not stopped, as {"the stop failed" if row and answer == "yes" else why or NO_ID}. '
+                     f'End it by hand: "questions {name}" shows its session and what frees the item.', now,
+                     research=f'{f"`claude stop {ident}`, then " if row and answer == "yes" else ""}`{let_go_line(ws, name, unit)}` '
+                              f'(session: {session or "unknown"}; {shown(said, 120)}; records: sessions/{unit})')
+                continue
+            if heard(ws, name, [unit], now):
+                notes.append(f'{unit}: {over}, and was stopped as it left its word, which counts.')
+                continue
+        if over:
+            late.add(unit)
+            notes.append(park(ws, name, unit, f'{over}, and was stopped', pool, now, f'{session}; records: sessions/{unit}'))
+    mark(ws, name, 'pool', json.dumps(pool))
+    return notes, late
+
+
 def died_before(was):
     return bool(was.get('before')) and not was['before'].get('limit')
 
@@ -1816,7 +1875,7 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
     return f'{unit}: {how}'
 
 
-def recover(ws, name, now=None, mine=None):
+def recover(ws, name, now=None, mine=None, over=()):
     # `mine`: the items a tick has read; that tick tells of a person's session itself
     now, cfg, ticks = now or time.time(), spec(ws, name), mine is not None
     moved_once(ws)
@@ -1831,7 +1890,7 @@ def recover(ws, name, now=None, mine=None):
     if plan is None:
         return 'refused', [f'{NO_LIST if mine is not None else "the tracker slot gave no answer"}: recovery changed nothing']
     ours, notes = {r['id'] for r in mine if r['state'] == 'in progress'}, []
-    plan = {u: found for u, found in plan.items() if not heard(ws, name, [u], now)}  # one that handed over is the tick's
+    plan = {u: found for u, found in plan.items() if u not in over and not heard(ws, name, [u], now)}  # one that handed over is the tick's
     dead = {u for u, (outcome, _) in plan.items() if outcome in TO_RESUME}
     for unit in sorted(u for u in parked | dead if u not in ours or barred(ws, u)):
         how = 'was stopped by a usage limit' if plan.get(unit, ('',))[0] == 'reset' else 'died'
@@ -2052,8 +2111,11 @@ def findings(ws, name, now, fetch=True, dry=False):
         except Damaged:
             pool = {}  # the damaged agent tells a person itself
         held = load(ws, watched, 'sessions') if here else {}
+        limit = w.get('kind') == 'card' and common.worker_hours(w)[0] or float('inf')
         for item, at in pool.items():
             launched = when(at)
+            if item in (far.get('over') or ()) or 0 < now - launched - limit * 3600 <= 2 * 60 * interval(ws, w):
+                continue  # the agent stops and tells of this one itself
             if now - launched > stuck * 3600:
                 quiet = quiet_for(held.get(item), now)
                 halted = common.limit_stop((held.get(item) or {}).get('session'))
@@ -2487,7 +2549,7 @@ def alarm_pass(ws, name, cfg, now, dry):
 
 # the core's own kinds: a tick here, or the module that holds tick and FIELDS; a part declares the rest
 KINDS = {'card': tick, 'monitor': monitor, 'release': release, 'review': 'review_agent'}
-FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
+FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nworker_hours: 8\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
           'monitor': 'interval: 15\nwatches:\n  - <agent name>\nstuck_hours: 8\ndirty_hours: 1\n',
           'release': 'interval: 15\nsystems:\n  - <system name>\n# the checks are read at each of these hours after the window opens; the team suggestion is\n# [1, 3, 24, 48, 72, 96, 120, 144, 168]\ncheckpoints_hours: [24]\nundeployed_days: 14\nalert_action_hours: 24\n# revert: agents/revert-{name}.sh\n'}
 
