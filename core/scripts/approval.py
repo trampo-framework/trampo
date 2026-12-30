@@ -1048,7 +1048,7 @@ def one_line(ws, labels):
 
 def label_asked(ws, name):
     import hooks
-    path = os.path.normpath(own_paths_short(ws, str(name)))
+    path = os.path.normpath(own_paths_short(ws, name))
     path = f'.claude/{path}' if path.startswith('skills/') else next((f for f in CONTROL_FILES if control_label(f).casefold() == path.casefold()), path)
     if any(len(os.fsencode(part)) > 255 for part in path.split('/')):
         raise OSError(errno.ENAMETOOLONG, 'File name too long')
@@ -1061,7 +1061,7 @@ def label_asked(ws, name):
         return label, f'{name} leads out of the workspace, to {os.path.realpath(Path(ws) / path)}, so no line can name it'
     if asked != label:
         return label, f'{name} is a link to {real}' + (f': name {asked}' if asked else ', which is no control file: leave it out of "files"')
-    if path in CONTROL_DIRS or label and folder_of(label) and str(name).endswith('/'):
+    if path in CONTROL_DIRS or label and folder_of(label) and name.endswith('/'):
         label = f'{label or path}/'
     if not label:
         return label, f'{shown(name, 80)} is no control file of this workspace, so no yes to it is needed: leave it out of "files", or write its path from the top of the workspace'
@@ -1071,7 +1071,7 @@ def label_asked(ws, name):
 def ask_line(ws, files):
     # what to print for the ask, or why these files get no line
     labels = []
-    for name in files:
+    for name in dict.fromkeys(map(str, files)):
         try:
             label, why = label_asked(ws, name)
         except (OSError, ValueError) as e:
@@ -1089,7 +1089,7 @@ def ask_line(ws, files):
     line = one_line(ws, labels)
     if line:
         return f'End the ask with this line for the approver to type, alone, with no ! in front and no quotes:\n{line}', None
-    alone = ' and '.join(k for k in labels if not one_line(ws, ['workspace.yaml', k]))
+    alone = ' and '.join(k for k in labels if not (one_line(ws, ['workspace.yaml', k]) and one_line(ws, [k, 'workspace.yaml'])))
     return None, f'these files do not share a line: ask for {alone} alone, since such a name reads as a refusal of the others' if alone else 'these names are too long for one line: name fewer files'
 
 

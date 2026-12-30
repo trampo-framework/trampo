@@ -2169,6 +2169,7 @@ class LineForAnAsk(Case):
     def test_names_that_do_not_share_a_line_are_refused_with_the_one_to_ask_for_alone(self):
         self.assertIn('ask for agents/no-reply.yaml alone', self.why('slots/ask', 'agents/no-reply.yaml'))
         self.assertEqual(self.line('agents/no-reply.yaml'), ['Approved agents/no-reply.yaml'])
+        self.assertIn('ask for agents/without.md alone', self.why('agents/without.md', 'slots/ask'))
         self.assertIn('too long', self.why(*(f'slots/{c * 240}' for c in 'abcdefghij')))
 
     def test_on_a_shared_folder_it_points_to_the_proposal_and_gives_no_line(self):
