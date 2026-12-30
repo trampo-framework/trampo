@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import http.server
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -448,6 +450,41 @@ class Outside(Case):
         env = dict(line.split('=', 1) for line in said.read_text().splitlines() if '=' in line)
         self.assertEqual({k: env.get(k) for k in ('GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL')},
                          {'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_ALLOW_PROTOCOL': 'file'})
+
+
+class WhatTheHostSees(unittest.TestCase):
+    def heard(self, address, **env):
+        seen = []
+
+        class Host(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, dict(self.headers)))
+                self.send_error(404)
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(('127.0.0.1', 0), Host) as host, tempfile.TemporaryDirectory() as tmp:
+            threading.Thread(target=host.serve_forever, daemon=True).start()
+            here = f'127.0.0.1:{host.server_port}'
+            without = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
+            with mock.patch.dict(os.environ, {**without, **{k: v.format(here) for k, v in env.items()}}, clear=True), mock.patch.object(upgrade, 'PROTOCOL', 'http'):
+                with self.assertRaises(upgrade.CannotTell):
+                    upgrade.far(Path(tmp), 20, 'ls-remote', address.format(here))
+            host.shutdown()
+        return seen[0]
+
+    def test_no_language_of_the_person_and_no_password(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, '.netrc').write_text('default login robin password secret\n')
+            _, said = self.heard('http://{}/x', HOME=home, LANGUAGE='pt_BR:de', LANG='pt_BR.UTF-8', LC_MESSAGES='pt_BR.UTF-8')
+        self.assertTrue(said['User-Agent'].startswith('git/'))
+        self.assertEqual({k for k in said if k in ('Accept-Language', 'Authorization', 'Cookie')}, set())
+
+    def test_a_proxy_of_the_environment_is_used(self):
+        path, said = self.heard('http://releases.example.invalid/x', http_proxy='http://robin:secret@{}')
+        self.assertTrue(path.startswith('http://releases.example.invalid/x'), path)
+        self.assertEqual(said['Host'], 'releases.example.invalid')
 
 
 class Address(unittest.TestCase):

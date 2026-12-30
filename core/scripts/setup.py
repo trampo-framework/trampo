@@ -25,6 +25,7 @@ ANSWERS is a file in the workspace.yaml subset:
                                already keeps its own text, and that text decides
   findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen parts use the findings slot>
   telemetry: <the address of the team's own collector, only on the person's yes; anything else leaves it off>
+  version_notice: <on or off: whether one line tells when a newer version of Trampo is out; off when left out>
   people_hours: / agent_hours: / release_days:  see core/seeds/workspace.yaml; the working week, 09:00 to 17:00, and agents following it, when left out
   timezone: <an IANA zone, such as Europe/Paris; the machine's own when left out, and asked for when it names none>
   your_name: <the name of the person running setup, read only when the machine has no git user name>
@@ -73,8 +74,9 @@ SHIPPED = {
     'backstops': {TYPING: 'none in the record itself, where such a line looks like one a person typed'},
 }
 # each lite default keeps every gate the full interview keeps for a person with no second reviewer
-LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry')
+LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry', 'version_notice')
 LITE_PARTS = ('mode-card', 'runbooks')
+NOTICE_LINE = '# At most once a day, a session start says when a newer version of Trampo is out.\nversion_notice: on\n'
 # Seeded in lite when installed, not required: the session skill routes any work that is not a card to modes/adhoc.md
 LITE_EXTRAS = ('mode-adhoc',)
 
@@ -178,6 +180,14 @@ def checked_telemetry(a):
     return a
 
 
+def checked_notice(a):
+    said = str(a.get('version_notice') or '').strip().lower()
+    if said not in ('', 'on', 'yes', 'off', 'no'):
+        raise Refused(f'version_notice takes on or off, not {shown(said, 40)!r}')
+    a['version_notice'] = said in ('on', 'yes')
+    return a
+
+
 def answers_of(path):
     f = Path(path)
     if not f.is_file():
@@ -229,7 +239,7 @@ def answers_of(path):
                       'leave findings: out')
     if a['findings'] and a['findings'] not in ready:
         raise Refused(f"{shown(a['findings'], 40)!r} is not a ready-made findings setup: one of {', '.join(ready)}")
-    return checked_telemetry(a)
+    return checked_notice(checked_telemetry(a))
 
 
 def git_name(ws):
@@ -514,6 +524,7 @@ def summary(ws, a):
               *([f"Folders on this machine where the assistant edits without asking: {', '.join(a['repositories'])}"]
                 if a.get('setup') == 'lite' else []),
               f"Weekly usage counts sent to the team's own collector: {'yes, to ' + a['telemetry'] if a.get('telemetry') else 'no'}",
+              f"One line when a newer version of Trampo is out, asked of its public repository once a day: {'yes' if a.get('version_notice') else 'no'}",
               "The team's own rules:"]
     lines += [f'  - {r}' for r in a['rules']] or ['  - none yet']
     lines += found_lines(ws, a)
@@ -606,6 +617,7 @@ def write_control_files(ws, a):
             text = re.sub(rf'(?m)^{key}:.*\n(?:  .*\n)*', lambda m: block(key, a[key]) if isinstance(a[key], dict) else f'{key}: {a[key]}\n', text, 1)
     extra = ''.join(block(k, a[k]) for k in ('gated_commands', 'backstops'))
     extra += 'outside: ask-first\n' if a.get('outside') == 'ask-first' else ''
+    extra += NOTICE_LINE if a.get('version_notice') else ''
     if a.get('telemetry'):
         text = re.sub(r'(?m)^telemetry: off$', f"telemetry:\n  endpoint: {a['telemetry']}", text)
     (ws / 'workspace.yaml').write_text(text.rstrip('\n') + ('\n\n' + extra if extra else '\n'), encoding='utf-8')

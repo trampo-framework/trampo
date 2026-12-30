@@ -15,7 +15,7 @@ of modes: the interview in section 1). Recommend lite for one person who wants t
 
 Lite needs the card mode, the runbooks part and every part their manifests declare (planning and practices) installed;
 the build refuses without them and names the install command for each one missing. A full setup that chooses a mode is
-refused the same way while a part that mode declares is missing. Lite asks four questions, one at a time, each with a recommended answer and a worked example:
+refused the same way while a part that mode declares is missing. Lite asks five questions, one at a time, each with a recommended answer and a worked example:
 
 1. **Team or workspace name**, and one line on what the work is. You may suggest only what `SETUP . name`
    prints, the folder's own name, or no name at all: never from the account, email, connector, environment or anything
@@ -24,9 +24,10 @@ refused the same way while a part that mode declares is missing. Lite asks four 
 3. **The approver**: the person at the keyboard. Read their git user name yourself (`git config user.name`); when the
    machine has none, ask for their name and write it as `your_name:` too, as in the full interview.
 4. **Telemetry**, as in step 16 of the full interview.
+5. **Notice of a newer version**, as in step 20 of the full interview.
 
 Write the answers file with only `setup: lite`, `team`, `approvers` and `repositories` (and `your_name` when asked, and
-`telemetry` on a yes),
+`telemetry` and `version_notice` on a yes),
 then go to section 2. Everything else is set by the build, and the summary shows it: storage git, branch main, the
 card mode, people hours and agent hours the working week (Monday to Friday, 09:00 to 17:00 in the team's zone, agents following it), a change outside the workspace waits for the approver, the repositories' folders go into the person's own
 `areas` file so edits there go ahead, no gated commands (as in the full interview's recommended answers), the slots
@@ -160,6 +161,11 @@ for an approver"). Write down the person's words.
     text of an `AGENTS.md` that setup writes new. One that is already in the folder, or that setup takes over from the
     shared repository, keeps its own text on this, and that text decides instead: setup doesn't compare the two, and the summary says so.
     Facts already written stay where they are until a person says to move them.
+20. **Notice of a newer version:** one question, with no as the default. Should one line, at most once a day, say when a newer version of Trampo is out,
+    whether it fixes a security problem, whether a person has something to do and whether open sessions have to reload? For that git asks Trampo's public
+    repository once a day at most. It says nothing about the team, but the host sees that a copy of Trampo asked. Only on a yes, write
+    `version_notice: on` in the answers, and the build puts the line into the workspace's settings. On a no, an empty answer, or with nobody at the keyboard to
+    answer, write nothing: no line means off, and the health check says how to switch it on.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
 does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.
@@ -173,7 +179,7 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `parts`, `repositories`, `gated_commands`, `backstops`,
-   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, and `repository_facts`, `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
+   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, `version_notice`, and `repository_facts`, `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
 2. For each chosen part, copy its `seeds/` into the folder (`modes/<mode>.md`, and for triage the
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not

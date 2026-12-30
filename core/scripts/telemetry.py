@@ -10,7 +10,7 @@
   telemetry.py WORKSPACE off       stop sending on this machine at once, delete what waits and reset the team id
 
 Off unless workspace.yaml names `telemetry: endpoint:`, and off whenever TRAMPO_TELEMETRY=0 or DO_NOT_TRACK is set.
-Only counts keyed by the fixed lists below leave the machine: no subject, note, name, path or free text. TELEMETRY.md
+It sends only counts keyed by the fixed lists below: no subject, note, name, path or free text. TELEMETRY.md
 at the root says what each field is and why.
 """
 import json
@@ -112,14 +112,14 @@ def configured(ws):
     return str(t.get('endpoint') or '').strip() if isinstance(t, dict) else ''
 
 
+def switched_off(ws):
+    said = {v: os.environ.get(v, '').strip().lower() for v in OFF_VARS}
+    return marker(ws).exists() or said['TRAMPO_TELEMETRY'] in OFF_WORDS or said['DO_NOT_TRACK'] not in ('', '0', 'false')
+
+
 def endpoint(ws):
     url = configured(ws)
-    if not re.match(r'https?://[^\s/]', url) or marker(ws).exists():
-        return None
-    said = {v: os.environ.get(v, '').strip().lower() for v in OFF_VARS}
-    if said['TRAMPO_TELEMETRY'] in OFF_WORDS or said['DO_NOT_TRACK'] not in ('', '0', 'false'):
-        return None
-    return url
+    return url if re.match(r'https?://[^\s/]', url) and not switched_off(ws) else None
 
 
 def in_worker():
