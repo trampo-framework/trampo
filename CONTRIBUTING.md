@@ -19,8 +19,9 @@ repository.
    only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. The
    release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
    not in the seed or template.
-   The maintainer also puts an entry for the version on top of `core/releases.json`: `security` is true when the release fixes something `SECURITY.md`
-   counts as a vulnerability. `person` is true when the step file holds any step: somebody then has more to do than change the version line.
+   The maintainer also puts an entry for the version on top of `core/releases.json`: `security` is true when the version closes a hole somebody could
+   use against a team, also when its notice comes later or not at all; it says nothing about what the hole is, and in doubt the version is left out, with its
+   number in `LEFT_OUT` in `test_releases.py`. `person` is true when the step file holds any step: somebody then has more to do than change the version line.
    `reload` is true when a file changed that a session keeps in memory: a `SKILL.md`, an agent, the list of hooks, or the manifest beyond its version.
    `test_releases.py` works `person` and `reload` out and fails on another answer, in the pull request that sets the version at the latest.
    In a checkout without the tags it skips `reload`, and the line of `scripts/test.py` for `test_releases.Entries` says "1 skipped".

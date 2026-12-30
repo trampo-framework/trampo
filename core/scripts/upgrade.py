@@ -85,7 +85,7 @@ def answers(text):
             if version and versions.count(version) == 1 and all(isinstance(row.get(answer), bool) for answer in ANSWERS)}
 
 
-def reload_between(was, core):
+def between(answer, was, core):
     known = [version for version, _ in releases()]
     if was == core or was not in known or core not in known:
         return None
@@ -93,12 +93,12 @@ def reload_between(was, core):
         told = answers(RELEASES.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    said = [told[version]['reload'] if version in told else None for version in known if min(was, core) < version <= max(was, core)]
+    said = [told[version][answer] if version in told else None for version in known if min(was, core) < version <= max(was, core)]
     return True if True in said else None if None in said else False
 
 
 def reload_line(was, core):
-    needed = reload_between(was, core)
+    needed = between('reload', was, core)
     if needed is False:
         return ('Open sessions: those started through a link that --switch moves need no reload, since no skill, agent or list of hooks changed. '
                 "With an installed plugin a person types /reload-plugins in each: until then its hooks are the old version's.")
@@ -406,7 +406,7 @@ def undo_line(ws, link, old, before):
 def switch_lines(ws, link, was, core):
     old = Path(os.path.realpath(link)) if link.is_symlink() else None
     before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
-    if reload_between(numbers(before), core) is False:
+    if between('reload', numbers(before), core) is False:
         reload = [f'No open session has to reload: between {before} and {dotted(core)} no skill, agent or list of hooks changed.']
     if old and common.folder_id(old) == common.folder_id(ROOT):
         return False, [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]

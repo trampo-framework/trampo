@@ -249,9 +249,9 @@ class Steps(Case):
 
 class Reload(Case):
     def last(self, answer):
-        with mock.patch.object(upgrade, 'reload_between', return_value=answer) as asked:
+        with mock.patch.object(upgrade, 'between', return_value=answer) as asked:
             out = self.run_it()[1]
-        self.assertEqual(asked.call_args.args, ((0, 13, 1), upgrade.numbers(testenv.VERSION)))
+        self.assertEqual(asked.call_args.args, ('reload', (0, 13, 1), upgrade.numbers(testenv.VERSION)))
         self.assertEqual(out.count('/reload-plugins'), 1)
         return out.splitlines()[-1]
 
@@ -596,9 +596,9 @@ class Switch(Case):
 
     def test_a_move_that_needs_no_reload_asks_nobody_for_one(self):
         self.pin('0.12.0')
-        with mock.patch.object(upgrade, 'reload_between', return_value=False) as asked:
+        with mock.patch.object(upgrade, 'between', return_value=False) as asked:
             code, out = self.run_it('--switch', str(self.link))
-        self.assertEqual((code, asked.call_args.args), (0, ((0, 13, 1), upgrade.numbers(testenv.VERSION))))
+        self.assertEqual((code, asked.call_args.args), (0, ('reload', (0, 13, 1), upgrade.numbers(testenv.VERSION))))
         self.assertIn('No open session', out.splitlines()[-1])
         self.assertNotIn('/reload-plugins', out)
 
@@ -607,7 +607,7 @@ class Switch(Case):
         for answer in (True, None):
             self.link.unlink()
             self.link.symlink_to(self.old)
-            with mock.patch.object(upgrade, 'reload_between', return_value=answer):
+            with mock.patch.object(upgrade, 'between', return_value=answer):
                 out = self.run_it('--switch', str(self.link))[1]
             self.assertEqual((out.count('/reload-plugins'), out.splitlines()[-1]), (1, '/reload-plugins'))
 

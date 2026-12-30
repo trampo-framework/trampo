@@ -18,7 +18,8 @@ MANIFEST = '.claude-plugin/plugin.json'
 MANIFEST_KEYS = {'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'skills', 'hooks'}
 LOADED_FOLDERS = {'agents', 'commands', 'hooks', 'monitors', 'output-styles', 'themes', 'workflows'}
 LOADED_FILES = {'.mcp.json', '.lsp.json', 'settings.json', 'core/hooks/hooks.json'}
-FIRST_WITH_ENTRY = (0, 23, 0)
+FIRST_WITH_ENTRY = (0, 20, 0)
+LEFT_OUT = {'0.22.1'}
 GOOD = {'version': '0.23.0', 'security': False, 'person': True, 'reload': True}
 
 
@@ -61,10 +62,10 @@ class Entries(unittest.TestCase):
         self.steps = dict(upgrade.releases())
         self.current = json.loads((ROOT / MANIFEST).read_text())['version']
 
-    def test_every_release_since_0_23_0_has_an_entry(self):
+    def test_every_release_since_0_20_0_has_an_entry_or_is_left_out_by_name(self):
         there = {upgrade.numbers(row['version']) for row in self.rows}
         lacking = [upgrade.dotted(v) for v in self.steps if v >= FIRST_WITH_ENTRY and v not in there]
-        self.assertEqual(lacking, [], 'core/releases.json has no entry for these: CONTRIBUTING.md, "At a release", says how to write one')
+        self.assertEqual(set(lacking), LEFT_OUT, 'core/releases.json has no entry for these: CONTRIBUTING.md, "At a release", says how to write one')
 
     def test_every_entry_is_whole_and_the_newest_comes_first(self):
         versions = [upgrade.numbers(row['version']) for row in self.rows]
@@ -106,6 +107,16 @@ class Entries(unittest.TestCase):
         plugin = json.loads((ROOT / MANIFEST).read_text())
         self.assertEqual(set(plugin) - MANIFEST_KEYS, set())
         self.assertIn(plugin['hooks'].removeprefix('./'), LOADED_FILES)
+
+
+class Gap(unittest.TestCase):
+    def test_a_version_left_out_hides_no_yes_and_lets_no_answer_be_no(self):
+        for was, core, said in (('0.22.0', '0.23.0', True), ('0.21.1', '0.22.1', True), ('0.22.2', '0.23.0', False), ('0.22.0', '0.22.1', None)):
+            self.assertIs(upgrade.between('security', upgrade.numbers(was), upgrade.numbers(core)), said, (was, core))
+        security = [{**GOOD, 'version': '0.23.0'}, {**GOOD, 'version': '0.22.2'}]
+        with mock.patch.object(upgrade, 'RELEASES') as file:
+            file.read_text.return_value = json.dumps(security)
+            self.assertIsNone(upgrade.between('security', (0, 22, 0), (0, 23, 0)))
 
 
 class ChangedFiles(unittest.TestCase):
@@ -198,7 +209,7 @@ class Between(unittest.TestCase):
 
     def said(self, was, core, reloads):
         (self.top / 'answers').write_text(json.dumps([{**GOOD, 'version': v, 'reload': r} for v, r in reloads.items()]))
-        return upgrade.reload_between(upgrade.numbers(was), upgrade.numbers(core))
+        return upgrade.between('reload', upgrade.numbers(was), upgrade.numbers(core))
 
     def test_one_yes_is_a_yes_and_only_all_no_is_a_no(self):
         self.assertIs(self.said('1.0.0', '1.2.0', {'1.1.0': False, '1.2.0': False}), False)
@@ -217,7 +228,7 @@ class Between(unittest.TestCase):
         for was in ('0.8.0', '1.4.0', '1.2.0', 'none'):
             self.assertIsNone(self.said(was, '1.2.0', every), was)
         (self.top / 'answers').unlink()
-        self.assertIsNone(upgrade.reload_between((1, 0, 0), (1, 2, 0)))
+        self.assertIsNone(upgrade.between('reload', (1, 0, 0), (1, 2, 0)))
 
 
 if __name__ == '__main__':
