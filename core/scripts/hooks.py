@@ -874,7 +874,7 @@ def written_controls(ws, cmd, cwd=None):
         return labels, f'git would take these control files off the disk together: {shown(", ".join(sorted({path for _, path in taken})), 600)}. A yes covers one, so a person runs this command'
     if len(labels) > 1 and labels not in instructions:
         by_script = any(script_names(ws, typed, labels - set(removed), False))
-        line = None if by_script else guarded(ws, 'one_line', lambda: approval.one_line(ws, sorted(labels)))
+        line = None if by_script or len(typed) > COPY_APART_LIMIT else guarded(ws, 'one_line', lambda: approval.one_line(ws, sorted(labels)))
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
                         'own yes: one command for each' + (ONE_BY_SCRIPT if by_script else '')
                         + (f'. One typed message can say yes to all of them: when you ask, show the line "{line}" by itself' if line else ''))

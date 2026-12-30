@@ -78,8 +78,9 @@ done, ask an approver for the yes or a standing grant now, so no worker stops ha
 
 **The line to type.** An ask that needs an approver's yes for control files ends with the exact line to type, from its first
 showing: one line that names every file of the ask, `Approved slots/code-host and grants.md`. A file in a control folder is
-named by its whole path, a skill as `skills/<name>`. Take the line `run.py write` or the gate's refusal printed. Where
-none did, write it in that form and run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/approval.py check <file> "<line>"` for each file: it must say yes. Show it alone on
+named by its whole path, a skill as `skills/<name>`. In a run, list the files in the
+blocker's record, `"files": ["slots/code-host", "grants.md"]`, before you ask: `run.py write` then prints the line. A gate's refusal
+shows one too. Where neither did, write it in that form and run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/approval.py check <file> "<line>"` for each file: it must say yes. Show it alone on
 its line, with no "!" in front, no quotes and nothing after it. "Yes for both" names no file, so it opens nothing. Through the ask
 slot a reply covers one file: send one ask for each.
 
@@ -175,5 +176,5 @@ run's full record.
 A gap found while a run is going parks the item that found it; every other item keeps moving. Before anyone is asked,
 walk the remaining steps of every item (steps 1 to 3 over what is still ahead), so the questions that would come
 tomorrow go out today, in one ask. When it asks for changes to control files, it ends with the one line to type for all of
-them (step 4). Each point in it is a readiness defect: record it as one, naming the step above that
+them (step 4): give the `block` record its `files`, and `run.py write` prints it. Each point in it is a readiness defect: record it as one, naming the step above that
 should have caught it, or "found by the work" when nothing could have.

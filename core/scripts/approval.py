@@ -1032,44 +1032,61 @@ def shortest_yes(*keys):
 
 
 # more names than this are not read before they are agreed to, and each is checked against the whole line
-MOST_IN_A_LINE = 10
+MOST_IN_A_LINE, LONGEST_LINE = 10, 2000
 
 
 def one_line(ws, labels):
     labels = list(dict.fromkeys(labels))
-    if not 0 < len(labels) <= MOST_IN_A_LINE or storage_of(ws) == 'files' or any(skill_problem(k) or folder_problem(ws, k) for k in labels):
+    if not 0 < len(labels) <= MOST_IN_A_LINE or len(shortest_yes(*labels)) > LONGEST_LINE or storage_of(ws) == 'files' \
+            or any(skill_problem(k) or folder_problem(ws, k) for k in labels):
         return None
     line = shortest_yes(*labels)
     return line if all(read_yes(ws, line, k) == 'yes' for k in labels) else None
 
 
-BETWEEN_NAMES = re.compile(r"""[\s,;|()\[\]{}<>"'`\u2013\u2014\u2018-\u201d\u2026]+""")
+def label_named(ws, name):
+    if not isinstance(name, str) or not name:
+        return None
+    path = os.path.normpath(own_paths_short(ws, name))
+    if path in CONTROL_DIRS:
+        return f'{path}/'
+    label = control_label(f'.claude/{path}' if path.startswith('skills/') else path) \
+        or next((k for k in map(control_label, CONTROL_FILES) if k.casefold() == path.casefold()), None)
+    return label and label + '/' * bool(name.endswith('/') and folder_of(label))
 
 
-def named_controls(ws, text):
-    found = []
-    for word in BETWEEN_NAMES.split(own_paths_short(ws, str(text))):
-        word = word.strip('*').rstrip('.:!?')
-        path = os.path.normpath(word) + '/' * word.endswith('/')
-        label = control_label(f'.claude/{path}' if path.startswith('skills/') else path)
-        found.append(label or (path if path != 'skills/' and is_label(path) else None))
-    return list(dict.fromkeys(filter(None, found)))
+def files_problem(ws, files):
+    if not isinstance(files, list):
+        return '"files" is a list of the control files the ask is about'
+    for name in files:
+        label = label_named(ws, name)
+        if not label:
+            return f'{shown(name, 80)} is no control file of this workspace, so no yes to it is needed: leave it out of "files", or write its path from the top of the workspace'
+        if len(shortest_yes(label)) > LONGEST_LINE:
+            return f'{shown(label, 80)} is too long a name for a line a person types'
+        why = skill_problem(label) or storage_of(ws) != 'files' and folder_problem(ws, label)
+        if why:
+            return shown(why, 600)
+    return None
 
 
-def ask_lines(ws, text):
-    found = named_controls(ws, text)
-    if found and storage_of(ws) == 'files':
-        return [f'On a shared folder {shown(", ".join(found), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
+def ask_lines(ws, files):
+    labels = list(dict.fromkeys(label_named(ws, f) for f in files))
+    if not labels:
+        return []
+    if storage_of(ws) == 'files':
+        return [f'On a shared folder {shown(", ".join(labels), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
                 'a yes that names that proposal']
-    barred = {k: why for k in found if (why := skill_problem(k) or folder_problem(ws, k))}
-    out, left = [shown(why, 600) for why in barred.values()], [k for k in found if k not in barred]
-    line = one_line(ws, left)
-    if line:
-        out.append(f'If the ask is for a change to {", ".join(left)}, end it with this line for the approver to type, alone, with no ! in front and no quotes:\n{line}')
-    elif left:
-        out.append('No one line opens these files together. Ask for them one at a time, and make each change before the next line is typed:\n'
-                   + '\n'.join(map(shortest_yes, left)))
-    return out
+    groups = [labels[i:i + MOST_IN_A_LINE] for i in range(0, len(labels), MOST_IN_A_LINE)]
+    lines = [one_line(ws, g) for g in groups]
+    if not all(lines):
+        why = 'their names are too long' if any(len(shortest_yes(*g)) > LONGEST_LINE for g in groups) else 'the name of one reads as a refusal of the others'
+        said, lines = f'These files do not go in one line, since {why}. Ask for them one at a time, and make each change before the next line is typed:', map(shortest_yes, labels)
+    elif len(lines) > 1:
+        said = f'A line names at most {MOST_IN_A_LINE} files, so this ask ends with {len(lines)} lines. The approver types each as a message of its own, with no ! in front and no quotes:'
+    else:
+        said = 'End the ask with this line for the approver to type, alone, with no ! in front and no quotes:'
+    return ['\n'.join([said, *lines])]
 
 
 TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'

@@ -63,8 +63,11 @@ A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record 
                                                   worker is its session's id, or gone when it is known that none runs
 Nothing is written unless the whole batch passes. A move to the phase the item is at already passes the same
 checks and is then left out, with a line that says so; one that parks a parked item for a new reason is written. The
-clock stamps every line. After a block with an ask that names control files, write prints the line an approver types for
-all of them.
+clock stamps every line.
+
+When the ask of a block is for a change to control files, add "files": ["slots/code-host", "grants.md"] to the record:
+write then prints the exact line an approver types, one for all the files of the batch. A name there that is no control
+file of this workspace, or that no yes can name, refuses the batch. The field is not kept in the register.
 
 A blocker is keyed by the missing thing, never by the item: one row names every item that waits on it. A move
 goes only along the ladder below or to parked, Open or Abandoned, and a move back to Coding or Local checks from
@@ -648,6 +651,9 @@ def apply(run, batch, skipped=None, looked=None, host_merged=()):
             if not (r.get('ask') or str(r.get('no_ask') or '').strip() or not of_a_person(run, r['owner'])):
                 raise Refused(f"{where}: its owner is a person, so the person must be asked (an ask: {', '.join(ASKS)}) or the reason "
                               'for not asking given (no_ask)')
+            unfit = r.get('files') is not None and approval.files_problem(run.ws, r['files'])
+            if unfit:
+                raise Refused(f'{where}: {unfit}')
             row = {'id': str(max([int(b['id']) for b in register] or [0]) + 1), **{k: cell(r[k]) for k in CELLS},
                    'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '')
                    + (f" no_ask: {cell(r['no_ask'])}" if str(r.get('no_ask') or '').strip() else '')}
@@ -3235,7 +3241,7 @@ def main(argv=None):
                         for f in unread:
                             print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
                 print('\n'.join([*skipped, *moved, f"wrote {len(batch['records']) - len(skipped)} records to sessions/{run.name}/"]))
-                asked = ' ; '.join(f"{r['missing']} ; {r['resume']}" for r in batch['records'] if r.get('op') == 'block' and r.get('ask'))
+                asked = [f for r in batch['records'] if r.get('op') == 'block' for f in r.get('files') or ()]
                 # the records are written: an error here would have them written twice
                 with contextlib.suppress(Exception):
                     for line in approval.ask_lines(run.ws, asked):

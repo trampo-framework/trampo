@@ -236,21 +236,31 @@ class IdleItems(Case):
 
 
 class TheLineForAnAsk(Case):
-    def block(self, missing, **more):
-        return {'op': 'block', 'missing': missing, 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the change is on main', 'ask': 'access', **more}
+    def block(self, *files, **more):
+        return {'op': 'block', 'missing': 'a new verb', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the change is on main', 'ask': 'access', **({'files': list(files)} if files else {}), **more}
 
-    def test_blockers_that_name_control_files_give_one_line_for_all_of_them(self):
-        said = self.write(self.block('a verb in slots/code-host'), self.block('an entry in memory/shared/grants.md'))
+    def test_the_files_of_a_batch_get_one_line_for_all_of_them(self):
+        said = self.write(self.block('slots/code-host'), self.block('memory/shared/grants.md', 'slots/code-host'))
         self.assertIn('wrote 2 records', said)
         self.assertEqual(said.rstrip().splitlines()[-1], 'Approved slots/code-host and grants.md')
+        self.assertNotIn('slots/code-host', (self.ws / 'sessions/export/blockers.md').read_text())
 
-    def test_a_blocker_that_names_none_or_asks_nobody_gives_no_line(self):
-        for record in (self.block('the test site login'), self.block('a verb in slots/code-host', ask=None, no_ask='asked already')):
-            self.assertNotIn('Approved', self.write(record))
+    def test_a_file_named_only_in_the_text_gives_no_line(self):
+        said = self.write(self.block(missing='a verb in slots/code-host', resume='grants.md is on main'))
+        self.assertEqual(said.strip(), 'wrote 1 records to sessions/export/')
+
+    def test_a_file_that_no_yes_opens_refuses_the_batch_before_a_record_is_written(self):
+        register = self.ws / 'sessions/export/blockers.md'
+        for name, why in (('notes/a.md', 'is no control file of this workspace'), ('slots/$name', 'no yes can name')):
+            said = self.write(self.block('slots/ask'), self.block('slots/ask', name), status=1)
+            self.assertIn('record 2 (block): ', said)
+            self.assertIn(why, said)
+            self.assertNotIn('Approved', said)
+            self.assertFalse(register.exists())
 
     def test_a_failure_while_the_line_is_built_leaves_the_write_as_done(self):
         with mock.patch.object(run.approval, 'ask_lines', side_effect=RuntimeError):
-            self.assertIn('wrote 1 records', self.write(self.block('a verb in slots/code-host')))
+            self.assertIn('wrote 1 records', self.write(self.block('slots/code-host')))
 
 
 class RunMessages(Case):

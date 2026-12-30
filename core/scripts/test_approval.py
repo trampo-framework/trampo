@@ -2072,6 +2072,21 @@ class OneLineForAll(Case):
         self.assertIn('more than one control file', why)
         self.assertNotIn('show the line', why)
 
+    def test_a_script_too_long_to_judge_gets_no_line_and_a_short_one_beside_it_does(self):
+        script = "python3 - <<'EOF'\nopen('AGENTS.md','w').write(open('constitution.md').read())\n" + '# pad\n' * 2000 + 'EOF'
+        why = self.bash(script)
+        self.assertIn('more than one control file', why)
+        self.assertNotIn('show the line', why)
+        self.assertIn('show the line', self.bash('echo x > AGENTS.md; echo x > constitution.md'))
+
+    def test_a_line_too_long_to_type_is_given_up_before_it_is_read_back(self):
+        names = [f'slots/{c * 60000}' for c in 'ab']
+        with mock.patch.object(approval, 'read_yes', side_effect=AssertionError), mock.patch.object(approval, 'folder_problem', side_effect=AssertionError):
+            self.assertIsNone(approval.one_line(self.ws, names))
+        why = self.bash('; '.join(f'echo x > {n}' for n in names))
+        self.assertIn('one command for each', why)
+        self.assertNotIn('show the line', why)
+
     def test_a_failure_while_the_line_is_built_keeps_the_refusal(self):
         with mock.patch.object(approval, 'one_line', side_effect=RuntimeError):
             why = self.bash('echo x > slots/ask; echo x > AGENTS.md')
@@ -2080,35 +2095,70 @@ class OneLineForAll(Case):
 
 
 class LinesForAnAsk(Case):
-    def lines(self, text):
-        return approval.ask_lines(self.ws, text)
+    def lines(self, *files):
+        return approval.ask_lines(self.ws, files)
 
-    def test_the_files_a_text_names_are_found_as_a_person_writes_them(self):
-        for text, want in (('slots/code-host: a new verb, and an entry in grants.md.', ['slots/code-host', 'grants.md']), ('`memory/shared/grants.md` (and grants.md)', ['grants.md']),
-                           ('**./slots/ask**, "AGENTS.md"', ['slots/ask', 'AGENTS.md']), (f'{self.ws}/slots/ask', ['slots/ask']), ('.claude/skills/tidy-up/SKILL.md and skills/tidy-up', ['skills/tidy-up']),
-                           ('code/AGENTS.md, ~/.claude/settings.json, ../slots/ask, https://x.invalid/slots/ask', []), ('an answer about the slots and the agents', []), ('slots/', ['slots/']),
-                           ('slots/$name', ['slots/$name'])):
-            self.assertEqual(approval.named_controls(self.ws, text), want, text)
+    def why(self, *files):
+        return approval.files_problem(self.ws, list(files)) or 'accepted'
+
+    def test_a_file_is_known_by_each_way_its_path_is_written(self):
+        for name, label in (('slots/code-host', 'slots/code-host'), ('grants.md', 'grants.md'), ('memory/shared/grants.md', 'grants.md'), ('GRANTS.md', 'grants.md'), ('./slots/ask', 'slots/ask'),
+                            (f'{self.ws}/slots/ask', 'slots/ask'), ('.claude/skills/tidy-up/SKILL.md', 'skills/tidy-up'), ('skills/tidy-up', 'skills/tidy-up'), ('.claude/settings.json', '.claude/settings.json')):
+            self.assertEqual(self.why(name), 'accepted', name)
+            self.assertEqual(approval.label_named(self.ws, name), label)
+
+    def test_what_is_no_control_file_here_is_said_so(self):
+        for name in ('code/AGENTS.md', '~/.claude/settings.json', '../slots/ask', 'slots/../../slots/ask', 'notes/a.md', 'an answer about the slots', '', None, 7):
+            self.assertIn('is no control file of this workspace', self.why('slots/ask', name), name)
+        for given in ('slots/ask', {'slots/ask': 1}, 5):
+            self.assertIn('"files" is a list', approval.files_problem(self.ws, given))
+
+    def test_a_path_with_dots_is_the_file_it_leads_to(self):
+        self.assertEqual(self.why('slots/../AGENTS.md'), 'accepted')
+        self.assertEqual(self.lines('slots/../AGENTS.md')[0].split('\n')[1:], ['Approved AGENTS.md'])
+
+    def test_what_no_yes_can_name_is_said_so(self):
+        self.put('slots/tracker', 'x')
+        (self.ws / 'slots/lib').mkdir()
+        for name, why in (('slots/$name', 'no yes can name'), ('slots/ask:12', 'no yes can name'), ('slots', 'never the folder'), ('slots/', 'never the folder'), ('slots/lib', 'never the folder'), ('slots/new/', 'never the folder'),
+                          ('slots/Tracker', 'differs only in letter case'), ('skills/my_skill', 'not a name a skill can have'), ('slots/' + 'a' * approval.LONGEST_LINE, 'too long')):
+            self.assertIn(why, self.why('slots/ask', name), name[:40])
+
+    def test_a_control_character_in_a_name_is_never_printed(self):
+        for name in ('slots/\x1b[31mask', 'slots/a\x1b/', 'notes/\x1b[31m', 'skills/a\x1bb', '\x07', 'slots/as\u202ek/'):
+            self.assertRegex(self.why(name), '^[ -~]+$', ascii(name))
 
     def test_the_line_stands_by_itself_for_one_file_and_for_two(self):
-        self.assertEqual(self.lines('the key of the test site'), [])
-        for text, want in (('a change to slots/ask', 'Approved slots/ask'), ('slots/code-host and grants.md', 'Approved slots/code-host and grants.md')):
-            self.assertEqual(self.lines(text)[-1].split('\n')[-1], want)
+        self.assertEqual(self.lines(), [])
+        for files, want in ((('slots/ask',), 'Approved slots/ask'), (('slots/code-host', 'grants.md', './slots/code-host'), 'Approved slots/code-host and grants.md')):
+            self.assertEqual(self.lines(*files)[-1].split('\n')[1:], [want])
 
-    def test_a_name_no_yes_can_name_gets_what_to_do_instead_and_the_others_their_line(self):
-        said = self.lines('slots/$name, slots/ask')
-        self.assertIn('no yes can name', said[0])
-        self.assertEqual(said[-1].split('\n')[-1], 'Approved slots/ask')
-        self.assertIn('never the folder', self.lines('something in slots/')[0])
-
-    def test_files_no_one_line_opens_together_get_a_line_each(self):
-        said = self.lines('slots/ask and agents/no-reply.yaml')[-1]
+    def test_files_whose_names_refuse_each_other_get_a_line_each(self):
+        said = self.lines('slots/ask', 'agents/no-reply.yaml')[-1]
         self.assertIn('one at a time', said)
+        self.assertIn('reads as a refusal', said)
         self.assertEqual(said.split('\n')[1:], ['Approved slots/ask', 'Approved agents/no-reply.yaml'])
+
+    def test_more_files_than_a_line_names_get_the_real_reason_and_lines_that_open_all(self):
+        files = [f'slots/s{n}' for n in range(approval.MOST_IN_A_LINE + 1)]
+        said = self.lines(*files)[-1]
+        self.assertIn(f'names at most {approval.MOST_IN_A_LINE} files', said)
+        lines = said.split('\n')[1:]
+        self.assertEqual(len(lines), 2)
+        for f in files:
+            self.assertIsNone(self.gate('Write', {'file_path': f'{self.ws}/{f}', 'content': 'x'}, *(('human', line) for line in lines)), f)
+
+    def test_names_too_long_for_one_line_together_get_a_line_each(self):
+        long = [f'slots/{c * (approval.LONGEST_LINE // 2)}' for c in 'ab']
+        said = self.lines(*long)[-1]
+        self.assertIn('too long', said)
+        self.assertEqual(said.split('\n')[1:], [f'Approved {f}' for f in long])
 
     def test_on_a_shared_folder_it_points_to_the_proposal_and_gives_no_line(self):
         with mock.patch.object(approval, 'storage_of', return_value='files'):
-            said = '\n'.join(self.lines('slots/ask and grants.md'))
+            said = '\n'.join(self.lines('slots/ask', 'grants.md'))
+            self.assertEqual(self.why('slots/ask', 'grants.md'), 'accepted')
+            self.assertIn('is no control file', self.why('notes/a.md'))
         self.assertIn('event.py journal --approval', said)
         self.assertNotIn('Approved', said)
 

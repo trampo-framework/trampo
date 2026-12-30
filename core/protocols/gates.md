@@ -170,7 +170,9 @@ Three things open a gate, and the assistant can write none of them.
    doubts it ("Yes, I saw that X is wrong", "Yes, undo X"); a yes that skips or cancels the subject and goes on with another
    ("Yes, skip X and send Y"); a taking back in one word ("Approved X. Cancel."); a delay in other words ("Yes, X tomorrow");
    a refusal spelled with look-alike letters of another alphabet; and a name that starts with another subject's name and a
-   dot ("Approved v1.2" also names `v1`). To refuse, type "No" or "Do not approve X". The time to read one message is bounded
+   dot ("Approved v1.2" also names `v1`). A yes that names a file whose name holds the id of the open session's subject also counts as naming that
+   subject: while the session is on `refund-letter`, "Approved agents/refund-letter.yaml" opens a gated command for it too. A merge is not opened that way, since its
+   yes must say merge, the review and its commit. To refuse, type "No" or "Do not approve X". The time to read one message is bounded
    by its length, but the total over many very long messages in one session is not, and a gate that runs out of time refuses
    the call.
    A subject's own whole name that holds one of these words is not read for them, so a yes to
@@ -441,10 +443,12 @@ merges, and the address of origin is the one in the clone's own settings. When m
   **The line to type (new).** An ask gives the exact line, `Approved slots/ask and grants.md` for two files. The refusal of one file shows the
   line for that file, and says that an ask for more gets one line naming each. The refusal of a command that changes several shows the line for
   all of them, though each still changes in a command of its own; it shows none when a script on the command may only read one of them. `run.py write`
-  prints the line after a `block` record with an `ask` whose `missing` or `resume` names control files, one line for all of that batch. The line is
-  read as the gate reads a typed yes, once for each file, before it is printed, and it names 10 files at most. When no one line opens them together (a file name that
-  holds a refusal word, such as `agents/no-reply.yaml`, refuses the others), `run.py write` prints a line for each, to be typed one at a time; for a name no yes can
-  name it says what to do instead. "Yes for both" names no file and opens nothing. A reply through the ask-a-person slot is a yes to one subject, so there each file is an ask of its own.
+  prints the line for the control files a `block` record lists under `files`, one line for all of that batch. It refuses the batch, before a record is
+  written, when a name there is no control file of the workspace or is one no yes can name. The line is
+  read as the gate reads a typed yes, once for each file, before it is printed. It names 10 files and holds 2,000 characters at most: for more files
+  `run.py write` prints a line for each ten. When one line does not open them together (a file name that
+  holds a refusal word, such as `agents/no-reply.yaml`, refuses the others), it prints a line for each, to be typed one at a time. A refusal shows no line in these cases, nor
+  for a command over 10,000 characters. "Yes for both" names no file and opens nothing. A reply through the ask-a-person slot is a yes to one subject, so there each file is an ask of its own.
   A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
   commit carries `Approved-by: <approver> <reference>`, where the reference is the id `event.py approvals` shows. A
