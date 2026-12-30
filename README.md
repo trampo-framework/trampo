@@ -55,8 +55,8 @@ claude plugin install trampo@trampo
 Then, in Claude Code:
 
 1. **Set up.** In an empty folder for the workspace, run `/trampo:setup` and answer **lite** (one person, one
-   project). It asks four questions, one at a time: the workspace name, the code repository's folder, the approver
-   (you, from your git user name) and telemetry (off unless you say yes). Agree to the summary, and it builds the
+   project). It asks five questions, one at a time: the workspace name, the code repository's folder, the approver
+   (you, from your git user name), telemetry and the notice of a newer version (both off unless you say yes). Agree to the summary, and it builds the
    workspace. `/trampo:doctor` should then report 0 failures.
 2. **Map your project.** Run `/trampo:first-load` and name the repository. It reads the code, runs nothing, and drafts
    a runbook (a playbook) for each system and each main flow.

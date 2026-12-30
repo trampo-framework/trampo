@@ -646,7 +646,11 @@ def main(argv):
         print(__doc__)
         return 2
     import telemetry
+    import version_notice
     print(telemetry.status(argv[0]))
+    notice = version_notice.health(argv[0])
+    if notice:
+        print(notice)
     fails, warns = check(argv[0], rebuild='--rebuild' in argv[1:])
     for w in warns:
         print(f'WARN  {w}')
