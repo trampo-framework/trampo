@@ -61,6 +61,10 @@ class Case(unittest.TestCase):
         log = common.state_dir(self.ws) / 'hook-log.jsonl'
         self.assertNotIn('"skipped"', log.read_text() if log.is_file() else '')
 
+    def settle(self):
+        self.enterContext(mock.patch.object(window, 'STAMP_LAG', 0.02))
+        time.sleep(0.05)
+
     def window(self, sid, subject, ws=None, kind='card'):
         ws = ws or self.ws
         with contextlib.redirect_stdout(io.StringIO()):
@@ -659,6 +663,7 @@ class Reach(Case):
         for spoil in (huge, lambda: os.mkfifo(f), lambda: f.symlink_to(aside), *([shut] if os.geteuid() else [])):
             f.unlink()
             spoil()
+            self.settle()
             began = time.monotonic()
             self.closed()
             self.say(NEW if NEW in self.places else self.window(NEW, 'desk', kind='adhoc') or NEW, self.line(C))
@@ -1185,9 +1190,9 @@ class ReviewTwo(Case):
         other.mkdir(parents=True)
         old, gone = other / f'2026-12-13_{NEW}.jsonl', other / f'2026-12-13_{C}.jsonl'
         old.write_text('{}\n')
-        time.sleep(0.05)
         (pins / NEW).write_text(str(old))
         (pins / C).write_text(str(gone))
+        self.settle()
         self.say(A, self.line())
         self.opens()
         self.say(A, self.line())
@@ -1201,7 +1206,7 @@ class ReviewTwo(Case):
         first.write_text('{}\n')
         self.places[NEW] = self.ws
         self.hook('touch', {'session_id': NEW, 'transcript_path': str(first), 'cwd': str(self.ws), 'prompt': 'hello', 'prompt_id': 'p-1'})
-        time.sleep(0.05)
+        self.settle()
         self.say(A, self.line())
         self.opens()
         self.say(A, self.line())
@@ -1215,7 +1220,7 @@ class ReviewTwo(Case):
         link.unlink(missing_ok=True)
         link.symlink_to(target)
         (common.config_dir() / 'pinned' / sid).write_text(str(link))
-        time.sleep(0.05)
+        self.settle()
         self.say(A, self.line())
         self.opens()
         self.say(A, self.line())
@@ -1257,11 +1262,17 @@ class ReviewTwo(Case):
 
     def test_a_window_not_used_since_the_ask_is_not_opened(self):
         self.window(C, 'desk', kind='adhoc')
+        self.settle()
         self.say(A, self.line())
         read, real = [], window.typed_rows
         with mock.patch.object(window, 'typed_rows', lambda f, until: read.append(f.name[:2]) or real(f, until)):
             self.opens()
         self.assertEqual(read, [A[:2]])
+
+    def test_a_file_stamp_a_moment_behind_the_clock_hides_no_answer(self):
+        ask = window.Ask(self.ws, self.payload(B, tool_name='Bash', tool_input={'command': SEND}), 'g', 'refund-letter', 'h')
+        stamped = self.file(A).lstat().st_ctime
+        self.assertEqual([[w[0] for w in ask.windows(stamped + behind)] for behind in (0.002, 1.9, 2.1)], [[A], [A], []])
 
     def test_a_message_typed_while_the_clock_was_set_back_ends_the_ask(self):
         self.window(C, 'desk', kind='adhoc')

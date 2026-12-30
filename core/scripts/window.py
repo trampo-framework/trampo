@@ -20,6 +20,8 @@ import shellread
 
 FOLDER, TIES, SINCE, DAY, MOST_RECORD, MOST_LINE = 'open-asks', 'window-ties', 'window-yes-since', 24 * 3600, 4096, 600
 MOST_FILES, MOST_ROW, PIECE, LOOK_SECONDS = 16 * 2 ** 20, 32 * 2 ** 20, 4 * 2 ** 20, 2.0
+# Linux stamps a file from a clock a few milliseconds behind, and some disks keep whole seconds only
+STAMP_LAG = 2
 TYPED = ('typed', 'queued')
 ONE = r'yes, (?:(?!asked by session).)+\. asked by session [\w-]{1,8}, code [0-9a-f]{8}(?![\w-])'
 WHOLE = re.compile(rf'{ONE}\.?(?: {ONE}\.?)*')
@@ -279,6 +281,7 @@ class Ask:
 
     def windows(self, since):
         # a file whose status is older than the ask holds no word on it; end_old covers a clock set back
+        since -= STAMP_LAG
         self.until = time.monotonic() + LOOK_SECONDS
         try:
             pins = [pin for pin in (common.config_dir() / 'pinned').iterdir() if pin.name != self.session]

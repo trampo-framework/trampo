@@ -24,6 +24,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 
+- With `window_yes: on`, an answer typed in another window within a few milliseconds of the question is no longer passed over. Linux can stamp a file slightly
+  before the clock, and that window then wasn't read. **Upgrade:** nothing.
 - An unattended agent goes on after a crash. Until now a tick that was killed, or cut off by a power loss, left its lock behind, and every later tick of that agent,
   a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped. A lock an earlier
   version left does not free itself: the agent tells a person once what to check and what to remove.
