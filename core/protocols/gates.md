@@ -456,7 +456,7 @@ merges, and the address of origin is the one in the clone's own settings. When m
   prints the line for the control files a `block` record lists under `files`, always one line for all of that batch. The line is
   read as the gate reads a typed yes, once for each file, before it is printed. It names 10 files and holds 2,000 characters at most. `run.py write` refuses the batch,
   before a record is written, when its files get no such line: more than 10, a name that is no control file, one that no yes can name or the disk can't look up, a link
-  (it names the file the link leads to, which is the one the gate asks for), and a file name that holds a refusal word, such as `agents/no-reply.yaml`, beside others,
+  (it names the file the link leads to, which is the one the file tool asks for; a command that changes the link itself gets its line from its own refusal), and a file name that holds a refusal word, such as `agents/no-reply.yaml`, beside others,
   since it refuses them: that file is asked for alone. Where the files of a refused command get no one line, the refusal says to ask for them one at a time; for a
   command over 10,000 characters it says nothing about a line. "Yes for both" names no file and opens nothing. A reply through the ask-a-person slot is a yes to one subject, so there each file is an ask of its own.
   A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front

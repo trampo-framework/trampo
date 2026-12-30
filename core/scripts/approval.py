@@ -1036,6 +1036,8 @@ def shortest_yes(*keys):
 # more names than this are not read before they are agreed to, and each is checked against the whole line
 MOST_IN_A_LINE, LONGEST_LINE = 10, 2000
 
+LINK_ITSELF = '. For a command that changes the link itself, take the line from the refusal of that command'
+
 
 def one_line(ws, labels):
     labels = list(dict.fromkeys(labels))
@@ -1058,9 +1060,9 @@ def label_asked(ws, name):
     real = hooks.within(Path(ws) / path, ws)
     label, asked = control_label(path), real and control_label(real.as_posix())
     if label and real is None:
-        return label, f'{name} leads out of the workspace, to {os.path.realpath(Path(ws) / path)}, so no line can name it'
+        return label, f'{name} leads out of the workspace, to {os.path.realpath(Path(ws) / path)}, so it gets no line here{LINK_ITSELF}'
     if asked != label:
-        return label, f'{name} is a link to {real}' + (f': name {asked}' if asked else ', which is no control file: leave it out of "files"')
+        return label, f'{name} is a link to {real}' + (f': name {asked}' if asked else ', which is no control file: leave it out of "files"') + LINK_ITSELF
     if path in CONTROL_DIRS or label and folder_of(label) and name.endswith('/'):
         label = f'{label or path}/'
     if not label:

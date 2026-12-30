@@ -2139,6 +2139,7 @@ class LineForAnAsk(Case):
             self.assertFalse(self.opens(name, f'Approved {name}'))
             self.assertTrue(self.opens(name, *self.line(real)))
         self.assertIn('is a link to notes/a.md, which is no control file', self.why('slots/note'))
+        self.assertIn('the link itself, take the line from the refusal', self.why('slots/note'))
         for name in ('slots/out', 'agents/x.yaml'):
             self.assertIn('leads out of the workspace', self.why(name))
 
