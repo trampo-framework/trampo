@@ -174,6 +174,12 @@ class Run(unittest.TestCase):
         code, said = self.said()
         self.assertEqual((code, 'Ran 2 of the 2 tests it was given, of 2 in all' in said), (0, True), said)
 
+    def test_a_test_that_was_skipped_is_counted_on_the_line_of_its_class(self):
+        self.suite('test_zz_skips', TWO.format('self.skipTest("no tags")'))
+        code, said = self.said()
+        self.assertEqual(code, 0, said)
+        self.assertRegex(said, r'(?m)^ok  .*: 2 tests, [0-9.]+s, 1 skipped$')
+
     def test_a_class_that_fails_crashes_or_does_not_load_fails_the_run(self):
         for n, what in enumerate(('self.fail()', 'import os; os._exit(0)', '(')):
             with self.subTest(what):
