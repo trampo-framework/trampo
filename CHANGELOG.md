@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
+  open sessions have to reload (new, issue #481). `upgrade.py` ends with a line on the reload, and `--switch` asks for none when no skill, agent or
+  list of hooks changed. An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. It has 0.20.0 and 0.23.0 so
+  far. **Upgrade:** nothing.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

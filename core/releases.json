@@ -1,0 +1,4 @@
+[
+  {"version": "0.23.0", "security": false, "person": true, "reload": true},
+  {"version": "0.20.0", "security": false, "person": true, "reload": false}
+]

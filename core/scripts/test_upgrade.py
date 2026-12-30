@@ -247,6 +247,26 @@ class Steps(Case):
         self.assertIn('could not be read here (is a link)', out)
 
 
+class Reload(Case):
+    def last(self, answer):
+        with mock.patch.object(upgrade, 'reload_between', return_value=answer) as asked:
+            out = self.run_it()[1]
+        self.assertEqual(asked.call_args.args, ((0, 13, 1), upgrade.numbers(testenv.VERSION)))
+        self.assertEqual(out.count('/reload-plugins'), 1)
+        return out.splitlines()[-1]
+
+    def test_the_last_line_says_whether_open_sessions_have_to_reload(self):
+        self.assertNotIn('not known', self.last(True))
+        self.assertNotIn('need no reload', self.last(True))
+        self.assertIn('not known', self.last(None))
+        self.assertIn('need no reload', self.last(False))
+        self.assertIn('installed plugin', self.last(False))
+
+    def test_no_change_of_version_says_nothing_of_a_reload(self):
+        self.pin(testenv.VERSION)
+        self.assertNotIn('reload', self.run_it()[1])
+
+
 class OlderWords(Case):
     HEADING = 'Words that releases up to {} brought and this workspace lacks.'
 
@@ -573,6 +593,23 @@ class Switch(Case):
         self.assertNotIn('This is a way back', out)
         self.assertEqual(everything(self.ws), files)
         self.assertEqual(sorted(f.name for f in self.top.iterdir()), ['in use', 'old', 'ws'])
+
+    def test_a_move_that_needs_no_reload_asks_nobody_for_one(self):
+        self.pin('0.12.0')
+        with mock.patch.object(upgrade, 'reload_between', return_value=False) as asked:
+            code, out = self.run_it('--switch', str(self.link))
+        self.assertEqual((code, asked.call_args.args), (0, ((0, 13, 1), upgrade.numbers(testenv.VERSION))))
+        self.assertIn('No open session', out.splitlines()[-1])
+        self.assertNotIn('/reload-plugins', out)
+
+    def test_a_reload_is_asked_for_once_when_the_answer_is_yes_or_not_known(self):
+        self.pin('0.12.0')
+        for answer in (True, None):
+            self.link.unlink()
+            self.link.symlink_to(self.old)
+            with mock.patch.object(upgrade, 'reload_between', return_value=answer):
+                out = self.run_it('--switch', str(self.link))[1]
+            self.assertEqual((out.count('/reload-plugins'), out.splitlines()[-1]), (1, '/reload-plugins'))
 
     def test_a_link_that_is_not_there_is_made(self):
         code, out = self.run_it('--switch', str(self.top / 'new link') + '/')

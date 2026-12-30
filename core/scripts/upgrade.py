@@ -7,8 +7,8 @@
                                     its card sessions, and what the change of version asks for it. And the versions the run
                                     itself ran on, with the times, the sessions and the commit that carries the yes
   upgrade.py WORKSPACE --switch LINK   the list, and then LINK, the link sessions are started from with --plugin-dir, points to
-                                    the folder of this upgrade.py. A person then types /reload-plugins in each session. The same
-                                    command from the older folder is the way back
+                                    the folder of this upgrade.py. A person then types /reload-plugins in each session, unless the last
+                                    line says that none has to. The same command from the older folder is the way back
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
@@ -17,6 +17,8 @@ names a file every workspace has to have, so there a missing file is one.
 
 Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
 have decided otherwise, so they don't count as something to do.
+
+The last line says whether open sessions have to reload, from core/releases.json. When that can't tell, they have to.
 
 Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no
 workspace or no such run, the version can't be read, or the workspace is newer than this Trampo. With --switch, 0: LINK points
@@ -38,6 +40,8 @@ from untrusted import held_text, shown
 
 ROOT = common.HERE.parent.parent
 UPGRADES = ROOT / 'core' / 'upgrades'
+RELEASES = ROOT / 'core' / 'releases.json'
+ANSWERS = ('security', 'person', 'reload')
 VERSION = re.compile(r'([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})')
 LAST_WITHOUT_FILE = (0, 11, 1)
 # the start check refuses the settings an older version wrote for a worker
@@ -68,6 +72,38 @@ def flat(text):
 def releases():
     return sorted(((numbers(f.stem), json.loads(f.read_text(encoding='utf-8'))) for f in UPGRADES.glob('*.json') if numbers(f.stem)),
                   key=lambda release: release[0])
+
+
+def answers(text):
+    try:
+        rows = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    versions = [numbers(row.get('version')) for row in rows]
+    return {version: row for version, row in zip(versions, rows)
+            if version and versions.count(version) == 1 and all(isinstance(row.get(answer), bool) for answer in ANSWERS)}
+
+
+def reload_between(was, core):
+    known = [version for version, _ in releases()]
+    if was == core or was not in known or core not in known:
+        return None
+    try:
+        told = answers(RELEASES.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    said = [told[version]['reload'] if version in told else None for version in known if min(was, core) < version <= max(was, core)]
+    return True if True in said else None if None in said else False
+
+
+def reload_line(was, core):
+    needed = reload_between(was, core)
+    if needed is False:
+        return ('Open sessions: those started through a link that --switch moves need no reload, since no skill, agent or list of hooks changed. '
+                "With an installed plugin a person types /reload-plugins in each: until then its hooks are the old version's.")
+    return ('Open sessions: a person types /reload-plugins in each, or starts a new one'
+            + ('.' if needed else ', since it is not known whether this change of version needs it.'))
 
 
 def pinned(ws):
@@ -370,6 +406,8 @@ def undo_line(ws, link, old, before):
 def switch_lines(ws, link, was, core):
     old = Path(os.path.realpath(link)) if link.is_symlink() else None
     before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
+    if reload_between(numbers(before), core) is False:
+        reload = [f'No open session has to reload: between {before} and {dotted(core)} no skill, agent or list of hooks changed.']
     if old and common.folder_id(old) == common.folder_id(ROOT):
         return False, [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]
     said = ['', f'{link} now points to {ROOT}, version {dotted(core)}. The hooks of every session started through it run this version from now on.']
@@ -402,7 +440,8 @@ def main(argv=None):
             out, count, older = step_lines(ws, was, core)
             if a.run is not None:
                 out += item_lines(ws, a.run, was, core)
-            print('\n'.join(out + ([] if count or older else ['', 'Nothing to do for the change of version.'])))
+            out += [] if count or older else ['', 'Nothing to do for the change of version.']
+            print('\n'.join(out + ([] if link or was == core else ['', reload_line(was, core)])))
         if link and moves:
             point(link)
     except (CannotTell, OSError, ValueError) as e:
