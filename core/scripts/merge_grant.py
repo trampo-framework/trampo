@@ -324,7 +324,11 @@ STEP_HELP = (f'A person puts that right in slots/code-host as core/protocols/slo
 
 def readiness(run):
     # a run with no grant in force is asked nothing
-    in_force = [g for g in of_run(run) if not g['problems'] and not ended(g)]
+    try:
+        in_force = [g for g in of_run(run) if not g['problems'] and not ended(g)]
+    except (OSError, ValueError):
+        # a grants file nobody can read opens no merge
+        in_force = []
     if not in_force or unshared(run.ws):
         return None, None
     lacks, unsure = merge_step(run.ws, in_force[0]['scope'][0])

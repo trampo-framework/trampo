@@ -332,6 +332,13 @@ class MergeStep(World):
                 self.assertEqual(self.calls('merge'), [])
                 self.assertNotIn(merge_grant.NO_REVIEW, self.log.read_text())
 
+    def test_a_grants_file_nobody_can_read_is_no_grant_in_force(self):
+        f = self.ws / GRANTS
+        f.write_bytes(f.read_bytes() + b'\xff\n')
+        self.share()
+        self.adapter(self.NONE)
+        self.free()
+
     def test_the_question_names_no_request_and_no_commit_that_can_exist(self):
         self.adapter()
         self.free()
