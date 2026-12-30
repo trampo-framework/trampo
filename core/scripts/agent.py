@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
+import card_worker
 import checks
 import claims
 import colours
@@ -35,7 +36,7 @@ import records
 import runtime
 import severity
 from run import (ENDED, ITEM_ID, LIMIT_STOPS, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, machine_pause, never_an_item,
-                 now_stamp, old_python, pause_ends, pause_file, ported, slot_rows, worker_config)
+                 now_stamp, old_python, pause_ends, pause_file, ported, slot_rows, unbind, worker_config)
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -483,6 +484,46 @@ def tell_skipped(ws, name):
         f.write_text('\n'.join(sorted(skipped)), encoding='utf-8')
 
 
+def starts(ws, cfg):
+    # one look a tick: a refusal that holds for the whole agent is met once
+    if 'starts' not in cfg:
+        try:
+            cfg['starts'] = card_worker.Starts(ws, cfg)
+        except card_worker.AgentWide as e:
+            cfg['starts'] = e
+    if isinstance(cfg['starts'], Exception):
+        raise cfg['starts']
+    return cfg['starts']
+
+
+WIDE = 'no-worker-start'
+
+
+def prepared(ws, cfg, unit, now, act):
+    name = cfg['name']
+    try:
+        return act(starts(ws, cfg)), ''
+    except (Refused, OSError, ValueError) as e:
+        if isinstance(e, Refused) and not isinstance(e, card_worker.AgentWide):
+            key, who = f'{WIDE}:{unit}', f'{unit}: no worker starts on it'
+        else:
+            cfg['starts'], key, who = e, WIDE, f'{name} claims and starts nothing'
+        why = str(e)
+        fits = not internal(why) and len(f'{name}: {who}, as {why}.') <= NOTICE_CHARS
+        told_until(ws, name, key, f'{who}, as {why}.' if fits else f'{who}, since what a worker needs could not be made ready. '
+                   f'"questions {name}" shows why and what a person does.', now, research=why)
+        return None, NotReady(shown(why, NOTICE_CHARS))
+
+
+def start_env(ws, cfg, unit, ports, now, **resume):
+    if cfg.get('kind') != 'card':
+        return {}, ''
+    line, why = prepared(ws, cfg, unit, now, lambda s: s.line(unit, kept(ws) / 'workers', ports, **resume))
+    for key in (WIDE, f'{WIDE}:{unit}') if line else ():  # only here, since the look before the claim can pass and this fail
+        told_until(ws, cfg['name'], key, '', now)
+    return {'TRAMPO_START': line}, why
+
+
 def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     unproven = credentials_unproven(ws)
     if unproven:
@@ -498,9 +539,12 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     why = restart_held(ws, cfg, unit, now)
     if why:
         return False, why
+    extra, why = start_env(ws, cfg, unit, ports, now) if brief is None else ({}, '')
+    if why:
+        return False, why
     # on disk before the launch: a tick killed after it must not start the unit again
     mark(ws, cfg['name'], 'pool', json.dumps({**load(ws, cfg['name'], 'pool'), unit: stamp(now)}))
-    ok, said = launch(ws, cfg, unit, ports, brief, now=now)
+    ok, said = launch(ws, cfg, unit, ports, brief, extra, now=now)
     if ok:
         pool[unit] = stamp(now)
         spawned(ws, cfg, unit, said, now)
@@ -540,6 +584,11 @@ def record(ws, name, unit, session):
 
 class Held(str):
     # the note of an act held back, which the next tick tries again
+    pass
+
+
+class NotReady(Held):
+    # nothing was launched, so it counts neither as a death nor as a resume
     pass
 
 
@@ -730,6 +779,9 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
         key = f'unshared:{unit}'
         if n is None:
             continue
+        # its next worker goes on in the same checkout once the answer is there
+        if n and load(ws, name, 'waits').get(unit) not in (None, f'failed:{unit}'):
+            continue
         if n:
             said = f'{unit} has {plural(n, "commit")} its upstream does not hold, left by its worker'
             records.block(held, key, 'direction', day, log, missing=said, items=unit, owner='a person',
@@ -761,6 +813,23 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
         mark(ws, name, 'blockers', json.dumps(held))
         wrote += records.write(ws, name, {'blockers.md': records.blockers(held, name)})
     return wrote, notes
+
+
+def let_bindings_go(ws, name, by_id, now):
+    # the binding is the only record of where an item's unshared commits are
+    here, busy, notes = os.path.realpath(ws), holds(ws, name) | set(load(ws, name, 'retry')), []
+    for b in [b for b in common.bindings() if b.get('agent') == name and os.path.realpath(str(b['workspace'])) == here]:
+        item, tree = str(b.get('item')), Path(str(b.get('worktree')))
+        if item in busy or by_id.get(item, {}).get('state', 'done') != 'done':
+            continue
+        n = unshared(tree) if tree.is_dir() else 0
+        if n:
+            tell(ws, name, [f'unshared:{item}'], f'{item}: it left this agent, and its checkout holds {plural(n, "commit")} not shared. It is left in place. '
+                 'A person shares or drops them.', now, every=float('inf'), research=str(tree))
+        elif n == 0:
+            unbind(ws, None, item, agent=name)
+            notes.append(f'{item}: it left this agent and its checkout holds no commit that is not shared, so another worker may take it')
+    return notes
 
 
 def let_go_held(ws, name, item, now):
@@ -1612,6 +1681,10 @@ def tick(ws, name, now=None):
         if unproven:
             notes.append(f'{item}: left unclaimed, {unproven}')
             continue
+        why = prepared(ws, cfg, item, now, lambda s: s.files(item))[1]
+        if why:
+            notes.append(f'{item}: no worker started and nothing claimed, {why}')
+            continue
         why = written(ws, cfg, 'claim', item)[1] if state == 'open' else not_ours(ws, cfg['assignee'], item)
         if why:
             notes.append(f'{item}: no worker started, {why}')
@@ -1624,6 +1697,9 @@ def tick(ws, name, now=None):
             notes.append(f'{item}: worker started')
         else:
             notes.append(f'{item}: the worker did not start ({said})')
+            if isinstance(said, NotReady) and state == 'open':
+                back = written(ws, cfg, 'move', item, 'open')[1]
+                notes.append(f'{item}: not put back to open, {back}' if back else f'{item}: put back to open')
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
     # what ended this tick keeps others off its item until its stop has run
@@ -1636,7 +1712,7 @@ def tick(ws, name, now=None):
         mark(ws, name, 'launched', json.dumps(ran))
     busy = set(ran) | set(load(ws, name, 'retry'))
     prune(ws, name, lambda i: i not in busy and (by_id[i]['state'] == 'done' if i in by_id else closed(ws, i)))
-    notes += said
+    notes += said + let_bindings_go(ws, name, by_id, now)
     wrote += let
     outward_records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
     return finish(ws, name, word, notes + share_promoted(ws, name, now, ledgers + outward_records + wrote))
@@ -1842,10 +1918,13 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
     turn = last_turn(ws, runtime.short(old))
     said = f'interrupted: {turn or "its worker was running when the controller stopped"}'
     ports = claims.ports(ws, unit, f'agent {name}') if claims.port_range(worker_config(ws)) else ()
+    extra, why = start_env(ws, cfg, unit, ports or (), now, resume=old, interrupted=said)
+    if why:
+        return Held(f'{unit}: not resumed yet, {why}. It keeps its place and the next tick tries again.')
     why = not_resumed(ws, name, unit, old, now)
     if why:
         return why
-    ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said}, now=now)
+    ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said, **extra}, now=now)
     how = 'resumed'
     if ok:
         spawned(ws, cfg, unit, out, now)
@@ -1865,6 +1944,8 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
             return why
         how = f'its resume failed ({shown(out, 120)}), a new worker started from its records'
         ok, out = start(ws, cfg, pool, unit, now, lane='item')
+        if isinstance(out, NotReady):
+            record(ws, name, unit, old)
         if isinstance(out, Held):
             return out
         if not ok:
@@ -2572,7 +2653,10 @@ def alarm_pass(ws, name, cfg, now, dry):
 
 # the core's own kinds: a tick here, or the module that holds tick and FIELDS; a part declares the rest
 KINDS = {'card': tick, 'monitor': monitor, 'release': release, 'review': 'review_agent'}
-FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nworker_hours: 8\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
+FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nworker_hours: 8\n'
+                  'worktrees: <full path of one folder for the checkouts of its workers>\n'
+                  '# repository: <short name, when repositories: lists more than one>\n'
+                  'hosts: []\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
           'monitor': 'interval: 15\nwatches:\n  - <agent name>\nstuck_hours: 8\ndirty_hours: 1\n',
           'release': 'interval: 15\nsystems:\n  - <system name>\n# the checks are read at each of these hours after the window opens; the team suggestion is\n# [1, 3, 24, 48, 72, 96, 120, 144, 168]\ncheckpoints_hours: [24]\nundeployed_days: 14\nalert_action_hours: 24\n# revert: agents/revert-{name}.sh\n'}
 
@@ -2650,7 +2734,8 @@ def new(ws, name, kind):
         raise SystemExit(f'agent.py: agents/{name}.yaml exists already; edit it instead')
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(f'kind: {kind}\n' + fields.format(name=name), encoding='utf-8')
-    return f'wrote agents/{name}.yaml: fill in its launch program, then an approver says yes to agents/{name}.yaml'
+    more = f', worktrees: with a full path, and {card_worker.PROMPT}' if kind == 'card' else ''
+    return f'wrote agents/{name}.yaml: fill in its launch program{more}, then an approver says yes to agents/{name}.yaml'
 
 
 def pause_all(ws, verb):

@@ -318,6 +318,13 @@ class Listed(Workspace):
         self.assertIn('worker W-31 of the run not found: open', text)
         self.assertNotIn('no block above', text)
 
+    def test_a_worker_of_an_agent_is_named_by_its_agent_and_not_by_a_run(self):
+        self.opened(B, 'W-31', 'card', {'ev': 'block', 'note': 'a key'})
+        self.marked(B, 'W-31')
+        self.bound('W-31', None, text=json.dumps({'worktree': '/elsewhere', 'workspace': str(self.ws), 'run': None, 'agent': 'tin', 'item': 'W-31'}))
+        self.rows = [row(B, kind='background', state='working')]
+        self.assertIn('worker W-31 of the agent tin: open', self.said())
+
     def test_the_next_cell_of_a_closed_item_does_not_hide_the_next_of_the_record(self):
         self.opened(A, 'billing-epic', 'run')
         self.run_of('billing-epic', [('W-31', '', 'left over')], [('W-31', 'Open', 'Done', 'x')])

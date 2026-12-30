@@ -605,7 +605,7 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
 - A worker loads the hooks only if the plugin is enabled for its session, and sub-agents a worker starts are not
   known to load them.
 - A dispatched worker, like a read worker, doesn't start where the sandbox can't, whatever the team's own settings say. A card
-  agent's worker is started with a settings file of the team's own, so that file needs the same switch (`docs/agents.md`).
+  agent's tick writes the same settings for its worker, and the team's launch program starts it with them (`docs/agents.md`).
 - A dispatched worker's shell writes its checkout and that checkout's git paths, its own record, `telemetry/events/`, this
   copy's `.trampo/state/` without the folders a yes, an item or a proof is read from, the team's `run: writable_dirs` and
   the runtime's temporary folder. The rest of the workspace is refused, names that do not exist yet included: control
@@ -621,7 +621,7 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   change its text before it is posted. What stays open:
   - Not tested: a background worker with a login, and whether the rules are still there after a resume or a compaction.
   - The start check compares the command as it was typed with the line dispatch printed. A card agent's worker is started by the team's own program, which
-    no check reads: start it in the record folder too, as the example in `docs/agents.md` does.
+    no check reads: one that doesn't run the line in `TRAMPO_START` starts a worker without these rules.
   - A folder built elsewhere and then moved into the record brings its `CLAUDE.md` or `.claude/` along, since the sandbox
     judges only the folder that is moved. On Linux, which takes no pattern, a script can also write such a file below the top of
     the record, and a `workspace.yaml` anywhere in it. Workers, read workers and every session under the team's `claudeMdExcludes` line load no instructions

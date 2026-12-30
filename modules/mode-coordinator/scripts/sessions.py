@@ -127,7 +127,8 @@ class Look:
         shut = os.path.isdir(common.config_dir() / 'bound') and not os.access(common.config_dir() / 'bound', os.R_OK | os.X_OK)
         held = [] if shut else [b for b in common.bindings() if os.path.realpath(str(b.get('workspace'))) == ws]
         self.unread += ['a dispatch record'] if shut or common.unread_bindings() else []
-        self.bound = {str(b.get('item')).casefold(): str(b.get('run')) for b in held}
+        self.bound = {str(b.get('item')).casefold(): str(b.get('run') or b.get('agent')) for b in held}
+        self.agents_items = {str(b.get('item')).casefold() for b in held if b.get('agent')}
         # a file system may ignore case, and a worker writes in the folder of its item
         self.items = {i.casefold() for i in marks} | set(self.bound)
         for r in self.rows or ():
@@ -323,7 +324,7 @@ def report(ws, days, record):
         if folds and of in old and of not in bodies:
             old[item] = old.get(item) or waiting
             continue
-        bodies.get(of, end).append(f"{'  ' if of in bodies else ''}worker {name(item)} of the run {name(of) if of else 'not found'}: {text}")
+        bodies.get(of, end).append(f"{'  ' if of in bodies else ''}worker {name(item)} of the {'agent' if item.casefold() in look.agents_items else 'run'} {name(of) if of else 'not found'}: {text}")
     others = {r['session']: r for r in reversed(look.rows or ()) if r['process'] and r['session'] not in look.covered}
     others = [f"{quoted(r['name'], 60) if r['name'] else 'no name'} in {quoted(r['cwd'])}, {tag(s)}" for s, r in reversed(others.items())]
     gone = ', '.join(cut([name(n) + (' (open ask)' if old[n] else '') for n in sorted(old)], MOST))
@@ -376,7 +377,8 @@ def ask_list(ws, record):
             unread.append(name(sid))
     for _, ask, item, who, where, text in sorted(f for f in found if settled.get(f[1], f[1] not in told_ids)):
         of = look.bound.get(item.casefold()) or runs.get(item.casefold())
-        who = f"{f'{name(of)} (run)' if of else 'a run not found'}, its worker {name(item)}" if item else who
+        kind = 'agent' if item.casefold() in look.agents_items else 'run'
+        who = f"{f'{name(of)} ({kind})' if of else 'a run not found'}, its worker {name(item)}" if item else who
         lines.append(f'{ask}  {who}{where}  {text}' + (f'. Not taken as settled: {settled[ask]}' if ask in settled else ''))
     first = f'asks: {len(lines)} open, ' + (f"and there may be more, since these cannot be read: {', '.join(dict.fromkeys(unread))}. " if unread else 'oldest first. ')
     before = len(found) - len(lines) - (done := sum(settled.get(f[1]) == '' for f in found))

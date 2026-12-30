@@ -536,6 +536,9 @@ def check(ws, rebuild=False):
         who = {f.stem, str(spec.get('assignee', ''))}
         if spec.get('kind') == 'card' and common.worker_hours(spec)[1]:
             fails.append(f'agents/{f.name}: {common.worker_hours(spec)[1]}')
+        if spec.get('kind') == 'card':
+            import card_worker
+            fails += [f'agents/{f.name}: it starts no worker: {why}' for why in card_worker.problems(ws, spec)]
         if spec.get('kind') == 'release':
             fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(spec)[1], alert_hours_problem(spec)) if why]
             if not listed(spec, 'systems'):

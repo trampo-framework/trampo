@@ -1961,7 +1961,7 @@ class Card(test_agent.World):
     def test_a_workers_file_is_never_read_through_a_link_and_nothing_goes_out_from_it(self):
         first = self.items[0]
         self.tick()
-        (self.bot / 'sessions' / first).mkdir(parents=True)
+        (self.bot / 'sessions' / first).mkdir(parents=True, exist_ok=True)
         os.symlink(self.bot / 'workspace.yaml', self.bot / 'sessions' / first / 'proof.md')
         self.hand(first)
         notes = agent.tick(self.bot, 'card-agent')[1]

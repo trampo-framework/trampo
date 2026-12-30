@@ -16,8 +16,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the upgrade and not started yet is refused: dispatch the item again. A worker that already runs keeps the old rule.
 - A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
   same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
-  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
-  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing more than the
+  launch program that runs `TRAMPO_START`, below under "Changed". One that starts something else starts a new worker from the item's records.
 
 ### Added
 
@@ -40,6 +40,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 
+- The card agent's tick writes its worker's rules itself (new, stricter than before). Until now the team's launch program named a settings file written by hand, so a worker could run with no
+  deny rule and no fence around its file tools. The tick now makes the item's worktree, binds it and writes the same settings as `run.py dispatch`, and hands the launch program
+  the finished line in `TRAMPO_START`, for a resume too. When any of it can't be done, it claims and starts nothing and tells a person once. A person can
+  give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
+  when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`, and the worker's prompt in `agents/worker-prompt.md`. Replace the
+  `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see
+  that. Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. Trampo doesn't know worktrees your program made: share their commits
+  first, since the item starts again in a new one. An approver says yes to each of these files.
 - The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
   is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
   **Upgrade:** nothing; a brief already written keeps its text.

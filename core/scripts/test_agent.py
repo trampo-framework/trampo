@@ -65,12 +65,14 @@ class World(unittest.TestCase):
         top = Path(self.tmp.name)
         home = top / 'world'
         self.lead = mocked(testenv.workspace(top / 'lead', who='Robin Vale', extra='approvers:\n  - Robin Vale\n'), home)
-        self.bot = mocked(testenv.workspace(top / 'bot', who='Tin Agent', extra=self.bot_extra), home)
+        self.bot = mocked(testenv.workspace(top / 'bot', who='Tin Agent', extra=f'repositories:\n  - {testenv.product(top)}\n{self.bot_extra}'), home)
         self.watch = mocked(testenv.workspace(top / 'watch', who='Mon Agent'), home)
         (self.bot / 'agents').mkdir()
         (self.bot / 'agents/launch.sh').write_text(f'#!/bin/sh\n[ "$1" = -- ] && shift\necho "$1" >> {top}/launched\necho "sess-$1"\n')
         (self.bot / 'agents/launch.sh').chmod(0o755)
-        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 2\ninterval: 15\nlaunch: agents/launch.sh\n')
+        (self.bot / 'agents/worker-prompt.md').write_text('Follow the card mode.\n')
+        self.trees = f'worktrees: {top}/trees\n'
+        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 2\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
         (self.watch / 'agents').mkdir()
         for name in ('card-agent',):
             (self.watch / 'agents' / f'{name}.yaml').write_text('kind: card\ninterval: 15\n')
@@ -275,7 +277,7 @@ class CardAgent(CardAgentWorld):
         self.assertEqual(told(), 1)
         team('worker-test')
         self.assertEqual(self.tick(), 'launched')
-        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 3\ninterval: 15\nlaunch: agents/launch.sh\n')
+        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 3\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
         team('production')
         self.tick()
         self.assertEqual(self.states()[self.items[2]], 'open')
@@ -358,7 +360,7 @@ class StopsItsOwn(CardAgentWorld):
         (self.bot / 'agents/stop.sh').chmod(0o755)
         yaml = self.bot / 'agents/card-agent.yaml'
         yaml.write_text(yaml.read_text() + 'stop: agents/stop.sh\n')
-        (self.bot / 'agents/other.yaml').write_text('kind: card\nassignee: Other Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n')
+        (self.bot / 'agents/other.yaml').write_text('kind: card\nassignee: Other Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
 
     def stops(self):
         return self.ended.read_text().split() if self.ended.exists() else []
@@ -724,7 +726,7 @@ class CardAgent4(CardAgentWorld):
         self.assertEqual(agent.load(self.bot, 'card-agent', 'waits'), {})
 
     def test_a_unit_another_agent_holds_is_never_taken_and_a_word_left_there_for_the_second_agent_is_never_applied(self):
-        (self.bot / 'agents/card-two.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 3\ninterval: 15\nlaunch: agents/launch.sh\n')
+        (self.bot / 'agents/card-two.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 3\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
         first, second, third = self.items
         self.tick()
         agent.tick(self.bot, 'card-two')
@@ -827,7 +829,7 @@ class CardAgent6(CardAgentWorld):
         text = (HERE / 'agent.py').read_text()
         for verb in ('sim-merge', 'sim-approve', "'create'", "'resolve'"):
             self.assertNotIn(verb, text)
-        self.assertEqual(re.findall(r"'move'.*", text), ["'move', item, *READY.split())[1]"])
+        self.assertEqual(re.findall(r"'move'.*", text), ["'move', item, 'open')[1]", "'move', item, *READY.split())[1]"])
         self.assertEqual(agent.READY, 'ready for release')
 
     def test_a_tracker_that_does_not_answer_is_said_not_guessed_at(self):
@@ -3314,7 +3316,8 @@ class Foundation(World):
             self.call('new', f'any-{kind}', kind)
             yaml = self.bot / 'agents' / f'any-{kind}.yaml'
             yaml.write_text(yaml.read_text().replace(f'assignee: any-{kind}', 'assignee: Tin Agent')
-                            .replace(f'agents/launch-any-{kind}.sh', 'agents/launch.sh').replace('<agent name>', 'any-card'))
+                            .replace(f'agents/launch-any-{kind}.sh', 'agents/launch.sh').replace('<agent name>', 'any-card')
+                            .replace('<full path of one folder for the checkouts of its workers>', f'{top}/trees'))
             self.call('run', f'any-{kind}')
         (top / 'q.md').write_text('Which format?\n a) csv\n')
         first = self.items[0]
