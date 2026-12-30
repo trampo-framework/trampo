@@ -2225,6 +2225,14 @@ class MachineWideHooks4(MachineWideHooksWorld):
         [said] = [w for w in doctor.check(self.ws)[1] if 'pre-push' in w]
         self.assertIn(f'git runs {theirs.resolve()}/pre-push', said)
 
+    def test_a_hook_folder_the_person_gives_git_for_the_session_is_the_one_named(self):
+        theirs = self.ws / '.githooks'
+        theirs.mkdir()
+        self.hook('pre-push', '#!/bin/sh\nexit 0\n', theirs)
+        given = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.hooksPath', 'GIT_CONFIG_VALUE_0': '.githooks'}
+        with mock.patch.dict(common.AS_GIVEN, given):
+            self.assertIn(f'{theirs.resolve()}/pre-push', ' '.join(prepush.not_first(self.ws)))
+
     def test_the_advice_settles_it_for_a_hook_that_calls_ours(self):
         import doctor
         prepush.install(self.ws)

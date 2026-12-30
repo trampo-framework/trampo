@@ -31,6 +31,7 @@ from typing import NamedTuple
 SUITES = Path(__file__).resolve().parent.parent / 'core' / 'scripts'
 TIMES = Path(__file__).resolve().with_name('test_times.json')
 RAN = re.compile(r'^Ran (\d+) tests? in', re.M)
+SKIPPED = re.compile(r'^OK \(.*?skipped=(\d+)', re.M)
 DONE = re.compile(r'(?:ok  |FAIL) (\w+\.\w+)(?: \[\d+/\d+\])?: \d+ tests, ([\d.]+)s')
 SECONDS_PER_TEST = 0.4
 LONGEST = 15
@@ -204,7 +205,8 @@ def run(a, shared):
                 unit, ok, ran, took, output = job.result()
                 total += ran
                 times.append((took, unit.label))
-                print(f'{"ok  " if ok else "FAIL"} {unit.label}: {ran} tests, {took:.1f}s', flush=True)
+                print(f'{"ok  " if ok else "FAIL"} {unit.label}: {ran} tests, {took:.1f}s'
+                      + ''.join(f', {n} skipped' for n in SKIPPED.findall(output)[-1:]), flush=True)
                 if not ok:
                     failed.append((unit.label, f'{ran} of {len(unit.ids)} tests ran\n{output}'))
         except BaseException:

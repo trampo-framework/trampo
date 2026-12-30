@@ -112,7 +112,9 @@ still writes afterwards needs the words "validate" or "without QA" for those two
   with git's replace objects off. A command that moves that ref or changes where it comes from (a ref named
   `origin/...` or under `refs/remotes/` or `refs/replace/`, `git replace`, a change to a remote or to the `remote.*`,
   `branch.*.remote`, `branch.*.merge` or `url.*` settings, a fetch into a named ref, a write into the git folder's
-  refs or config) waits for an approver's yes naming `team copy`. These are rails on one machine, and a script or
+  refs or config) waits for an approver's yes naming `team copy`. So does one of Trampo's own scripts with a variable
+  set for it that leads git to another repository, settings, server or program, and the scripts leave out most such
+  variables that they are started with. These are rails on one machine, and a script or
   another language passes them. Behind them, the backstop for the team copy is origin's own protection: a protected
   branch that takes changes only through review, which setup tells a team to turn on.
 
@@ -203,6 +205,9 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
 - An approver decides it. The assistant drafts it and writes it only on that approver's typed yes naming the file.
 - Gate, scope and holder are required. Target, ceiling, expiry and review date are optional.
+- A ceiling is the most uses over the grant's whole life, a whole number above zero. Each gated command on a line counts as one, and is
+  on record before it runs. At the ceiling, or when a ledger cannot be read, the grant opens nothing. A loop or a script on the line counts
+  once, but the slot runner makes one slot call for each use on record, and a use in another copy counts only when that copy has shared its ledger.
 - The holder is a way of working (a kind of session such as `triage`), one session id, an agent's name, or `any`.
   A holder should not name a person. The code does not refuse it: a holder is matched against the git user name,
   so a person's name there would work.
@@ -588,6 +593,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   the evidence above the line is true. A person who needs to know reads the report.
 - A worker loads the hooks only if the plugin is enabled for its session, and sub-agents a worker starts are not
   known to load them.
+- A dispatched worker, like a read worker, doesn't start where the sandbox can't, whatever the team's own settings say. A card
+  agent's worker is started with a settings file of the team's own, so that file needs the same switch (`docs/agents.md`).
 - A dispatched worker's shell writes its checkout and that checkout's git paths, its own record, `telemetry/events/`, this
   copy's `.trampo/state/` without the folders a yes, an item or a proof is read from, the team's `run: writable_dirs` and
   the runtime's temporary folder. The rest of the workspace is refused, names that do not exist yet included: control

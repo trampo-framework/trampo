@@ -114,6 +114,8 @@ It starts the worker in the item's record folder, never in the workspace, since 
 {"env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "rebase.backend", "GIT_CONFIG_VALUE_0": "apply"}}
 ```
 
+Set `"failIfUnavailable": true` under `sandbox` in that file too, as `run.py dispatch` does for its workers, so that the worker doesn't start where the sandbox can't.
+
 The worker prompt (`agents/worker-prompt.md`), a starting point to make your own:
 
 ```text
@@ -346,7 +348,7 @@ Every unattended agent goes through the same foundation in `core/scripts/agent.p
 
 The timer is outside any session and runs `modules/mode-agents/loop/agent-loop.sh <workspace> <verb> <name>`; `agent.py` holds a lock so a slow tick never overlaps the next.
 
-The lock is held on the open file `.trampo/agents/agent-<name>.ticking`, which no worker's sandbox may write. The system frees it when the tick ends, however it ends: also when it is killed or the machine loses power. No program a tick starts inherits it. A second tick says that another one is running and ends with exit 0. The file holds the start of the running tick, so when the next tick, a monitor's included, finds one there, the last was cut off, and a person is told once. `agent.py run`, `tick`, `monitor`, `release`, `review` and `recover` take the lock when they are typed by hand too; a `--dry-run` does not. The lock file has to be a plain file the agent can write, on a disk with file locks. When it is a folder, a link or read-only, the tick starts nothing, a person is told once, and what a link names stays as it is. Until 0.23.0 the lock was a folder, `agent-<name>.lock`, which a killed tick left for good. While such a folder is there, the tick starts nothing and tells a person once: look that no tick of that agent runs, then remove the folder with the `rmdir` line that `agent.py --ws . questions <name>` prints.
+The lock is held on the open file `.trampo/agents/agent-<name>.ticking`, which no worker's sandbox may write. The system frees it when the tick ends, however it ends: also when it is killed or the machine loses power. No program a tick starts inherits it. A second tick says that another one is running and ends with exit 0. The file holds the start of the running tick, so when the next tick, a monitor's included, finds one there, the last was cut off, and a person is told once. `agent.py run`, `tick`, `monitor`, `release`, `review` and `recover` take the lock when they are typed by hand too; a `--dry-run` does not. The lock file has to be a plain file the agent can write, on a disk with file locks. When it is a folder, a link or read-only, the tick starts nothing, a person is told once, and what a link names stays as it is. Up to 0.24.0 the lock was a folder, `agent-<name>.lock`, which a killed tick left for good. While such a folder is there, the tick starts nothing and tells a person once: look that no tick of that agent runs, then remove the folder with the `rmdir` line that `agent.py --ws . questions <name>` prints.
 
 - macOS: a launchd agent with `StartInterval` set to the interval in seconds and `ProgramArguments` the script and its three arguments.
 - Linux: a systemd user timer (`OnUnitActiveSec`) with a service that runs the script, or a crontab line.

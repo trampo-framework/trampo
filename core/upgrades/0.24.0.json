@@ -1,0 +1,22 @@
+[
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Run the health check, and an approver looks at each standing grant with a `Ceiling:` line: it now counts for every gate, uses from before the upgrade included. Where the number is used up or is not what was meant, write another one, or take the line out and set an `Expires:` date."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only if an item was dispatched before the upgrade and its line has not been typed yet: dispatch the item again and type the new line. A line from the older version is refused."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only if you use the unattended card agent: add `\"failIfUnavailable\": true` under `sandbox` in the settings file that its launch program names. On Linux, check first that the runtime's sandbox works on the machine."
+ },
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only if a machine gives git its settings through `GIT_CONFIG_COUNT` (the health check names each variable that is left out): put them into git's own config file."
+ }
+]

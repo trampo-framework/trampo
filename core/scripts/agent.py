@@ -409,7 +409,7 @@ def alone(ws, name):
         except OSError as e:
             why, how = 'its lock file cannot be used', f'{lock}: {e.strerror}. It has to be a plain file it can write, on a disk with file locks.'
         if not why and older.is_dir():
-            why = 'the lock folder of version 0.23.0 or earlier is there'
+            why = 'the lock folder of version 0.24.0 or earlier is there'
             how = f'look with `ps -A -o args` that no agent-loop.sh or agent.py of {name} runs, then type `rmdir {shlex.quote(str(older))}`'
         cut = '' if why else lock.read_text(encoding='utf-8')
         with contextlib.suppress(Damaged):

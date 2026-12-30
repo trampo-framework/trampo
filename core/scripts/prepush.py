@@ -57,8 +57,8 @@ class CannotTell(Exception):
     pass
 
 
-def own_env(ws):
-    env = {k: v for k, v in os.environ.items() if k not in PLACES and not k.endswith('_PATHSPECS')}
+def own_env(ws, given=os.environ):
+    env = {k: v for k, v in given.items() if k not in PLACES and not k.endswith('_PATHSPECS')}
     dot = Path(os.path.abspath(ws)) / '.git'
     if dot.exists():
         env.update(GIT_DIR=str(dot), GIT_WORK_TREE=str(dot.parent))
@@ -752,7 +752,7 @@ def in_place(home):
 
 def git_runs(ws):
     r = subprocess.run(['git', '-C', str(ws), 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'],
-                       capture_output=True, text=True, timeout=5, env=own_env(ws))
+                       capture_output=True, text=True, timeout=5, env=own_env(ws, common.env_as_given()))
     return None if r.returncode else Path(r.stdout.rstrip('\n'))
 
 
@@ -901,7 +901,7 @@ def ours(ws):
     # both are asked: git may be told of another folder from inside the workspace, or of the workspace from inside another
     if dot.is_dir() and not dot.is_symlink() and os.path.samefile(dot, own):
         return True
-    here = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True)
+    here = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True, env=common.env_as_given())
     if here.returncode != 0:
         # a chained hook may call back from any folder: the push is then judged as the workspace's own
         if os.environ.get(chain_mark('pre-push')):
@@ -916,7 +916,7 @@ def then(ws, name, args, text=None):
     for after in [home / f'{name}.next'] + ([outside / name] if outside else []):
         if after.is_file() and os.access(after, os.X_OK) and not is_stub(after):
             code = subprocess.run([str(after), *args], input=text, text=True, errors='surrogateescape',
-                                  env={**os.environ, chain_mark(name): '1'}).returncode
+                                  env={**common.env_as_given(), chain_mark(name): '1'}).returncode
             if code:
                 return code
     return 0
@@ -933,7 +933,7 @@ def message(ws, args):
                 replay = any((dot / n).exists() for n in ('CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge'))
             else:
                 paths = subprocess.run(['git', 'rev-parse', *(a for n in ('CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge')
-                                                             for a in ('--git-path', n))], capture_output=True, text=True)
+                                                             for a in ('--git-path', n))], capture_output=True, text=True, env=common.env_as_given())
                 replay = any(Path(p).exists() for p in paths.stdout.splitlines())
             body = subprocess.run(['git', 'stripspace', '--strip-comments'], input=Path(args[0]).read_text(encoding='utf-8'),
                                   capture_output=True, text=True).stdout.strip() if not replay else ''
@@ -955,7 +955,7 @@ def say_unjudged(ws):
         first = git_runs(ws)
         if not first or not first.is_file() or is_stub(first):
             return
-        given = any('hookspath' in v.lower() for k, v in os.environ.items() if k.startswith(('GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_KEY_')))
+        given = any('hookspath' in v.lower() for k, v in common.env_as_given().items() if k.startswith(('GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_KEY_')))
         install = shlex.join([sys.executable, '-B', str(Path(__file__).resolve()), 'install', str(ws)])
         install = install if install.isprintable() else 'prepush.py install <workspace>'
         fix = ('To have a push judged, push without the core.hooksPath setting this one was given' if given else

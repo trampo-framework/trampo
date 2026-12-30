@@ -237,7 +237,8 @@ python3 -B <new folder>/core/scripts/upgrade.py <workspace> --switch <link>
 ```
 
 It says what the workspace still needs, points the link to its own folder in one step and prints `/reload-plugins`, which a person
-types in each session started through that link. From the move on, the hooks of all of them run the new version, so
+types in each session started through that link. When no skill, agent or list of hooks changed between the two versions, it says that a session
+started or reloaded since the link moved to the version before needs none; any other still does. From the move on, the hooks of all of them run the new version, so
 move it when you can reload them. A worker keeps the version it was dispatched with. It refuses, exits 2 and
 leaves the link as it was when: the link is a file or a folder, points to something that is no Trampo folder or is
 inside the workspace; a sync replay waits to be continued or dropped; the `python3` on `PATH` is older than 3.12; or
@@ -251,7 +252,9 @@ version the workspace pins to the one now installed, it lists what is to do, in 
 wait for an approver's typed yes. For each item of the run that is not done it says the phase, the versions
 of its card sessions and what the change of version asks for it. `run.py state` and `run.py confirm <item>` tell what it
 needs otherwise. It also shows the versions the run ran on, with the time and the session of each change, and the commit
-that set `core_version` with its `Approved-by:` line, or that there is none. The command changes no file of the workspace. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
+that set `core_version` with its `Approved-by:` line, or that there is none. The command changes no file of the workspace. While the workspace pins an older version, its last line says which open sessions have to reload. `core/releases.json` holds that answer for
+each version, and where it can't tell, the line says to reload. An installed plugin needs the reload at each update, since its open sessions keep running the
+hooks of the version before. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
 Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for

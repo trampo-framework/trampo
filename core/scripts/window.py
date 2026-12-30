@@ -129,12 +129,22 @@ def slot_act(ws, call):
     return approval.sha(json.dumps([list(call), seen]))[:32]
 
 
+def use_up(f):
+    # one winner: only one of the calls of one moment can rename a file, while macOS lets each of them remove it
+    try:
+        mine = f.rename(f.with_name(f'used-{secrets.token_hex(8)}'))
+    except OSError:
+        return False
+    with contextlib.suppress(OSError):
+        mine.unlink()
+    return True
+
+
 def slot_problem(ws, e, call):
-    # each slot call of the opened command takes one use, and of two at one moment only one removes the file
+    # each slot call of the opened command takes one use
     digest = slot_act(ws, call)
     for f in sorted((common.proof_dir(ws) / TIES).glob(f"{tie_name(e, str(e.get('sid')))}.{digest}.*")) if digest else []:
-        with contextlib.suppress(OSError):
-            f.unlink()
+        if use_up(f):
             return None
     return ('a line with a code opens the one call it was printed for, and this is another one, a second one, or one whose arguments '
             'the command did not write out')
@@ -256,7 +266,8 @@ class Ask:
         asked = self.standing()
         if not asked:
             return said
-        others = [t for w in self.windows() for t in self.words(*w, min(a['at'] for a in asked), self.held(), me)]
+        since = min(a['at'] for a in asked)
+        others = [t for w in self.windows(since) for t in self.words(*w, since, self.held(), me)]
         coded = [t['sent'] for t in (*said, *others) if t.get('code')]
         others += [t for t in self.taken if coded and t['at'] >= min(coded)]
         refused = [t for t in (*said, *others) if not t['yes']]
@@ -266,9 +277,9 @@ class Ask:
         opens = [t for t in others if t['yes'] and not self.lost and all(n['at'] < t['sent'] for n in refused)]
         return [*said, *opens, *({**t, 'who': me} for t in others if not t['yes'])]
 
-    def windows(self):
+    def windows(self, since):
         # a file whose status is older than the ask holds no word on it; end_old covers a clock set back
-        self.until, since = time.monotonic() + LOOK_SECONDS, min(a['at'] for a in self.standing())
+        self.until = time.monotonic() + LOOK_SECONDS
         try:
             pins = [pin for pin in (common.config_dir() / 'pinned').iterdir() if pin.name != self.session]
         except FileNotFoundError:
@@ -345,12 +356,8 @@ class Ask:
             return sum(os.path.lexists(os.path.join(d.path, f.name)) for d in folders) == 1
 
     def over(self, code):
-        # of two calls at one moment only one removes the file; a yes in other words leaves the ask for a later no
-        try:
-            code and (folder() / f'{self.name}.{code}').unlink()
-            return True
-        except OSError:
-            return False
+        # a yes in other words leaves the ask for a later no
+        return not code or use_up(folder() / f'{self.name}.{code}')
 
     def printed(self):
         notes = ''.join(f'\n{note}' for note in dict.fromkeys(self.notes))

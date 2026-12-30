@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+
+- `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
+  open sessions have to reload (new, issue #481). For a workspace that pins an older version, `upgrade.py` ends with a line on the reload. When no skill,
+  agent or list of hooks changed, `--switch` asks for it only in sessions that were not started or reloaded since the link moved to the version before.
+  An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. The file starts at 0.20.0. **Upgrade:** nothing.
+
 ### Fixed
 
 - An unattended agent goes on after a crash. Until now a tick that was killed, or cut off by a power loss, left its lock behind, and every later tick of that agent,
@@ -20,6 +27,32 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** pause each agent (`agent.py --ws . pause <name>`), wait until none of its ticks runs, move to this version, and remove a leftover folder
   `.trampo/agents/agent-<name>.lock` with `rmdir`. Then resume the agent. The timer's command stays the same. Don't let ticks of both versions run: an earlier one doesn't know the new lock.
   Have each launch program print its session's id, since a person is now told of each worker without one. Pause an agent before you end one of its workers by hand, or its next tick resumes it.
+
+## [0.24.0] - 2026-12-30
+
+### Fixed
+
+- Trampo's own scripts leave out variables in their environment that name another repository, or give git other settings one by one (stricter), so these no longer change which copy of the
+  team's branch is read. A git config file, a home folder or an ssh command that a person chose for the whole session still counts. A command that runs one of these scripts and sets or names such a variable in one of the common ways (the check doesn't know every way), other than to read it or take it away (`HOME`, `XDG_CONFIG_HOME`, `GIT_DIR`, `GIT_SSH_COMMAND`, a `GIT_CONFIG` one and
+  the rest of the list in `core/protocols/gates.md`, "The team copy") now waits for an approver's yes naming `team copy`. Settings for the connection, credentials, the identity, signing and
+  `safe.directory` stay in force. **Upgrade:** a team whose machines give git an
+  address rewrite, or another setting, through `GIT_CONFIG_COUNT` puts it into git's own config file: `doctor.py` names each variable that is left out.
+- A no typed in the session that acts now closes a yes given in another session (stricter): a merge, an owner's validation, a close without QA and a gated slot
+  call each stop on it. Until now only a no in the sitting of the yes was heard, so a second or resumed session could merge after a person told it not to. A no from before the yes
+  changes nothing, and a yes typed after the no opens again. **Upgrade:** nothing to set.
+- A shell command that writes through a link with an ordinary name to a control file waits for an approver's yes naming that file (stricter), as the file tool already did. Commands
+  that put another file in the link's place, and links to ordinary files, stay free. **Upgrade:** nothing to set.
+- The gate says so when a yes opens a control-file change from a session that isn't open in the workspace, since no approval is recorded then and the commit has none to cite.
+- On macOS a yes typed in another window could open two calls, or two slot calls, that ran at the same moment. It opens one now, as on Linux, and the call that comes second gets the right reason.
+- The gate reads a long conversation faster, and once for each call: it decodes only the rows that can hold a person's message. One of 300 MB could take so long that a call which needed a typed yes was refused for time.
+- A dispatched worker doesn't start where the sandbox can't (stricter), whatever the team's own settings say. **Upgrade:** a line that was dispatched before the upgrade and not started yet is refused: dispatch
+  the item again and type the new line. On Linux, check that the runtime's sandbox works on the machine. A card agent's worker is started by the team's own program: add `"failIfUnavailable": true` under `sandbox` in the settings file it names.
+- `Ceiling:` on a standing grant now counts for every gate (stricter). It counted for merges only, and on any other grant it did nothing, without a word. Each gated command that such a grant opens is one use,
+  on record before it runs, and at the ceiling the grant opens nothing and the refusal says so. Uses from before the upgrade count too. A ceiling that is no whole number above
+  zero, such as `5 a day`, opens nothing, and the health check fails it, and so does any other line that starts with the word "ceiling" and is not the plain `Ceiling: 5`. So does a ledger that can't be read, for a grant with a ceiling. A grant without one works as before.
+  Under a ceiling the slot runner makes one slot call for each use on record, so a script that calls a slot more often is refused.
+  **Upgrade:** run the health check, and an approver looks at each grant with a `Ceiling:` line: it is the most uses over the grant's whole life. Where that is not what was
+  meant, or the number is already used up, they write another number, or take the line out and set an `Expires:` date.
 
 ## [0.23.0] - 2026-12-30
 

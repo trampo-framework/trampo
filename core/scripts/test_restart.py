@@ -130,13 +130,13 @@ class Tick(Restart):
         old = agent.mark(self.bot, 'card-agent', 'lock')
         old.mkdir(parents=True)
         for _ in range(2):
-            self.assertIn(f'then type `rmdir {old}`', self.timer())
-        self.assertEqual((self.launches(), len(self.notices('the lock folder of version 0.23.0'))), ([], 1))
+            self.assertIn(f'then type `rmdir {old.resolve()}`', self.timer())
+        self.assertEqual((self.launches(), len(self.notices('the lock folder of version 0.24.0'))), ([], 1))
         old.rmdir()
         self.assertIn('worker started', self.timer())
         old.mkdir()
         self.timer()
-        self.assertEqual(len(self.notices('the lock folder of version 0.23.0')), 2)
+        self.assertEqual(len(self.notices('the lock folder of version 0.24.0')), 2)
 
     def test_a_lock_file_that_is_no_plain_file_starts_nothing_and_is_told_and_what_a_link_names_stays_as_it_is(self):
         lock, other = agent.mark(self.bot, 'card-agent', 'ticking'), self.top / 'other'
@@ -468,6 +468,10 @@ class Review(ReviewAgentWorld):
                         with contextlib.suppress(Killed):
                             self.go()
                 self.assertEqual(starts.count(self.changes[0]), 1)
+                self.assertEqual(self.comments(self.changes[0]), [])
+                with mock.patch.object(agent, 'launch', launch), contextlib.suppress(Killed):
+                    self.go(time.time() + 7200)
+                self.assertIn('did not report', self.comments(self.changes[0])[0]['text'])
 
 
 if __name__ == '__main__':

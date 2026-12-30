@@ -108,8 +108,6 @@ def close(ws, box, team):
         hidden = [c for c in value(team, f'sandbox.credentials.{key}') if isinstance(c, dict) and c.get('mode') == 'deny']
         if hidden:
             box['credentials'][key] = [*box['credentials'].get(key, []), *({**c, 'path': path_from(ws, c['path'])} if 'path' in c else c for c in hidden)]
-    if value(team, 'sandbox').get('failIfUnavailable') is True:
-        box['failIfUnavailable'] = True
     return box
 
 
