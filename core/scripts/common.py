@@ -433,7 +433,8 @@ def lines_back(path):
 LIMIT_LONGEST, LIMIT_UNKNOWN = 8 * 86400, 30 * 60
 
 
-def limit_stop(session, reply_only=False):
+def limit_stop(session, reply_only=False, before=()):
+    # `before`: resets counted in an earlier transcript, which a resume under a new id leaves behind
     f, stop, resets = pinned_file(session), None, []
     try:
         for raw in lines_back(f) if f else ():
@@ -452,6 +453,8 @@ def limit_stop(session, reply_only=False):
                 resets.append(said if type(said) is int and at <= said <= at + LIMIT_LONGEST else at + LIMIT_UNKNOWN)
             elif not resets or any(b.get('type') == 'tool_use' for b in e['message']['content'] if isinstance(b, dict)):
                 break
+        else:
+            resets += before if resets else ()
     except (AttributeError, KeyError, OSError, OverflowError, RecursionError, TypeError, ValueError):
         pass
     return (stop, resets[0], len(set(resets))) if resets else None
