@@ -593,8 +593,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
 - With `version_notice: on` (new, off by default) a session start asks Trampo's public repository for the newest release, at most once a day for each machine, in a
   process of its own that ends after a minute. The question names nothing of the team, the workspace, the running version or the person's language. Git runs without its settings
   files, the `GIT_` and `XDG_` variables and the person's home folder, so without stored passwords; the other variables stay, and a proxy from the environment is used,
-  with the password it holds. The host sees the machine's address, or the proxy's, and git's version. `upgrade.py --to` runs git the same way. `telemetry.py . off`, `TRAMPO_TELEMETRY=0`, `DO_NOT_TRACK=1` and a
-  person's own `version_notice: off` stop the question on their machine. Of the answer only version numbers, the commit of the newest tag, yes, no or unknown and the time are kept, in `version-notice/` in the machine's
+  with the password it holds. The host sees the machine's address, or the proxy's, and git's version. `upgrade.py --to` runs git the same way. `TRAMPO_TELEMETRY=0` and `DO_NOT_TRACK=1`
+  stop the question for every session started with them. `telemetry.py . off` and a person's own `version_notice: off` stop it for that copy of the workspace, and another workspace on the machine can still ask. Of the answer only version numbers, the commit of the newest tag, yes, no or unknown and the time are kept, in `version-notice/` in the machine's
   config folder, and a file of any other form counts as no answer. Whoever controls the repository can still say that a version is out and what it
   brings, and so can any program that runs as the person, by writing that file: the line changes nothing by itself. What leaves the machine otherwise is in `TELEMETRY.md`.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the

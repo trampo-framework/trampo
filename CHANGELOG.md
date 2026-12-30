@@ -19,7 +19,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
   check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a
   reload. The start reads the answer of an earlier question and never waits for a new one. The question goes to Trampo's public repository, once a day
-  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `telemetry.py . off`, `DO_NOT_TRACK=1` or your own `version_notice: off` stop it on your machine. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
+  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
   To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
 
 ### Changed
