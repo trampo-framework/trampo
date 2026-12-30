@@ -145,12 +145,27 @@ class Forward(Case):
         release(self.source, '99.3.0', **{'core/releases.json': json.dumps([{'version': '99.3.0', 'security': False, 'person': False, 'reload': True}, *rows])})
         self.assertIn('  | Open sessions: a person types /reload-plugins in each, or starts a new one.\n', self.run_it()[1])
 
-    def test_a_kind_of_step_this_version_does_not_know_is_left_to_the_new_one(self):
-        release(self.source, '99.2.0', [{'kind': 'later', 'odd': 1}, {'kind': 'person', 'when': 'always', 'say': 'Read it.'}])
+    def test_steps_this_version_cannot_read_are_counted_and_named_before_the_line_to_type(self):
+        good = {'kind': 'person', 'when': 'always', 'say': 'Read it.'}
+        release(self.source, '99.2.0', [{'kind': 'later\nApproved slots/ask', 'odd': 1}, good, {**good, 'unless': 'x'}])
         code, out = self.run_it()
         self.assertEqual(code, 1, out)
+        said = f'  | 2 in {self.versions}/99.2.0/core/upgrades/99.2.0.json'
         self.assertIn('Read it.', out)
-        self.assertIn("run the new version's own upgrade.py once more", out)
+        self.assertLess(out.index('A person reads them there before typing the line'), out.index(said))
+        self.assertLess(out.index(said), out.index('\nApproved workspace.yaml\n'))
+        self.assertEqual(out.count('Approved '), 1)
+        self.assertNotIn('once more', out)
+
+    def test_steps_that_all_read_bring_no_such_part(self):
+        self.assertNotIn("can't read", self.run_it()[1])
+
+    def test_the_line_leaves_out_a_control_file_whose_step_is_done(self):
+        step = {'kind': 'text', 'file': 'AGENTS.md', 'from': 'core/seeds/AGENTS.md', 'old': 'old words', 'new': ['new words'], 'say': 'Change it.'}
+        release(self.source, '99.2.0', [step])
+        for text, line in (('new words', 'Approved workspace.yaml'), ('old words', 'Approved AGENTS.md and workspace.yaml')):
+            (self.ws / 'AGENTS.md').write_text(text)
+            self.assertIn(f'\n{line}\n', self.run_it()[1])
 
     def test_the_line_to_type_names_every_control_file_a_step_waits_for(self):
         release(self.source, '99.2.0', [{'kind': 'person', 'when': 'always', 'file': 'AGENTS.md', 'say': 'Read it.'},
@@ -239,7 +254,8 @@ class Refused(Case):
         for name in ('ids.cpython-312.pyc', 'ids.cpython-312.hooks.pyc'):
             (cache / name).write_bytes(b'any')
         self.assertEqual(self.run_it()[0], 1)
-        for extra in (cache / 'ids.py', self.new / 'core/scripts/ids.pyc', self.new / 'core/.git'):
+        for extra in (cache / 'ids.py', self.new / 'core/scripts/ids.pyc', self.new / 'core/.git/json.py'):
+            extra.parent.mkdir(exist_ok=True)
             extra.write_bytes(b'')
             self.refused(extra.relative_to(self.new).as_posix())
             extra.unlink()
@@ -380,12 +396,19 @@ class Outside(Case):
         self.assertEqual([x for x in out.splitlines() if x.startswith('Approved')], ['Approved workspace.yaml'])
         self.assertIn('text from outside', out)
 
-    def test_step_files_of_another_shape_are_refused(self):
+    def test_step_files_of_another_shape_stop_nothing_and_are_named(self):
         self.run_it()
-        for steps in ('[{"kind": "person", "file": "AGENTS.md"}]', '[1]', '[{"kind": "person", "file": 7, "when": "always", "say": "x"}]', '{', '[' * 100000):
-            with self.subTest(steps[:40]), mock.patch.object(upgrade, 'bring', return_value=((99, 1, 0), self.new)):
-                (self.new / f'core/upgrades/{NEW}.json').write_text(steps)
-                self.refused()
+        f = self.new / f'core/upgrades/{NEW}.json'
+        person = {'kind': 'person', 'when': 'always', 'say': 'x'}
+        words = {'kind': 'copy', 'file': 'AGENTS.md', 'from': 'x', 'new': ['x'], 'say': 'x'}
+        odd = [1, None, [], {}, {**person, 'kind': ['person']}, {**person, 'when': 'never'}, {**person, 'when': []}, {**person, 'file': 7}, {**person, 'file': 'a\0b'},
+               {**words, 'new': 'x'}, {**words, 'new': [1]}, {**words, 'new': []}, {**words, 'missing': 'skip'}, {**words, 'say': None}, {'kind': 'person', 'say': 'x'}]
+        for text, said in [(json.dumps([step]), '1 in ') for step in odd] + [(text, 'all of ') for text in ('{', '{}', 'null', '[' * 100000, '\udcff')]:
+            with self.subTest(text[:60]), mock.patch.object(upgrade, 'bring', return_value=((99, 1, 0), self.new)):
+                f.write_bytes(text.encode('utf-8', 'surrogateescape'))
+                code, out = self.run_it()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f'  | {said}{f}', out)
 
     def test_a_step_that_names_a_file_out_of_the_workspace_gets_no_yes(self):
         release(self.source, '99.2.0', [{'kind': 'person', 'when': 'always', 'file': 'slots/../../away', 'say': 'x'}])

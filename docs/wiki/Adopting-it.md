@@ -282,7 +282,9 @@ python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link
    approver types, such as `Approved workspace.yaml`. It exits 1. The workspace and the link are as they were.
 2. The approver types that line. The session does the steps and sets `core_version`, which that yes opens.
 3. The same command again, as the first run printed it, compares once more and moves the link. It does so only when `core_version` names the version.
-4. Run `python3 -B <link>/core/scripts/upgrade.py <workspace>` once more, now from the new version: it may know steps the older one couldn't read.
+
+When the version in use can't read some of the new version's steps, because they are of a kind or a shape it doesn't know, the first run says so before the line, with
+their number and the file they stand in. Read them there before you type the line, and do them too. No later run lists them.
 
 The yes belongs to `core_version`, as in every upgrade: the command has none of its own and can't tell whether one was typed. On `storage: files` the
 yes names a proposal, and the link moves before the other steps, since no memory is written while the two versions differ.
@@ -297,7 +299,7 @@ folder and the compiled files (`.pyc`) in `__pycache__` folders, which Python an
 script, so a changed one would go unseen. That is no new risk: whoever can write there can change the version you run today as well. A folder that can't be listed is refused.
 What is refused is left as it is. So is a version older than the one pinned. Without a network the command says so after at most 20 seconds, or 180
 while it fetches. After any refusal it exits 2, and the workspace, the link and the version in use are as they were. When it is
-killed outright (`kill -9`, a power cut), a folder named `.trampo-` and some letters stays beside the versions: nothing uses it, and a person can remove it. With the normal install it says what to type
+killed outright (`kill -9`, a power cut) or by a signal during its clean-up, a folder named `.trampo-` and some letters stays beside the versions: nothing uses it, and a person can remove it. With the normal install it says what to type
 and does nothing.
 
 To do it by hand, clone the new version into a folder of its own, as under [Installing](#installing), and run this from there:
