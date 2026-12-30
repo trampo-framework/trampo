@@ -19,6 +19,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 
+- The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
+  is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
+  **Upgrade:** nothing; a brief already written keeps its text.
 - The recommended install is a folder for each version and a link to the one in use, given with `--plugin-dir`. Changed programs then reach open sessions at
   the next hook call, and only a changed skill, agent or list of hooks needs a reload. It costs a flag at each start, or a variable in your own settings. The normal install stays
   supported. `docs/wiki/Adopting-it.md` holds both, the way over and the way back. **Upgrade:** nothing.
