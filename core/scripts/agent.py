@@ -410,7 +410,7 @@ def alone(ws, name):
             why, how = 'its lock file cannot be used', f'{lock}: {e.strerror}. It has to be a plain file it can write, on a disk with file locks.'
         if not why and older.is_dir():
             why = 'the lock folder of version 0.24.0 or earlier is there'
-            how = f'look with `ps -A -o args` that no agent-loop.sh or agent.py of {name} runs, then type `rmdir {shlex.quote(str(older))}`'
+            how = f'look with `ps -A -ww -o args` that no agent-loop.sh or agent.py of {name} runs, then type `rmdir {shlex.quote(str(older))}`'
         cut = '' if why else lock.read_text(encoding='utf-8')
         with contextlib.suppress(Damaged):
             told_until(ws, name, 'no-lock', why and f'it does nothing, as {why}. "questions {name}" shows what to do.', time.time(), how)
@@ -543,10 +543,12 @@ def left(ws, name, unit, act, why, now, research='', command='', start=''):
     ends = 'Close that session and the agent goes on.' if why == runtime.OPEN else (
         'The id that would stop it may be that of the worker that goes on, so no command is given.' if command is None else
         'If that worker is over, the command in the research line settles it.')
-    text = f'{unit}: {why}, so its worker was not {act}. {ends}'
+    unsure = act == 'resumed' and why in (NO_ID, NO_PROOF)
+    text = f'{unit}: {UNSURE}. Check the session list. If it is gone, run the let-go command that `questions {name}` shows.' if unsure else (
+        f'{unit}: {why}, so its worker was not {act}. {ends}')
     command = '' if why == runtime.OPEN or command is None else f'`{command or let_go_line(ws, name, unit)}` '
     tell(ws, name, [f'left:{act}:{unit}{start}'], text, now, every=float('inf') if start else DAY,
-         research=f'{command}(session: {research or "unknown"})')
+         research=f'{command}(session: {research or "unknown"}{f"; {why}" * unsure})')
     return Held(text)
 
 
@@ -1605,6 +1607,7 @@ def tick(ws, name, now=None):
 TURN_LINES = 5
 NO_LIST = 'the session list was not read'
 NO_ID = 'no session id was recorded for its worker'
+UNSURE = 'nobody can tell if its worker still runs, so no second one starts'
 NO_PROOF = 'its worker is listed as working and nothing shows whether its process still runs'
 SETTLE_SECONDS = 5
 REPLACED = 'stopped after its resume'
@@ -1679,7 +1682,8 @@ def recovery_plan(ws, name):
         before = was.get('before') or {}
         old = runtime.find(rows, before.get('session')) if before.get('session') != session else None
         if old and old['state'] in runtime.RUNNING and (old['state'] != 'working' or runtime.lives(runtime.pin(old), before) is not False):
-            plan[unit] = ('two', ' or '.join(f'`claude stop {i}`' for i in (runtime.short(old['session'], old), runtime.short(session or 'unknown'))))
+            later = f'`claude stop {runtime.short(session)}`' if runtime.is_id(session) else 'end the later one, which left no id: the session list has to show which it is'
+            plan[unit] = ('two', f"`claude stop {runtime.short(old['session'], old)}` or {later}")
             continue
         report = Path(ws) / 'sessions' / unit / 'report.md'
         if not runtime.is_id(session):
@@ -1800,21 +1804,24 @@ def recover(ws, name, now=None, mine=None):
     dead = {u for u, (outcome, _) in plan.items() if outcome in ('resume', 'dead')}
     for unit in sorted(u for u in parked | dead if u not in ours or barred(ws, u)):
         notes.append(f'{unit}: its worker died and is not resumed, since the item is no longer in progress with this agent or its colour bars it.')
-        if unit not in {r['id'] for r in mine if r['state'] in OUR_LIMIT_STATES}:  # else the tick says what follows
-            tell(ws, name, [f'over:{unit}:{recorded(ws, name, unit)}'], f'{unit}: its worker died and the item is done or somebody else\'s now, '
-                 'so no worker starts and it holds no place.', now, every=float('inf'))
+        state = next((r['state'] for r in mine if r['id'] == unit), None)
+        if state not in OUR_LIMIT_STATES:  # else the tick says what follows
+            tell(ws, name, [f'over:{unit}:{recorded(ws, name, unit)}'], f'{unit}: its worker died and the item is '
+                 f'{shown(state, 40) + " now" if state else "no longer listed for this agent"}, so no worker starts and it holds no place.', now, every=float('inf'))
         for held in (pool, waits, plan):
             held.pop(unit, None)
     mark(ws, name, 'waits', json.dumps(waits))
-    if not hours.open_now(ws, 'agent_hours', now):
-        plan = {u: found for u, found in plan.items() if u not in dead}
+    dead &= set(plan)
+    room = int(cfg['cap']) - len(pool) - len(waits) + len(dead) if hours.open_now(ws, 'agent_hours', now) else 0
+    for unit in sorted(dead)[max(room, 0):]:  # it keeps its place and waits
+        del plan[unit]
     if any(outcome == 'dead' for outcome, _ in plan.values()):
         time.sleep(SETTLE_SECONDS)  # the runtime starts a killed session again by itself, and the look before the launch then sees it
     for unit, (outcome, detail) in plan.items():
         if unit not in ours or outcome in ('live', 'finished') or detail == 'finished' or ticks and outcome == 'held':
             continue
         if outcome == 'two':
-            notes.append(f'{unit}: an earlier worker of it runs again beside the later one, so no other starts. "questions {name}" shows both: end one.')
+            notes.append(f'{unit}: an earlier worker of it runs again beside the later one, so no other starts. End one of them: "questions {name}" says how.')
             tell(ws, name, [f'left:{REPLACED}:{unit}:{pool[unit]}'], notes[-1], now, every=float('inf'), research=detail)
         elif unit not in dead:
             notes.append(left(ws, name, unit, 'resumed', NO_ID if outcome == 'unknown' else detail, now, recorded(ws, name, unit),

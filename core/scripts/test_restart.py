@@ -4,6 +4,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,8 @@ from test_sessions import StandIn, full, person, worker  # noqa: E402
 
 LOOP = HERE.parent.parent / 'modules/mode-agents/loop/agent-loop.sh'
 SLEEP = 'sleep 300'
+UNSURE = ('W-1: nobody can tell if its worker still runs, so no second one starts. Check the session list. If it is gone, run the let-go '
+          'command that `questions card-agent` shows.')
 
 
 class Killed(BaseException):
@@ -111,10 +114,10 @@ class Restart(StandIn):
 class Tick(Restart):
     def test_a_tick_killed_while_it_starts_a_worker_leaves_the_next_one_free_and_starts_no_second_worker(self):
         self.killed_hard('hang')
-        self.assertIn(agent.NO_ID, self.timer())
+        self.assertIn(UNSURE, self.timer())
         self.timer()
         self.assertEqual(len(self.launches()), 1)
-        self.assertEqual(len(self.notices('no session id was recorded')), 1)
+        self.assertEqual(len(self.notices(UNSURE)), 1)
         self.let_go()
         self.assertIn('worker started', self.timer())
         self.assertEqual(len(self.launches()), 2)
@@ -130,7 +133,9 @@ class Tick(Restart):
         old = agent.mark(self.bot, 'card-agent', 'lock')
         old.mkdir(parents=True)
         for _ in range(2):
-            self.assertIn(f'then type `rmdir {old.resolve()}`', self.timer())
+            said = self.timer()
+            self.assertIn(f'then type `rmdir {old.resolve()}`', said)
+            self.assertIn('`ps -A -ww -o args`', said)
         self.assertEqual((self.launches(), len(self.notices('the lock folder of version 0.24.0'))), ([], 1))
         old.rmdir()
         self.assertIn('worker started', self.timer())
@@ -210,13 +215,13 @@ class Worker(Restart):
         item = self.items[0]
         if how == 'red':
             colours.write(self.bot, item, 'in', 'red', 'person', 'r1')
-        elif how == 'done':
-            run.slot_rows(self.lead, 'tracker', 'move', item, 'done')
+        elif how in ('done', 'in review'):
+            run.slot_rows(self.lead, 'tracker', 'move', item, *how.split())
         else:
             run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')
 
     def test_a_dead_or_parked_item_a_person_took_over_starts_nothing_and_frees_its_place_with_one_line(self):
-        for how in ('red', 'done', 'reassigned'):
+        for how in ('red', 'done', 'in review', 'reassigned'):
             for deaths in (1, 2):
                 with self.subTest(how=how, deaths=deaths):
                     self.tearDown()
@@ -235,6 +240,7 @@ class Worker(Restart):
                         self.timer()
                     self.assertEqual(self.launches()[had:], [f'{self.items[1]} resume='])
                     self.assertEqual(len(self.notices(self.items[0])), told + 1)
+                    self.assertIn({'red': 'Red', 'reassigned': 'no longer listed for this agent'}.get(how, f'the item is {how} now'), self.notices(self.items[0])[-1])
                     self.assertNotIn(self.items[0], {**agent.load(self.bot, 'card-agent', 'waits'), **agent.load(self.bot, 'card-agent', 'pool')})
 
     def test_a_dead_worker_waits_for_the_agents_hours_and_for_the_end_of_a_pause(self):
@@ -248,6 +254,36 @@ class Worker(Restart):
         agent.mark(self.bot, 'card-agent', 'pause').unlink()
         self.timer()
         self.assertEqual(len(self.launches()), 2)
+
+    def capped(self, n):
+        yaml = self.bot / 'agents/card-agent.yaml'
+        yaml.write_text(re.sub('cap: .*', f'cap: {n}', yaml.read_text()))
+
+    def test_a_dead_worker_is_resumed_only_where_its_place_is_under_the_cap(self):
+        for cap, resumed in ((0, 0), (1, 1), (2, 2)):
+            with self.subTest(cap):
+                self.tearDown()
+                self.setUp()
+                self.capped(2)
+                self.timer()
+                for pid in self.workers():
+                    self.kill(pid)
+                self.raw(worker(1, 'failed'), worker(2, 'failed'))
+                self.capped(cap)
+                for _ in range(1 if cap == 2 else 2):
+                    self.timer()
+                self.assertEqual(self.launches()[2:], [f'{i} resume={full(n)}' for n, i in enumerate(self.items[:resumed], 1)])
+                self.assertEqual((sorted(agent.load(self.bot, 'card-agent', 'pool')), agent.load(self.bot, 'card-agent', 'waits')), (self.items[:2], {}))
+
+    def test_a_parked_item_a_person_moves_back_to_open_starts_afresh(self):
+        self.timer()
+        self.die()
+        self.timer()
+        self.die(2)
+        self.timer()
+        run.slot_rows(self.lead, 'tracker', 'move', self.items[0], 'open')
+        self.timer()
+        self.assertEqual(self.launches()[2:], [f'{self.items[0]} resume='])
 
     def test_the_worker_after_an_answer_starts_with_a_clean_slate(self):
         self.timer()
@@ -300,6 +336,14 @@ class Worker(Restart):
         told = str(agent.load(self.bot, 'card-agent', 'notices'))
         for n in (1, 2):
             self.assertIn(f'claude stop {full(n)[:8]}', told)
+        self.recorded_as(session=None)
+        agent.mark(self.bot, 'card-agent', 'opened', '{}')
+        with mock.patch.object(runtime, 'lives', lambda *a: True):
+            said = agent.recovery_plan(self.bot, 'card-agent')[self.items[0]]
+        self.assertEqual(said[0], 'two')
+        self.assertNotIn('stop unknown', said[1])
+        self.assertIn('the session list has to show which it is', said[1])
+        self.recorded_as(session=full(2))
         self.raw(worker(1, 'working', pid=old.pid), worker(2, 'working', pid=later))
         self.timer()
         self.assertEqual(agent.recovery_plan(self.bot, 'card-agent')[self.items[0]][0], 'live')
@@ -366,7 +410,7 @@ class Listed(Restart):
         self.row(state='working')
         for _ in range(2):
             self.timer()
-        self.assertEqual((len(self.launches()), len(self.notices(agent.NO_PROOF))), (1, 1))
+        self.assertEqual((len(self.launches()), len(self.notices(UNSURE))), (1, 1))
         self.assertIn(self.items[0], agent.load(self.bot, 'card-agent', 'pool'))
         self.row(state='working', pid=self.workers()[0])
         self.assertEqual(agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', self.items[0]]), 1)
@@ -400,7 +444,7 @@ class NoId(Restart):
         for controller in ('', '', 'c1', 'c2'):
             self.timer(**({'TRAMPO_CONTROLLER': controller} if controller else {}))
         self.assertEqual(len(self.launches()), 1)
-        self.assertEqual(len(self.notices('no session id was recorded for its worker')), 1)
+        self.assertEqual(len(self.notices(UNSURE)), 1)
         self.assertIn(self.items[0], agent.load(self.bot, 'card-agent', 'pool'))
 
 

@@ -193,7 +193,7 @@ class CardAgent(CardAgentWorld):
                        '{"ev": "note"}\n{"sid": 7, "ev": "note"}\n{"sid": "a b", "ev": "note"}\n')
         self.assertEqual([self.tick(), self.tick()], ['launched', 'capped'])
         self.assertEqual(self.sent(), self.items[:2])
-        self.assertEqual([n for n in agent.load(self.bot, 'card-agent', 'notices').values() if agent.NO_ID not in n['text']], [])
+        self.assertEqual([n for n in agent.load(self.bot, 'card-agent', 'notices').values() if agent.UNSURE not in n['text']], [])
 
     def test_a_ledger_of_the_day_that_cannot_be_read_never_stops_a_tick_and_a_person_is_told_once(self):
         for n, how in enumerate(testenv.BAD_LEDGERS):
@@ -484,7 +484,7 @@ class CardAgent2(CardAgentWorld):
         run.slot_rows(self.lead, 'tracker', 'assign', second, 'Robin Vale')
         self.tick()
         self.tick()
-        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if second in n['text'] and agent.NO_ID not in n['text']]
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if second in n['text'] and agent.UNSURE not in n['text']]
         self.assertEqual(len(told), 1)
         self.assertIn('still running', told[0])
 

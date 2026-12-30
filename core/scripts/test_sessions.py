@@ -587,7 +587,7 @@ class PersonsSession(RecoveryWorld):
             agent.mark(self.bot, 'card-agent', 'opened', json.dumps({item: old} if old else {}))
             for _ in range(2):
                 notes = self.recover()[1]
-                self.assertTrue(any('command in the research line' in n for n in notes), (old, notes))
+                self.assertTrue(any(('only a short id was recorded' if old == 'deadbeef' else agent.UNSURE) in n for n in notes), (old, notes))
         self.assertEqual(len(self.sent()), sent)
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
         self.raw(worker(9, 'working'))
@@ -839,7 +839,7 @@ class PersonsSession(RecoveryWorld):
                     self.raw(cleared, person(9))
                     act()
                     said = [n['research'].split('`')[1] for f in agent.kept(self.bot).glob('agent-*.notices')
-                            for n in json.loads(f.read_text()).values() if 'command in the research line' in n['text']]
+                            for n in json.loads(f.read_text()).values() if 'command in the research line' in n['text'] or agent.UNSURE in n['text']]
                     self.assertEqual(len(said), 1)
                     self.assertEqual(agent.main(shlex.split(said[0])[3:]), 0, said)
                     self.assertFalse(agent.begun(self.bot, 'card-agent', item))
@@ -917,7 +917,7 @@ class AnyList(StandIn):
     def setUp(self):
         super().setUp()
         self.yaml = self.bot / 'agents/card-agent.yaml'
-        self.yaml.write_text(self.yaml.read_text() + 'stop: agents/stop.sh\n')
+        self.yaml.write_text(self.yaml.read_text().replace('cap: 1', 'cap: 2') + 'stop: agents/stop.sh\n')
         (self.bot / 'agents/stop.sh').write_text('')
         self.reads, self.last, self.acts = [], [], []
         self.recorded = {self.items[0]: full(1), self.items[1]: full(2)}

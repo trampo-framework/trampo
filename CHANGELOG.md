@@ -28,7 +28,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped. A lock an earlier
   version left does not free itself: the agent tells a person once what to check and what to remove.
 - The card agent's tick resumes a worker that died, also when a timer starts it. It does so once, and only where it would start a new worker for that item now: outside
-  its hours the item waits, and one that is done, somebody else's or no longer Green gives up its place, with one line to a person. When the worker dies again, or its resume
+  its hours or over its `cap` the item waits, and one that is no longer in progress, somebody else's or no longer Green gives up its place, with one line to a person. When the worker dies again, or its resume
   fails twice, the item is parked and a person is told (new). A worker the runtime still lists as working counts as dead when its process is gone, when another program got its
   number, or when it is from before the last boot. One that can't be proven dead gets no second worker, and a person is told once. That holds for a worker whose launch program
   printed no session id too: after a controller's restart it could get a second one until now. If the runtime starts the old worker again beside the resumed one, a person is told once and ends one.
