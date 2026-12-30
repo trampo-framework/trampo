@@ -15,7 +15,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A worker's shell command is no longer refused whole because it changes folder and then writes its own record by a path from the workspace's top, such as
   `cd <workspace>; cat > sessions/<item>/report.md`. The runtime also tried that path from the record folder and matched the rule against a second `sessions`
   folder there. The rule is gone: the sandbox and the gate refuse that folder already, and only that file. **Upgrade:** a line that was dispatched before
-  the upgrade and not started yet is refused: dispatch the item again. A worker that already runs keeps the old rule.
+  the upgrade and not started yet is refused: type it before the upgrade, or dispatch the item again after it. That first prints the command that records the item's worker as gone. A worker that already runs keeps the old rule.
 - A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
   same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
   between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
