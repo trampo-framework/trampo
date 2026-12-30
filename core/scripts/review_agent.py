@@ -672,6 +672,10 @@ def tick(ws, name, now=None):
         notes += [f'{ref}: {p}' for p in problems] + give_evidence(ws, rec, row)
         rec['reviewer'], rec['notice'] = reviewer_for(ws, cfg, now)
         notes += give_lens(ws, rec)
+        # both on disk before the start: a tick killed after it leaves a review that times out, never a second one
+        mark(ws, name, 'pool', json.dumps({**pool, ref: stamp(now)}))
+        rec.update(state='working', at=now)
+        mark(ws, name, 'reviews', json.dumps(recs))
         ok, said = start(ws, cfg, pool, ref, now)
         if ok:
             rec.update(state='working', at=now, tree=tree_of(ws, said) or tree_of(ws, (cfg.get('printed') or [''])[0]))

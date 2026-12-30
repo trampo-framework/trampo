@@ -152,7 +152,7 @@ class Tick(test_agent.World):
     bot_extra = TEAM
 
     def sent_notes(self):
-        return [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes')]
+        return [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if agent.NO_ID not in n['text']]
 
     def test_outside_agent_hours_the_tick_picks_up_nothing_and_logs_why(self):
         word, notes = agent.tick(self.bot, 'card-agent', SAT_10)

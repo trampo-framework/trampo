@@ -181,8 +181,8 @@ The diagram answers: how does an agent run with nobody at the keyboard, and how 
 
 ```mermaid
 flowchart TD
-  timer["Timer, outside any session"] --> loop["Agent loop<br/>agent-loop.sh, holds a lock"]
-  loop --> tick["Card agent tick<br/>agent.py, deterministic code"]
+  timer["Timer, outside any session"] --> loop["Agent loop<br/>agent-loop.sh"]
+  loop --> tick["Card agent tick<br/>agent.py, holds a lock, deterministic code"]
   tick -->|"claims an assigned item"| tracker["tracker slot"]
   tick -->|"runs the launch program"| worker["Worker<br/>runs the card mode"]
   worker -->|"leaves commit, proof, question as files"| record["sessions/item/"]
@@ -243,6 +243,14 @@ Every agent is built on one foundation, so a new one starts from it rather than 
 - a new kind: a module with `tick` and `FIELDS`, declared by the part that ships it under `agent_kinds:` in its
   `module.md`, and a skill for its worker. The review agent is the first one built this way, and the findings agent is
   the first a part declares
+
+After a crash or a reboot:
+
+- A tick that was killed doesn't hold up the next one, since the system frees its lock. The next tick tells a person once
+  that the agent had stopped. The monitor does the same for itself.
+- The card agent's next tick resumes a worker that is proven dead, once. When it dies again, the item is parked and a person is told.
+- A worker that can't be proven dead gets no second one. A person is told once, with the command that frees the item.
+  `docs/agents.md` says what counts as proof.
 
 What a person still does with unattended agents:
 

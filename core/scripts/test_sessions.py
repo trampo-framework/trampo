@@ -281,7 +281,7 @@ class Recovery(RecoveryWorld):
         agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({self.a: {'session': full(1)}}))
         claims.update(self.bot, 'worker', f'item:{self.a}', self.a, session=full(1))
         for state in ('working', 'busy', 'idle', 'waiting', 'blocked'):
-            self.listing((full(1), 'a', state))
+            self.raw(worker(1, state, pid=os.getpid()))
             self.assertEqual(agent.recovery_plan(self.bot, 'card-agent')[self.a][0], 'live', state)
 
     def test_an_unreadable_list_makes_recovery_refuse_and_change_nothing(self):
@@ -602,7 +602,7 @@ class PersonsSession(RecoveryWorld):
         agent.mark(self.bot, 'card-agent', 'opened', '{}')
         agent.mark(self.bot, 'card-agent', 'sessions', '{}')
         self.recover(controller='new')
-        self.assertNotIn(item, agent.load(self.bot, 'card-agent', 'pool'))
+        self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
 
     def test_a_launch_that_hangs_is_told_once_a_day_and_no_worker_follows_it_beside_a_persons_session(self):
         claims.release(self.bot, holder='agent card-agent')
@@ -774,7 +774,7 @@ class PersonsSession(RecoveryWorld):
                         self.assertEqual(len(self.launched.read_text().splitlines()), 2)
         self.assertEqual(fresh, [(a, b) for a in ('failed', 'gone') for b in ('working', 'failed', 'gone')])
 
-    def test_a_resume_that_fails_at_every_tick_tells_a_person_once_a_day(self):
+    def test_a_resume_that_fails_twice_parks_the_item_and_tells_a_person(self):
         self.opened(self.a)
         (self.top / 'resume-fails').write_text('')
         reads, real, now = [], runtime.sessions, int(time.time())
@@ -791,10 +791,12 @@ class PersonsSession(RecoveryWorld):
         with mock.patch.object(runtime, 'sessions', listed):
             for n in range(9):
                 self.recover('c1', now + n * agent.DAY / 3)
-        self.assertEqual(len(reads), 9)
+        self.assertEqual(len(reads), 2)
         sent = [n for f in agent.kept(self.bot).glob('agent-*.notices') for n in json.loads(f.read_text()).values()]
-        self.assertEqual(len(sent), 3, sent)
+        self.assertEqual(len(sent), 2, sent)
         self.assertIn('The next tick tries again', sent[0]['text'])
+        self.assertIn('its resume failed twice, so it is parked', sent[1]['text'])
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'waits'), {self.a: f'failed:{self.a}'})
         self.assertIn('launch program: printed nothing', sent[0]['research'])
 
     def test_a_resume_that_printed_no_id_is_not_resumed_again_beside_a_person(self):
