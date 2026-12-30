@@ -12,6 +12,18 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `cd <workspace>; cat > sessions/<item>/report.md`. The runtime also tried that path from the record folder and matched the rule against a second `sessions`
   folder there. The rule is gone: the sandbox and the gate refuse that folder already, and only that file. **Upgrade:** a line that was dispatched before
   the upgrade and not started yet is refused: dispatch the item again. A worker that already runs keeps the old rule.
+- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
+  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
+  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
+
+### Added
+
+- One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
+  check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a
+  reload. The start reads the answer of an earlier question and never waits for a new one. The question goes to Trampo's public repository, once a day
+  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
+  To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
 
 ## [0.25.0] - 2026-12-31
 

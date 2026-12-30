@@ -38,6 +38,7 @@ import pushcheck
 import python_version
 import shellread
 import slot
+import version_notice
 import window
 from untrusted import shown
 
@@ -3049,6 +3050,19 @@ def team_branch_news(ws):
     return said + ([f'Trampo: {note}. Tell the person.'] if note else [])
 
 
+def ask_for_newer(ws):
+    if version_notice.may_ask(ws) and version_notice.first_today('asked'):
+        detach([sys.executable, '-B', str(common.HERE / 'version_notice.py')], os.devnull)
+
+
+def newer_version(ws, data):
+    if spawned(data) or not version_notice.wanted(ws) or not window.of_a_person(ws, data):
+        return None
+    said = version_notice.due_line(ws)
+    guarded(ws, 'version_question', lambda: ask_for_newer(ws))
+    return said and f'{said} Tell the person.'
+
+
 def start(data):
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
@@ -3058,6 +3072,8 @@ def start(data):
         approval.keep_folder(ws, data.get('transcript_path'))
     install_checks(ws, cwd, data, said, left, STOP_SECONDS)
     said += [not_reached(left)] if left else []
+    news = ws and guarded(ws, 'version_notice', lambda: newer_version(ws, data))
+    said += [news] if news else []
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
     said[:0] = guarded(ws, 'team_branch', lambda: team_branch_news(ws)) or []

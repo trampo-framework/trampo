@@ -13,6 +13,9 @@ Its first line says `telemetry: off`, or `telemetry: on, sending to <endpoint>, 
 the next export, run `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/telemetry.py" . preview`; when the person says to stop
 sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at the root says what is sent.
 
+The next line can say that a newer version of Trampo is out, or that `version_notice` is off and how to switch it on. Neither is a failure. Read it
+out; whether to update or to switch it on is the person's to say.
+
 **Failures** (the workspace is wrong):
 
 - `workspace.yaml` missing or malformed, an unknown storage, git inside a synced folder, or a pinned `core_version`
