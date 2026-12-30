@@ -19,6 +19,13 @@ repository.
    only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. The
    release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
    not in the seed or template.
+   The maintainer also puts an entry for the version on top of `core/releases.json`: `security` is true when the version closes a hole somebody could
+   use against a team, also when its notice comes later or not at all; it says nothing about what the hole is, and in doubt it is `null`,
+   which reads as "cannot tell". `person` is true when the step file holds any step, or the changelog's **Upgrade:** notes ask anybody for more than the
+   version line and a reload.
+   `reload` is true when a file changed that a session keeps in memory: a `SKILL.md`, an agent, the list of hooks, or the manifest beyond its version.
+   `test_releases.py` fails on a version without an entry, on a step without `person` and on a `reload` the changed files don't show, in the pull request that sets the version at the latest.
+   In a checkout without the tags it skips `reload`, and the line of `scripts/test.py` for `test_releases.Entries` says "1 skipped".
    **A hook command is not renamed or removed within one release**: a running session keeps the old list of hooks until a
    person reloads it, while the scripts are the new version's already. `test_change_version.py` holds the commands of the
    last release; at a release, put the new ones there.
