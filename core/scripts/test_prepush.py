@@ -329,6 +329,54 @@ class CopiedYesWorld(Case):
         self.ws = clone
 
 
+class OldYes(CopiedYesWorld):
+    def written(self, at, act):
+        with mock.patch.dict(os.environ, {'GIT_AUTHOR_DATE': at}):
+            act()
+
+    def test_a_commit_written_a_day_after_its_yes_is_refused_and_one_within_the_day_passes(self):
+        trailer = self.approve('workspace.yaml')
+        self.written('2026-01-06T09:01:01Z', lambda: self.edit(trailer))
+        self.refused('was given more than 24 hours before this commit was written')
+        self.back()
+        fresh = self.approve('workspace.yaml')
+        self.written('2026-01-06T09:02:00Z', lambda: self.edit(fresh))
+        self.passes()
+
+    def test_a_yes_whose_record_the_team_already_holds_ends_too(self):
+        trailer = self.approve('workspace.yaml')
+        self.passes()
+        self.written('2026-01-08T09:00:00Z', lambda: self.edit(trailer))
+        self.refused('more than 24 hours')
+
+    def test_a_commit_of_the_same_day_passes_however_late_it_is_pushed_or_replayed(self):
+        trailer = self.approve('workspace.yaml')
+        with mock.patch.dict(os.environ, {'GIT_COMMITTER_DATE': '2026-02-05T09:00:00Z'}):
+            self.edit(trailer)
+        self.passes()
+
+    def test_a_commit_whose_author_line_holds_no_time_is_refused_and_an_odd_name_hides_none(self):
+        trailer = self.approve('workspace.yaml')
+        self.edit(trailer)
+        body = testenv.sh(self.ws, 'git', 'cat-file', 'commit', 'HEAD')
+        name, day = 'author Robin Vale <test@example.invalid>', 1767603600
+        self.assertIn(f'{name} ', body)
+        for author, fine in ((f'author x\rauthor y <a@b.invalid> {day + 900000} +0000 <c@d.invalid> {day} +0000', True),
+                             (f'author x 1 +0000 <c@d.invalid> {day + 900000} +0000', False), ('author x <c@d.invalid>', False)):
+            with self.subTest(author):
+                made = '\n'.join(author if line.startswith('author ') else line for line in body.split('\n'))
+                commit = subprocess.run(['git', '-C', str(self.ws), 'hash-object', '-t', 'commit', '-w', '--literally', '--stdin'], input=made.encode(),
+                                        capture_output=True).stdout.decode().strip()
+                self.assertEqual(prepush.outlived(self.ws, commit, self.line(trailer)), not fine)
+
+    def test_an_adopted_commit_needs_no_yes_of_the_same_day(self):
+        trailer = self.approve('workspace.yaml')
+        self.written('2026-01-08T09:00:00Z', lambda: self.edit(trailer))
+        full = testenv.sh(self.ws, 'git', 'rev-parse', 'HEAD').strip()
+        self.approve(full[:10], text=f'Yes, I approve commit {full[:10]}.', gate=prepush.ADOPTED, commit=full)
+        self.passes()
+
+
 class CopiedYes(CopiedYesWorld):
     def test_a_copy_of_a_used_yes_under_a_new_id_is_refused_whatever_else_it_changes(self):
         first = self.used()
@@ -1425,7 +1473,7 @@ class Story:
         return f'story-{n:06d}'
 
     def ledger(self):
-        return {self.ref(n): {'gate': 'control file', 'by': 'Robin Vale', 'via': 'typed', 'key': 'slots/', 'msg_sha': f'{n}', 'msg_at': f'{n}'}
+        return {self.ref(n): {'gate': 'control file', 'by': 'Robin Vale', 'via': 'typed', 'key': 'slots/', 'msg_sha': f'{n}', 'msg_at': f'2026-01-05T09:00:00.{n:06d}Z'}
                 for n in range(len(self.commits))}
 
     @contextlib.contextmanager

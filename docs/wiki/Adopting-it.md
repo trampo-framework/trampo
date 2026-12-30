@@ -18,7 +18,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 **Recommended: one folder for each version, and a link to the one in use.**
 
 ```bash
-version=0.24.0
+version=0.25.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -271,7 +271,7 @@ folder is removed.
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
-**Sessions started from a folder.** One command, run twice, with one typed yes in between:
+**Sessions started from a folder.** One command, run twice, with one typed yes in between. The version in use has to be 0.25.0 or later; from an older one, do it by hand once, as described below:
 
 ```bash
 python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>
