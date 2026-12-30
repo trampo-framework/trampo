@@ -56,6 +56,10 @@ The files to read before anything else: the item's session record, `modes/card.m
 - A script or note you or a helper writes with a file tool goes in `sessions/<item>/scripts/` and is committed with the
   record: the file tools are refused in a temporary folder, even where the shell may write. What a command prints, such
   as a test's log, the shell may write to the temporary folder.
+- Write texts (your record, a report, a helper's brief, a commit message) with the file tool. A commit message goes in
+  `sessions/<item>/scripts/`: `git commit -F <full path>`. Short notes a script takes, such as `--note`, stay in the
+  command. Never put `git push`, or `push` anywhere after `git`, in a command, even to search for it or print it: the
+  runtime refuses the whole command and names no rule. A refusal is still a park. A helper's brief says this too.
 - To compare what two commands print, write each output to a file of its own in the temporary folder and compare the two
   files. `diff <(a) <(b)` fails in the sandbox with `/dev/fd: Operation not permitted`.
 - In a check, never throw away a command's error text (`2>/dev/null`): a refusal then looks like an empty answer.

@@ -38,6 +38,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
   To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
 
+### Changed
+
+- The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
+  is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
+  **Upgrade:** nothing; a brief already written keeps its text.
+
 ## [0.25.0] - 2026-12-30
 
 ### Added
