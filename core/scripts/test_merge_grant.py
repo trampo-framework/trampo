@@ -408,7 +408,7 @@ class MergeStep(World):
 
     def test_a_hanging_adapter_holds_a_dispatch_no_longer_than_one_time_limit(self):
         self.adapter('*) sleep 30; exit 1;;')
-        with mock.patch.object(merge_grant, 'STEPS_SECONDS', 1):
+        with mock.patch.object(merge_grant, 'STEPS_SECONDS', 5):
             began = time.monotonic()
             self.assertIn('--bg', self.go())
         self.assertLess(time.monotonic() - began, 15)
