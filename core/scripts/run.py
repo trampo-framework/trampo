@@ -19,7 +19,7 @@
                                                 check the item may start and that its hooks would find
                                                 Python 3.12 or later, bind its worktree, write its sandbox
                                                 settings, print the command that starts its worker; refused while a
-                                                worker of the item runs, or may, and while the workspace is
+                                                worker of the item runs, or may, and while everything is
                                                 paused (agent.py pause --all)
   run.py --ws W --run R publish ITEM            every outward act from the files the item's worker left: share its commit,
                                                 deploy it to the test environment under its lock, post its proof once it is
@@ -919,40 +919,22 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
-ADDRESS = re.compile(r'(?:[a-z][a-z0-9+.-]*://(?:[^/]*@)?(\[[^]/]*\]|[^/:]*)(?::\d*)?/|(?:[^/:]*@)?([^/:]+):)(.*)', re.I)
+def pause_file():
+    return common.config_dir() / 'paused'
 
 
-def repository_at(address):
-    # ssh and https name one repository in two ways
-    m = ADDRESS.fullmatch(address)
-    host, path = ((m[1] or m[2] or '').lower(), '/' + m[3].lstrip('/')) if m else ('', address)
-    return host + path.rstrip('/').removesuffix('.git')
-
-
-def pause_file(ws):
-    # an agent works in a clone of its own, so clones of one origin share it
-    place = os.path.realpath(ws)
-    if common.storage_of(ws) == 'git':
-        ok, place = common.git(ws, *common.CHECKOUT)
-        known, origin = common.git(ws, 'config', '--get', '--default', '', 'remote.origin.url')
-        if not (ok and known):
-            return None
-        place = f"{repository_at(origin)}\n{place.partition(chr(10))[2]}" if origin else place
-    return common.config_dir() / 'paused' / common.binding_name(place)
-
-
-def workspace_pause(ws):
+def machine_pause():
     # '' when none stands; one that can't be read holds
-    f = pause_file(ws)
+    f = pause_file()
     try:
-        since = f and os.lstat(f) and common.read_record(f)
+        os.lstat(f)
+        since = common.read_record(f) or ''
     except FileNotFoundError:
         return ''
     except OSError:
-        since = None
-    if since and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', since):
-        return f'is paused since {since}'
-    return f"counts as paused, since {f'its pause in {f} cannot be read' if f else 'git does not say which workspace this is'}"
+        since = ''
+    ok = re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', since)
+    return 'every workspace of this account on this machine ' + (f'is paused since {since}' if ok else f'counts as paused, since {f} cannot be read')
 
 
 def pause_ends(ws):
@@ -1017,7 +999,7 @@ def merge_ready(run):
 
 def state(run, item=None):
     ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
-    offer = '' if workspace_pause(run.ws) else 'can be dispatched now'
+    offer = '' if machine_pause() else 'can be dispatched now'
     if item:
         lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v and k in LEDGER_CELLS)]
         lines += [f'  {at} {was} -> {to}  {why}' for at, i, was, to, why in run.moves() if i == item]
@@ -1342,7 +1324,7 @@ def idle(run):
     log = [line for line in run.text('phase-log').splitlines() if MOVE.match(line)]
     # a line the readers skip could be the one that says an item waits or is worked on
     whole = all(run.text(name) == text for name, text in run.render(ledger, log, run.blockers()).items())
-    if not whole or any(at_work(run, i) for i in {**ledger, **phases}) or workspace_pause(run.ws):
+    if not whole or any(at_work(run, i) for i in {**ledger, **phases}) or machine_pause():
         return
     for item in ledger:
         if phases.get(item, 'Open') in ('Open', 'parked') and not run.waiting_on(item):
@@ -1388,7 +1370,7 @@ def state_next(run, item, phase, fate):
 
 
 def worker_next(run, item, fate, why, row):
-    ident = runtime.short(row['session'], row) if row else ''
+    ident, held = runtime.short(row['session'], row) if row else '', machine_pause()
     halted = limited(run, item, fate, row)
     if halted and halted[2] < LIMIT_STOPS:
         stop, reset = (datetime.fromtimestamp(at, timezone.utc).strftime(common.TS) for at in halted[:2])
@@ -1403,7 +1385,7 @@ def worker_next(run, item, fate, why, row):
         fate, why = 'limited', f'a usage limit stopped it {halted[2]} times in a row with no tool call between'
     if fate == 'live':
         return (f'its worker still runs: {why}. Send it back to that worker (`claude attach {ident}` opens it, also at a prompt it '
-                f'waits on). To replace it, end it first with `claude stop {ident}`. {unheard(run, item, row)}').rstrip()
+                f'waits on).{"" if held else f" To replace it, end it first with `claude stop {ident}`."} {unheard(run, item, row)}').rstrip()
     me = typed(run)
     if fate in ('unsure', 'unseen'):
         find = ('Find its session: `claude agents --json --all` lists them, and `claude logs` with the `id` of a row shows what that one works '
@@ -1424,13 +1406,13 @@ def worker_next(run, item, fate, why, row):
     if fate == 'ended':
         left = {'closed': 'and closed its record', 'parked': f'with its record parked: read why in sessions/{item}/ first'}
         known = (f"its worker has ended: {why}, and it ended {left.get(record_left(run, item), 'without closing its record')}."
-                 + (f' `claude attach {ident}` can still send it on.' if ' as done' in why else ''))
+                 + (f' `claude attach {ident}` can still send it on.' if ' as done' in why and not held else ''))
     if fate == 'limited':
         known = (f'{why}, so it is not sent on again. Tell the owner.'
                  + ('' if row['state'] in runtime.ENDED and not row['process'] else f' End it with `claude stop {ident}` before another worker starts.'))
     known += f' First send out what it handed over: `{me} publish {item}`.' if waiting else ''
-    if workspace_pause(run.ws):
-        return known
+    if held:
+        return known + (f' Its work, committed or not, is in {last[1]}.' if last else '')
     return (known + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
             + f': `printf %s {shlex.quote(batch)} | {me} write -`.'
             + (f' Its work, committed or not, is in {last[1]}: leave it there and dispatch the item into it again.' if last else ''))
@@ -1440,17 +1422,18 @@ def unheard(run, item, row):
     me, here = dispatcher(), os.path.realpath(run.ws)
     bound = next((b for b in common.bindings() if (b.get('item'), b.get('run')) == (item, run.name)
                   and os.path.realpath(str(b.get('workspace'))) == here), None)
-    if not me or not bound or bound.get('controller') == me or workspace_pause(run.ws):
+    if not me or not bound or bound.get('controller') == me:
         return ''
-    ident = runtime.short(row['session'], row)
+    ident, held = runtime.short(row['session'], row), machine_pause()
     # a worker dispatched with no address has the runtime's hold on its inbox, which no typed line lifts
-    keep = (f' To keep its conversation instead, a person types a line in it (`claude attach {ident}`). This notice stays after that, '
+    keep = (f' To {"reach it" if held else "keep its conversation instead"}, a person types a line in it (`claude attach {ident}`). This notice stays after that, '
             'since no record shows what was typed: do not stop a worker a person has told. The line: The controller that dispatched '
             f'you restarted. From now on follow only the session the runtime marks from="uds:{me}".') if bound.get('controller') else ''
     return ("its worker takes this session's messages as data: it was dispatched from another session, or from this one before a restart. "
             'If that session still runs, leave the worker to it. If it is gone, a worker that needs no message can finish, since it reports '
-            f'through its files. To send it one, replace it: `claude stop {ident}`, then `{typed(run)} state {item}` and the park command '
-            f'that prints, then dispatch {item} into the same worktree. The new worker follows this session and starts a new conversation.{keep}')
+            'through its files.' + ('' if held else f' To send it one, replace it: `claude stop {ident}`, then `{typed(run)} state {item}` and the park '
+                                    f'command that prints, then dispatch {item} into the same worktree. The new worker follows this session and starts '
+                                    'a new conversation.') + keep)
 
 
 def worker_seen(run, item, row):
@@ -2323,6 +2306,9 @@ def carded(run, item, keep=True):
 
 
 def dispatch(run, item, brief, worktree):
+    held = machine_pause()
+    if held:
+        raise Refused(f'{item} is not dispatched: {held}, and a person ends that with `{pause_ends(run.ws)}`')
     on_record(run, item)
     sets = {**handover.value(team_settings(run.ws), 'env'), **credential_env(worker_config(run.ws))[0]}
     record = run.ws.resolve() / 'sessions' / item
@@ -2330,9 +2316,6 @@ def dispatch(run, item, brief, worktree):
     old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, starts, *([worktree] if os.path.isdir(worktree) else []))
     if old:
         raise Refused(f'{item} is not dispatched: {old}')
-    held = workspace_pause(run.ws)
-    if held:
-        raise Refused(f'{item} is not dispatched: the workspace {held}, and a person ends that with `{pause_ends(run.ws)}`')
     card_check.snapshot(run.ws, item)
     carded(run, item)
     hosts = worker_hosts(run, item)
@@ -3345,9 +3328,9 @@ def main(argv=None):
         elif a.cmd == 'state':
             with merges_told(run):
                 merged = record_merges(run)
-                held = workspace_pause(run.ws)
+                held = machine_pause()
                 if held:
-                    print(f'the workspace {held}: no worker starts until a person ends that with `{pause_ends(run.ws)}`')
+                    print(f'{held}: no worker starts until a person ends that with `{pause_ends(run.ws)}`')
                 print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
         elif a.cmd == 'write':
             raw = sys.stdin.read() if a.file == '-' else Path(a.file).read_text(encoding='utf-8')

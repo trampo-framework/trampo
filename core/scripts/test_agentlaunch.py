@@ -127,7 +127,7 @@ class AgentLaunch(unittest.TestCase):
                 self.assertFalse(agent.mark(ws, 'watch', 'pause').exists(), path)
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(agent.main(['--ws', str(ws), 'pause', '--all']), 2, path)
-                self.assertEqual(run.workspace_pause(ws), '', path)
+                self.assertEqual(run.machine_pause(), '', path)
 
     def test_a_worker_cannot_start_stop_pause_or_schedule_an_agent(self):
         ws = self.workspace()

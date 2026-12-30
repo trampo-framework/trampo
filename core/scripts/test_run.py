@@ -1182,7 +1182,8 @@ class StallMessage(RunMessages):
         self.write({'op': 'move', 'item': 'W-3', 'to': 'Coding', 'why': 'made up'})
         self.assertNotIn('could start', self.cmd('state'))
 
-    def test_a_paused_workspace_wakes_no_controller_to_dispatch_and_the_stall_is_told_once_it_goes_on(self):
+    def test_a_pause_of_everything_wakes_no_controller_to_dispatch_and_the_stall_is_told_once_it_ends(self):
+        self.addCleanup(run.pause_file().unlink, missing_ok=True)
         pause_all(self.ws)
         self.assertFalse(self.told(self.wait()))
         self.assertEqual(self.sent(), [])
@@ -2843,7 +2844,11 @@ def pause_all(ws, verb='pause'):
     return out.getvalue()
 
 
-class WorkspacePause(WorkerWorld):
+class MachinePause(WorkerWorld):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+
     def ends_it(self, said):
         command = next(c for c in re.findall(r'`([^`]+)`', said) if c.endswith('resume --all'))
         subprocess.run(command, shell=True, check=True, capture_output=True, cwd=self.tmp.name)
@@ -2851,7 +2856,7 @@ class WorkspacePause(WorkerWorld):
     def test_dispatch_says_since_when_and_the_command_that_ends_it_and_the_same_dispatch_then_starts(self):
         pause_all(self.ws)
         said = self.go(status=1)
-        self.assertRegex(said, r'^run: W-1 is not dispatched: the workspace is paused since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ')
+        self.assertRegex(said, r'^run: W-1 is not dispatched: every workspace of this account on this machine is paused since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ')
         self.assertEqual(len(said.splitlines()), 1)
         self.assertEqual(common.bindings(), [])
         self.ends_it(said)
@@ -2859,72 +2864,44 @@ class WorkspacePause(WorkerWorld):
 
     def test_pausing_again_keeps_since_when(self):
         pause_all(self.ws)
-        f = run.pause_file(self.ws)
+        f = run.pause_file()
         f.write_text('2026-01-05T10:00:00Z')
         self.assertIn('is paused since 2026-01-05T10:00:00Z', pause_all(self.ws))
 
     def test_a_pause_that_cannot_be_read_holds_and_says_so_until_it_is_resumed(self):
         pause_all(self.ws)
-        f = run.pause_file(self.ws)
+        f = run.pause_file()
         for name, put in (('empty', lambda: f.write_text('')), ('bytes', lambda: f.write_bytes(b'\xff')),
                           ('link', lambda: f.symlink_to('nowhere')), ('shut', lambda: (f.write_text('2026-01-05T10:00:00Z'), f.chmod(0)))):
             with self.subTest(name):
                 f.unlink(missing_ok=True)
                 put()
                 said = self.go(status=1)
-                self.assertIn('the workspace counts as paused, since', said)
+                self.assertIn('every workspace of this account on this machine counts as paused, since', said)
                 self.assertIn('cannot be read', said)
                 self.ends_it(said)
                 self.assertFalse(os.path.lexists(f))
         self.assertIn('claude --bg', self.go())
 
-    def test_a_workspace_git_cannot_name_counts_as_paused(self):
-        real = common.git
-        with mock.patch.object(common, 'git', lambda ws, *a, **k: (False, '') if a[0] in ('rev-parse', 'config') else real(ws, *a, **k)):
-            self.assertIn('counts as paused', run.workspace_pause(self.ws))
-        self.assertEqual(run.workspace_pause(self.ws), '')
-
-    def test_worktrees_and_clones_of_one_origin_share_it_and_another_workspace_does_not(self):
+    def test_it_holds_every_workspace_of_the_account_and_one_resume_ends_it_for_all(self):
         top = Path(self.tmp.name)
-        testenv.sh(top, 'git', 'clone', '-q', '--bare', str(self.ws), 'origin.git')
-        testenv.sh(top, 'git', 'clone', '-q', '--bare', str(self.ws), 'other.git')
-        for origin, name in (('origin', 'one'), ('origin', 'two'), ('other', 'three')):
-            testenv.sh(top, 'git', 'clone', '-q', f'{top}/{origin}.git', name)
-            (top / name / 'workspace.yaml').write_text('storage: git\n')
-        for ws, tree in ((self.ws, 'lone-tree'), (top / 'one', 'one-tree')):
-            testenv.sh(ws, 'git', 'worktree', 'add', '-q', '--detach', str(top / tree))
-            (top / tree / 'workspace.yaml').write_text('storage: git\n')
-        held = lambda: [n for n in ('ws', 'lone-tree', 'one', 'one-tree', 'two', 'three') if run.workspace_pause(top / n)]
-        pause_all(top / 'one-tree')
-        self.assertEqual(held(), ['one', 'one-tree', 'two'])
-        pause_all(top / 'two', 'resume')
-        self.assertEqual(held(), [])
-        pause_all(top / 'lone-tree')
-        self.assertEqual(held(), ['ws', 'lone-tree'])
+        other = testenv.workspace(top / 'files-one', storage='files')
+        said = pause_all(other)
+        self.assertIn('very workspace of this account on this machine is paused since', said)
+        self.assertIn('every workspace of this account on this machine', self.go(status=1))
+        self.assertIn('every workspace of this account on this machine', pause_all(self.ws, 'resume'))
+        self.assertIn('claude --bg', self.go())
 
-    def test_one_repository_written_in_other_ways_shares_a_pause_and_another_on_its_host_does_not(self):
-        def held(url):
-            testenv.sh(self.ws, 'git', 'config', 'remote.origin.url', url)
-            return bool(run.workspace_pause(self.ws))
-        held('git@code.example:team/space.git')
+    def test_a_folder_that_is_no_workspace_is_refused_and_nothing_is_paused_or_resumed(self):
+        inside = self.ws / 'sessions'
+        for folder in (inside, self.ws / 'mistyped'):
+            with self.assertRaisesRegex(SystemExit, 'is no workspace'):
+                pause_all(folder)
+        self.assertEqual(run.machine_pause(), '')
         pause_all(self.ws)
-        for url in ('https://code.example/team/space', 'https://robin:made-up@CODE.example:8443/team/space.git/', 'ssh://git@code.example:22/team/space.git',
-                    'code.example:team/space', 'git@code.example:/team/space'):
-            self.assertTrue(held(url), url)
-        for url in ('git@code.example:team/other.git', 'https://code.example/other/space', 'https://code.example/team/Space', 'https://else.example/team/space',
-                    '/code.example/team/space', '../team/space'):
-            self.assertFalse(held(url), url)
-        held('/srv/team/space.git')
-        pause_all(self.ws)
-        self.assertTrue(held('file:///srv/team/space'))
-        self.assertFalse(held('file:///srv/team/other'))
-
-    def test_a_workspace_in_a_shared_folder_without_git_has_its_own(self):
-        top = Path(self.tmp.name)
-        one, two = (testenv.workspace(top / n, storage='files') for n in ('files-one', 'files-two'))
-        pause_all(one)
-        self.assertTrue(run.workspace_pause(one))
-        self.assertFalse(run.workspace_pause(two))
+        with self.assertRaisesRegex(SystemExit, 'is no workspace'):
+            pause_all(inside, 'resume')
+        self.assertTrue(run.machine_pause())
 
     def test_state_says_it_once_at_the_top_and_offers_no_dispatch_until_it_ends(self):
         offers = ('can be dispatched now', 'could start and no worker is at work')
@@ -2933,7 +2910,7 @@ class WorkspacePause(WorkerWorld):
         pause_all(self.ws)
         for args in (('state',), ('state', 'W-1')):
             said = self.cmd(*args)
-            self.assertIn('the workspace is paused since', said.splitlines()[0])
+            self.assertIn('every workspace of this account on this machine is paused since', said.splitlines()[0])
             self.assertEqual(said.count('paused since'), 1)
             for words in offers:
                 self.assertNotIn(words, said)
@@ -2945,12 +2922,15 @@ class WorkspacePause(WorkerWorld):
     def test_state_names_a_dead_worker_and_asks_for_no_new_one_until_it_ends(self):
         self.coding(1)
         self.listed((1, 'done'))
-        self.assertIn('To dispatch it again', self.cmd('state'))
+        for words in ('To dispatch it again', 'claude attach'):
+            self.assertIn(words, self.cmd('state'))
         pause_all(self.ws)
         for args in (('state',), ('state', 'W-1')):
             said = self.cmd(*args)
             self.assertIn('its worker has ended', said)
             self.assertNotIn('To dispatch it again', said)
+            self.assertNotIn('claude attach', said)
+            self.assertIn(f'Its work, committed or not, is in {self.tree.resolve()}', said)
 
     def test_the_text_of_the_command_says_that_running_workers_go_on_and_where_to_see_them(self):
         said = pause_all(self.ws)
@@ -3358,6 +3338,23 @@ class DeadWorker(WorkerWorld):
         self.assertEqual(self.follows(), ['41'])
         self.assertEqual(common.read_binding(self.binding())['controller'], '/tmp/socks/41.sock')
 
+    def test_during_a_pause_the_notice_stays_and_the_advice_to_replace_the_worker_goes(self):
+        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        self.called(41)
+        self.coding(1)
+        self.listed((1, 'busy'))
+        self.called(42)
+        advice = ('replace it', 'claude stop', 'dispatch W-1 into')
+        for words in (self.UNHEARD, *advice):
+            self.assertIn(words, self.cmd('state', 'W-1'))
+        pause_all(self.ws)
+        for args in (('state',), ('state', 'W-1')):
+            said = self.cmd(*args)
+            self.assertIn(self.UNHEARD, said)
+            self.assertIn('a person types a line in it', said)
+            for words in advice:
+                self.assertNotIn(words, said)
+
     def test_a_worker_dispatched_with_no_address_or_by_an_older_version_is_only_replaced(self):
         self.called(None)
         self.coding(1)
@@ -3388,9 +3385,6 @@ class DeadWorker(WorkerWorld):
         self.listed((1, 'busy'))
         self.called(42)
         self.assertEqual(run.unheard(run.Run(self.ws, 'other'), 'W-1', self.row(1, 'busy', session=sid(1))), '')
-        pause_all(self.ws)
-        self.assertEqual(run.unheard(run.Run(self.ws, 'export'), 'W-1', self.row(1, 'busy', session=sid(1))), '')
-        pause_all(self.ws, 'resume')
         self.assertIn(self.UNHEARD, run.unheard(run.Run(self.ws, 'export'), 'W-1', self.row(1, 'busy', session=sid(1))))
 
     def test_a_controller_that_still_runs_keeps_its_worker_and_another_session_is_told_to_leave_it(self):
