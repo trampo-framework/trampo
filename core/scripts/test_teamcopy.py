@@ -248,6 +248,133 @@ class Refused(Case):
         self.assertIsNone(self.bash('git remote set-url origin /tmp/x.git'))
 
 
+class LedElsewhere(Case):
+    S = 'core/scripts'
+
+    def led(self):
+        return {'GIT_CONFIG_COUNT': '2', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': '*',
+                'GIT_CONFIG_KEY_1': f"url.{self.f['other']}.insteadOf", 'GIT_CONFIG_VALUE_1': str(self.f['origin'])}
+
+    def script(self, *args, **env):
+        return subprocess.run([sys.executable, '-B', *map(str, args)], cwd=self.ws, capture_output=True, text=True, env={**os.environ, **env})
+
+    def test_no_variable_leads_a_script_to_another_copy_of_the_team_branch(self):
+        elsewhere = self.top / 'elsewhere'
+        git(self.top, 'clone', '-q', str(self.f['other']), str(elsewhere))
+        given = {'config by number': self.led(),
+                 'config from the calling git': {'GIT_CONFIG_PARAMETERS': f"'url.{self.f['other']}.insteadof'='{self.f['origin']}'"},
+                 'another repository': {'GIT_DIR': str(elsewhere / '.git')},
+                 'another common folder': {'GIT_DIR': str(self.ws / '.git'), 'GIT_COMMON_DIR': str(elsewhere / '.git')}}
+        for name, env in given.items():
+            with self.subTest(name):
+                said = self.script(HERE / 'prepush.py', 'branch', self.ws, **env)
+                self.assertEqual(said.returncode, 0, said.stderr)
+                self.agreed(name)
+                read = self.script('-c', 'import sys; sys.path.insert(0, sys.argv[1]); import approval; print(approval.approved_config(sys.argv[2])["hooks"]["gate"])',
+                                   HERE, self.ws, **env)
+                self.assertEqual(read.stdout.strip(), 'block', read.stderr)
+
+    def test_a_connection_setting_and_an_identity_are_kept_and_an_address_is_not(self):
+        given = {'safe.directory': '*', 'user.name': 'Robin Vale', 'credential.https://git.example.invalid.helper': 'x', 'http.proxy': 'p',
+                 'http.https://git.example.invalid/.extraHeader': 'h', 'core.sshCommand': 'ssh -i k', 'commit.gpgSign': 'true', 'tag.gpgSign': 'true', 'gpg.program': 'g', 'gpg.ssh.program': 's', 'gpg.format': 'ssh',
+                 'user.signingKey': 'k', 'gpg.ssh.allowedSignersFile': 'f', 'url.x.insteadOf': 'y', 'remote.origin.url': 'z',
+                 'include.path': 'f', 'branch.main.remote': 'o', 'core.worktree': 'w', 'http.curloptResolve': 'r', 'Remote.origin.fetch': 's'}
+        env = {'GIT_CONFIG_COUNT': str(len(given)), 'GIT_SSH_COMMAND': 'ssh -i k', 'GIT_ASKPASS': 'a', 'HTTPS_PROXY': 'p', 'GIT_CONFIG_GLOBAL': 'g',
+               'GIT_INDEX_FILE': 'i', 'GIT_EXEC_PATH': 'e', 'GIT_OBJECT_DIRECTORY': 'o', 'GIT_ALTERNATE_OBJECT_DIRECTORIES': 'o', 'GIT_NAMESPACE': 'n',
+               'GIT_LITERAL_PATHSPECS': '1', 'GIT_SHALLOW_FILE': 's', 'GIT_CONFIG_PARAMETERS': "'user.name'='it'\\''s' 'url.x.insteadof'='y' 'safe.directory=*'"}
+        for n, (key, value) in enumerate(given.items()):
+            env.update({f'GIT_CONFIG_KEY_{n}': key, f'GIT_CONFIG_VALUE_{n}': value})
+        ours = common.own_git_env(env)
+        count = int(ours['GIT_CONFIG_COUNT'])
+        self.assertEqual({ours[f'GIT_CONFIG_KEY_{n}']: ours[f'GIT_CONFIG_VALUE_{n}'] for n in range(count)}, dict([*given.items()][:12]))
+        self.assertEqual(ours['GIT_CONFIG_PARAMETERS'], "'user.name'='it'\\''s' 'safe.directory=*'")
+        self.assertEqual({k for k in ours if not k.startswith('GIT_CONFIG_') or k == 'GIT_CONFIG_GLOBAL'},
+                         {'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'HTTPS_PROXY', 'GIT_CONFIG_GLOBAL', 'GIT_INDEX_FILE', 'GIT_EXEC_PATH'})
+        self.assertFalse(any(f'GIT_CONFIG_{part}_{count}' in ours for part in ('KEY', 'VALUE')))
+
+    def test_what_cannot_be_read_is_not_kept(self):
+        for env in ({'GIT_CONFIG_COUNT': '99999999999', 'GIT_CONFIG_KEY_0': 'url.x.insteadOf', 'GIT_CONFIG_VALUE_0': 'y'},
+                    {'GIT_CONFIG_COUNT': 'x', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': '*'},
+                    {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'safe.directory'}, {'GIT_CONFIG_PARAMETERS': "'user.name'='x' url.x"}):
+            with self.subTest(env):
+                self.assertEqual(common.own_git_env(env), {})
+
+    def test_the_hook_that_runs_next_gets_what_git_gave(self):
+        after = common.git(self.ws, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push.next')[1]
+        Path(after).parent.mkdir(exist_ok=True)
+        Path(after).write_text(f'#!/bin/sh\nenv > {self.top}/seen\n')
+        Path(after).chmod(0o755)
+        said = self.script('-c', 'import sys; sys.path.insert(0, sys.argv[1]); import prepush; sys.exit(prepush.then(sys.argv[2], "pre-push", []))', HERE, self.ws,
+                           GIT_CONFIG_PARAMETERS="'url.x.insteadof'='y'", GIT_DIR='.git', **self.led())
+        self.assertEqual(said.returncode, 0, said.stderr)
+        seen = (self.top / 'seen').read_text().splitlines()
+        for line in ("GIT_CONFIG_PARAMETERS='url.x.insteadof'='y'", 'GIT_DIR=.git', 'GIT_CONFIG_COUNT=2', f"GIT_CONFIG_KEY_1=url.{self.f['other']}.insteadOf"):
+            self.assertIn(line, seen)
+
+    def test_the_health_check_names_what_is_left_out_and_never_a_value(self):
+        import doctor
+        with mock.patch.object(common, 'AS_GIVEN', {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'url.https://abc@x.insteadOf', 'GIT_CONFIG_VALUE_0': 'y'}):
+            warned = [w for w in doctor.check(self.ws)[1] if 'GIT_CONFIG_KEY_0' in w]
+        self.assertEqual(len(warned), 1)
+        self.assertNotIn('abc', warned[0])
+        self.assertFalse([w for w in doctor.check(self.ws)[1] if 'GIT_CONFIG' in w])
+
+    WAITS = [
+        'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.x.insteadOf GIT_CONFIG_VALUE_0=y python3 -B {s}/run.py --ws . --run export merge W-1',
+        "GIT_CONFIG_PARAMETERS=\"'url.x.insteadof'='y'\" python3 -B {s}/prepush.py branch .", 'env GIT_CONFIG_COUNT=1 python3 {s}/sync.py .',
+        'GIT_CONFIG_GLOBAL=/tmp/g python3 {s}/sync.py .', 'HOME=/tmp/h python3 {s}/sync.py .', 'XDG_CONFIG_HOME=/tmp/h python3 {s}/sync.py .',
+        'GIT_DIR=/tmp/x/.git python3 {s}/run.py --ws . --run export merge W-1', 'GIT_SSH_COMMAND=/tmp/ssh python3 {s}/sync.py .',
+        'GIT_EXEC_PATH=/tmp/e python3 {s}/doctor.py .', 'GIT_OBJECT_DIRECTORY=/tmp/o python3 {s}/doctor.py .',
+        'export GIT_CONFIG_GLOBAL=/tmp/g; python3 {s}/sync.py .', 'export GIT_CONFIG_GLOBAL=/tmp/g && cd sub && python3 {s}/sync.py ..',
+        'declare -x HOME=/tmp/h; python3 {s}/sync.py .', 'HOME=/tmp/h; python3 {s}/sync.py .', 'sh -c "GIT_CONFIG_COUNT=1 python3 {s}/sync.py ."',
+        'eval "export GIT_CONFIG_COUNT=1"; python3 {s}/sync.py .', 'GIT_CONFIG_COUNT=1 sh -c "python3 {s}/sync.py ."', 'echo "$(GIT_DIR=/tmp/x python3 {s}/sync.py .)"',
+        'nohup env HOME=/tmp/h timeout 60 python3 -B {s}/sync.py .', 'GIT_CONFIG_COUNT=1 {s}/sync.py .', 'cd {s} && GIT_CONFIG_COUNT=1 python3 sync.py /w',
+        'cd {s} && GIT_CONFIG_COUNT=1 python3 -m sync /w', 'S={s}; GIT_CONFIG_COUNT=1 python3 $S/sync.py .', 'GIT_CONFIG_COUNT=1 python3 "{s}/sync.py" .',
+        'export HOME=/tmp/h; (unset HOME); python3 {s}/sync.py .', 'export HOME=/tmp/h; false && unset HOME; python3 {s}/sync.py .',
+        'export HOME=/tmp/h; unset -f HOME; python3 {s}/sync.py .', 'GIT_CONFIG_GLOBAL+=/tmp/g python3 {s}/sync.py .',
+        'read GIT_CONFIG_GLOBAL <<< /tmp/g; python3 {s}/sync.py .',
+        'printf -v GIT_CONFIG_GLOBAL %s /tmp/g; python3 {s}/sync.py .', ': ${{GIT_CONFIG_GLOBAL:=/tmp/g}}; python3 {s}/sync.py .',
+        'arch -arm64 env HOME=/tmp/h python3 {s}/sync.py .', 'env -P /bin HOME=/tmp/h python3 {s}/sync.py .', 'timeout -s KILL 5 env HOME=/tmp/h python3 {s}/sync.py .',
+        'echo "HOME=/tmp/h python3 {s}/sync.py ." | sh', 'echo HOME=/tmp/h python3 {s}/sync.py . | bash',
+        'cd "$D" && HOME=/tmp/h python3 run.py', 'N=sync.py; HOME=/tmp/h python3 {s}/$N .', 'HOME=/tmp/h python3 "$P"', 'HOME=/tmp/h python3 -B `ls {s}/sync.py`',
+        "env -S'GIT_CONFIG_GLOBAL=/tmp/g' python3 {s}/sync.py .", "env -iS'GIT_CONFIG_GLOBAL=/tmp/g' python3 {s}/sync.py .", "env -S 'GIT_CONFIG_GLOBAL=/tmp/g' python3 {s}/sync.py .",
+        "env -S'GIT_DIR=/tmp/x A=1' python3 {s}/sync.py .", 'env "HOME=/tmp/a b" python3 {s}/sync.py .', 'HOME+="/tmp/a b" python3 {s}/sync.py .',
+        'S={s}/sync.py GIT_SSH_COMMAND="ssh -i /tmp/k" python3 {s}/sync.py .', 'export S={s}/sync.py GIT_SSH_COMMAND="ssh -i k"; python3 $S .',
+        'env PYTHONPATH={s}/sync.py "GIT_CONFIG_GLOBAL=/tmp/a b" python3 {s}/sync.py .', 'make {s}/sync.py "HOME=/tmp/a b"; python3 {s}/sync.py .',
+        'env -u HOME GIT_DIR=/tmp/x python3 {s}/sync.py .', 'unset GIT_DIR; HOME=/tmp/h python3 {s}/sync.py .', 'unset HOME; export HOME=/tmp/h; python3 {s}/sync.py .',
+        'HOME=/tmp/h unset X; python3 {s}/sync.py .', 'HOME=/tmp/h python3 {s}/event.py note --text "a b"', 'sh -c "HOME=/tmp/h python3 {s}/event.py note --text x"',
+    ]
+    RUNS = [
+        'python3 -B {s}/sync.py .', 'GIT_TERMINAL_PROMPT=0 python3 {s}/doctor.py .', 'HTTPS_PROXY=http://p:1 python3 {s}/sync.py .', 'GIT_ASKPASS=/tmp/a python3 {s}/sync.py .',
+        'LC_ALL=C PATH=/opt/bin:$PATH python3 -B {s}/doctor.py .', 'GIT_CONFIG_GLOBAL=/dev/null python3 -m unittest test_x', 'HOME=/tmp/h npm test',
+        'GIT_CONFIG_GLOBAL=/tmp/g git status', 'HOME=/tmp/h python3 tools/setup.py build', 'python3 {s}/sync.py "$HOME/w"',
+        'cd $HOME/w && python3 {s}/doctor.py .', 'python3 {s}/doctor.py ${{HOME}}/w "$GIT_DIR"', 'GIT_CONFIG_GLOBAL=/dev/null git diff {s}/run.py', 'HOME=/x ls {s}/run.py',
+        'HOME=/tmp/h python3 /repo/setup.py build', 'git commit -m "say what HOME=/x does" && python3 {s}/doctor.py .', 'grep -n GIT_DIR notes.md; python3 {s}/doctor.py .',
+        'python3 {s}/event.py note --text "the HOME folder moved"', 'cat > n.md <<\'E\'\nHOME=/tmp/h python3 {s}/sync.py .\nE\npython3 {s}/doctor.py .',
+        'HOME=/tmp/h python3 tools/x.py "$A"', 'grep -n "GIT_CONFIG_COUNT=1 python3 {s}/sync.py" notes.md',
+        "git commit -m 'GIT_CONFIG_COUNT=1 python3 {s}/sync.py . is refused'",
+        'python3 {s}/event.py note --text "set GIT_DIR=/x for the tests"', 'LC_ALL=C python3 -B {s}/event.py note --text "set GIT_DIR=/x for the tests"',
+        '{s}/event.py note --text "set GIT_DIR=/x for the tests"', 'python3 {s}/run.py --ws . write R-1 --blocker "HOME=/tmp breaks it"',
+        'unset GIT_DIR; python3 {s}/doctor.py .', 'unset HOME GIT_DIR && python3 {s}/doctor.py .', 'env -u GIT_DIR python3 {s}/doctor.py .',
+        'env --unset=GIT_DIR --unset HOME python3 {s}/doctor.py .',
+    ]
+
+    def test_a_variable_that_leads_git_elsewhere_waits_in_front_of_a_script_of_the_product(self):
+        for cmd in self.WAITS:
+            for s in (self.S, str(HERE)):
+                with self.subTest(cmd, s=s):
+                    self.assertIn('needs a yes for team copy', self.bash(cmd.format(s=s)) or '', cmd)
+
+    def test_the_near_neighbours_run(self):
+        for cmd in self.RUNS:
+            with self.subTest(cmd):
+                self.assertIsNone(self.bash(cmd.format(s=self.S)), cmd)
+
+    def test_a_team_on_a_shared_folder_is_not_asked(self):
+        self.ws = team(self.top / 'files', 'files')['ws']
+        self.assertIsNone(self.bash(self.WAITS[0].format(s=self.S)))
+
+
 class Ceilings(Case):
     def test_a_script_an_alias_xargs_or_a_folder_change_hides_the_move(self):
         for cmd in ('sh ./move.sh', 'git config alias.u update-ref', 'git u refs/remotes/origin/main HEAD',
