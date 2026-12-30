@@ -244,7 +244,7 @@ has opened for it" until the worker has opened its session.
 
 ## Upgrading later
 
-With a folder for each version, make the new one beside the old one and move the link: "Sessions started from a folder" below.
+With a folder for each version, one command brings the new one and moves the link: "Sessions started from a folder" below.
 
 With the normal install, an open session keeps running the older copy after an update. After every upgrade update the
 marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
@@ -271,8 +271,32 @@ folder is removed.
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
-**Sessions started from a folder.** To change version, clone the new one into a folder of its own, as under [Installing](#installing), and run this
-from there:
+**Sessions started from a folder.** One command, run twice, with one typed yes in between:
+
+```bash
+python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>
+```
+
+1. The first run finds the newest version (or the one you name, as `--to x.y.z`) by the tags of the product's public repository, fetches it into a folder of its own beside the version in
+   use, and compares the two. Then it shows the new version's own list of steps, with the answer on the reload, and the exact line an
+   approver types, such as `Approved workspace.yaml`. It exits 1. The workspace and the link are as they were.
+2. The approver types that line. The session does the steps and sets `core_version`, which that yes opens.
+3. The same command again, as the first run printed it, compares once more and moves the link. It does so only when `core_version` names the version.
+
+The yes belongs to `core_version`, as in every upgrade: the command has none of its own and can't tell whether one was typed. On `storage: files` the
+yes names a proposal, and the link moves before the other steps, since no memory is written while the two versions differ.
+
+The comparison covers the commit the tag names, each file with its content and its right to run, files that are missing or too many, and the version in the
+manifest. **It shows a complete copy, not an honest release**: releases aren't signed, so whoever can move a tag in the repository can also
+publish a version that passes. The new version's list runs before the yes, and nothing else of it does. The address comes from the plugin's own manifest, and git gets none of
+your settings, variables or passwords for it. A proxy set in git's settings isn't used, so behind one set `HTTPS_PROXY`, or clone by hand as below.
+
+A folder that is there already is used only when it holds exactly the release, apart from the compiled files that hooks made from its own scripts with the same Python.
+Anything else is refused and left as it is. So is a version older than the one pinned. Without a network the command says so after at most 20 seconds, or 180
+while it fetches. After any refusal it exits 2, and the workspace, the link and the version in use are as they were. With the normal install it says what to type
+and does nothing.
+
+To do it by hand, clone the new version into a folder of its own, as under [Installing](#installing), and run this from there:
 
 ```bash
 python3 -B <new folder>/core/scripts/upgrade.py <workspace> --switch <link>
