@@ -19,7 +19,7 @@ MANIFEST_KEYS = {'name', 'version', 'description', 'author', 'homepage', 'reposi
 LOADED_FOLDERS = {'agents', 'commands', 'hooks', 'monitors', 'output-styles', 'themes', 'workflows'}
 LOADED_FILES = {'.mcp.json', '.lsp.json', 'settings.json', 'core/hooks/hooks.json'}
 FIRST_WITH_ENTRY = (0, 20, 0)
-GOOD = {'version': '0.23.0', 'security': False, 'person': True, 'reload': True}
+GOOD = {'version': '0.23.0', 'before': '0.22.2', 'security': False, 'person': True, 'reload': True}
 
 
 def git(repo, *args):
@@ -76,6 +76,11 @@ class Entries(unittest.TestCase):
             self.assertEqual(set(row), set(GOOD), row)
             self.assertEqual([type(row['person']), type(row['reload'])], [bool, bool], row)
             self.assertIn(type(row['security']), (bool, type(None)), row)
+
+    def test_every_entry_names_the_release_before_it(self):
+        order = list(self.steps)
+        for row in self.rows:
+            self.assertEqual(row['before'], upgrade.dotted(order[order.index(upgrade.numbers(row['version'])) - 1]), row['version'])
 
     def test_a_release_with_a_step_gives_somebody_work(self):
         for row in self.rows:
@@ -194,9 +199,9 @@ class Reader(unittest.TestCase):
             self.assertEqual(upgrade.answers(json.dumps([{**GOOD, 'version': '0.22.0'}, {**GOOD, 'version': wrong}])), {}, wrong)
 
     def test_an_answer_that_is_not_yes_or_no_is_not_known_and_the_others_stand(self):
-        good = {'security': False, 'person': True, 'reload': True}
+        good = {'security': False, 'person': True, 'reload': True, 'before': (0, 22, 2)}
         self.assertEqual(upgrade.answers(json.dumps([{**GOOD, 'later': 1}])), {(0, 23, 0): good})
-        for wrong in ({'security': None}, {'person': 0}, {'reload': 'false'}):
+        for wrong in ({'security': None}, {'person': 0}, {'reload': 'false'}, {'before': 'v0.22.2'}, {'before': None}):
             self.assertEqual(upgrade.answers(json.dumps([{**GOOD, **wrong}])), {(0, 23, 0): {**good, **dict.fromkeys(wrong)}}, wrong)
         self.assertEqual(upgrade.answers('[{"version": "0.23.0"}]'), {(0, 23, 0): dict.fromkeys(good)})
 
@@ -222,7 +227,8 @@ class Between(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def said(self, was, core, reloads):
-        told = upgrade.answers(json.dumps([{**GOOD, 'version': v, 'reload': r} for v, r in reloads.items()]))
+        before = {'1.1.0': '1.0.0', '1.2.0': '1.1.0', '1.3.0': '1.2.0', '1.4.0': '1.3.0', '1.5.0': '1.4.0'}
+        told = upgrade.answers(json.dumps([{**GOOD, 'version': v, 'before': before.get(v), 'reload': r} for v, r in reloads.items()]))
         return upgrade.between(told, 'reload', upgrade.numbers(was), upgrade.numbers(core))
 
     def test_one_yes_is_a_yes_and_only_all_no_is_a_no(self):
@@ -231,6 +237,12 @@ class Between(unittest.TestCase):
         self.assertIs(self.said('1.0.0', '1.2.0', {'1.1.0': None, '1.2.0': True}), True)
         self.assertIsNone(self.said('1.0.0', '1.2.0', {'1.1.0': None, '1.2.0': False}))
         self.assertIsNone(self.said('1.0.0', '1.2.0', {'1.2.0': False}))
+
+    def test_a_newer_version_with_no_row_is_missed_though_no_file_names_it(self):
+        rows = {'1.1.0': False, '1.2.0': False, '1.3.0': False, '1.5.0': False}
+        self.assertIsNone(self.said('1.2.0', '1.5.0', rows))
+        self.assertIsNone(self.said('1.4.0', '1.5.0', {**rows, '1.5.0': None}))
+        self.assertIs(self.said('1.4.0', '1.5.0', rows), False)
 
     def test_only_the_versions_between_count_in_both_directions(self):
         others = {'1.0.0': True, '1.1.0': False, '1.2.0': False, '1.3.0': True}

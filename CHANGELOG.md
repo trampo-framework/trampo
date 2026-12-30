@@ -11,7 +11,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
   open sessions have to reload (new, issue #481). For a workspace that pins an older version, `upgrade.py` ends with a line on the reload. When no skill,
   agent or list of hooks changed, `--switch` asks for it only in sessions that were not started or reloaded since the link moved to the version before.
-  An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. The file starts at 0.20.0. **Upgrade:** nothing.
+  An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. The file starts at 0.20.0. Each entry names the release
+  before it, so a lost entry reads as "can't tell" and not as "no". **Upgrade:** nothing.
 - `upgrade.py <workspace> --to newest --switch <link>` does an update for sessions started from a link (new, issue #481). It fetches the version into a folder of its own, compares
   it with its tag, and shows the steps and the one line an approver types. Run again once `core_version` names the version, it moves the link. The comparison shows a complete copy, not
   an honest release. With the normal install it says what to type. **Upgrade:** nothing. The version you come from has to have the command, so it serves from the next update on.
@@ -26,6 +27,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - With `window_yes: on`, an answer typed in another window within a few milliseconds of the question is no longer passed over. Linux can stamp a file slightly
   before the clock, and that window then wasn't read. **Upgrade:** nothing.
+- The first prompt after a change of version asks for `/reload-plugins` only when a skill, an agent or the list of hooks changed, or when `core/releases.json`
+  can't tell. Otherwise it says that a session started or reloaded on the version before needs none. Until now it asked each time (issue #481). **Upgrade:** nothing.
 - An unattended agent goes on after a crash. Until now a tick that was killed, or cut off by a power loss, left its lock behind, and every later tick of that agent,
   a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped. A lock an earlier
   version left does not free itself: the agent tells a person once what to check and what to remove.

@@ -130,7 +130,8 @@ def answers(text):
     versions = [numbers(row.get('version')) if isinstance(row, dict) else None for row in rows]
     if None in versions or len(set(versions)) < len(versions):
         return {}
-    return {version: {answer: row[answer] if isinstance(row.get(answer), bool) else None for answer in ANSWERS} for version, row in zip(versions, rows)}
+    return {version: {**{answer: row[answer] if isinstance(row.get(answer), bool) else None for answer in ANSWERS}, 'before': numbers(row.get('before'))}
+            for version, row in zip(versions, rows)}
 
 
 def own_answers(file=None):
@@ -143,12 +144,13 @@ def own_answers(file=None):
 def between(told, answer, was, core):
     if not (was and core):
         return None
-    # a version newer than this copy is known only from the file, and test_releases.py keeps that without gaps
-    known = {*told, *(version for version, _ in releases())}
-    said = [told.get(version, {}).get(answer) for version in known if min(was, core) < version <= max(was, core)]
+    older, newer = sorted((was, core))
+    span = sorted(version for version in told if older < version <= newer)
+    said = [told[version][answer] for version in span]
     if True in said:
         return True
-    return False if said and None not in said and {was, core} <= known else None
+    whole = [older, *span][-1] == newer and [told[version]['before'] for version in span] == [older, *span][:-1]
+    return False if said and None not in said and whole else None
 
 
 def reload_line(was, core, file=None):
