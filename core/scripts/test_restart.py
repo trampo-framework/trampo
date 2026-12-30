@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+import contextlib
+import fcntl
+import io
 import json
 import os
 import signal
@@ -6,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,10 +18,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import agent  # noqa: E402
+import colours  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
+import review_agent  # noqa: E402
 from test_agent import ReviewAgentWorld  # noqa: E402
-from test_sessions import StandIn, full  # noqa: E402
+from test_sessions import StandIn, full, person, worker  # noqa: E402
 
 LOOP = HERE.parent.parent / 'modules/mode-agents/loop/agent-loop.sh'
 SLEEP = 'sleep 300'
@@ -120,35 +126,45 @@ class Tick(Restart):
         self.assertEqual(agent.mark(self.bot, 'card-agent', 'last').read_text(), 'capped')
         self.assertEqual(len(self.launches()), 1)
 
-    def aged(self):
-        name = f'aged-{os.getpid()}'
-        (self.bot / f'agents/{name}.yaml').write_text((self.bot / 'agents/card-agent.yaml').read_text())
-        (self.bot / 'agents/card-agent.yaml').unlink()
-        agent.mark(self.bot, name, 'lock').mkdir(parents=True)
-        return name
+    def test_an_older_lock_folder_stops_the_agent_until_a_person_removes_it_and_is_told_once(self):
+        old = agent.mark(self.bot, 'card-agent', 'lock')
+        old.mkdir(parents=True)
+        for _ in range(2):
+            self.assertIn(f'then type `rmdir {old}`', self.timer())
+        self.assertEqual((self.launches(), len(self.notices('the lock folder of version 0.23.0'))), ([], 1))
+        old.rmdir()
+        self.assertIn('worker started', self.timer())
+        old.mkdir()
+        self.timer()
+        self.assertEqual(len(self.notices('the lock folder of version 0.23.0')), 2)
 
-    def test_a_lock_folder_an_earlier_version_left_blocks_nothing(self):
-        self.assertIn('worker started', self.timer(name=self.aged()))
-
-    def test_a_tick_of_an_earlier_version_that_still_runs_is_waited_for(self):
-        old = self.top / 'old' / 'agent-loop.sh'
-        old.parent.mkdir()
-        old.write_text(f'#!/bin/sh\n{SLEEP}\n:\n')
-        old.chmod(0o755)
-        name = self.aged()
-        p = subprocess.Popen([str(old), str(self.bot), 'run', name], start_new_session=True)
-        try:
-            self.assertIn('a tick of an earlier version is running', self.timer(name=name))
-            self.assertEqual(self.launches(), [])
-        finally:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        self.assertIn('worker started', self.timer(name=name))
+    def test_a_lock_file_that_is_no_plain_file_starts_nothing_and_is_told_and_what_a_link_names_stays_as_it_is(self):
+        lock, other = agent.mark(self.bot, 'card-agent', 'ticking'), self.top / 'other'
+        for n, how in enumerate(testenv.PLANTS, 1):
+            with self.subTest(how):
+                testenv.plant(lock, how, other)
+                if how in ('a link', 'a hard link'):
+                    other.write_text('kept')
+                self.assertIn('its lock file cannot be used', self.timer())
+                self.assertEqual(self.launches(), [])
+                self.assertGreaterEqual(len(self.notices('its lock file cannot be used')), 1)
+                self.assertEqual(other.read_text() if other.exists() else 'kept', 'kept')
+        self.assertEqual(len(self.notices('its lock file cannot be used')), 1)
 
     def test_a_disk_without_locks_starts_nothing(self):
-        with mock.patch.object(agent.fcntl, 'flock', side_effect=OSError(45, 'not supported')), self.assertRaises(OSError):
-            agent.main(['--ws', str(self.bot), 'run', 'card-agent'])
-        self.assertEqual(self.launches(), [])
+        locks = types.SimpleNamespace(**{**vars(fcntl), 'flock': mock.Mock(side_effect=OSError(45, 'not supported'))})
+        with mock.patch.object(agent, 'fcntl', locks):
+            for _ in range(2):
+                agent.main(['--ws', str(self.bot), 'run', 'card-agent'])
+        self.assertEqual((self.launches(), len(self.notices('its lock file cannot be used'))), ([], 1))
+
+    def test_a_recovery_by_hand_waits_for_the_lock_and_a_trial_run_does_not(self):
+        out = io.StringIO()
+        with agent.alone(self.bot, 'card-agent'), agent.alone(self.watch, 'agents-monitor'), contextlib.redirect_stdout(out):
+            agent.main(['--ws', str(self.bot), 'recover', 'card-agent'])
+            agent.main(['--ws', str(self.watch), 'monitor', 'agents-monitor', '--dry-run'])
+        self.assertIn('card-agent: another tick of it is running', out.getvalue())
+        self.assertIn('would tell', out.getvalue())
 
 
 class Worker(Restart):
@@ -175,9 +191,13 @@ class Worker(Restart):
             self.timer()
         self.assertEqual(len(self.launches()), 2)
         self.assertEqual(len(self.notices('died again after it was resumed once, so it is parked')), 1)
-        self.let_go()
+        printed = next(n['research'].split('`')[1] for n in agent.load(self.bot, 'card-agent', 'notices').values() if 'parked' in n['text'])
+        self.assertEqual(subprocess.run(['/bin/sh', '-c', printed], cwd='/', env=self.env, capture_output=True).returncode, 0, printed)
         self.assertIn('worker started', self.timer())
         self.assertEqual(self.launches()[2:], [f'{self.items[0]} resume='])
+        self.die(3)
+        self.timer()
+        self.assertEqual(self.launches()[3:], [f'{self.items[0]} resume={full(3)}'])
 
     def test_a_dead_worker_that_left_its_word_is_not_resumed(self):
         self.timer()
@@ -186,12 +206,103 @@ class Worker(Restart):
         self.timer()
         self.assertFalse([l for l in self.launches() if not l.endswith('resume=')])
 
-    def test_a_dead_worker_whose_item_went_to_somebody_else_is_not_resumed(self):
+    def taken(self, how):
+        item = self.items[0]
+        if how == 'red':
+            colours.write(self.bot, item, 'in', 'red', 'person', 'r1')
+        elif how == 'done':
+            run.slot_rows(self.lead, 'tracker', 'move', item, 'done')
+        else:
+            run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')
+
+    def test_a_dead_or_parked_item_a_person_took_over_starts_nothing_and_frees_its_place_with_one_line(self):
+        for how in ('red', 'done', 'reassigned'):
+            for deaths in (1, 2):
+                with self.subTest(how=how, deaths=deaths):
+                    self.tearDown()
+                    self.setUp()
+                    (self.bot / 'agents/stop.sh').write_text('#!/bin/sh\nexit 1\n')
+                    self.timer()
+                    self.die()
+                    if deaths == 2:
+                        self.timer()
+                        self.die(2)
+                        self.timer()
+                        self.assertIn(self.items[0], agent.load(self.bot, 'card-agent', 'waits'))
+                    had, told = len(self.launches()), len(self.notices(self.items[0]))
+                    self.taken(how)
+                    for _ in range(2):
+                        self.timer()
+                    self.assertEqual(self.launches()[had:], [f'{self.items[1]} resume='])
+                    self.assertEqual(len(self.notices(self.items[0])), told + 1)
+                    self.assertNotIn(self.items[0], {**agent.load(self.bot, 'card-agent', 'waits'), **agent.load(self.bot, 'card-agent', 'pool')})
+
+    def test_a_dead_worker_waits_for_the_agents_hours_and_for_the_end_of_a_pause(self):
         self.timer()
         self.die()
-        run.slot_rows(self.lead, 'tracker', 'assign', self.items[0], 'Robin Vale')
+        with mock.patch.object(agent.hours, 'open_now', lambda ws, key, now=None: key != 'agent_hours'):
+            agent.tick(self.bot, 'card-agent')
+        agent.mark(self.bot, 'card-agent', 'pause', 'x')
+        self.assertEqual(agent.recover(self.bot, 'card-agent')[0], 'paused')
+        self.assertEqual((len(self.launches()), list(agent.load(self.bot, 'card-agent', 'pool'))), (1, self.items[:1]))
+        agent.mark(self.bot, 'card-agent', 'pause').unlink()
         self.timer()
-        self.assertFalse([l for l in self.launches() if not l.endswith('resume=')])
+        self.assertEqual(len(self.launches()), 2)
+
+    def test_the_worker_after_an_answer_starts_with_a_clean_slate(self):
+        self.timer()
+        self.die()
+        self.timer()
+        q = self.bot / 'q.md'
+        q.write_text('Which format?\n a) csv\n b) json\n')
+        key = run.slot_rows(self.bot, 'ask', 'ask', self.items[0], str(q))[0]['key']
+        agent.wait(self.bot, 'card-agent', self.items[0], key)
+        self.die(2, state='done')
+        self.timer()
+        run.slot_rows(self.lead, 'ask', 'sim-answer', key, 'a')
+        self.assertIn('worker started', self.timer())
+        self.die(3)
+        self.timer()
+        self.assertEqual(self.launches()[-1], f'{self.items[0]} resume={full(3)}')
+
+    def test_a_mark_an_earlier_version_left_for_its_recovery_is_dropped(self):
+        agent.mark(self.bot, 'card-agent', 'retry', json.dumps({'W-9': 'recover'}))
+        self.timer()
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'retry'), {})
+
+    def test_an_item_is_parked_only_once_a_person_was_told(self):
+        self.timer()
+        self.die()
+        self.timer()
+        self.die(2)
+        slot = self.bot / 'slots/ask'
+        slot.rename(slot.with_suffix('.away'))
+        self.timer()
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'waits'), {})
+        slot.with_suffix('.away').rename(slot)
+        self.timer()
+        self.assertEqual((list(agent.load(self.bot, 'card-agent', 'waits')), len(self.launches())), (self.items[:1], 2))
+
+    def test_an_earlier_worker_that_runs_again_beside_the_later_one_is_told_once_with_both_and_nothing_starts(self):
+        self.timer()
+        self.die()
+        self.timer()
+        later, old = self.workers()[-1], subprocess.Popen(SLEEP.split())
+        try:
+            self.raw(worker(1, 'working', pid=old.pid), worker(2, 'working', pid=later))
+            self.timer()
+            self.raw(worker(1, 'working', pid=old.pid), worker(2, 'failed'))
+            self.timer()
+        finally:
+            old.kill()
+            old.wait()
+        self.assertEqual((len(self.launches()), len(self.notices('runs again beside the later one'))), (2, 1))
+        told = str(agent.load(self.bot, 'card-agent', 'notices'))
+        for n in (1, 2):
+            self.assertIn(f'claude stop {full(n)[:8]}', told)
+        self.raw(worker(1, 'working', pid=old.pid), worker(2, 'working', pid=later))
+        self.timer()
+        self.assertEqual(agent.recovery_plan(self.bot, 'card-agent')[self.items[0]][0], 'live')
 
 
 class Listed(Restart):
@@ -207,6 +318,21 @@ class Listed(Restart):
 
     def test_a_worker_whose_number_another_program_got_counts_as_dead(self):
         self.resumed_after(lambda: self.recorded_as(start='another start'))
+
+    def test_a_worker_the_list_showed_only_after_its_start_is_known_by_its_process_from_then_on(self):
+        self.timer()
+        self.recorded_as(pid=None, start=None)
+        self.timer()
+        held = agent.load(self.bot, 'card-agent', 'sessions')[self.items[0]]
+        self.assertEqual((held['pid'], held['start']), (self.workers()[0], runtime.started(self.workers()[0])))
+
+    def test_a_dead_session_still_listed_as_working_after_its_resume_is_not_taken_for_a_living_one(self):
+        self.timer()
+        self.kill(self.workers()[0])
+        launch, listed = self.bot / 'agents/launch.sh', json.loads((self.fake / 'list.json').read_text())
+        launch.write_text(launch.read_text().replace(']\' $id', f",{json.dumps(listed[0])}]' $id"))
+        self.timer()
+        self.assertEqual((len(self.launches()), self.notices(self.items[0])), (2, []))
 
     def test_a_worker_from_before_the_last_boot_counts_as_dead(self):
         def reboot():
@@ -242,11 +368,16 @@ class Listed(Restart):
             self.timer()
         self.assertEqual((len(self.launches()), len(self.notices(agent.NO_PROOF))), (1, 1))
         self.assertIn(self.items[0], agent.load(self.bot, 'card-agent', 'pool'))
+        self.row(state='working', pid=self.workers()[0])
+        self.assertEqual(agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', self.items[0]]), 1)
+        self.row(state='working')
         self.let_go()
         self.assertIn('worker started', self.timer())
 
     def test_a_process_is_told_from_a_later_one_and_from_none(self):
         now = runtime.pin({'pid': os.getpid()})
+        with mock.patch.dict(os.environ, {'TZ': 'Asia/Tokyo'}):
+            self.assertEqual(runtime.pin({'pid': os.getpid()}), now)
         self.assertTrue(now['boot'] and now['start'])
         ended = subprocess.Popen(['true'])
         until = time.time() + 10
@@ -284,6 +415,16 @@ class Stopped(Restart):
         for name in ('card-agent', 'agents-monitor'):
             self.assertEqual(len(self.notices(f'{name}: it had stopped')), 1, name)
 
+    def test_a_stop_that_could_not_be_told_is_told_by_a_later_tick(self):
+        self.timer()
+        self.killed_hard('hang-list')
+        slot = self.bot / 'slots/ask'
+        slot.rename(slot.with_suffix('.away'))
+        self.timer()
+        slot.with_suffix('.away').rename(slot)
+        self.timer()
+        self.assertEqual(len(self.notices('it had stopped')), 1)
+
     def test_a_tick_that_ended_by_itself_tells_nothing(self):
         for _ in range(2):
             self.timer()
@@ -291,17 +432,42 @@ class Stopped(Restart):
 
 
 class Review(ReviewAgentWorld):
-    def test_a_review_tick_killed_after_its_launch_starts_no_second_reviewer(self):
-        starts = []
+    def lists(self, rows):
+        found = rows if rows is None else runtime.rows_of(json.dumps(rows))
+        patch = mock.patch.object(runtime, 'sessions', lambda *a: (found, '' if found is not None else 'unread'))
+        patch.start()
+        self.addCleanup(patch.stop)
 
-        def launch(ws, cfg, unit, *a, **k):
-            starts.append(unit)
-            raise Killed
-        with mock.patch.object(agent, 'launch', launch):
-            with self.assertRaises(Killed):
-                self.go()
+    def test_a_reviewer_starts_beside_a_persons_session_and_with_a_list_that_cannot_be_read(self):
+        for rows in ([person(9)], None):
+            with self.subTest(rows):
+                self.tearDown()
+                self.setUp()
+                self.lists(rows)
+                self.assertEqual((self.go(), len(self.sent())), ('launched', 1))
+
+    def test_a_review_whose_tick_was_killed_before_its_launch_starts_at_the_next_one(self):
+        self.lists([person(9)])
+        with mock.patch.object(review_agent, 'start', side_effect=Killed), self.assertRaises(Killed):
             self.go()
-        self.assertEqual(len(starts), 1)
+        self.assertEqual((self.go(), self.sent()), ('launched', self.changes[:1]))
+
+    def test_a_review_tick_killed_after_its_launch_starts_no_second_reviewer(self):
+        for rows in ([], [person(9)]):
+            with self.subTest(rows):
+                self.tearDown()
+                self.setUp()
+                starts = []
+
+                def launch(ws, cfg, unit, *a, **k):
+                    starts.append(unit)
+                    raise Killed
+                self.lists(rows)
+                with mock.patch.object(agent, 'launch', launch):
+                    for _ in range(2):
+                        with contextlib.suppress(Killed):
+                            self.go()
+                self.assertEqual(starts.count(self.changes[0]), 1)
 
 
 if __name__ == '__main__':

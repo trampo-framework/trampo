@@ -9,12 +9,17 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - An unattended agent goes on after a crash. Until now a tick that was killed, or cut off by a power loss, left its lock behind, and every later tick of that agent,
-  a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped.
-- The card agent's tick resumes a worker that died, also when a timer starts it. It does so once: when the worker dies again, or its resume fails twice, the item is
-  parked and a person is told (new). A worker the runtime still lists as working counts as dead when its process is gone, when another program got its number, or when it is from before the last
-  boot. One that can't be proven dead gets no second worker, and a person is told once. That holds for a worker whose launch program printed no session id too:
-  after a controller's restart it could get a second one until now. **Upgrade:** nothing in a workspace changes, and the timer's command stays the same. Upgrade between two ticks if you can; a tick of the
-  earlier version that still runs is waited for. Have each launch program print its session's id, since a person is now told of each worker without one. Pause an agent before you end one of its workers by hand, or its next tick resumes it.
+  a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped. A lock an earlier
+  version left does not free itself: the agent tells a person once what to check and what to remove.
+- The card agent's tick resumes a worker that died, also when a timer starts it. It does so once, and only where it would start a new worker for that item now: outside
+  its hours the item waits, and one that is done, somebody else's or no longer Green gives up its place, with one line to a person. When the worker dies again, or its resume
+  fails twice, the item is parked and a person is told (new). A worker the runtime still lists as working counts as dead when its process is gone, when another program got its
+  number, or when it is from before the last boot. One that can't be proven dead gets no second worker, and a person is told once. That holds for a worker whose launch program
+  printed no session id too: after a controller's restart it could get a second one until now. If the runtime starts the old worker again beside the resumed one, a person is told once and ends one.
+  `agent.py recover` looks each time, so `--controller` does nothing any more.
+  **Upgrade:** pause each agent (`agent.py --ws . pause <name>`), wait until none of its ticks runs, move to this version, and remove a leftover folder
+  `.trampo/agents/agent-<name>.lock` with `rmdir`. Then resume the agent. The timer's command stays the same. Don't let ticks of both versions run: an earlier one doesn't know the new lock.
+  Have each launch program print its session's id, since a person is now told of each worker without one. Pause an agent before you end one of its workers by hand, or its next tick resumes it.
 
 ## [0.23.0] - 2026-12-30
 

@@ -248,7 +248,10 @@ After a crash or a reboot:
 
 - A tick that was killed doesn't hold up the next one, since the system frees its lock. The next tick tells a person once
   that the agent had stopped. The monitor does the same for itself.
-- The card agent's next tick resumes a worker that is proven dead, once. When it dies again, the item is parked and a person is told.
+- The card agent's next tick resumes a worker that is proven dead, once, where it would start a new one for that item now. When
+  it dies again, the item is parked and a person is told.
+- The runtime may start the old worker again beside the resumed one. The agent then starts nothing more and tells a person once,
+  who ends one of the two.
 - A worker that can't be proven dead gets no second one. A person is told once, with the command that frees the item.
   `docs/agents.md` says what counts as proof.
 

@@ -631,6 +631,9 @@ def tick(ws, name, now=None):
             touched.append(log(ws, rec, 'end', outcome='done' if done else 'abandoned',
                                goal_met='reviewed, and every finding left with the people' if done else None))
             del recs[ref]
+    for ref, rec in recs.items():
+        if rec['state'] == 'working' and ref not in pool:  # its tick was killed before the launch
+            rec.update(state='not-reviewed', at=0)
     paused, unproven = mark(ws, name, 'pause').exists(), None
     for row in rows:
         ref, head = str(row.get('review')), str(row.get('head') or '')
@@ -672,8 +675,7 @@ def tick(ws, name, now=None):
         notes += [f'{ref}: {p}' for p in problems] + give_evidence(ws, rec, row)
         rec['reviewer'], rec['notice'] = reviewer_for(ws, cfg, now)
         notes += give_lens(ws, rec)
-        # both on disk before the start: a tick killed after it leaves a review that times out, never a second one
-        mark(ws, name, 'pool', json.dumps({**pool, ref: stamp(now)}))
+        # on disk before the launch: a tick killed after it leaves a review that times out, never a second one
         rec.update(state='working', at=now)
         mark(ws, name, 'reviews', json.dumps(recs))
         ok, said = start(ws, cfg, pool, ref, now)
