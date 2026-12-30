@@ -5,7 +5,7 @@ description: See every session of a Trampo workspace on this machine in one list
 
 First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check mode-coordinator`. If it exits non-zero, tell the person what it printed and stop: the workspace has not turned this part on, and only a person turns it on.
 
-A coordinator does no work itself. It coordinates, unblocks and delegates, and hands every piece of work to a controller.
+A coordinator keeps only small things itself, such as triage or a question to look into, or gives them to a helper. It coordinates, unblocks and delegates. Building, reviewing and releasing parts of a product go to a controller.
 
 For one look, run the list and tell the person what it shows:
 

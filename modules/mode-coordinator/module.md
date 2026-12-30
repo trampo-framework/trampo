@@ -10,7 +10,7 @@ seeds:
 
 # mode-coordinator
 
-One list of every session of the workspace on this machine, for a person with several controllers open: what each one does, needs next and waits on, which one is closed, and the line a person types to open it again. A coordinator does no work itself.
+One list of every session of the workspace on this machine, for a person with several controllers open: what each one does, needs next and waits on, which one is closed, and the line a person types to open it again. A coordinator keeps only small things itself. Building, reviewing and releasing parts of a product go to a controller.
 
 A second view, `asks`, lists every open ask of those sessions with an id, so that the person hears each one once.
 
