@@ -21,6 +21,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Added
 
+- The card agent can stop a worker that runs too long (new). With `worker_hours: 8` in its definition, a worker that has run longer than that since its last start or resume is stopped, its item is
+  parked, and a person is told once how long it ran and how to let it start again. Time in a usage limit doesn't count, a night asleep or a pause counts for two intervals of the agent at most, and a worker that handed over or finished is left alone. When it
+  can't be stopped safely, nothing is parked and a person is told to end it by hand. A paused agent stops nobody. The agents monitor leaves a worker that reached the limit to the agent.
+  **Upgrade:** a definition without the line has no limit, as before. To have one, add `worker_hours: 8` to `agents/<name>.yaml` of your card agent; an approver says yes to that file.
+  For a worker that already runs, the count starts then. `agent.py new` writes the line for a new card agent.
+- `agent.py let-go` always counts the commits a worker's checkout hasn't shared, and refuses while there are any or git can't tell. Until now it did so only once
+  the agent had told a person of them, so a second worker could start with nobody knowing. **Upgrade:** nothing.
 - `agent.py --ws . pause --all` stops every start of a worker, by unattended agents and by runs, in every workspace of your account on this machine, until
   `resume --all` (new). `run.py dispatch` then refuses with since when and the command that ends it, and `run.py state` says it at the top. Workers that run go
   on, and so do the agents monitor and the release monitor. A worker that a usage limit stopped is sent on only after the pause. An agent's own pause stays its own.
