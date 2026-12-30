@@ -5126,7 +5126,7 @@ class Fence(DispatchWorld):
         for inside in (self.tree / 'src/app.py', self.ws / 'sessions/W-1/report.md'):
             self.assertNotIn('outside what its sandbox', self.write(inside), inside)
         for outside in (self.ws / 'memory/shared/notes.md', self.ws / 'sessions/W-2/report.md', self.ws / 'workspace.yaml',
-                        Path(self.tmp.name) / 'elsewhere.txt'):
+                        Path(self.tmp.name) / 'elsewhere.txt', self.ws / 'sessions/W-1/sessions/W-1/report.md'):
             self.assertIn('outside what its sandbox allows', self.write(outside), outside)
         self.assertNotIn('outside what its sandbox', self.write(self.ws / 'memory/shared/notes.md', item=None))
 

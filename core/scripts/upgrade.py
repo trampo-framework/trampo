@@ -487,9 +487,9 @@ def source():
 
 
 def far(top, seconds, *args):
-    # settings and variables of the person could send git to another address, so it gets none of them
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'XDG_'))}
-    env.update(HOME=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='', GIT_ALLOW_PROTOCOL=PROTOCOL)
+    # git's settings and variables could lead to another address, and a language would go out as Accept-Language
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'XDG_')) and k != 'LANGUAGE'}
+    env.update(HOME=os.devnull, LC_ALL='C', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='', GIT_ALLOW_PROTOCOL=PROTOCOL)
     with subprocess.Popen([*common.GIT, '-C', str(top), *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           start_new_session=True) as p:
         try:
@@ -512,10 +512,14 @@ def tagged(top, address):
     return {numbers(m[2]): m[1] for m in map(TAG.fullmatch, said.split('\n')) if m and numbers(m[2]) and dotted(numbers(m[2])) == m[2]}
 
 
-def fetched(top, address, version, commit):
+def fetch_tag(top, address, version, commit):
     far(top, FETCH_SECONDS, 'fetch', '-q', '--depth=1', '--no-tags', address, f'refs/tags/v{dotted(version)}')
     if far(top, ASK_SECONDS, 'rev-parse', 'FETCH_HEAD^{commit}').strip() != commit:
         raise CannotTell(f'the tag v{dotted(version)} moved while it was fetched: run this again, and ask the maintainers when it says so again')
+
+
+def fetched(top, address, version, commit):
+    fetch_tag(top, address, version, commit)
     far(top, FETCH_SECONDS, 'checkout', '-q', '--detach', commit)
     rows = (row.split('\t', 1) for row in far(top, ASK_SECONDS, 'ls-tree', '-r', '-z', '--full-tree', commit).split('\0')[:-1])
     return {name: (head.startswith('100755'), head.split()[2]) for head, name in rows}

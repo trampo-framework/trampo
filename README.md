@@ -10,7 +10,7 @@
 <p align="center"><b>A way of working with AI coding agents that your team builds, and keeps, even when people leave.</b></p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.24.0-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.25.0-blue">
   <img alt="runs on" src="https://img.shields.io/badge/runs%20on-Claude%20Code-555">
   <img alt="licence" src="https://img.shields.io/badge/licence-Apache--2.0-green">
 </p>
@@ -36,7 +36,7 @@ You need Claude Code, Python 3.12 or later and git 2.31 or later, on macOS or Li
 Recommended: keep each version in a folder of its own, with a link to the one in use, and start Claude Code with that link.
 
 ```bash
-version=0.24.0
+version=0.25.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -55,8 +55,8 @@ claude plugin install trampo@trampo
 Then, in Claude Code:
 
 1. **Set up.** In an empty folder for the workspace, run `/trampo:setup` and answer **lite** (one person, one
-   project). It asks four questions, one at a time: the workspace name, the code repository's folder, the approver
-   (you, from your git user name) and telemetry (off unless you say yes). Agree to the summary, and it builds the
+   project). It asks five questions, one at a time: the workspace name, the code repository's folder, the approver
+   (you, from your git user name), telemetry and the notice of a newer version (both off unless you say yes). Agree to the summary, and it builds the
    workspace. `/trampo:doctor` should then report 0 failures.
 2. **Map your project.** Run `/trampo:first-load` and name the repository. It reads the code, runs nothing, and drafts
    a runbook (a playbook) for each system and each main flow.
@@ -160,11 +160,11 @@ what each part needs.
 
 ## Status and upgrading
 
-Status: 0.24.0. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval
+Status: 0.25.0. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval
 colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
 Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
-To upgrade a folder with a link, run `python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>`. It fetches the new version into a folder
+From 0.25.0 on, one command upgrades a folder with a link; from an older version do it by hand once ([how](docs/wiki/Adopting-it.md#upgrading-later)). Run `python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>`. It fetches the new version into a folder
 of its own, compares it with its tag and shows what to do and the one line an approver types. After that yes the same command moves the link and says
 which sessions need `/reload-plugins` ([Upgrading later](docs/wiki/Adopting-it.md#upgrading-later)). With the normal install, update the marketplace and the plugin, then start a new session, or type
 `/reload-plugins` in a running one:

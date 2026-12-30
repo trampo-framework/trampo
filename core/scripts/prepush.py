@@ -157,7 +157,21 @@ def was_used(ref, e, spent):
         ('a file of', approval.yes_of(e)) if key == folder else approval.yes_of({**e, 'key': folder})) in spent
 
 
-def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=False):
+def written_at(ws, commit):
+    # from the commit itself: a setting can write what git prints of it in another encoding
+    head = git(ws, 'cat-file', 'commit', commit).partition('\n\n')[0]
+    author = next((line for line in head.split('\n') if line.startswith('author ')), '')
+    time = re.search(r'> ([0-9]{1,12}) [+-][0-9]+$', author)
+    return int(time[1]) if time else float('inf')
+
+
+def outlived(ws, commit, e):
+    # the author's time, which a replay onto a newer team branch keeps
+    given = approval.when({'at': e.get('msg_at') or e.get('ts')})
+    return written_at(ws, commit) > given + approval.CONTROL_YES_LASTS
+
+
+def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=False, commit=None):
     label = control_label(path)
     if not label:
         return ('no yes names what stands in place of a folder: an approver types "Yes, I approve commit <commit>" and '
@@ -165,7 +179,8 @@ def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=Fa
     lines = TRAILER.findall(message)
     if not lines:
         return 'carries no "Approved-by: <approver> <reference>" line'
-    why = None
+    why, again = None, ('. Either the approver types "Yes, I approve commit <commit>" and prepush.py adopt <workspace> <commit> is run, or they type '
+                        f'a new yes for {label}, the edit is made again under it and the commit is amended to cite that record')
     for line in lines:
         named, ref = approval.signed(line, approvers, landed) or (None, '')
         if not named:
@@ -175,9 +190,7 @@ def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=Fa
             why = (f'there is no approve record {shown(ref, 40)} in the pushed ledger (commit the session ledger '
                    'telemetry/events/<sid>.jsonl that holds it)')
         elif was_used(ref, ledger[ref], spent):
-            why = (f'the yes in approve record {ref[:10]} already stood for another commit: one yes covers one commit. Either the approver '
-                   'types "Yes, I approve commit <commit>" and prepush.py adopt <workspace> <commit> is run, or they type a new yes '
-                   f'for {label}, the edit is made again under it and the commit is amended to cite that record')
+            why = (f'the yes in approve record {ref[:10]} already stood for another commit: one yes covers one commit{again}')
         else:
             e = ledger[ref]
             if not same_name(e.get('by'), named):
@@ -188,6 +201,9 @@ def not_covered(ws, message, path, approvers, ledger, standing, spent, landed=Fa
                 why = f"approve record {ref[:10]} is for {shown(e.get('key'), 40)}, not {label}"
             else:
                 why = unproven(ws, ref, e, approvers, standing)
+                if why is None and commit and outlived(ws, commit, e):
+                    why = (f'the yes in approve record {ref[:10]} was given more than {approval.CONTROL_YES_LASTS // 3600} hours before this commit was '
+                           f'written, and one for a control file lasts no longer{again}')
                 if why is None:
                     return None
     return why
@@ -480,7 +496,7 @@ def problems(ws, old, new):
             'in the ledger as it was, so put its line back' for ref, e in before.items() if ref in spent and ledger.get(ref) != e]
     for commit, message in pushed.items():
         for path in control_changes(ws, commit, versions):
-            why = not_covered(ws, message, path, approvers, ledger, standing, spent)
+            why = not_covered(ws, message, path, approvers, ledger, standing, spent, commit=commit)
             if why and adopted(ws, commit, approvers, ledger, standing):
                 why = None
             if why:

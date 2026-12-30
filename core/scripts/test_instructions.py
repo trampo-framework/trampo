@@ -115,10 +115,16 @@ class FileTools(Case):
     def test_a_workers_file_tools_are_denied_the_same_files_since_the_sandbox_does_not_cover_them(self):
         denied = run.settings(self.ws, 'W-1', self.tree)['permissions']['deny']
         rules = [r[6:-1] for r in denied if r.startswith('Edit(//')]
-        for rel in (*ANYWHERE, 'workspace.yaml', 'evidence/claude.md', 'sessions/W-1/report.md'):
+        for rel in (*ANYWHERE, 'workspace.yaml', 'evidence/claude.md'):
             with self.subTest(rel=rel):
                 self.assertDenied(self.own / rel, rules)
         self.assertDenied(self.own / 'report.md', rules, want=False)
+
+    def test_no_rule_names_a_second_sessions_folder_since_the_runtime_then_refuses_a_whole_command_for_a_path_from_the_top(self):
+        out = run.settings(self.ws, 'W-1', self.tree)
+        rules = [r[6:-1] for r in out['permissions']['deny'] if r.startswith('Edit(//')]
+        self.assertDenied(self.own / 'sessions/W-1/report.md', rules, want=False)
+        self.assertIn(f'{self.own}/sessions', out['sandbox']['filesystem']['denyWrite'])
 
     def test_a_rule_takes_the_folders_glob_characters_as_they_are(self):
         self.assertIn('Edit(//br\\[1\\]/t\\*/CLAUDE.md)', instructions.edit_rules('/br[1]/t*'))
