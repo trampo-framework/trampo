@@ -2848,8 +2848,7 @@ class WorkerWorld(DispatchWorld):
 
 
 def unpaused():
-    for f in (run.pause_file(), common.config_dir() / 'pause-ended'):
-        f.unlink(missing_ok=True)
+    run.pause_file().unlink(missing_ok=True)
 
 
 def pause_all(ws, verb='pause'):
@@ -2895,8 +2894,29 @@ class MachinePause(WorkerWorld):
                 self.assertIn('every workspace of this account on this machine counts as paused, since', said)
                 self.assertIn('cannot be read', said)
                 self.ends_it(said)
-                self.assertFalse(os.path.lexists(f))
+                self.assertEqual(run.machine_pause(), '')
         self.assertIn('claude --bg', self.go())
+
+    def test_one_file_says_the_pause_and_its_end_and_none_says_neither(self):
+        self.assertEqual((run.machine_pause(), run.pause_over()), ('', ''))
+        before = set(common.config_dir().iterdir())
+        pause_all(self.ws)
+        pause_all(self.ws, 'resume')
+        self.assertEqual(set(common.config_dir().iterdir()) - before, {run.pause_file()})
+        self.assertEqual(run.machine_pause(), '')
+        ended = run.pause_over()
+        self.assertRegex(ended, run.STAMP)
+        pause_all(self.ws, 'resume')
+        self.assertEqual(run.pause_over(), ended)
+        pause_all(self.ws)
+        self.assertIn('is paused since', run.machine_pause())
+        self.assertEqual(run.pause_over(), '')
+
+    def test_a_resume_that_cannot_be_written_says_so_and_the_pause_stands(self):
+        pause_all(self.ws)
+        with mock.patch.object(common, 'write_record', return_value=False), self.assertRaisesRegex(SystemExit, 'cannot be written, so the pause stands'):
+            pause_all(self.ws, 'resume')
+        self.assertIn('is paused since', run.machine_pause())
 
     def test_it_holds_every_workspace_of_the_account_and_one_resume_ends_it_for_all(self):
         top = Path(self.tmp.name)
@@ -4432,12 +4452,25 @@ class UsageLimit(WorkerWorld):
         self.stopped_at(self.t + 900)
         pause_all(self.ws)
         clock = Clock(self.t)
-        clock.events = [(self.t + 7200, lambda: pause_all(self.ws, 'resume'))]
+        clock.events = [(self.t + 2400, lambda: pause_all(self.ws, 'resume'))]
         said = self.wait(clock=clock)
         self.assertIn(self.GOES, said)
-        self.assertTrue(7200 <= clock.now - self.t < 7200 + 90, clock.now - self.t)
+        self.assertTrue(2400 <= clock.now - self.t < 2400 + 90, clock.now - self.t)
         since = re.search(r'--since (\S+)', said)[1]
         self.assertIn('no worker turn ended', self.wait(since, clock=Clock(clock.now)))
+
+    def test_the_minutes_of_a_wait_count_for_a_held_worker_whose_reset_has_passed_and_its_reset_is_not_lost(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        clock = Clock(self.t)
+        clock.events = [(self.t + 9000, lambda: self.fail('the wait went on past its minutes'))]
+        said = self.wait(clock=clock)
+        self.assertIn('no worker turn ended in 50 minutes', said)
+        self.assertTrue(3000 <= self.clock.now - self.t < 3000 + 90, self.clock.now - self.t)
+        clock = Clock(self.clock.now)
+        clock.events = [(clock.now + 600, lambda: pause_all(self.ws, 'resume'))]
+        self.assertIn(self.GOES, self.wait(re.search(r'--since (\S+)', said)[1], clock=clock))
 
     def test_a_reset_passed_over_in_a_pause_is_not_lost_when_a_wait_ended_for_another_worker_meanwhile(self):
         self.addCleanup(unpaused)

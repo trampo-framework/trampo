@@ -919,6 +919,9 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
+ENDED = 'ended '
+
+
 def pause_file():
     return common.config_dir() / 'paused'
 
@@ -933,14 +936,17 @@ def machine_pause():
         return ''
     except OSError:
         since = ''
+    if since.startswith(ENDED) and STAMP.fullmatch(since.removeprefix(ENDED)):
+        return ''
     ok = re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', since)
     return 'every workspace of this account on this machine ' + (f'is paused since {since}' if ok else f'counts as paused, since {f} cannot be read')
 
 
 def pause_over():
     # when the last one ended: what it held back then counts as new
-    at = common.read_record(common.config_dir() / 'pause-ended') or ''
-    return at if STAMP.fullmatch(at) and at <= now_stamp() else ''
+    kept = common.read_record(pause_file()) or ''
+    at = kept.removeprefix(ENDED)
+    return at if kept.startswith(ENDED) and STAMP.fullmatch(at) and at <= now_stamp() else ''
 
 
 def pause_ends(ws):
@@ -3254,7 +3260,7 @@ def limit_ends(run, since, read, ends):
         fate = worker_fate(fresh, item, listing)
         at = max(halts.values()) if unread else limited(fresh, item, fate[0], fate[2], read) and halts.get(fate[2]['session'])
         if at and (held or at > now):
-            coming = coming or any(read(s)[2] < LIMIT_STOPS for s in halts if halts[s] == at)
+            coming = coming or at > now and any(read(s)[2] < LIMIT_STOPS for s in halts if halts[s] == at)
         elif at and (ends or not unread):
             due.append((item, at, 'a usage limit that stopped its worker has reset, and the session list cannot be read now: run.py state '
                                   'says what to do once it can.' if unread else worker_next(fresh, item, *fate)))
