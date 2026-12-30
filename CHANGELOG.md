@@ -13,6 +13,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   agent or list of hooks changed, `--switch` asks for it only in sessions that were not started or reloaded since the link moved to the version before.
   An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. The file starts at 0.20.0. **Upgrade:** nothing.
 
+### Changed
+
+- The recommended install is a folder for each version and a link to the one in use, given with `--plugin-dir`. Changed programs then reach open sessions at
+  the next hook call, and only a changed skill, agent or list of hooks needs a reload. It costs a flag at each start, or a variable in your own settings. The normal install stays
+  supported. `docs/wiki/Adopting-it.md` holds both, the way over and the way back. **Upgrade:** nothing.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

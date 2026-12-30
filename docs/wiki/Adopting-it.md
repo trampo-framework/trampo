@@ -13,6 +13,55 @@ One person on their own can take the lite setup instead (card mode and runbooks,
   repository that exists and has no branch yet.
 - One person who will be an approver and who runs setup.
 
+## Installing
+
+**Recommended: one folder for each version, and a link to the one in use.**
+
+```bash
+version=0.23.0
+mkdir -p ~/trampo
+git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
+ln -s ~/trampo/$version ~/trampo/current
+claude --plugin-dir ~/trampo/current
+```
+
+```
+~/trampo/0.22.2/     a version, never changed after it was made
+~/trampo/0.23.0/     another one
+~/trampo/current     a link to the one in use
+```
+
+Any folder will do, as long as it is outside every workspace. Don't edit or `git pull` inside a version's folder: a new version gets a new
+folder, and the old one stays as the way back.
+
+- **What it gives.** An installed plugin lives under a path that holds its version, so an open session keeps the old programs until a
+  reload. Through a link, changed programs reach open sessions at the next hook call. That was seen on a real session on 30 December 2026.
+  Only a changed skill, agent or list of hooks then needs `/reload-plugins`.
+- **What it costs.** The flag at each start, also with `--resume`. A session started without it has no Trampo at all: no skills and no gates.
+  To leave the flag out, set the variable `CLAUDE_CODE_PLUGIN_DIRS` to the link's absolute path, in your shell or under `env` in your own user
+  settings. The runtime reads it from 2.1.280 on and loads the folder as the flag does. A workspace's settings can't set it, so each person does it
+  for themselves.
+- **Two workspaces that pin two versions.** Give each a link of its own, such as `~/trampo/team-a` and `~/trampo/team-b`, and start each with
+  its link. They can share the versions' folders. The variable holds for every session, so it fits only when all your workspaces use one link.
+- **When an installed copy is there too.** The runtime loads the copy the flag names and skips the installed one, without a word. A session
+  started without the flag runs the installed copy, which may be another version. So keep one of the two.
+- **Where an organization forbids it.** Managed settings can turn off the flag and the variable, and the runtime then refuses to start with them. When they
+  name the installed plugin, that copy wins. Use the normal install there.
+
+**The normal install** stays supported. It needs no flag, and each update needs a reload in every open session:
+
+```bash
+claude plugin marketplace add trampo-framework/trampo
+claude plugin install trampo@trampo
+```
+
+**From the normal install to the link.** Make the folder of the version your workspace pins and the link, as above. Then run
+`claude plugin uninstall trampo@trampo`, end the open sessions and open each again with the flag: `claude --resume <session> --plugin-dir ~/trampo/current`.
+
+**From the link to the normal install.** Install the plugin as above, take the variable away if you set it, and open the sessions again without the flag. The
+folders and the link can stay: nothing reads them then. The normal install brings the newest version, so do its steps
+([Upgrading later](#upgrading-later)).
+
 ## From nothing to a first session
 
 The diagram answers: what are the steps, and where does a person have to agree?
@@ -31,12 +80,8 @@ flowchart TD
   i --> j["10. Each other person clones<br/>the shared repository"]
 ```
 
-1. **Install Trampo.** Add the marketplace and install the one plugin, which carries the core and every part:
-
-   ```bash
-   claude plugin marketplace add trampo-framework/trampo
-   claude plugin install trampo@trampo
-   ```
+1. **Install Trampo**, as [Installing](#installing) says: the version's folder, the link and `claude --plugin-dir <link>`. The one
+   plugin carries the core and every part.
 
 2. **Choose the parts in the interview.** See [The parts](The-parts.md) for what each needs.
 
@@ -105,14 +150,9 @@ Someone on your team ran setup and shared the workspace. You join it; you do not
 a workspace already exists).
 
 1. **Install Trampo.** The one plugin carries every part the workspace's `parts:` list (or the older `modes:`)
-   and its `runbooks/` folder use:
-
-   ```bash
-   claude plugin marketplace add trampo-framework/trampo
-   claude plugin install trampo@trampo
-   ```
-
-   Install the version the workspace pins as `core_version`: `doctor` fails otherwise.
+   and its `runbooks/` folder use. Take the version the workspace pins as `core_version`, since `doctor` fails otherwise: read it
+   in `workspace.yaml` after step 2 and put it in the `version=` line under [Installing](#installing). The normal install brings the newest
+   version only.
 
 2. **Get your own copy.** Clone the workspace from the address the person who set it up gives you:
    `git clone <workspace address>`. Your git user name (`git config user.name`) is who you are in the workspace.
@@ -123,7 +163,7 @@ a workspace already exists).
 4. **Check your own instructions.** If your general instructions for all projects say where memory goes, compare them
    with the first paragraph under "Memory" in the workspace's `AGENTS.md`. Where they differ, add an exception there for
    sessions started in this workspace.
-5. **Open it.** Start Claude Code in the workspace folder. The first session start installs git's hooks in the
+5. **Open it.** Start Claude Code in the workspace folder, with `--plugin-dir <link>` unless you took the normal install. The first session start installs git's hooks in the
    workspace repository's own `.git/hooks` folder and nowhere else. Run `/trampo:doctor`: it reports
    `0 failures`.
 6. **Start work.** `/trampo:card` for a piece of work, or `/trampo:adhoc` when that mode is
@@ -204,7 +244,9 @@ has opened for it" until the worker has opened its session.
 
 ## Upgrading later
 
-An installed plugin can keep running an older copy after its source has moved on. After every upgrade update the
+With a folder for each version, make the new one beside the old one and move the link: "Sessions started from a folder" below.
+
+With the normal install, an open session keeps running the older copy after an update. After every upgrade update the
 marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
 
 ```bash
@@ -229,8 +271,8 @@ folder is removed.
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
-**Sessions started from a folder.** When you start sessions with `--plugin-dir`, give it a link to the version's folder, outside
-the workspace, and keep each version in a folder of its own. To change version, run this from the new version's folder:
+**Sessions started from a folder.** To change version, clone the new one into a folder of its own, as under [Installing](#installing), and run this
+from there:
 
 ```bash
 python3 -B <new folder>/core/scripts/upgrade.py <workspace> --switch <link>

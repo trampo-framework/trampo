@@ -33,6 +33,20 @@ team does. See it in two and a half minutes on [trampo.dev](https://trampo.dev).
 
 You need Claude Code, Python 3.12 or later and git 2.31 or later, on macOS or Linux ([what is supported](docs/supported.md)).
 
+Recommended: keep each version in a folder of its own, with a link to the one in use, and start Claude Code with that link.
+
+```bash
+version=0.23.0
+mkdir -p ~/trampo
+git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
+ln -s ~/trampo/$version ~/trampo/current
+claude --plugin-dir ~/trampo/current
+```
+
+An update then moves the link, and open sessions run the new programs from their next hook call on. The price is the flag at each start: a session
+started without it has no Trampo and no gates. [Installing](docs/wiki/Adopting-it.md#installing) says how to leave the flag out. The
+normal install needs no flag, but each open session needs a reload after an update:
+
 ```bash
 claude plugin marketplace add trampo-framework/trampo
 claude plugin install trampo@trampo
@@ -150,7 +164,10 @@ Status: 0.23.0. The core, the person-run modes, epic runs, unattended agents, re
 colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
 Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
-To upgrade, update the marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
+To upgrade a folder with a link, put the new version in a folder beside the old one and run
+`upgrade.py <workspace> --switch <link>` from there ([Upgrading later](docs/wiki/Adopting-it.md#upgrading-later)): it checks, moves the link
+and says which sessions need `/reload-plugins`. With the normal install, update the marketplace and the plugin, then start a new session, or type
+`/reload-plugins` in a running one:
 
 ```bash
 claude plugin marketplace update
@@ -164,8 +181,6 @@ earlier releases that the workspace still lacks come in a part of their own. It 
 
 A running session keeps its conversation and its address. At its next prompt it says the version before and after, puts
 in the new version's push check, and records the change in its ledger. `upgrade.py --run <run>` shows the versions a run ran on.
-Sessions started with `--plugin-dir <link>` change version with `upgrade.py <workspace> --switch <link>`, run from the new
-version's folder: it checks, moves the link and prints the line a person types.
 
 An install from before the single plugin moves once: update the marketplace, uninstall each old per-part plugin,
 install `trampo@trampo`, start a new session and run `/trampo:doctor`. The [CHANGELOG](CHANGELOG.md) entry for the
