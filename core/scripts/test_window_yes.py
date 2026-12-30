@@ -1243,7 +1243,7 @@ class ReviewTwo(Case):
             path = other / f'{n}_{NEW}.jsonl'
             make(path)
             (pins / NEW).write_text(str(path))
-            time.sleep(0.05)
+            self.settle()
             with self.subTest(n):
                 self.say(A, self.line())
                 self.assertIn(f'Session {NEW[:8]} of this workspace could not be read', self.closed())
@@ -1273,6 +1273,15 @@ class ReviewTwo(Case):
         ask = window.Ask(self.ws, self.payload(B, tool_name='Bash', tool_input={'command': SEND}), 'g', 'refund-letter', 'h')
         stamped = self.file(A).lstat().st_ctime
         self.assertEqual([[w[0] for w in ask.windows(stamped + behind)] for behind in (0.002, 1.9, 2.1)], [[A], [A], []])
+
+    def test_an_unreadable_window_that_changed_just_before_the_ask_leaves_only_a_yes_in_the_window_that_asks(self):
+        self.window(C, 'desk', kind='adhoc')
+        with open(self.file(C), 'r+b') as f:
+            f.truncate(2 ** 30)
+        self.say(A, self.line())
+        self.assertIn(f'Session {C[:8]} of this workspace could not be read', self.closed())
+        self.say(B, 'yes, go ahead with refund-letter')
+        self.opens()
 
     def test_a_message_typed_while_the_clock_was_set_back_ends_the_ask(self):
         self.window(C, 'desk', kind='adhoc')
