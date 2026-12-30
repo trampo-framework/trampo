@@ -203,6 +203,33 @@ class AnOriginThatNeverAnswers(Case):
         self.cut_off('before git-upload-pack')
         self.goes_on()
 
+    def test_a_check_before_the_push_that_outlasts_the_limit_is_not_said_to_be_origins_silence(self):
+        hook = self.ws / '.git/hooks/pre-push'
+        hook.write_text('#!/bin/sh\nexec sleep 600\n')
+        hook.chmod(0o755)
+        with unittest.mock.patch.object(sync, 'SESSION_SECONDS', 3):
+            code, text = self.sync('--session')
+        self.assertEqual(code, 1, text)
+        self.assertIn('the push, with the checks this machine runs before it, did not end in time', text)
+        self.left_whole()
+        hook.unlink()
+        self.goes_on()
+
+    def test_both_steps_of_a_session_start_share_one_limit(self):
+        given = []
+
+        class Held:
+            def __init__(self, ws, strand=False, ends=None):
+                given.append(ends)
+
+            def go(self, mode):
+                raise sync.Stop(2, 'held')
+        with unittest.mock.patch.object(sync, 'Sync', Held):
+            self.assertEqual(self.sync('--session')[0], 2)
+        self.assertEqual(len(given), 2)
+        self.assertIsNotNone(given[0])
+        self.assertEqual(*given)
+
     def test_any_other_sync_has_no_such_limit(self):
         for n, mode in enumerate(((), ('--no-wait',), ('--strand',))):
             with self.subTest(mode), unittest.mock.patch.object(sync, 'SESSION_SECONDS', 0):

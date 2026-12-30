@@ -583,7 +583,7 @@ class Sync:
             try:
                 r = (self.call or subprocess.run)(argv, capture_output=True)
             except subprocess.TimeoutExpired:
-                r = subprocess.CompletedProcess(argv, 1, b'', b'origin gave no answer to the push in time')
+                r = subprocess.CompletedProcess(argv, 1, b'', b'the push, with the checks this machine runs before it, did not end in time')
             if r.returncode == 0:
                 return
             text = (r.stderr + r.stdout).decode('utf-8', 'replace').strip()
