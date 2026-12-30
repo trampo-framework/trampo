@@ -78,8 +78,8 @@ What a person still does in an epic run:
 
 ## Several controllers at once
 
-`mode-coordinator` shows what every session of the workspace does on this machine. A coordinator does no work itself: it
-coordinates, unblocks and delegates, and hands every piece of work to a controller. Ask for the list with
+`mode-coordinator` shows what every session of the workspace does on this machine. A coordinator keeps only small things itself,
+such as triage or a question to look into. Building, reviewing and releasing parts of a product go to a controller. Ask for the list with
 `/trampo:coordinator`; nothing runs until somebody asks. It looks like this:
 
 ```

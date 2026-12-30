@@ -1396,14 +1396,15 @@ class ReadOnly(Workspace):
 
 
 class Said(unittest.TestCase):
-    def test_the_rule_that_a_coordinator_does_no_work_comes_first(self):
+    def test_the_rule_on_what_a_coordinator_does_itself_comes_first_and_is_the_same_everywhere(self):
         seed = (PART / 'seeds/modes/coordinator.md').read_text()
         first = ' '.join(seed.split('\n\n')[1].split())
-        self.assertIn('A coordinator does no work itself.', first)
-        skill = ' '.join((PART / 'skills/coordinator/SKILL.md').read_text().split())
-        for text in (first, skill):
-            self.assertIn('coordinates, unblocks and delegates', text)
-            self.assertIn('hands every piece of work to a controller', text)
+        self.assertTrue(first.startswith('**A coordinator keeps only small things itself'), first)
+        places = (PART / 'skills/coordinator/SKILL.md', PART / 'module.md', ROOT / 'docs/wiki/Controllers-and-agents.md')
+        for text in (first, *(' '.join(f.read_text().split()) for f in places)):
+            self.assertIn('keeps only small things itself', text)
+            self.assertIn('Building, reviewing and releasing parts of a product go to a controller', text)
+            self.assertNotIn('does no work itself', text)
 
     def test_the_part_names_no_command_that_records_or_starts(self):
         for f in PART.rglob('*.md'):
