@@ -588,6 +588,8 @@ These are stated in `core/protocols/gates.md` as known ways past the hooks.
   in a session that began on origin's rules (`core/protocols/gates.md`). A session that starts after `.git` or every trace of origin in it is gone knows nothing of
   them, so there the checkout's own rules count, and so they do for a script run without the session's id. The gated commands only the team's copy lists aren't known while that copy is gone.
 - Identity is declared, never proven. There are no signatures and no cryptography.
+- `upgrade.py --to` runs nothing of a fetched version before the yes. Its comparison with the tag shows a complete copy, not an honest
+  release, since releases aren't signed, and it skips compiled files.
 - The QA verdict a card needs before it closes as done is one line in `sessions/<card>/qa-report.md`, a file the
   assistant writes. The close reads the line. Nothing checks that QA ran, that a separate helper ran it, or that
   the evidence above the line is true. A person who needs to know reads the report.
