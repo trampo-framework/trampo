@@ -779,7 +779,7 @@ def let_go_held(ws, name, item, now):
     kept_back = any(k in held and not held[k]['cleared'] for k in (f'unread:{item}', f'unshared:{item}'))
     if not unsure and not kept_back:
         return f'there is no hold on {shown(item, 60)} to let go'
-    tree = bound_tree(ws, item) if kept_back else None
+    tree = bound_tree(ws, item)
     n = unshared(tree) if tree else 0
     if n:
         return f'{item}: its checkout still holds {plural(n, "commit")} its upstream does not: share or drop them first'

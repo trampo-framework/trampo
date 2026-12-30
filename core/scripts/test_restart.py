@@ -824,6 +824,34 @@ class Hours(Transcripts, Restart):
         self.parked()
         self.assertEqual((len(self.launches()), self.held('sessions')), (1, {}))
 
+    def test_a_let_go_typed_while_the_tracker_is_silent_counts_the_commits_not_shared(self):
+        def git(tree, *args):
+            subprocess.run(['git', '-C', str(tree), '-c', 'user.name=T', '-c', 'user.email=t@example.com', *args], check=True, capture_output=True)
+        for left, words in ((2, 'its checkout still holds 2 commits its upstream does not: share or drop them first'),
+                            (None, 'git cannot say what its checkout holds, so it is not let go'), (0, None)):
+            with self.subTest(left):
+                self.again()
+                self.at(0)
+                back = self.without_tracker()
+                self.at(9)
+                self.row(state='stopped')
+                self.assertEqual(self.held('blockers'), {})
+                tree = self.top / 'tree'
+                git(self.top, 'init', '-q', '--bare', 'up.git')
+                git(self.top, 'clone', '-q', 'up.git', 'tree')
+                git(tree, 'commit', '-q', '--allow-empty', '-m', 'shared')
+                git(tree, 'push', '-q', '-u', 'origin', 'HEAD')
+                for n in range(left or 0):
+                    git(tree, 'commit', '-q', '--allow-empty', '-m', str(n))
+                bound = [{'workspace': str(self.bot), 'item': self.items[0], 'worktree': str(self.fake if left is None else tree)}]
+                with mock.patch.object(common, 'bindings', lambda: bound):
+                    code, said = self.typed_let_go()
+                    self.assertEqual((code, list(self.held('waits'))), (1, self.items[:1]) if words else (0, []), said)
+                    self.assertIn(words or 'is let go', said)
+                    back()
+                    self.at(9.3, worked=False)
+                self.assertEqual(len(self.launches()), 1 if words else 2)
+
     def test_without_the_tracker_a_handover_still_exempts_and_what_is_not_stopped_is_told(self):
         ways = {'handover': (lambda: agent.say(self.bot, 'card-agent', 'handover', self.items[0]), None),
                 'open': (lambda: self.raw(person(1)), 'Close that session and the agent goes on'), 'fails': (self.fails, 'End it by hand')}
