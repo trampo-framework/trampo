@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -968,32 +969,167 @@ class Branches(CardWorker):
         self.assertEqual(found, sorted(found))
         self.assertNotRegex(said[0]['research'], r' -D | -f | --force')
 
+    def typed(self, rounds):
+        here = lambda: re.findall('(?m)^HEAD (.+)$', git(self.code, 'worktree', 'list', '--porcelain'))
+        heads = set(git(self.code, 'rev-list', '--all', *here()).split())
+        before = self.started()
+        for n in range(1, rounds + 1):
+            self.assertNotEqual(self.tick(), 'launched')
+            said = self.told(f'{self.item}: no worker starts on it')
+            self.tick()
+            self.assertEqual(self.told(f'{self.item}: no worker starts on it'), said)
+            lines = re.findall('`((?:git|mv) [^`]+)`', said[-1]['research'])
+            self.assertTrue(lines, said[-1])
+            for line in lines:
+                self.assertNotRegex(line, r' -[DdfM] | --force| remove ')
+                done = subprocess.run(['/bin/sh', '-c', line], capture_output=True, text=True, cwd=self.top)
+                self.assertEqual(done.returncode, 0, (line, done.stderr))
+        self.tick()
+        self.assertEqual(self.started(), before + 1, agent.load(self.bot, NAME, 'notices'))
+        self.assertLessEqual(heads, set(git(self.code, 'rev-list', '--all', *here()).split()))
+
+    def behind(self):
+        origin, self.other = self.top / 'origin.git', self.top / 'other'
+        git(self.top, 'clone', '-q', '--bare', git(self.code, 'remote', 'get-url', 'origin'), str(origin))
+        git(self.top, 'clone', '-q', str(origin), str(self.other))
+        git(self.code, 'remote', 'set-url', 'origin', str(origin))
+        git(self.other, 'config', 'user.name', 'T')
+        git(self.other, 'config', 'user.email', 'test@example.invalid')
+        self.commit(self.other, 'newer')
+        git(self.other, 'push', '-q', 'origin', 'main')
+
+    def cut(self):
+        with mock.patch.object(run, 'bind', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.tick()
+
+    def finished(self):
+        self.tick()
+        self.commit(self.tree)
+        git(self.tree, 'push', '-q', 'origin', f'HEAD:refs/heads/{self.branch}')
+        self.raw(worker(1, 'done'))
+        run.slot_rows(self.lead, 'tracker', 'move', self.item, 'done')
+        self.tick()
+        self.tick()
+        run.slot_rows(self.lead, 'tracker', 'move', self.item, 'open')
+
+    def half(self, *branch):
+        git(self.code, 'worktree', 'add', '-q', *branch)
+        (self.tree / 'left').write_text('left')
+        git(self.code, 'worktree', 'lock', '--reason', 'initializing', str(self.tree))
+
+    def test_the_lines_free_the_item_in_a_clone_behind_its_origin(self):
+        self.behind()
+        self.cut()
+        self.typed(1)
+
+    def test_the_lines_free_the_item_of_a_half_made_checkout_with_files(self):
+        self.behind()
+        self.half('-b', self.branch, str(self.tree))
+        self.typed(1)
+        self.assertTrue(Path(f'{self.tree}.aside/left').is_file())
+
+    def test_the_lines_free_a_begun_item_whose_checkout_was_half_made_again(self):
+        self.tick()
+        head = self.commit(self.tree)
+        self.raw(worker(1, 'stopped'))
+        git(self.code, 'worktree', 'remove', str(self.tree))
+        self.half(str(self.tree), self.branch)
+        own = Path(run.git_folders(self.tree)[0])
+        (own / 'index').rename(own / 'index.lock')
+        (self.tree / 'work').unlink()
+        with mock.patch.object(agent, 'SETTLE_SECONDS', 0):
+            self.typed(1)
+        self.assertEqual((git(self.tree, 'rev-parse', 'HEAD'), git(self.tree, 'status', '--short')), (head, ''))
+        self.assertEqual((self.tree / 'work').read_text(), 'work')
+        self.assertIn('left', git(self.tree, 'show', '--name-only', '--format=', 'stash@{0}^3'))
+
+    def test_the_lines_free_a_finished_item_that_is_opened_again(self):
+        for merged in (False, True):
+            for removed in (False, True):
+                with self.subTest(merged=merged, removed=removed):
+                    self.tearDown()
+                    self.setUp()
+                    self.behind()
+                    self.finished()
+                    if merged:
+                        git(self.other, 'fetch', '-q')
+                        git(self.other, 'merge', '-q', f'origin/{self.branch}')
+                        git(self.other, 'push', '-q', 'origin', 'main')
+                    if removed:
+                        git(self.code, 'worktree', 'remove', str(self.tree))
+                    self.typed(1)
+
+    def test_the_lines_free_the_item_of_a_detached_checkout_and_keep_its_commit(self):
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                self.tearDown()
+                self.setUp()
+                git(self.code, 'worktree', 'add', '-q', '--detach', str(self.tree))
+                self.commit(self.tree)
+                if locked:
+                    git(self.code, 'worktree', 'lock', str(self.tree))
+                self.typed(1)
+
+    def test_the_lines_free_the_item_where_a_path_holds_a_space(self):
+        new, cfg = self.top / 'my product', self.bot / 'workspace.yaml'
+        os.rename(self.code, new)
+        cfg.write_text(cfg.read_text().replace(f'{self.top}/product', str(new)))
+        self.code, self.trees = new, f'worktrees: {self.top}/my trees\n'
+        self.tree = Path(os.path.realpath(self.top)) / 'my trees' / self.item
+        self.define()
+        self.cut()
+        self.typed(1)
+
+    def test_the_lines_name_a_folder_and_a_branch_that_are_free(self):
+        self.cut()
+        Path(f'{self.tree}.aside').mkdir()
+        gone = Path(f'{self.tree}.aside-2')
+        git(self.code, 'worktree', 'add', '-q', '-b', f'{self.branch}.aside', str(gone))
+        shutil.rmtree(gone)
+        self.typed(1)
+        self.assertTrue(Path(f'{self.tree}.aside-3').is_dir())
+        self.assertTrue(git(self.code, 'branch', '--list', f'{self.branch}.aside-2'))
+
+    def test_a_checkout_deleted_by_hand_is_made_again_from_its_branch_after_the_line_that_is_told(self):
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                self.tearDown()
+                self.setUp()
+                self.tick()
+                head = self.commit(self.tree)
+                self.raw(worker(1, 'stopped'))
+                if locked:
+                    git(self.code, 'worktree', 'lock', str(self.tree))
+                shutil.rmtree(self.tree)
+                with mock.patch.object(agent, 'SETTLE_SECONDS', 0):
+                    self.typed(1)
+                self.assertEqual(git(self.tree, 'rev-parse', 'HEAD'), head)
+
     def test_a_worktree_that_a_failing_hook_left_stays_with_its_branch_and_holds_its_item_only(self):
         self.hook('exit 2')
         self.tick()
         self.hook('exit 0')
-        self.held('has no record of', f'git -C {self.tree} status', f'git -C {self.tree} worktree remove {self.tree}')
+        self.held('has no record of', f'git -C {self.tree} status', f'worktree move {self.tree} {self.tree}.aside', f'branch -m {self.branch} {self.branch}.aside')
         self.assertEqual(git(self.tree, 'log', '--format=%H'), git(self.code, 'log', '--format=%H', self.branch))
         self.define('cap: 2')
         run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Tin Agent')
         self.assertEqual(self.tick(), 'launched')
-        git(self.tree, 'worktree', 'remove', str(self.tree))
-        git(self.code, 'branch', '-d', self.branch)
-        self.assertEqual(self.tick(), 'launched')
+        self.typed(1)
 
     def test_a_branch_that_a_failed_start_left_alone_stays_and_holds_its_item(self):
         real = card_worker.git_said
         half = lambda folder, *a: (real(folder, 'branch', a[a.index('-b') + 1], a[-1]), (False, 'fatal: no space left'))[1] if a[0] == 'worktree' else real(folder, *a)
         with mock.patch.object(card_worker, 'git_said', half):
             self.tick()
-        self.held('has no record of starting', '--not --remotes', f'branch -d {self.branch}')
+        self.held('has no record of starting', '--not --remotes', f'branch -m {self.branch} {self.branch}.aside')
         self.assertIn(self.branch, git(self.code, 'branch', '--list', self.branch))
 
     def test_a_tick_cut_off_before_the_binding_leaves_a_folder_that_is_held(self):
         with mock.patch.object(run, 'bind', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.tick()
         self.assertTrue(self.tree.is_dir())
-        self.held('has no record of', f'worktree remove {self.tree}')
+        self.held('has no record of', f'worktree move {self.tree}')
+        self.typed(1)
 
     def test_a_checkout_made_by_a_tick_that_then_claimed_nothing_is_used_by_the_next(self):
         with mock.patch.object(agent, 'written', lambda *a, **k: (None, 'the tracker refused it')):
