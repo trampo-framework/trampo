@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import agent  # noqa: E402
 import approval  # noqa: E402
 import colours  # noqa: E402
 import common  # noqa: E402
@@ -234,6 +236,202 @@ class Merges(World):
         self.slot('code-host', 'sim-merge', self.ref)
         self.assertIn('merged', self.cmd('merge', 'W-1', status=1))
         self.assertEqual(self.uses(), [])
+
+
+class HeldMerge(World):
+    SIGNED = {'op': 'block', 'missing': 'the sign-off', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'it is signed', 'ask': 'direction'}
+
+    def test_an_open_blocker_on_the_merge_stops_it_under_a_grant_and_a_cleared_one_does_not(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        said = self.stopped('W-1 is not merged: its merge waits for blocker 1: the sign-off')
+        self.assertNotIn('code-host merge', said)
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'signed'})
+        self.merges()
+
+    def test_it_stops_a_merge_on_a_typed_yes_alike_and_leaves_the_yes_unused(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        self.typed_yes()
+        self.stopped('its merge waits for blocker 1: the sign-off')
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'signed'})
+        self.assertIn("Robin Vale's yes", self.merges())
+
+    def test_without_a_grant_or_a_yes_the_refusal_prints_no_call_that_merges(self):
+        self.grant()
+        self.assertIn('code-host merge', self.cmd('merge', 'W-1', status=1))
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        said = self.stopped('its merge waits for blocker 1')
+        self.assertNotIn('code-host merge', said)
+        self.assertNotIn('Yes, merge', said)
+
+    def test_a_blocker_without_the_mark_or_on_another_item_stops_no_merge_as_before(self):
+        self.write(self.SIGNED, {**self.SIGNED, 'items': 'W-3', 'holds': 'merge'})
+        self.merges()
+
+    def test_a_blocker_on_another_item_of_the_same_review_request_stops_it(self):
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'review': self.ref}}, {**self.SIGNED, 'items': 'W-3', 'holds': 'merge'})
+        self.typed_yes()
+        self.stopped('the merge of W-3, behind the same review request, waits for blocker 1')
+
+    def test_a_blocker_written_while_the_proof_is_read_stops_it_and_uses_nothing(self):
+        real = merge_grant.Use.start
+        with mock.patch.object(merge_grant.Use, 'start', lambda use: (self.write({**self.SIGNED, 'holds': 'merge'}), real(use))[1]):
+            self.stopped('did not happen', 'waits for blocker 1')
+
+    def test_the_slots_own_call_stays_the_approvers_decision(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        self.typed_yes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
+        self.assertEqual(self.state_of(), 'merged')
+
+
+class MergeStep(World):
+    UNKNOWN = 'not known whether slots/code-host can merge; a person checks before the start'
+
+    def adapter(self, *cases):
+        here, real = self.ws / 'slots/code-host', Path(self.tmp.name) / 'real/code-host'
+        if not real.exists():
+            real.parent.mkdir()
+            shutil.move(here, real)
+        self.log = Path(self.tmp.name) / 'calls.log'
+        self.log.write_text('')
+        here.write_text(f'#!/bin/sh\nreal="{real}"\necho "$@" >> "{self.log}"\ncase "$1" in\n' + '\n'.join(cases) + '\nesac\nexec "$real" "$@"\n')
+        here.chmod(0o755)
+
+    def lists(self, *verbs):
+        return 'steps) ' + ''.join(f'echo \'{{"verb": "{v}"}}\'; ' for v in verbs) + 'exit 0;;'
+
+    def calls(self, verb):
+        return [line.split()[1:] for line in self.log.read_text().splitlines() if line.split()[0] == verb]
+
+    def go(self, status=0):
+        self.ready()
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'worker': 'gone'}})
+        return self.start_of(status)
+
+    def start_of(self, status=0):
+        return self.cmd('dispatch', 'W-3', '--brief', self.brief(test_run.BRIEF), '--worktree', str(self.tree), status=status)
+
+    def test_a_missing_step_stops_the_first_dispatch_and_is_named_with_what_a_person_does(self):
+        for has, lacks in ((('status', 'list'), '`merge`'), (('merge', 'list'), '`status`'), (('list',), '`merge` and `status`')):
+            with self.subTest(lacks):
+                self.adapter(self.lists(*has))
+                for said in (self.go(status=1), self.cmd('state')):
+                    for word in (f'has no {lacks} step', 'merge what the export run finished', 'A person', GRANTS):
+                        self.assertIn(word, said)
+        self.adapter(self.lists('merge', 'status'))
+        self.assertIn('--bg', self.go())
+        self.assertNotIn('slots/code-host', self.cmd('state'))
+
+    def test_the_mock_lists_its_steps_and_holds_nothing(self):
+        self.assertIn('--bg', self.go())
+        self.assertNotIn('slots/code-host', self.cmd('state'))
+
+    def test_an_answer_that_lists_nothing_readable_holds_nothing_and_state_says_it_is_not_known(self):
+        for case in ('exit 3', 'exit 1', 'exit 0', 'echo merge; exit 0', 'echo "[]"; exit 0', 'echo \'{"verb": 1}\'; exit 0', 'printf "\\377\\n"; exit 0',
+                     'echo \'{"verb": "list"}\'; echo oops; exit 0', 'echo \'{"verb": "list"}\'; exit 1', 'echo \'{"step": "list"}\'; exit 0', 'kill -9 $$'):
+            with self.subTest(case):
+                self.adapter(f'steps) {case};;')
+                self.assertIn('--bg', self.go())
+                self.assertEqual(self.cmd('state').count(self.UNKNOWN), 1)
+        (self.ws / 'slots/code-host').chmod(0o644)
+        self.assertIn('--bg', self.go())
+        self.assertIn(self.UNKNOWN, self.cmd('state'))
+
+    def test_the_line_ends_with_the_first_merge_that_went_through_under_a_grant(self):
+        self.adapter('steps) exit 3;;', 'merge) exit 1;;')
+        self.stopped('counts', uses=1)
+        self.assertIn(self.UNKNOWN, self.cmd('state'))
+        self.adapter('steps) exit 3;;')
+        self.merges()
+        self.assertNotIn(self.UNKNOWN, self.cmd('state'))
+        self.adapter(self.lists('status'))
+        self.assertIn('has no `merge` step', self.cmd('state'))
+
+    def test_only_a_real_merge_ever_calls_merge(self):
+        for case in ('exit 3', 'exit 1', 'exit 0', 'echo \'{"verb": "list"}\'; exit 0'):
+            with self.subTest(case):
+                self.adapter(f'steps) {case};;', f'merge) exec "$real" sim-merge {self.ref};;')
+                self.cmd('state')
+                self.cmd('state', 'W-1')
+                self.go(status=1 if 'verb' in case else 0)
+                self.colour('red')
+                self.stopped('Red')
+                self.colour('green')
+                self.assertEqual((self.calls('merge'), self.state_of()), ([], 'open'))
+        self.merges()
+        self.assertEqual(self.calls('merge'), [[self.ref, self.at()]])
+
+    def colour(self, name):
+        colours.save(self.ws, 'W-1', self.graded(name, name))
+
+    def test_a_request_of_somebody_else_with_missing_fields_stops_no_dispatch(self):
+        row = '{"review": "R77", "state": "open", "checks": null}'
+        self.adapter(f"list) echo '{row}'; exit 0;;", f"status) [ \"$2\" = R77 ] && echo '{row}' && exit 0;;")
+        self.assertIn('--bg', self.go())
+
+    def test_a_grant_that_is_used_up_or_not_in_force_is_asked_nothing_and_stops_nothing(self):
+        self.grant(entry(Ceiling='1'))
+        self.adapter(self.lists('status'))
+        self.go(status=1)
+        self.stopped_with_a_use()
+        self.quiet()
+        for entries in ((), (entry(Target='billing'),), (entry(Gate='release'),), (entry(Expires=day(-1), title=f'{day(-3)} merge'),), (entry(Ceiling=None),)):
+            with self.subTest(entries):
+                self.grant(*entries)
+                self.quiet()
+        f = self.ws / GRANTS
+        f.write_bytes(entry().encode() + b'\xff\n')
+        self.share()
+        self.quiet()
+
+    def stopped_with_a_use(self):
+        self.adapter(self.lists('status'), 'merge) exit 3;;')
+        self.stopped('may have merged', 'counts', uses=1)
+
+    def quiet(self):
+        self.adapter(self.lists('status'))
+        self.assertIn('--bg', self.go())
+        self.assertNotIn('slots/code-host', self.cmd('state'))
+        self.assertEqual(self.calls('steps'), [])
+
+    def test_another_grant_with_merges_left_is_looked_at_after_a_used_up_one(self):
+        self.grant(entry(Ceiling='1'))
+        self.stopped_with_a_use()
+        self.grant(entry(Ceiling='1'), entry(title=f'{day(-1)} merge the rest'))
+        self.assertIn('merge the rest', self.go(status=1))
+
+    def test_an_adapter_that_answers_three_for_an_unknown_request_still_merges_a_known_one(self):
+        self.adapter(f'status|merge) [ "$2" = {self.ref} ] || exit 3;;')
+        self.assertIn('--bg', self.go())
+        self.merges()
+
+    def test_a_hanging_adapter_holds_a_dispatch_no_longer_than_one_time_limit(self):
+        self.adapter('*) sleep 30; exit 1;;')
+        with mock.patch.object(merge_grant, 'STEPS_SECONDS', 1):
+            began = time.monotonic()
+            self.assertIn('--bg', self.go())
+        self.assertLess(time.monotonic() - began, 15)
+        self.assertEqual(self.log.read_text(), 'steps\n')
+
+    def test_a_worker_and_an_agents_clone_are_told_nothing_by_state_and_never_reach_merge(self):
+        self.ready()
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'worker': 'gone'}})
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        for name, env, who in (('a worker', {'TRAMPO_WORKER': 'W-1'}, None), ('an agent', {'TRAMPO_AGENT': 'card-agent'}, None),
+                               ('a read worker', {'TRAMPO_READ_ONLY': '/x'}, None), ("an agent's clone", {}, 'Tin Agent')):
+            with self.subTest(name), mock.patch.dict(os.environ, env), mock.patch.object(agent, 'acting', return_value=who):
+                self.adapter(self.lists('status'))
+                self.assertNotIn('slots/code-host', self.cmd('state'))
+                self.assertEqual(self.calls('steps'), [])
+                self.assertIn('has no `merge` step', self.start_of(status=1))
+                self.assertEqual(self.calls('merge'), [])
+        self.assertIn('has no `merge` step', self.cmd('state'))
+
+    def test_state_says_it_before_the_run_is_planned(self):
+        self.grant(entry(Target='later'))
+        self.adapter(self.lists('status'))
+        self.assertIn('has no `merge` step', self.cmd('state', run_name='later'))
 
 
 class Entry(World):

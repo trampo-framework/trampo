@@ -13,6 +13,8 @@ slots:
   tracker: read move
   ask: ask notify
   code-host: status
+optional_slots:
+  code-host: steps
 ---
 
 # mode-run

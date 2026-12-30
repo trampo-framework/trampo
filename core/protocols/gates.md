@@ -376,6 +376,12 @@ none (a missing comma, a typing mistake, words) protects nothing, so the entry o
 one match in any of them is enough, since one line names the paths of all: a folder that only one repository has is no mistake. So
 the match does not show that each repository's paths are named.
 
+**Before an item starts** (new) in a run with such an entry in force and merges left, `run.py dispatch` asks the slot once for `code-host steps`, the list of
+its verbs, for at most 10 seconds. It refuses when the list lacks `merge` or `status`, and names the step. With no list (the verb is optional), a failed or slow
+call or one that can't be read, nothing is held. `run.py state` says the same, except to a worker, an agent or a clone that acts as one: which step is missing, or that it
+is "not known whether slots/code-host can merge" while the ledgers here hold no merge that went through under a grant. `merge` is never called to find out:
+asking can merge. So a listed step is not proof that it works, and a try the slot answers with `3` has used one.
+
 **For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
 every part is judged against the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
 
@@ -416,6 +422,10 @@ commit like that, the head included, `confirm` only says that it could not compa
 `hooks.json`, and any name that starts with a dot but `.gitignore`, `.gitkeep` and `.editorconfig`, since such a name holds tools'
 instructions, hooks and build definitions. A top-level `hooks` folder, a repository inside the repository and a path under `Data-paths:`
 need one too. A build definition or instruction file with another name is not known: the approver adds it to `Data-paths:`.
+
+**A blocker on the merge** (new) closes `run.py merge` for each item it names, whatever opens it, a grant or a typed yes: an open row written with
+`"holds": "merge"` (`write.md`). It is looked at first, for each item of this run behind the request, and under a grant again right before the merge, for the items of every run
+behind it. On a typed yes, a blocker in another run's register is not read.
 
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is

@@ -100,7 +100,7 @@ class Dispatch(test_run.Case):
 class Classified(unittest.TestCase):
     def test_every_slot_verb_that_writes_is_denied_to_a_worker_and_every_read_is_left_to_it(self):
         text = (HERE.parent / 'protocols/slots.md').read_text()
-        reads = {'tracker': {'list', 'read', 'search', 'attachments', 'fetch'}, 'ask': {'poll'}, 'code-host': {'list', 'status', 'findings', 'deploys', 'diff'}}
+        reads = {'tracker': {'list', 'read', 'search', 'attachments', 'fetch'}, 'ask': {'poll'}, 'code-host': {'list', 'status', 'findings', 'deploys', 'diff', 'steps'}}
         for slot, verbs in reads.items():
             table = text.split(f'## {slot}\n')[1].split('\n## ')[0]
             self.assertEqual(set(re.findall(rf'^\| `{slot} ([\w-]+)', table, re.M)) - verbs, set(outward.WRITES[slot]), slot)
