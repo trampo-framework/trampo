@@ -366,11 +366,11 @@ So one agent cannot switch off the monitor that watches it, or give itself more 
 
 ## Pausing everything
 
-`python3 core/scripts/agent.py --ws . pause --all` pauses the whole workspace, and `resume --all` ends that. The same people may do it as for one agent. While it stands, each agent's tick ends as `paused`, `agent.py recover` resumes no worker, and `run.py dispatch` refuses with since when and the command that ends it. `run.py state` says it at the top and offers no dispatch, and `run.py wait` ends for no item that could start. The agents monitor still ticks, since it starts no worker, and tells a person once a day.
+`python3 core/scripts/agent.py --ws . pause --all` pauses the whole workspace, and `resume --all` ends that. The same people may do it as for one agent. While it stands, the tick of each agent that starts workers ends as `paused`, `agent.py recover` resumes no worker, and `run.py dispatch` refuses with since when and the command that ends it. `run.py state` says it at the top and offers no dispatch, and `run.py wait` ends for no item that could start. The agents monitor and the release monitor go on, since they start no worker: the first tells a person of the pause once a day, the second still reports a bad release and drafts its revert.
 
 - **It stops starts only.** Workers that run go on: `claude agents --json --all` lists them. A tick that has already begun finishes its starts, and a start line that `run.py dispatch` printed before the pause still works.
 - **It is apart from an agent's own pause.** `resume <name>` doesn't end it, and `resume --all` ends no agent's own.
-- **It holds on one machine, for one account.** It is a file in `paused/` in Trampo's folder there (`~/.config/trampo`, or under `XDG_CONFIG_HOME`), outside every copy, so all worktrees and every clone read it at once. Clones belong together when `remote.origin.url` is the same text. An agent whose clone names another address, or that runs under another account, another `XDG_CONFIG_HOME` or on another machine, needs its own `pause --all` there.
+- **It holds on one machine, for one account.** It is a file in `paused/` in Trampo's folder there (`~/.config/trampo`, or under `XDG_CONFIG_HOME`), outside every copy, so all worktrees and every clone read it at once. Clones belong together when their `origin` names the same host and path, whether by ssh or https. An agent whose clone names another host, such as an alias from the ssh settings, or that runs under another account, another `XDG_CONFIG_HOME` or on another machine, needs its own `pause --all` there.
 - **One that can't be read counts as paused**, and the message says so. `resume --all` removes it.
 
 ## The backstop

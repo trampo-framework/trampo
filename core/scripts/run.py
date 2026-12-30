@@ -919,6 +919,16 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
+ADDRESS = re.compile(r'(?:[a-z][a-z0-9+.-]*://(?:[^/]*@)?(\[[^]/]*\]|[^/:]*)(?::\d*)?/|(?:[^/:]*@)?([^/:]+):)(.*)', re.I)
+
+
+def repository_at(address):
+    # ssh and https name one repository in two ways
+    m = ADDRESS.fullmatch(address)
+    host, path = ((m[1] or m[2] or '').lower(), '/' + m[3].lstrip('/')) if m else ('', address)
+    return host + path.rstrip('/').removesuffix('.git')
+
+
 def pause_file(ws):
     # an agent works in a clone of its own, so clones of one origin share it
     place = os.path.realpath(ws)
@@ -927,7 +937,7 @@ def pause_file(ws):
         known, origin = common.git(ws, 'config', '--get', '--default', '', 'remote.origin.url')
         if not (ok and known):
             return None
-        place = f"{origin}\n{place.partition(chr(10))[2]}" if origin else place
+        place = f"{repository_at(origin)}\n{place.partition(chr(10))[2]}" if origin else place
     return common.config_dir() / 'paused' / common.binding_name(place)
 
 

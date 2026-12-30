@@ -1473,6 +1473,15 @@ class ReleaseMonitor(ReleaseMonitorWorld):
         self.assertIn('Verdict: FAIL', self.record())
         self.assertNotIn('# Verdict: PASS', self.record().splitlines())
 
+    def test_a_bad_release_is_told_during_the_workspaces_pause_and_not_during_its_own(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate 4 times its baseline')
+        for args, word, told in ((('release-monitor',), 'paused', 0), (('--all',), 'told', 1)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                agent.main(['--ws', str(self.watch), 'pause', *args])
+                self.assertEqual(self.go(), word)
+                self.assertEqual(len(self.notes()), told)
+                agent.main(['--ws', str(self.watch), 'resume', *args])
+
     def test_an_unknown_check_inside_the_window_is_watching_never_a_fail(self):
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run: time budget')
         self.assertEqual(self.go(), 'quiet')
@@ -3275,14 +3284,14 @@ class Foundation(World):
             self.assertEqual(seen(), before, kind)
             self.assertEqual(run.slot_rows(self.lead, 'ask', 'sim-notes'), [], kind)
 
-    def test_the_workspaces_pause_holds_the_tick_of_every_kind_but_the_monitor(self):
+    def test_the_workspaces_pause_holds_the_tick_of_every_kind_but_the_two_monitors(self):
         self.call('pause', '--all')
         for kind in agent.kinds():
             self.call('new', f'held-{kind}', kind)
             yaml = self.bot / 'agents' / f'held-{kind}.yaml'
             yaml.write_text(yaml.read_text().replace('<agent name>', 'card-agent'))
             said = self.call('run', f'held-{kind}')[1].strip()
-            (self.assertNotEqual if kind == 'monitor' else self.assertEqual)(said, 'paused', kind)
+            (self.assertNotEqual if kind in ('monitor', 'release') else self.assertEqual)(said, 'paused', kind)
         self.assertEqual(self.sent(), [])
 
     def test_nothing_an_agent_of_any_kind_keeps_is_within_a_workers_reach(self):

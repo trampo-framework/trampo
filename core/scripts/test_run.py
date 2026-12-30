@@ -2902,6 +2902,23 @@ class WorkspacePause(WorkerWorld):
         pause_all(top / 'lone-tree')
         self.assertEqual(held(), ['ws', 'lone-tree'])
 
+    def test_one_repository_written_in_other_ways_shares_a_pause_and_another_on_its_host_does_not(self):
+        def held(url):
+            testenv.sh(self.ws, 'git', 'config', 'remote.origin.url', url)
+            return bool(run.workspace_pause(self.ws))
+        held('git@code.example:team/space.git')
+        pause_all(self.ws)
+        for url in ('https://code.example/team/space', 'https://robin:made-up@CODE.example:8443/team/space.git/', 'ssh://git@code.example:22/team/space.git',
+                    'code.example:team/space', 'git@code.example:/team/space'):
+            self.assertTrue(held(url), url)
+        for url in ('git@code.example:team/other.git', 'https://code.example/other/space', 'https://code.example/team/Space', 'https://else.example/team/space',
+                    '/code.example/team/space', '../team/space'):
+            self.assertFalse(held(url), url)
+        held('/srv/team/space.git')
+        pause_all(self.ws)
+        self.assertTrue(held('file:///srv/team/space'))
+        self.assertFalse(held('file:///srv/team/other'))
+
     def test_a_workspace_in_a_shared_folder_without_git_has_its_own(self):
         top = Path(self.tmp.name)
         one, two = (testenv.workspace(top / n, storage='files') for n in ('files-one', 'files-two'))

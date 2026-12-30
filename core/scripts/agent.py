@@ -430,6 +430,10 @@ def alone(ws, name):
             held.write(cut.encode())
 
 
+# these start no worker, and a pause of the workspace must hide neither itself nor a bad release
+WATCHERS = ('monitor', 'release')
+
+
 def begin(ws, name, now, dry=False):
     # every tick opens here, whatever its kind: with a word beside the definition the tick must not act
     cfg = spec(ws, name)
@@ -445,8 +449,7 @@ def begin(ws, name, now, dry=False):
     told = mark(ws, name, 'damaged')
     if not bad:
         told.unlink(missing_ok=True)
-        # the monitor starts no worker, and it is the one that says that the workspace is paused
-        if mark(ws, name, 'pause').exists() or cfg.get('kind') != 'monitor' and workspace_pause(ws):
+        if mark(ws, name, 'pause').exists() or cfg.get('kind') not in WATCHERS and workspace_pause(ws):
             return cfg, 'paused'
         if not dry:
             release_held(ws, name, now)
@@ -2548,7 +2551,8 @@ def pause_all(ws, verb):
     if not workspace_pause(ws) and not common.write_record(f, stamp(time.time())):
         raise SystemExit(f'agent.py: {f} cannot be written, so nothing is paused')
     return (f'The workspace {workspace_pause(ws)}: no agent and no run starts a worker, in this copy, its worktrees and each clone of the same '
-            'origin address under your account on this machine. Workers that run go on: `claude agents --json --all` lists them. '
+            'repository under your account on this machine. Workers that run go on: `claude agents --json --all` lists them. '
+            'The agents monitor and the release monitor go on too. '
             f'`{pause_ends(ws)}` ends the pause.')
 
 
