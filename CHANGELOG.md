@@ -6,6 +6,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `upgrade.py <workspace> --to newest --switch <link>` names the new version's folder like the one in use: beside `trampo-framework-0.25.0`, version 0.26.0 goes into
+  `trampo-framework-0.26.0`. Until now it went into `0.26.0`. When the name in use doesn't end in its version, or is the version alone, the new folder is `trampo-framework-<version>`. A folder with the version alone as its name that is there
+  already and holds exactly the release is used. **Upgrade:** nothing. The version you come from makes the folder, so the new name comes with the next update on.
+
 ## [0.26.0] - 2026-12-31
 
 ### Fixed

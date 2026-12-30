@@ -10,8 +10,9 @@
                                     the folder of this upgrade.py. A person then types /reload-plugins in each session, or in those the
                                     output names. The same command from the older folder is the way back
   upgrade.py WORKSPACE --to VERSION|newest --switch LINK   the whole update, in two runs of one command. The first brings the version
-                                    from the product's public repository into a folder of its own beside the one LINK points to, compares
-                                    it with its tag, shows its steps, read as data, and the line an approver types. Once core_version names the
+                                    from the product's public repository into a folder beside the one LINK points to, named like that one
+                                    (trampo-framework-0.25.0 gives trampo-framework-0.26.0) or else trampo-framework-<version>, compares it with
+                                    its tag, shows its steps, read as data, and the line an approver types. Once core_version names the
                                     version, the second compares again and does the --switch. It takes --run too
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
@@ -548,8 +549,16 @@ def differs(top, files):
     return f'{shown(gone[0], 200)} is missing' if gone else None
 
 
-def bring(versions, asked, was):
-    address = source()
+def places(old, version):
+    # up to 0.26.0 the folder had the version alone as its name
+    held = trampo_in(old)
+    before = old.name.removesuffix(held) if held and old.name.endswith(held) else ''
+    name = 'trampo-framework-' if not before or before[-1] in '.0123456789' else before
+    return sorted((old.with_name(name + version), old.with_name(version)), key=lambda folder: folder != old)
+
+
+def bring(old, asked, was):
+    address, versions = source(), old.parent
     for sign in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(sign) == signal.SIG_DFL:
             signal.signal(sign, stop)
@@ -563,15 +572,16 @@ def bring(versions, asked, was):
         if version < was:
             raise CannotTell(f"{'the newest release, ' if asked == 'newest' else ''}{dotted(version)}, is older than the pinned {dotted(was)}. "
                              'The way back is `upgrade.py <workspace> --switch <link>` of the older folder, and core_version set back on a yes')
-        folder = versions / dotted(version)
-        files, there = fetched(new, address, version, found[version]), os.path.lexists(folder)
-        wrong = 'it is a link' if folder.is_symlink() else differs(folder if there else new, files)
+        files, named = fetched(new, address, version, found[version]), places(old, dotted(version))
+        there = {f: 'it is a link' if f.is_symlink() else differs(f, files) for f in named if os.path.lexists(f)}
+        folder = next((f for f, wrong in there.items() if not wrong), named[0])
+        wrong = there[folder] if folder in there else differs(new, files)
         if wrong:
-            raise CannotTell(f'{folder if there else address} is not what the release holds under the tag v{dotted(version)}: {wrong}. '
+            raise CannotTell(f'{folder if folder in there else address} is not what the release holds under the tag v{dotted(version)}: {wrong}. '
                              'A folder that was there is left as it is: a person moves it away. For a new one, tell the maintainers')
         if trampo_in(new) != dotted(version):
             raise CannotTell(f'the tag v{dotted(version)} holds version {shown(trampo_in(new), 30)}: tell the maintainers')
-        if not there:
+        if folder not in there:
             new.rename(folder)
     return version, folder
 
@@ -610,7 +620,7 @@ def update(ws, link, asked, run):
         raise CannotTell(f"{link} points into the runtime's own folder of plugins. {NORMAL_INSTALL}")
     if common.folder_id(ws) in map(common.folder_id, old.parents):
         raise CannotTell(f'{old} is inside the workspace, where no version may be: keep the versions outside it')
-    version, folder = bring(old.parent, asked, was)
+    version, folder = bring(old, asked, was)
     if version == was:
         return move(ws, link, folder)
     said, typed = new_list(ws, folder, was, version, run)

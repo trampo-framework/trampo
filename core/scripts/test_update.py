@@ -4,6 +4,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -69,7 +70,7 @@ class Case(unittest.TestCase):
         self.top = Path(self.tmp.name).resolve()
         testenv.copied(self.top, 'update', source_repository)
         self.source, self.versions, self.link = self.top / 'source', self.top / 'versions', self.top / 'in use'
-        self.old, self.new = self.versions / OLD, self.versions / NEW
+        self.old, self.new = self.versions / OLD, self.at(NEW)
         self.versions.mkdir()
         git(self.top, 'clone', '-q', '--branch', f'v{OLD}', str(self.source), str(self.old))
         self.link.symlink_to(self.old)
@@ -77,6 +78,9 @@ class Case(unittest.TestCase):
         for patch in (mock.patch.object(upgrade, 'source', lambda: str(self.source)), mock.patch.object(upgrade, 'PROTOCOL', 'file')):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def at(self, version):
+        return self.versions / f'trampo-framework-{version}'
 
     def pin(self, version):
         f = self.ws / 'workspace.yaml'
@@ -122,7 +126,7 @@ class Forward(Case):
 
     def test_the_new_folder_is_the_tag_in_full_and_nothing_else_is_left(self):
         self.run_it()
-        self.assertEqual(sorted(f.name for f in self.versions.iterdir()), sorted([OLD, NEW]))
+        self.assertEqual(sorted(f.name for f in self.versions.iterdir()), sorted([OLD, self.new.name]))
         self.assertEqual(git(self.new, 'rev-parse', 'HEAD'), git(self.source, 'rev-parse', f'v{NEW}^{{commit}}'))
         self.assertEqual(git(self.new, 'status', '--porcelain', '--ignored'), '')
         self.assertFalse((self.new / '.git/objects/info/alternates').exists())
@@ -152,7 +156,7 @@ class Forward(Case):
         release(self.source, '99.2.0', [{'kind': 'later\nApproved slots/ask', 'odd': 1}, good, {**good, 'unless': 'x'}])
         code, out = self.run_it()
         self.assertEqual(code, 1, out)
-        said = f'  | 2 in {self.versions}/99.2.0/core/upgrades/99.2.0.json'
+        said = f'  | 2 in {self.at("99.2.0")}/core/upgrades/99.2.0.json'
         self.assertIn('Read it.', out)
         self.assertLess(out.index('A person reads them there before typing the line'), out.index(said))
         self.assertLess(out.index(said), out.index('\nApproved workspace.yaml\n'))
@@ -206,6 +210,65 @@ class Forward(Case):
 
     def test_the_undo_line_is_there_before_the_move(self):
         self.assertIn(f'{self.old}/core/scripts/upgrade.py', self.run_it()[1])
+
+
+class Named(Case):
+    def in_use(self, name):
+        self.link.unlink()
+        self.old = self.old.rename(self.versions / name)
+        self.link.symlink_to(self.old)
+
+    def clone(self, name):
+        git(self.top, 'clone', '-q', '--branch', f'v{NEW}', str(self.source), str(self.versions / name))
+        return self.versions / name
+
+    def goes_to(self, name):
+        there = {f.name for f in self.versions.iterdir()} | {name}
+        self.pin(OLD)
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f'{self.versions / name} holds version {NEW}', out)
+        self.assertEqual({f.name for f in self.versions.iterdir()}, there)
+        self.pin(NEW)
+        code, out = self.run_it()
+        self.assertEqual((code, os.readlink(self.link)), (0, str(self.versions / name)), out)
+        self.assertIn(shlex.join(['python3', '-B', f'{self.old}/core/scripts/upgrade.py', str(self.ws), '--switch', str(self.link)]), out)
+        self.assertEqual({f.name for f in self.versions.iterdir()}, there)
+
+    def test_the_new_folder_follows_the_name_of_the_one_in_use(self):
+        for name, new in ((f'trampo-framework-{OLD}', f'trampo-framework-{NEW}'), (f'v{OLD}', f'v{NEW}'), (f'my trampo {OLD}', f'my trampo {NEW}'),
+                          ('stable', f'trampo-framework-{NEW}'), ('trampo-framework-0.1.0', f'trampo-framework-{NEW}'), (f'{OLD}-mine', f'trampo-framework-{NEW}'),
+                          (f'1{OLD}', f'trampo-framework-{NEW}'), (f'9.{OLD}', f'trampo-framework-{NEW}'), (OLD, f'trampo-framework-{NEW}')):
+            with self.subTest(name):
+                self.in_use(name)
+                self.goes_to(new)
+                shutil.rmtree(self.versions / new)
+
+    def test_a_folder_named_by_the_version_alone_is_used_and_not_fetched_again(self):
+        self.in_use(f'trampo-framework-{OLD}')
+        self.clone(NEW)
+        self.goes_to(NEW)
+
+    def test_a_folder_named_by_the_version_alone_that_is_changed_is_not_used(self):
+        self.in_use(f'trampo-framework-{OLD}')
+        (self.clone(NEW) / 'core/scripts/ids.py').write_text('')
+        self.goes_to(f'trampo-framework-{NEW}')
+        self.assertEqual((self.versions / NEW / 'core/scripts/ids.py').read_text(), '')
+
+    def test_a_changed_folder_under_the_followed_name_is_refused_unless_the_other_one_is_whole(self):
+        (self.clone(self.new.name) / 'core/scripts/ids.py').write_text('')
+        self.refused(str(self.new), 'core/scripts/ids.py is changed')
+        self.clone(NEW)
+        self.goes_to(NEW)
+
+    def test_the_folder_in_use_stays_in_use_when_both_are_there(self):
+        self.pin(NEW)
+        self.link.unlink()
+        self.clone(self.new.name)
+        self.link.symlink_to(self.clone(NEW))
+        code, out = self.run_it()
+        self.assertEqual((code, os.readlink(self.link)), (0, str(self.versions / NEW)), out)
+        self.assertIn('already points', out)
 
 
 class Refused(Case):
@@ -291,7 +354,7 @@ class Refused(Case):
         release(self.source, '99.2.0')
         git(self.source, 'tag', 'v99.3.0', 'v99.2.0^{commit}')
         self.refused('99.3.0', '99.2.0')
-        self.assertFalse((self.versions / '99.3.0').exists())
+        self.assertFalse(self.at('99.3.0').exists())
 
     def test_a_fetch_that_stops_half_way_leaves_no_folder(self):
         real = upgrade.far
@@ -364,7 +427,7 @@ class Refused(Case):
             self.assertNotIn('\033', out)
             git(self.source, 'tag', '-d', 'v99.2.0')
             git(self.source, 'reset', '-q', '--hard', 'HEAD~1')
-            shutil.rmtree(self.versions / '99.2.0')
+            shutil.rmtree(self.at('99.2.0'))
 
     def test_a_signal_ends_git_and_leaves_no_folder(self):
         going, alive = self.top / 'going', self.top / 'alive'

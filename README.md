@@ -165,7 +165,7 @@ colours, the release gate and unattended delivery of Green work on trial, with a
 Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
 From 0.25.0 on, one command upgrades a folder with a link; from an older version do it by hand once ([how](docs/wiki/Adopting-it.md#upgrading-later)). Run `python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>`. It fetches the new version into a folder
-of its own, compares it with its tag and shows what to do and the one line an approver types. After that yes the same command moves the link and says
+of its own beside the one in use, named like it (`trampo-framework-<version>` when that name is the version alone), compares it with its tag and shows what to do and the one line an approver types. After that yes the same command moves the link and says
 which sessions need `/reload-plugins` ([Upgrading later](docs/wiki/Adopting-it.md#upgrading-later)). With the normal install, update the marketplace and the plugin, then start a new session, or type
 `/reload-plugins` in a running one:
 
