@@ -37,7 +37,7 @@ def release(repo, version, steps=(), **more):
         f.write_text(f.read_text().replace(was, version))
     (repo / f'core/upgrades/{version}.json').write_text(json.dumps(list(steps)))
     rows = json.loads((repo / 'core/releases.json').read_text())
-    (repo / 'core/releases.json').write_text(json.dumps([{'version': version, 'security': False, 'person': bool(steps), 'reload': False}, *rows]))
+    (repo / 'core/releases.json').write_text(json.dumps([{'version': version, 'before': was, 'security': False, 'person': bool(steps), 'reload': False}, *rows]))
     for rel, text in more.items():
         (repo / rel).write_text(text)
     git(repo, 'add', '-A')
@@ -142,7 +142,7 @@ class Forward(Case):
         self.assertIn('needs no reload', self.run_it()[1])
         release(self.source, '99.2.0')
         rows = json.loads((self.source / 'core/releases.json').read_text())
-        release(self.source, '99.3.0', **{'core/releases.json': json.dumps([{'version': '99.3.0', 'security': False, 'person': False, 'reload': True}, *rows])})
+        release(self.source, '99.3.0', **{'core/releases.json': json.dumps([{'version': '99.3.0', 'before': '99.2.0', 'security': False, 'person': False, 'reload': True}, *rows])})
         self.assertIn('  | Open sessions: a person types /reload-plugins in each, or starts a new one.\n', self.run_it()[1])
 
     def test_steps_this_version_cannot_read_are_counted_and_named_before_the_line_to_type(self):

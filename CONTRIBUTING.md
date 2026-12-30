@@ -19,7 +19,7 @@ repository.
    only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. The
    release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
    not in the seed or template.
-   The maintainer also puts an entry for the version on top of `core/releases.json`: `security` is true when the version closes a hole somebody could
+   The maintainer also puts an entry for the version on top of `core/releases.json`: `before` is the release before it, so a lost entry reads as "cannot tell"; `security` is true when the version closes a hole somebody could
    use against a team, also when its notice comes later or not at all; it says nothing about what the hole is, and in doubt it is `null`,
    which reads as "cannot tell". `person` is true when the step file holds any step, or the changelog's **Upgrade:** notes ask anybody for more than the
    version line and a reload.

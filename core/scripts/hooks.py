@@ -2983,6 +2983,18 @@ def keep_version(data):
         common.write_record(f, common.core_version())
 
 
+def reload_words(was, now):
+    try:
+        import upgrade
+        needed = upgrade.between(upgrade.own_answers(), 'reload', upgrade.numbers(was), upgrade.numbers(now))
+    except Exception:
+        needed = None
+    if needed is False:
+        return 'This change of version needs no reload; one asked for earlier still does.'
+    return ('Unless this session was restarted, its skills and its list of hooks change once a person types /reload-plugins: '
+            'if nobody has, ask for it.')
+
+
 def version_changed(data):
     f, now = version_file(data), common.core_version()
     held = common.read_record(f) if f else now
@@ -3025,8 +3037,7 @@ def version_changed(data):
     listed = f'python3 -B {shlex.quote(str(common.HERE / "upgrade.py"))} {shlex.quote(str(ws)) if ws else "<workspace>"}{run}'
     return {'say': '\n'.join([
         f'Trampo: this session ran version {was} and now runs {now}.{lost} `{listed}` lists what is left to do'
-        + (', and `run.py state` comes next' if run else '') + '. Unless this session was restarted, its skills and its list of hooks change once a '
-        'person types /reload-plugins: if nobody has, ask for it.', *said])}
+        + (', and `run.py state` comes next' if run else '') + f'. {reload_words(was, now)}', *said])}
 
 
 def team_branch_news(ws):

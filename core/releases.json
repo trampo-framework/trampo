@@ -1,13 +1,13 @@
 [
-  {"version": "0.24.0", "security": true, "person": true, "reload": true},
-  {"version": "0.23.0", "security": false, "person": true, "reload": true},
-  {"version": "0.22.2", "security": true, "person": true, "reload": true},
-  {"version": "0.22.1", "security": null, "person": false, "reload": false},
-  {"version": "0.22.0", "security": true, "person": true, "reload": true},
-  {"version": "0.21.1", "security": true, "person": false, "reload": false},
-  {"version": "0.21.0", "security": true, "person": true, "reload": true},
-  {"version": "0.20.3", "security": true, "person": true, "reload": false},
-  {"version": "0.20.2", "security": true, "person": false, "reload": false},
-  {"version": "0.20.1", "security": true, "person": false, "reload": false},
-  {"version": "0.20.0", "security": false, "person": true, "reload": false}
+  {"version": "0.24.0", "before": "0.23.0", "security": true, "person": true, "reload": true},
+  {"version": "0.23.0", "before": "0.22.2", "security": false, "person": true, "reload": true},
+  {"version": "0.22.2", "before": "0.22.1", "security": true, "person": true, "reload": true},
+  {"version": "0.22.1", "before": "0.22.0", "security": null, "person": false, "reload": false},
+  {"version": "0.22.0", "before": "0.21.1", "security": true, "person": true, "reload": true},
+  {"version": "0.21.1", "before": "0.21.0", "security": true, "person": false, "reload": false},
+  {"version": "0.21.0", "before": "0.20.3", "security": true, "person": true, "reload": true},
+  {"version": "0.20.3", "before": "0.20.2", "security": true, "person": true, "reload": false},
+  {"version": "0.20.2", "before": "0.20.1", "security": true, "person": false, "reload": false},
+  {"version": "0.20.1", "before": "0.20.0", "security": true, "person": false, "reload": false},
+  {"version": "0.20.0", "before": "0.19.1", "security": false, "person": true, "reload": false}
 ]

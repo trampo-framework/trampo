@@ -18,6 +18,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
 import prepush  # noqa: E402
+import upgrade  # noqa: E402
 
 NOW = testenv.VERSION
 HOOKS_OF_0_14_0 = ('gate', 'post-tool', 'index', 'start', 'needs-you', 'sync-gate', 'touch')
@@ -97,6 +98,24 @@ class Noticed(Case):
         self.began(NOW)
         self.assertEqual(self.hook('touch'), '')
         self.assertFalse(self.own_check())
+
+    def test_it_asks_for_a_reload_only_where_the_list_of_releases_does_not_say_no(self):
+        rows = [{'version': NOW, 'before': '0.13.1', 'security': False, 'person': False, 'reload': False}]
+        listed = self.top / 'releases.json'
+        for told, asked in ((False, False), (True, True), (None, True)):
+            listed.write_text(json.dumps([{**rows[0], 'reload': told}]))
+            with self.subTest(reload=told), mock.patch.object(upgrade, 'RELEASES', listed):
+                self.began(session=f'{self.session}{told}')
+                said = self.hook('touch', f'{self.session}{told}')
+                self.assertIn('lists what is left to do', said)
+                self.assertEqual(['/reload-plugins' in said, 'needs no reload' in said], [asked, not asked])
+
+    def test_a_list_that_cannot_be_read_asks_and_costs_nothing_else(self):
+        with mock.patch.object(upgrade, 'own_answers', side_effect=ValueError):
+            self.began()
+            said = self.hook('touch')
+        self.assertIn('/reload-plugins', said)
+        self.assertEqual(self.record.read_text(), NOW)
 
     def test_in_a_run_it_is_on_record_and_the_state_comes_next(self):
         self.began()
