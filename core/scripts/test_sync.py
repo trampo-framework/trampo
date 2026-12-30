@@ -131,6 +131,86 @@ class Plain(Case):
         self.assertEqual(self.sync()[0], 1)
 
 
+class AnOriginThatNeverAnswers(Case):
+    def setUp(self):
+        super().setUp()
+        top = Path(self.tmp.name)
+        self.pids, self.mute, there = top / 'pids', top / 'mute', top / 'ssh'
+        self.mute.mkdir()
+        there.write_text(f'#!/bin/sh\necho $$ >> "{self.pids}"\nservice=${{2%% *}}\n[ -e "{self.mute}/before $service" ] && exec sleep 600\n'
+                         f'sh -c "$2"\n[ -e "{self.mute}/after $service" ] && exec sleep 600\nexit 0\n')
+        there.chmod(0o755)
+        for patch in (unittest.mock.patch.dict(os.environ, {'GIT_SSH_COMMAND': shlex.quote(str(there)), 'GIT_SSH_VARIANT': 'simple'}),
+                      unittest.mock.patch.object(sync, 'SESSION_SECONDS', 8)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.assertEqual(self.sync()[0], 0)
+        testenv.sh(self.ws, 'git', 'remote', 'set-url', 'origin', f'ssh://origin.invalid{self.origin}')
+        self.commit(self.ws, 'mine', **{'mine.md': 'mine\n'})
+        self.mine = self.rev('HEAD')
+
+    def cut_off(self, service):
+        (self.mute / service).touch()
+        began = time.monotonic()
+        code, text = self.sync('--session')
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertEqual(code, 1, text)
+        self.assertIn('the 8 seconds', text)
+        for pid in map(int, self.pids.read_text().split()):
+            self.assertRaises(ProcessLookupError, os.kill, pid, 0)
+        return text
+
+    def left_whole(self):
+        git = self.ws / '.git'
+        self.assertEqual(sorted(f.name for f in git.glob('trampo-sync*')), ['trampo-sync-failed.txt', 'trampo-sync.guard'])
+        self.assertEqual([f for f in git.rglob('*.lock')], [])
+        self.assertEqual(len(testenv.sh(self.ws, 'git', 'worktree', 'list').splitlines()), 1)
+        self.assertEqual((self.rev('HEAD'), testenv.sh(self.ws, 'git', 'status', '--porcelain')), (self.mine, ''))
+
+    def goes_on(self, *mode):
+        for f in self.mute.iterdir():
+            f.unlink()
+        with unittest.mock.patch.object(sync, 'SESSION_SECONDS', 120):
+            code, text = self.sync(*mode)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.level())
+        self.assertEqual(testenv.sh(self.ws, 'git', 'log', '--format=%s').splitlines().count('mine'), 1)
+
+    def test_a_fetch_is_cut_off_and_a_persons_own_sync_goes_on(self):
+        self.cut_off('before git-upload-pack')
+        self.left_whole()
+        self.goes_on()
+
+    def test_a_fetch_is_cut_off_and_the_next_session_start_says_so_and_goes_on(self):
+        self.cut_off('before git-upload-pack')
+        with unittest.mock.patch.object(sync, 'SESSION_SECONDS', 120):
+            (self.mute / 'before git-upload-pack').unlink()
+            said, code = self.session()
+        self.assertIn('the last unattended sync did not finish', said)
+        self.assertEqual((code, self.level()), (0, True))
+
+    def test_a_push_is_cut_off_before_and_after_origin_took_it(self):
+        for service, *mode in (('before git-receive-pack',), ('after git-receive-pack', '--session')):
+            with self.subTest(service):
+                self.assertIn('not known whether origin has these commits', self.cut_off(service))
+                self.left_whole()
+                self.goes_on(*mode)
+            self.commit(self.ws, 'another', **{'more.md': f'{service}\n'})
+            self.mine = self.rev('HEAD')
+
+    def test_the_first_question_for_the_team_branch_is_cut_off_with_what_it_started(self):
+        shutil.rmtree(common.config_dir() / 'branches')
+        self.cut_off('before git-upload-pack')
+        self.goes_on()
+
+    def test_any_other_sync_has_no_such_limit(self):
+        for n, mode in enumerate(((), ('--no-wait',), ('--strand',))):
+            with self.subTest(mode), unittest.mock.patch.object(sync, 'SESSION_SECONDS', 0):
+                self.commit(self.ws, f'number {n}', **{'number.md': f'{n}\n'})
+                code, text = self.sync(*mode)
+                self.assertEqual((code, self.level()), (0, True), text)
+
+
 class Usage(unittest.TestCase):
     def said(self, *argv):
         out = io.StringIO()
