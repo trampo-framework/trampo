@@ -612,7 +612,7 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
         pool[unit] = stamp(now)
         spawned(ws, cfg, unit, said, now)
         # what was told of its earlier worker is over: the same of this one is news
-        untold(ws, cfg['name'], lambda k: k in {f'{about}:{unit}' for about in ('unshared', 'unreadable', 'reassigned', LEFT_RUNNING)})
+        untold(ws, cfg['name'], lambda k: k in {f'{about}:{unit}' for about in ('unshared', 'unreadable', 'reassigned', LEFT_RUNNING, 'still-running')})
     return ok, said
 
 
@@ -902,10 +902,14 @@ def let_bindings_go(ws, name, left_us, now):
         item, tree = str(b.get('item')), Path(str(b.get('worktree')))
         if item in busy or not left_us(item):
             continue
-        if at_work(ws, item):
-            once(ws, name, f'{LEFT_RUNNING}:{item}', now)
+        n, why = unshared(tree) if tree.is_dir() else 0, at_work(ws, item)
+        if why:
+            # one tick on, so that a worker that only needs a moment to end is not told of
+            if not once(ws, name, f'{LEFT_RUNNING}:{item}', now) and f'reassigned:{item}' not in load(ws, name, 'told') and listed(ws)[0] is not None:
+                tell(ws, name, [f'still-running:{item}'], f'{item}: it left this agent, and its worker still runs. Its checkout holds '
+                     f'{"commits git cannot count" if n is None else plural(n, "commit") + " not shared"}. A person ends that worker: "questions {name}" shows how.',
+                     now, every=float('inf'), research=why)
             continue
-        n = unshared(tree) if tree.is_dir() else 0
         if n is None:
             tell_unreadable(ws, name, item, tree, 'it left this agent', now)
         else:

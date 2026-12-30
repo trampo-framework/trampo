@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shlex
-import stat
 import subprocess
 from pathlib import Path
 
@@ -79,8 +78,13 @@ def git_said(folder, *args):
     try:
         r = subprocess.run([*common.GIT, '-C', str(folder), *args], capture_output=True, text=True, errors='replace', env=env,
                            timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f'it did not finish ({type(e).__name__})'
+    except subprocess.TimeoutExpired:
+        held = common.git(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1] or str(folder)
+        # None: tried again it would wait as long
+        return None, (f'git did not finish within its limit of {GIT_SECONDS} seconds. A pipe in its git folder can hold it for ever, and '
+                       f'`{shlex.join(["find", held, "-type", "p"])}` lists those')
+    except OSError as e:
+        return False, f'git did not run ({type(e).__name__})'
     return r.returncode == 0, r.stdout.strip() if r.returncode == 0 else shown(r.stderr.strip(), 400)
 
 
@@ -95,17 +99,6 @@ def clone_of(entry):
         raise NoStart(f'{len(found)} clones of the declared repository {entry} were found on this machine, and it takes one: a person clones it into a '
                         f'folder that {common.config_dir() / "areas"} lists, or declares it under repositories: by the folder of one clone', 'clone')
     return next(iter(found.values()))
-
-
-def without_pipes(clone):
-    # git waits for ever on a pipe where it looks for a ref, and each worker of the clone can write in these folders
-    shared = Path(common.git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1])
-    for top in ('worktrees', 'refs', 'logs', 'objects/info', 'objects/pack'):
-        for folder, _, names in os.walk(shared / top):
-            for f in (Path(folder) / n for n in names):
-                with contextlib.suppress(OSError):
-                    if stat.S_ISFIFO(f.lstat().st_mode):
-                        f.unlink()
 
 
 class Starts:
@@ -130,13 +123,12 @@ class Starts:
         if not self.fetched:
             with for_all('clone'):
                 clone = clone_of(chosen(self.cfg, common.listed(approval.approved_config(self.ws), 'repositories')))
-                without_pipes(clone)
             ok, out = git_said(clone, 'ls-remote', '--symref', 'origin', 'HEAD')
             head, there = (re.search(rf'(?m)^{line}\tHEAD$', out) if ok else None for line in (r'ref: refs/heads/(\S+)', r'([0-9a-f]{40,64})'))
             if head:
                 ok, out = git_said(clone, 'fetch', '-q', 'origin', f'+refs/heads/{head[1]}:refs/remotes/origin/{head[1]}')
                 # another agent's fetch can hold the ref and a worker can spoil it, and the commit is all a start needs
-                ok = ok or bool(there) and common.git(clone, 'cat-file', '-e', f'{there[1]}^{{commit}}')[0]
+                ok = ok or ok is False and bool(there) and common.git(clone, 'cat-file', '-e', f'{there[1]}^{{commit}}')[0]
             if not (head and there and ok):
                 raise NoStart(f'the main branch of {clone} could not be fetched from its origin: {out if not ok else "it names none"}. A person makes '
                               'the fetch work there', 'fetch', varies=True)
@@ -146,45 +138,57 @@ class Starts:
 
     def place(self, item):
         # one it has may hold commits nobody shared, so it is taken as it is, wherever the definition points now
+        return self.bound(item) or self.folder / item
+
+    def bound(self, item):
         here, name = os.path.realpath(self.ws), self.cfg['name']
         return next((Path(str(b['worktree'])) for b in common.bindings() if (b.get('item'), b.get('agent')) == (item, name)
-                     and os.path.realpath(str(b['workspace'])) == here and os.path.isdir(str(b.get('worktree')))), self.folder / item)
+                     and os.path.realpath(str(b['workspace'])) == here and os.path.isdir(str(b.get('worktree')))), None)
+
+    def known(self, item):
+        import agent
+        return agent.begun(self.ws, self.cfg['name'], item) or self.bound(item)
 
     def made(self, item):
         tree, name = self.place(item), self.cfg['name']
         if os.path.lexists(tree):
-            return tree
+            return tree, False
         clone, main = self.main()
         # an item id may hold a colon and a branch name may not
         branch = f'{name}/{item}'.replace(':', '-')
         kept = common.git(clone, 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}')[0]
-        import agent
-        if kept and not agent.begun(self.ws, name, item):
-            raise Refused(f'the branch {branch} is in {clone} and {name} never started {item}, so another worker may have made it. A person reads it, then '
-                          f'removes it: `{shlex.join(["git", "-C", str(clone), "branch", "-D", branch])}`')
+        if kept and not self.known(item):
+            raise Refused(f'the branch {branch} is in {clone} and {name} has no record of starting {item}, so it is left as it is. A person first looks for '
+                          f'commits that are not shared: `{shlex.join(["git", "-C", str(clone), "log", "--oneline", branch, "--not", "--remotes"])}`. Once '
+                          f'nothing there is needed: `{shlex.join(["git", "-C", str(clone), "branch", "-d", branch])}`')
         self.folder.mkdir(parents=True, exist_ok=True)
         # with main as its upstream, commits shared on a branch would count as not shared until they are merged
         ok, out = git_said(clone, 'worktree', 'add', '-q', *([] if kept else ['--no-track', '-b', branch]), str(tree), branch if kept else main)
         if not ok:
-            if not kept:
-                common.git(clone, 'update-ref', '-d', f'refs/heads/{branch}', main)
             raise NoStart(f'git could not make the worktree {tree} from {clone}: {out}. A person makes `git worktree add` work there', varies=True)
-        return tree
+        return tree, True
 
     def worktree(self, item):
         why = run.linked(self.ws / 'sessions' / item)
         if why:
             raise Refused(why)
         run.unplanted(self.ws, item)
-        tree = self.made(item)
+        tree, new = self.made(item)
         why = run.linked(tree)
         if why:
             raise Refused(why)
         area = run.work_area(self.ws, tree, item)
-        lock = Path(run.git_folders(area)[0]) / 'locked'
+        lock, at = Path(run.git_folders(area)[0]) / 'locked', shlex.quote(str(area))
         if lock.is_file() and lock.read_text(encoding='utf-8', errors='replace').strip() == 'initializing':
-            raise Refused(f'git was stopped while it made {area}, so files may be missing: a person looks into it, then types '
-                          f'`{shlex.join(["git", "-C", str(area), "worktree", "remove", "-f", "-f", str(area)])}`')
+            raise Refused(f'git was stopped while it made {area}, so files may be missing: a person looks with '
+                          f'`git -C {at} status`. Once nothing there is needed: `git -C {at} worktree unlock {at}`, then `git -C {at} worktree remove {at}`')
+        if new:
+            # before anything else can fail, since a folder with no record is refused
+            run.bind(area, self.ws, None, item, self.hosts, agent=self.cfg['name'])
+        elif not self.known(item):
+            raise Refused(f'{area} is there and {self.cfg["name"]} has no record of starting {item} in it, so it is left as it is. A person looks what it '
+                          f'holds: `git -C {at} status` and `git -C {at} log --oneline HEAD --not --remotes`. Once nothing there is needed: '
+                          f'`git -C {at} worktree remove {at}`')
         old = run.old_worker_python(self.ws, item, area)
         if old:
             raise Refused(old)
