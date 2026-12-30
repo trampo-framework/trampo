@@ -325,7 +325,7 @@ wait for an approver's typed yes. For each item of the run that is not done it s
 of its card sessions and what the change of version asks for it. `run.py state` and `run.py confirm <item>` tell what it
 needs otherwise. It also shows the versions the run ran on, with the time and the session of each change, and the commit
 that set `core_version` with its `Approved-by:` line, or that there is none. The command changes no file of the workspace. While the workspace pins an older version, its last line says which open sessions have to reload. `core/releases.json` holds that answer for
-each version, and where it can't tell, the line says to reload. An installed plugin needs the reload at each update, since its open sessions keep running the
+each version, and where it can't tell, the line says to reload. An open session's first prompt on the new version reads the same answer. An installed plugin needs the reload at each update, since its open sessions keep running the
 hooks of the version before. It exits 0 when nothing is left, 1 when something is, and 2 when it can't
 tell. Its steps start at 0.12.0; for older versions read the changelog.
 
