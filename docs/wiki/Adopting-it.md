@@ -278,22 +278,26 @@ python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link
 ```
 
 1. The first run finds the newest version (or the one you name, as `--to x.y.z`) by the tags of the product's public repository, fetches it into a folder of its own beside the version in
-   use, and compares the two. Then it shows the new version's own list of steps, with the answer on the reload, and the exact line an
+   use, and compares the two. Then it shows the new version's steps, with the answer on the reload, and the exact line an
    approver types, such as `Approved workspace.yaml`. It exits 1. The workspace and the link are as they were.
 2. The approver types that line. The session does the steps and sets `core_version`, which that yes opens.
 3. The same command again, as the first run printed it, compares once more and moves the link. It does so only when `core_version` names the version.
+4. Run `python3 -B <link>/core/scripts/upgrade.py <workspace>` once more, now from the new version: it may know steps the older one couldn't read.
 
 The yes belongs to `core_version`, as in every upgrade: the command has none of its own and can't tell whether one was typed. On `storage: files` the
 yes names a proposal, and the link moves before the other steps, since no memory is written while the two versions differ.
 
 The comparison covers the commit the tag names, each file with its content and its right to run, files that are missing or too many, and the version in the
 manifest. **It shows a complete copy, not an honest release**: releases aren't signed, so whoever can move a tag in the repository can also
-publish a version that passes. The new version's list runs before the yes, and nothing else of it does. The address comes from the plugin's own manifest, and git gets none of
+publish a version that passes. Nothing of the new version runs before the yes: the version in use reads its step files as data. The address comes from the plugin's own manifest, and git gets none of
 your settings, variables or passwords for it. A proxy set in git's settings isn't used, so behind one set `HTTPS_PROXY`, or clone by hand as below.
 
-A folder that is there already is used only when it holds exactly the release, apart from the compiled files that hooks made from its own scripts with the same Python.
-Anything else is refused and left as it is. So is a version older than the one pinned. Without a network the command says so after at most 20 seconds, or 180
-while it fetches. After any refusal it exits 2, and the workspace, the link and the version in use are as they were. With the normal install it says what to type
+A folder that is there already is used only when it holds exactly the release: every file, unchanged, and no other. Two things in it aren't looked at: its `.git`
+folder and the compiled files (`.pyc`) in `__pycache__` folders, which Python and the hooks write there while a version is in use. Python runs such a file in place of its
+script, so a changed one would go unseen. That is no new risk: whoever can write there can change the version you run today as well. A folder that can't be listed is refused.
+What is refused is left as it is. So is a version older than the one pinned. Without a network the command says so after at most 20 seconds, or 180
+while it fetches. After any refusal it exits 2, and the workspace, the link and the version in use are as they were. When it is
+killed outright (`kill -9`, a power cut), a folder named `.trampo-` and some letters stays beside the versions: nothing uses it, and a person can remove it. With the normal install it says what to type
 and does nothing.
 
 To do it by hand, clone the new version into a folder of its own, as under [Installing](#installing), and run this from there:

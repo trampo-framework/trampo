@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -105,7 +106,7 @@ class Forward(Case):
         code, out = self.run_it()
         self.assertEqual(code, 1, out)
         self.assertEqual([x for x in out.splitlines() if x.startswith('Approved')], ['Approved workspace.yaml'])
-        self.assertIn(f'  | This workspace pins {OLD}, and this Trampo is {NEW}.', out)
+        self.assertIn(f'  |   1. [{NEW}] workspace.yaml, waits', out)
         self.assertIn('  | Open sessions:', out)
         self.assertIn(f'--to {NEW} --switch', out)
         self.assertEqual((everything(self.ws), os.readlink(self.link)), (files, str(self.old)))
@@ -125,16 +126,31 @@ class Forward(Case):
         self.assertFalse((self.new / '.git/objects/info/alternates').exists())
         self.assertEqual(self.new.stat().st_mode & 0o777, self.old.stat().st_mode & 0o777)
 
-    def test_only_the_list_of_the_new_version_runs_before_the_yes(self):
-        real, ran = subprocess.run, []
+    def test_nothing_of_the_new_version_runs_before_the_yes(self):
+        ran = self.top / 'ran'
+        scripts = {f.relative_to(self.source).as_posix(): f'open({str(ran)!r}, "w").close()\n' + f.read_text()
+                   for f in (self.source / 'core/scripts').glob('*.py') if not f.read_text().startswith('#!')}
+        scripts['core/scripts/upgrade.py'] = f'open({str(ran)!r}, "w").close()\n'
+        release(self.source, '99.2.0', **scripts)
+        code, out = self.run_it()
+        self.assertEqual((code, ran.exists()), (1, False), out)
+        self.pin('99.2.0')
+        self.run_it()
+        self.assertTrue(ran.exists())
 
-        def seen(args, *rest, **kw):
-            ran.append([str(a) for a in args])
-            return real(args, *rest, **kw)
-        with mock.patch.object(subprocess, 'run', seen):
-            self.run_it()
-        mine = [args for args in ran if any(str(self.new) in a for a in args)]
-        self.assertEqual([args[-2:] for args in mine], [[str(self.new / 'core/scripts/upgrade.py'), str(self.ws)]])
+    def test_the_reload_answer_is_read_from_the_new_versions_file(self):
+        self.assertIn('needs no reload', self.run_it()[1])
+        release(self.source, '99.2.0')
+        rows = json.loads((self.source / 'core/releases.json').read_text())
+        release(self.source, '99.3.0', **{'core/releases.json': json.dumps([{'version': '99.3.0', 'security': False, 'person': False, 'reload': True}, *rows])})
+        self.assertIn('  | Open sessions: a person types /reload-plugins in each, or starts a new one.\n', self.run_it()[1])
+
+    def test_a_kind_of_step_this_version_does_not_know_is_left_to_the_new_one(self):
+        release(self.source, '99.2.0', [{'kind': 'later', 'odd': 1}, {'kind': 'person', 'when': 'always', 'say': 'Read it.'}])
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+        self.assertIn('Read it.', out)
+        self.assertIn("run the new version's own upgrade.py once more", out)
 
     def test_the_line_to_type_names_every_control_file_a_step_waits_for(self):
         release(self.source, '99.2.0', [{'kind': 'person', 'when': 'always', 'file': 'AGENTS.md', 'say': 'Read it.'},
@@ -216,25 +232,39 @@ class Refused(Case):
         (self.new / 'core/scripts/ids.py').write_text('')
         self.refused('core/scripts/ids.py is changed')
 
-    def test_a_folder_that_was_in_use_is_taken_with_the_compiled_files_of_its_own_scripts_only(self):
+    def test_compiled_files_in_their_folder_are_passed_over_and_nowhere_else(self):
         self.run_it()
-        payload = json.dumps({'cwd': str(self.ws), 'session_id': 's-1', 'tool_name': 'Bash', 'tool_input': {'command': 'true'}})
-        subprocess.run([sys.executable, '-B', str(self.new / 'core/scripts/hooks.py'), 'gate'], input=payload, capture_output=True, text=True)
-        made = sorted((self.new / 'core/scripts/__pycache__').iterdir())
-        self.assertTrue(made)
+        cache = self.new / 'core/scripts/__pycache__'
+        cache.mkdir()
+        for name in ('ids.cpython-312.pyc', 'ids.cpython-312.hooks.pyc'):
+            (cache / name).write_bytes(b'any')
         self.assertEqual(self.run_it()[0], 1)
-        one = next(f for f in made if f.name.startswith('common.'))
-        other = next(f for f in made if f.name.startswith('approval.'))
-        held = one.read_bytes()
-        for forged in (other.read_bytes(), b'', b'12345678junk'):
-            one.write_bytes(forged)
-            self.refused(one.name)
-        one.write_bytes(held)
-        one.rename(one.with_name('nothing.' + one.name.split('.', 1)[1]))
-        self.refused('nothing.')
+        for extra in (cache / 'ids.py', self.new / 'core/scripts/ids.pyc', self.new / 'core/.git'):
+            extra.write_bytes(b'')
+            self.refused(extra.relative_to(self.new).as_posix())
+            extra.unlink()
+        (cache / 'away.pyc').symlink_to(self.old / 'core/scripts/ids.py')
+        self.refused('away.pyc')
+
+    @unittest.skipUnless(os.geteuid(), 'nothing is closed to root')
+    def test_a_folder_that_cannot_be_listed_is_refused(self):
+        self.run_it()
+        for mode in (0o311, 0o600):
+            hidden = self.new / 'core/scripts/shlex'
+            hidden.mkdir()
+            (hidden / '__init__.py').write_text('')
+            hidden.chmod(mode)
+            try:
+                code, out = self.run_it()
+                self.assertEqual(code, 2, out)
+                self.assertIn('Permission denied', out)
+            finally:
+                hidden.chmod(0o755)
+                shutil.rmtree(hidden)
 
     def test_a_folder_that_is_something_else_is_left_as_it_is(self):
-        for make in (lambda: self.new.mkdir(), lambda: self.new.write_text('mine'), lambda: self.new.symlink_to(self.old)):
+        git(self.top, 'clone', '-q', '--branch', f'v{NEW}', str(self.source), str(self.top / 'same'))
+        for make in (lambda: self.new.mkdir(), lambda: self.new.write_text('mine'), lambda: self.new.symlink_to(self.top / 'same')):
             make()
             self.refused(str(self.new))
             self.new.rmdir() if self.new.is_dir() and not self.new.is_symlink() else self.new.unlink()
@@ -267,7 +297,7 @@ class Refused(Case):
         testenv.program(self.top / 'bin/git', f'case "$*" in *ls-remote*) (sleep 4; touch "{alive}") & sleep 30;; esac\nexec {shutil.which("git")} "$@"')
         with mock.patch.dict(os.environ, PATH=f"{self.top / 'bin'}{os.pathsep}{os.environ['PATH']}"), mock.patch.object(upgrade, 'ASK_SECONDS', 1):
             begun = time.monotonic()
-            self.refused('no answer in 1 second')
+            self.refused('no answer in 1 s')
         self.assertLess(time.monotonic() - begun, 4)
         time.sleep(4.5)
         self.assertFalse(alive.exists())
@@ -305,13 +335,37 @@ class Refused(Case):
         release(self.source, '99.2.0')
         self.refused('core/away')
 
-    def test_a_new_version_that_cannot_list_its_steps(self):
-        release(self.source, '99.2.0', **{'core/scripts/ids.py': '', 'core/scripts/upgrade.py': 'import sys\nprint("\\033[2Jbroken")\nsys.exit(2)\n'})
-        code, out = self.run_it()
-        self.assertEqual((code, os.readlink(self.link)), (2, str(self.old)))
-        self.assertIn('broken', out)
-        self.assertNotIn('\033', out)
-        self.assertNotIn('Approved', out)
+    def test_a_new_version_that_crashes_or_hangs_at_the_move_exits_2(self):
+        for text, said in (('raise RuntimeError("\\033[2Jbroken")\n', 'broken'), ('import time\ntime.sleep(60)\n', str(self.old))):
+            release(self.source, '99.2.0', **{'core/scripts/upgrade.py': text})
+            self.pin('99.2.0')
+            with mock.patch.object(upgrade, 'FETCH_SECONDS', 5):
+                code, out = self.run_it()
+            self.assertEqual((code, os.readlink(self.link)), (2, str(self.old)), out)
+            self.assertIn(said, out)
+            self.assertNotIn('\033', out)
+            git(self.source, 'tag', '-d', 'v99.2.0')
+            git(self.source, 'reset', '-q', '--hard', 'HEAD~1')
+            shutil.rmtree(self.versions / '99.2.0')
+
+    def test_a_signal_ends_git_and_leaves_no_folder(self):
+        going, alive = self.top / 'going', self.top / 'alive'
+        testenv.program(self.top / 'bin/git', f'case "$*" in *" fetch "*) touch "{going}"; (sleep 3; touch "{alive}") & sleep 20;; esac\nexec {shutil.which("git")} "$@"')
+        code = (f'import sys; sys.path.insert(0, {str(HERE)!r}); import upgrade; upgrade.source = lambda: {str(self.source)!r}; upgrade.PROTOCOL = "file"; '
+                f'sys.exit(upgrade.main([{str(self.ws)!r}, "--to", "newest", "--switch", {str(self.link)!r}]))')
+        for sign in (signal.SIGTERM, signal.SIGHUP):
+            going.unlink(missing_ok=True)
+            p = subprocess.Popen([sys.executable, '-B', '-c', code], env={**os.environ, 'PATH': f"{self.top / 'bin'}{os.pathsep}{os.environ['PATH']}"},
+                                 stdout=subprocess.PIPE, text=True)
+            while not going.exists():
+                self.assertIsNone(p.poll())
+                time.sleep(.05)
+            p.send_signal(sign)
+            out = p.communicate(timeout=15)[0]
+            self.assertEqual((p.returncode, os.listdir(self.versions)), (2, [OLD]), out)
+            self.assertIn('Nothing was changed: the command was stopped', out)
+        time.sleep(3.5)
+        self.assertFalse(alive.exists())
 
 
 class Outside(Case):
@@ -327,16 +381,11 @@ class Outside(Case):
         self.assertIn('text from outside', out)
 
     def test_step_files_of_another_shape_are_refused(self):
-        for steps in ([{'kind': 'person', 'file': 'AGENTS.md'}], [1], [{'kind': 'person', 'file': 7, 'when': 'always', 'say': 'x'}]):
-            with self.subTest(steps):
-                git(self.source, 'checkout', '-q', 'main')
-                release(self.source, '99.2.0', steps)
-                code, out = self.run_it()
-                self.assertEqual((code, os.readlink(self.link)), (2, str(self.old)), out)
-                self.assertNotIn('\nApproved', out)
-                git(self.source, 'tag', '-d', 'v99.2.0')
-                git(self.source, 'reset', '-q', '--hard', 'HEAD~1')
-                shutil.rmtree(self.versions / '99.2.0', ignore_errors=True)
+        self.run_it()
+        for steps in ('[{"kind": "person", "file": "AGENTS.md"}]', '[1]', '[{"kind": "person", "file": 7, "when": "always", "say": "x"}]', '{', '[' * 100000):
+            with self.subTest(steps[:40]), mock.patch.object(upgrade, 'bring', return_value=((99, 1, 0), self.new)):
+                (self.new / f'core/upgrades/{NEW}.json').write_text(steps)
+                self.refused()
 
     def test_a_step_that_names_a_file_out_of_the_workspace_gets_no_yes(self):
         release(self.source, '99.2.0', [{'kind': 'person', 'when': 'always', 'file': 'slots/../../away', 'say': 'x'}])
@@ -347,16 +396,26 @@ class Outside(Case):
         other = self.top / 'other'
         shutil.copytree(self.source, other)
         release(other, '99.8.0')
-        settings = self.top / 'settings'
-        settings.write_text(f'[url "{other}"]\n\tinsteadOf = {self.source}\n')
+        settings = f'[url "{other}"]\n\tinsteadOf = {self.source}\n'
+        (self.top / 'git').mkdir()
+        for name in ('.gitconfig', 'git/config'):
+            (self.top / name).write_text(settings)
         git(self.top, 'init', '-q', str(self.top))
         git(self.top, 'config', f'url.{other}.insteadOf', str(self.source))
-        lead = {'GIT_CONFIG_GLOBAL': str(settings), 'GIT_CONFIG_SYSTEM': str(settings), 'GIT_CONFIG_COUNT': '1',
-                'GIT_CONFIG_KEY_0': f'url.{other}.insteadOf', 'GIT_CONFIG_VALUE_0': str(self.source), 'GIT_DIR': str(other / '.git'), 'HOME': str(self.top)}
-        shutil.copy(settings, self.top / '.gitconfig')
-        with mock.patch.dict(os.environ, lead):
-            self.assertEqual(self.run_it()[0], 1)
-        self.assertEqual(sorted(f.name for f in self.versions.iterdir()), sorted([OLD, NEW]))
+        empty = {'GIT_CONFIG_GLOBAL': '', 'GIT_CONFIG_COUNT': '0'}
+        for lead in ({'GIT_CONFIG_GLOBAL': str(self.top / '.gitconfig')}, {'HOME': str(self.top)}, {'XDG_CONFIG_HOME': str(self.top)}, {'GIT_DIR': str(other / '.git')},
+                     {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': f'url.{other}.insteadOf', 'GIT_CONFIG_VALUE_0': str(self.source)}):
+            with self.subTest(lead), mock.patch.dict(os.environ, {**empty, **lead}):
+                if 'GIT_CONFIG_GLOBAL' not in lead:
+                    os.environ.pop('GIT_CONFIG_GLOBAL')
+                new = self.top / 'asked'
+                upgrade.far(self.top, 20, 'init', '-q', '--template=', 'asked')
+                self.assertEqual(max(upgrade.tagged(new, str(self.source))), (99, 1, 0))
+                shutil.rmtree(new)
+
+    def test_the_new_folder_holds_no_program_of_a_template(self):
+        self.run_it()
+        self.assertFalse((self.new / '.git/hooks').exists())
 
     def test_git_asks_nobody_for_a_password(self):
         said = self.top / 'env'
@@ -364,7 +423,8 @@ class Outside(Case):
         with mock.patch.dict(os.environ, PATH=f"{self.top / 'bin'}{os.pathsep}{os.environ['PATH']}", GIT_ASKPASS='/bin/ask', SSH_ASKPASS='/bin/ask'):
             self.refused()
         env = dict(line.split('=', 1) for line in said.read_text().splitlines() if '=' in line)
-        self.assertEqual((env['GIT_TERMINAL_PROMPT'], env['GIT_ASKPASS']), ('0', ''))
+        self.assertEqual({k: env.get(k) for k in ('GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL')},
+                         {'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_ALLOW_PROTOCOL': 'file'})
 
 
 class Address(unittest.TestCase):
@@ -374,19 +434,12 @@ class Address(unittest.TestCase):
         with mock.patch.dict(os.environ, {k: 'file' for k in ('PROTOCOL', 'TRAMPO_SOURCE', 'GIT_ALLOW_PROTOCOL')}):
             self.assertEqual((upgrade.source(), upgrade.PROTOCOL), (json.loads((ROOT / MANIFEST).read_text())['repository'], 'https'))
 
-    def test_an_address_that_is_no_https_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / '.claude-plugin').mkdir()
-            for address in ('file:///x', 'ext::sh -c x', '--upload-pack=x', None):
-                (Path(tmp) / MANIFEST).write_text(json.dumps({'repository': address}))
-                with mock.patch.object(upgrade, 'ROOT', Path(tmp)), self.assertRaises(upgrade.CannotTell):
-                    upgrade.source()
-
     def test_a_folder_on_this_machine_is_refused_without_the_tests_own_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             testenv.sh(tmp, 'git', 'init', '-q')
-            with self.assertRaises(upgrade.CannotTell):
-                upgrade.far(Path(tmp), 20, 'ls-remote', tmp)
+            for address in (tmp, f'file://{tmp}', 'ext::sh -c x', 'http://127.0.0.1:9/x'):
+                with self.assertRaisesRegex(upgrade.CannotTell, 'not allowed'):
+                    upgrade.far(Path(tmp), 20, 'ls-remote', address)
 
 
 class Installed(Case):

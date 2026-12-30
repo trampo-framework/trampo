@@ -164,7 +164,7 @@ Status: 0.23.0. The core, the person-run modes, epic runs, unattended agents, re
 colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
 Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
-To upgrade a folder with a link, run `core/scripts/upgrade.py <workspace> --to newest --switch <link>`. It fetches the new version into a folder
+To upgrade a folder with a link, run `python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>`. It fetches the new version into a folder
 of its own, compares it with its tag and shows what to do and the one line an approver types. After that yes the same command moves the link and says
 which sessions need `/reload-plugins` ([Upgrading later](docs/wiki/Adopting-it.md#upgrading-later)). With the normal install, update the marketplace and the plugin, then start a new session, or type
 `/reload-plugins` in a running one:
