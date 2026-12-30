@@ -29,6 +29,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 
+- A worker's shell command is no longer refused whole because it changes folder and then writes its own record by a path from the workspace's top, such as
+  `cd <workspace>; cat > sessions/<item>/report.md`. The runtime also tried that path from the record folder and matched the rule against a second `sessions`
+  folder there. The rule is gone: the sandbox and the gate refuse that folder already, and only that file. **Upgrade:** a line that was dispatched before
+  the upgrade and not started yet is refused: dispatch the item again. A worker that already runs keeps the old rule.
 - With `window_yes: on`, an answer typed in another window within a few milliseconds of the question is no longer passed over. Linux can stamp a file slightly
   before the clock, and that window then wasn't read. **Upgrade:** nothing.
 - The first prompt after a change of version asks for `/reload-plugins` only when a skill, an agent or the list of hooks changed, or when `core/releases.json`
