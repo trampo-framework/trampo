@@ -170,7 +170,9 @@ Three things open a gate, and the assistant can write none of them.
    doubts it ("Yes, I saw that X is wrong", "Yes, undo X"); a yes that skips or cancels the subject and goes on with another
    ("Yes, skip X and send Y"); a taking back in one word ("Approved X. Cancel."); a delay in other words ("Yes, X tomorrow");
    a refusal spelled with look-alike letters of another alphabet; and a name that starts with another subject's name and a
-   dot ("Approved v1.2" also names `v1`). To refuse, type "No" or "Do not approve X". The time to read one message is bounded
+   dot ("Approved v1.2" also names `v1`). A yes that names a file whose name holds the id of the open session's subject also counts as naming that
+   subject: while the session is on `refund-letter`, "Approved agents/refund-letter.yaml" opens a gated command for it too. A merge is not opened that way, since its
+   yes must say merge, the review and its commit. To refuse, type "No" or "Do not approve X". The time to read one message is bounded
    by its length, but the total over many very long messages in one session is not, and a gate that runs out of time refuses
    the call.
    A subject's own whole name that holds one of these words is not read for them, so a yes to
@@ -374,6 +376,12 @@ none (a missing comma, a typing mistake, words) protects nothing, so the entry o
 one match in any of them is enough, since one line names the paths of all: a folder that only one repository has is no mistake. So
 the match does not show that each repository's paths are named.
 
+**Before an item starts** (new) in a run with such an entry in force and merges left, `run.py dispatch` asks the slot once for `code-host steps`, the list of
+its verbs, for at most 10 seconds. It refuses when the list lacks `merge` or `status`, and names the step. With no list (the verb is optional), a failed or slow
+call or one that can't be read, nothing is held. `run.py state` says the same, except to a worker, an agent or a clone that acts as one: which step is missing, or that it
+is "not known whether slots/code-host can merge" while the ledgers here hold no merge that went through under a grant. `merge` is never called to find out:
+asking can merge. So a listed step is not proof that it works, and a try the slot answers with `3` has used one.
+
 **For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
 every part is judged against the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
 
@@ -415,6 +423,10 @@ commit like that, the head included, `confirm` only says that it could not compa
 instructions, hooks and build definitions. A top-level `hooks` folder, a repository inside the repository and a path under `Data-paths:`
 need one too. A build definition or instruction file with another name is not known: the approver adds it to `Data-paths:`.
 
+**A blocker on the merge** (new) closes `run.py merge` for each item it names, whatever opens it, a grant or a typed yes: an open row written with
+`"holds": "merge"` (`write.md`). It is looked at first, for each item of this run behind the request, and under a grant again right before the merge, for the items of every run
+behind it. On a typed yes, a blocker in another run's register is not read.
+
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
 killed, or a merge the code host refuses, has used one. When the call fails, the code host may have merged all the same: the text says so, and `run.py state` records it. A second line marks a merge that went through. The count is by the entry's
@@ -438,6 +450,15 @@ merges, and the address of origin is the one in the clone's own settings. When m
   A record an older version wrote for the whole folder (`slots/`) covers at the push check what it covered then, one commit. A path in
   the yes that leads elsewhere (`code/app/AGENTS.md`, `~/.claude/settings.json`) names another file and opens nothing
   here; the file's path from the top of the workspace, or in full, does. After such a yes the refusal names the line to ask for.
+  **The line to type (new).** An ask gives the exact line, `Approved slots/ask and grants.md` for two files. The refusal of one file shows the
+  line for that file, and says that an ask for more gets one line naming each. The refusal of a command that changes several shows the line for
+  all of them, though each still changes in a command of its own; it shows none when a script on the command may only read one of them. `run.py write`
+  prints the line for the control files a `block` record lists under `files`, always one line for all of that batch. The line is
+  read as the gate reads a typed yes, once for each file, before it is printed. It names 10 files and holds 2,000 characters at most. `run.py write` refuses the batch,
+  before a record is written, when its files get no such line: more than 10, a name that is no control file, one that no yes can name or the disk can't look up, a link
+  (it names the file the link leads to, which is the one the file tool asks for; a command that changes the link itself gets its line from its own refusal), and a file name that holds a refusal word, such as `agents/no-reply.yaml`, beside others,
+  since it refuses them: that file is asked for alone. Where the files of a refused command get no one line, the refusal says to ask for them one at a time; for a
+  command over 10,000 characters it says nothing about a line. "Yes for both" names no file and opens nothing. A reply through the ask-a-person slot is a yes to one subject, so there each file is an ask of its own.
   A shell write to a person's own `~/.claude/settings.json` waits for the short name too, `.claude/settings.json`. The workspace folder's name alone in front
   (`team/AGENTS.md`) does not, since a code repository may have the same name. Its
   commit carries `Approved-by: <approver> <reference>`, where the reference is the id `event.py approvals` shows. A

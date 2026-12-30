@@ -45,6 +45,7 @@ OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and
             ('findings', 'at'): 'the review of a change to a dependency manifest is not a pass, as its findings at head '
                                 'cannot be set against its base',
             ('code-host', 'merge'): 'a person merges on the code host, and the run records it',
+            ('code-host', 'steps'): 'a run with a grant for merging is not told before its start whether the slot can merge',
             ('code-host', 'diff'): "the review agent says on every change that its security pass is not a pass, as the "
                                    "worker's own diff decides nothing"}
 DEPLOY = ('deploy', 'at', 'build', 'last_good')

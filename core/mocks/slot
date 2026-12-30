@@ -339,6 +339,9 @@ def code_host(verb, args):
             ref, finding = need(args, 2, 'code-host resolve <review> <finding>')
             for f in review(ref)['findings']:
                 f['state'] = 'resolved' if f['id'] == finding else f['state']
+        elif verb == 'steps':
+            optional = [v for v, on in (('deploys', db['rule'].get('deploys')), ('diff', db['rule'].get('diff', True))) if on]
+            out(*[{'verb': v} for v in ('list', 'status', 'findings', 'open-review', 'describe', 'comment', 'resolve', 'merge', 'steps', *optional)])
         elif verb == 'deploys' and db['rule'].get('deploys'):
             item = need(args, 1, 'code-host deploys <item>')[0]
             out(*[{f: d[f] for f in ('deploy', 'at', 'build', 'last_good', 'commits') if f in d} for d in db.get('deploys', []) if item in d['items']])

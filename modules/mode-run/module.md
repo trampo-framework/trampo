@@ -1,6 +1,6 @@
 ---
 name: mode-run
-version: 0.22.2
+version: 0.23.0
 depends:
   - core
   - planning
@@ -13,6 +13,8 @@ slots:
   tracker: read move
   ask: ask notify
   code-host: status
+optional_slots:
+  code-host: steps
 ---
 
 # mode-run

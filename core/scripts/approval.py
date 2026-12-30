@@ -13,6 +13,8 @@ the subject and the sentences beside it, and the latest message with a verdict d
   approval.py check SUBJECT TEXT   how the gate reads TEXT as a typed answer about SUBJECT: yes, no or none, and the
                                    shortest yes. Run it on any approval line before asking a person to type it.
 """
+import contextlib
+import errno
 import functools
 import hashlib
 import json
@@ -1026,9 +1028,71 @@ def unapproved_control_writes(ws, events):
 ANOTHER_FILE = "names {0} by a path that is not this workspace's own {0}, so it opens nothing"
 
 
-def shortest_yes(key):
+def shortest_yes(*keys):
     # shown on a line of its own: an explanation beside it that holds a refusal or condition word reads as a no
-    return f'Approved {key}'
+    return f"Approved {' and '.join(filter(None, (', '.join(keys[:-1]), keys[-1])))}"
+
+
+# more names than this are not read before they are agreed to, and each is checked against the whole line
+MOST_IN_A_LINE, LONGEST_LINE = 10, 2000
+
+LINK_ITSELF = '. For a command that changes the link itself, take the line from the refusal of that command'
+
+
+def one_line(ws, labels):
+    labels = list(dict.fromkeys(labels))
+    if not 0 < len(labels) <= MOST_IN_A_LINE or len(shortest_yes(*labels)) > LONGEST_LINE or storage_of(ws) == 'files' \
+            or any(skill_problem(k) or folder_problem(ws, k) for k in labels):
+        return None
+    line = shortest_yes(*labels)
+    return line if all(read_yes(ws, line, k) == 'yes' for k in labels) else None
+
+
+def label_asked(ws, name):
+    import hooks
+    path = os.path.normpath(own_paths_short(ws, name))
+    path = f'.claude/{path}' if path.startswith('skills/') else next((f for f in CONTROL_FILES if control_label(f).casefold() == path.casefold()), path)
+    if any(len(os.fsencode(part)) > 255 for part in path.split('/')):
+        raise OSError(errno.ENAMETOOLONG, 'File name too long')
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        os.lstat(Path(ws) / path)
+    # as the gate resolves a write, so that the line names the file the gate asks for
+    real = hooks.within(Path(ws) / path, ws)
+    label, asked = control_label(path), real and control_label(real.as_posix())
+    if label and real is None:
+        return label, f'{name} leads out of the workspace, to {os.path.realpath(Path(ws) / path)}, so it gets no line here{LINK_ITSELF}'
+    if asked != label:
+        return label, f'{name} is a link to {real}' + (f': name {asked}' if asked else ', which is no control file: leave it out of "files"') + LINK_ITSELF
+    if path in CONTROL_DIRS or label and folder_of(label) and name.endswith('/'):
+        label = f'{label or path}/'
+    if not label:
+        return label, f'{shown(name, 80)} is no control file of this workspace, so no yes to it is needed: leave it out of "files", or write its path from the top of the workspace'
+    return label, skill_problem(label) or storage_of(ws) != 'files' and folder_problem(ws, label)
+
+
+def ask_line(ws, files):
+    # what to print for the ask, or why these files get no line
+    labels = []
+    for name in dict.fromkeys(map(str, files)):
+        try:
+            label, why = label_asked(ws, name)
+        except (OSError, ValueError) as e:
+            why = f'{shown(name, 80)} cannot be looked up on this disk ({getattr(e, "strerror", None) or type(e).__name__})'
+        if why:
+            return None, shown(why, 600)
+        labels += [label] * (label not in labels)
+        if len(labels) > MOST_IN_A_LINE:
+            return None, '"files" lists more files than one line names: name at most ten, and ask for the rest once these are changed'
+    if not labels:
+        return None, None
+    if storage_of(ws) == 'files':
+        return (f'On a shared folder {shown(", ".join(labels), 300)} changes only through `event.py journal --approval proposals/<file>.md`: ask for '
+                'a yes that names that proposal'), None
+    line = one_line(ws, labels)
+    if line:
+        return f'End the ask with this line for the approver to type, alone, with no ! in front and no quotes:\n{line}', None
+    alone = ' and '.join(k for k in labels if not (one_line(ws, ['workspace.yaml', k]) and one_line(ws, [k, 'workspace.yaml'])))
+    return None, f'these files do not share a line: ask for {alone} alone, since such a name reads as a refusal of the others' if alone else 'these names are too long for one line: name fewer files'
 
 
 TRY_IT = 'Once it is typed, try the action: its approve line is written at that first try, not before.'

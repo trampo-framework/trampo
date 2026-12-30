@@ -526,6 +526,23 @@ class Contract4(ContractWorld):
         notes = []
         self.assertEqual(slot_contract.check(self.ws, ['code-host'], notes=notes), [])
         self.assertEqual(notes, [])
+
+    def test_the_list_of_steps_is_optional_and_what_it_prints_is_checked(self):
+        verbs = lambda: {r['verb'] for r in self.call(self.ws, 'code-host', 'steps')}
+        self.assertEqual(verbs(), {'list', 'status', 'findings', 'open-review', 'describe', 'comment', 'resolve', 'merge', 'steps', 'diff'})
+        self.call(self.ws, 'code-host', 'sim-rule', 'deploys', 'on')
+        self.call(self.ws, 'code-host', 'sim-rule', 'diff', 'off')
+        self.assertEqual({'deploys', 'diff'} & verbs(), {'deploys'})
+        for said, problem in (('exit 3', None), ('echo \'{"verb": "list"}\'; echo \'{"verb": "status"}\'', None), ('echo \'{"step": "list"}\'', 'lacks verb'),
+                              ('echo \'{"verb": "status"}\'', 'leaves out list'), ('echo \'{"verb": "a b"}\'', 'is no verb')):
+            with self.subTest(said):
+                (self.ws / 'slots/code-host').write_text(f'#!/bin/sh\ncase "$1" in list) ;; steps) {said};; *) exit 3;; esac\n')
+                notes = []
+                problems = slot_contract.check(self.ws, ['code-host'], notes=notes)
+                self.assertEqual(any(problem in p for p in problems) if problem else problems, True if problem else [], problems)
+                self.assertEqual(any('code-host steps' in n for n in notes), said == 'exit 3')
+
+    def test_a_deploy_row_the_monitor_cannot_use_is_a_problem(self):
         row = '\'{"deploy": "D1", "at": "yesterday", "build": "b7", "last_good": "b6"}\''
         (self.ws / 'slots/code-host').write_text(f'#!/bin/sh\ncase "$1" in list) ;; deploys) echo {row};; *) exit 3;; esac\n')
         self.assertIn('code-host: deploys prints a row the release monitor cannot use: at is not a past time',

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import contextlib
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -20,7 +21,7 @@ SUBMODULE = '160000'
 PREFORMATTED = re.compile(r'(?is)<pre\b.*?(?:</pre\s*>|\Z)')
 # any other name with a dot in front may hold a tool's instructions or a build's definition
 PLAIN_DOTFILES = {'.gitignore', '.gitkeep', '.editorconfig'}
-LOCK_SECONDS, FETCH_SECONDS, NAMED = 10, 60, 5
+LOCK_SECONDS, FETCH_SECONDS, NAMED, STEPS_SECONDS = 10, 60, 5, 10
 
 
 class Unknown(Exception):
@@ -265,6 +266,40 @@ def stands(ws, review):
     return row, lacks
 
 
+def open_grant(run):
+    # what cannot be read opens no merge, so it is no reason to ask for one
+    with contextlib.suppress(Unknown, OSError, ValueError):
+        if not unshared(run.ws):
+            return next((g for g in of_run(run) if not g['problems'] and not ended(g) and used(run.ws, g) < g['most']), None)
+
+
+def steps(ws):
+    if common.path_problem(ws, 'slots/code-host'):
+        return None
+    try:
+        r = subprocess.run([str(ws / 'slots/code-host'), 'steps'], cwd=ws, capture_output=True, timeout=STEPS_SECONDS, stdin=subprocess.DEVNULL)
+        verbs = [json.loads(line)['verb'] for line in r.stdout.splitlines() if line.strip()]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+    return verbs if verbs and r.returncode == 0 and all(isinstance(v, str) for v in verbs) else None
+
+
+def merge_step(run):
+    # `merge` itself is never called to find out: asking can merge
+    g = open_grant(run)
+    if not g:
+        return None, True
+    has = steps(run.ws)
+    lacks = [f'`{v}`' for v in ('merge', 'status') if has and v not in has]
+    return (f"no merge under the grant \"{shown(g['title'], 100)}\" can go through: slots/code-host has no {' and '.join(lacks)} step. A person adds it, as "
+            f'core/protocols/slots.md says, or takes the entry out of {approval.GRANTS} and merges on the code host, where `run.py state` then records it'
+            if lacks else None), has is not None
+
+
+def merged_before(ws):
+    return any(e.get('ev') == 'spend' and e.get('grant_id') and e.get('use') and e.get('outcome') == 'merged' for e in common.load_events(ws)[0])
+
+
 def folded(path):
     # a disk or a tool can take two spellings of one name for the same file
     text = unicodedata.normalize('NFKC', path)
@@ -491,6 +526,9 @@ class Use:
             r = runs.Run(ws, r.name)
             if r.phases().get(i) != 'Ready for release' or runs.outdated(r, i):
                 return f'{i} is no longer at Ready for release with {self.review} and a proof of its newest commit'
+            held = r.merge_waits(i)
+            if held:
+                return f"the merge of {i} waits for {'; '.join(held)}"
         row, lacks = stands(ws, self.review)
         if not lacks and (row['head'], row['base']) != (self.head, self.row['base']):
             lacks = [f"{self.review} moved while its proof was read: it is at {row['head'][:12]} against {row['base'][:12]} now"]

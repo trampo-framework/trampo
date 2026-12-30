@@ -24,7 +24,7 @@ flowchart LR
 | --- | --- | --- |
 | `tracker` | where the team's work items live | `list`, `read`, `search`, `claim`, `assign`, `move`, `comment`, `create`, `attachments`, `fetch`, `attach` |
 | `ask` | how a person who is not at the keyboard is asked, answers, and is told things | `ask`, `poll`, `withdraw`, `notify` |
-| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys`, `diff` and `merge` |
+| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys`, `diff`, `merge` and `steps` (the list of its verbs) |
 | `monitoring` | where alarms, logs and metrics are read. Read-only | `alarms`, `alarm`, `checks`, `query` |
 | `evidence` | where a file derived from production is kept, by key, version and sha256 | `put`, `get` |
 | `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |

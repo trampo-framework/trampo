@@ -235,6 +235,29 @@ class IdleItems(Case):
         self.checked('W-1')
 
 
+class TheLineForAnAsk(Case):
+    def block(self, *files, **more):
+        return {'op': 'block', 'missing': 'a new verb', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the change is on main', 'ask': 'access', **({'files': list(files)} if files else {}), **more}
+
+    def test_the_files_of_a_batch_get_one_line_for_all_of_them(self):
+        said = self.write(self.block('slots/code-host'), self.block('memory/shared/grants.md', 'slots/code-host'))
+        self.assertIn('wrote 2 records', said)
+        self.assertEqual(said.rstrip().splitlines()[-1], 'Approved slots/code-host and grants.md')
+        self.assertNotIn('slots/code-host', (self.ws / 'sessions/export/blockers.md').read_text())
+
+    def test_a_block_that_lists_no_file_or_asks_nobody_gives_no_line(self):
+        for record in (self.block(missing='a verb in slots/code-host'), self.block('slots/ask', ask=None, no_ask='asked already')):
+            self.assertEqual(self.write(record).strip(), 'wrote 1 records to sessions/export/')
+
+    def test_files_that_get_no_one_line_refuse_the_batch_before_a_record_is_written(self):
+        for files, why in ((['notes/a.md'], 'is no control file of this workspace'), (['slots/' + 'a' * 300], 'cannot be looked up on this disk'), ([f'slots/s{n}' for n in range(10)], 'name at most ten'),
+                           (['agents/no-reply.yaml'], 'ask for agents/no-reply.yaml alone'), ('slots/ask', '"files" is a list')):
+            said = self.write(self.block('slots/ask'), self.block(files=files), status=1)
+            self.assertIn(why, said)
+            self.assertNotIn('Approved', said)
+            self.assertFalse((self.ws / 'sessions/export/blockers.md').exists())
+
+
 class RunMessages(Case):
     def setUp(self):
         super().setUp()
@@ -1516,6 +1539,103 @@ class Dispatch(DispatchWorld):
         self.write({'op': 'block', 'missing': 'the export spec', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the spec is on the item',
                     'ask': 'scope'})
         self.assertIn('blocker 1', self.go(status=1))
+
+    SIGNED = {'op': 'block', 'missing': 'the sign-off', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'it is signed', 'ask': 'direction'}
+
+    def test_a_blocker_that_holds_only_the_merge_lets_the_item_be_built_and_state_says_what_its_merge_waits_for(self):
+        self.ready()
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        said = self.cmd('state')
+        self.assertIn('W-1: Open (can be dispatched now)', said)
+        self.assertIn('  W-1: its merge waits for blocker 1: the sign-off (owner Robin Vale; resumes when it is signed)', said)
+        self.assertNotIn('W-3: its merge', said)
+        self.assertIn('its merge waits for blocker 1', self.cmd('state', 'W-1'))
+        self.assertIn('W-1', list(run.idle(run.Run(self.ws, 'export'))))
+        self.assertIn('--bg', self.go())
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared', 'note': 'signed'})
+        self.assertNotIn('its merge waits', self.cmd('state'))
+
+    def test_the_same_blocker_without_the_mark_still_holds_the_dispatch(self):
+        self.ready()
+        self.write(self.SIGNED)
+        self.assertIn('W-1: Open (blocker 1: the sign-off)', self.cmd('state'))
+        self.assertNotIn('its merge waits', self.cmd('state'))
+        self.assertIn('blocker 1: the sign-off', self.go(status=1))
+
+    def test_an_item_with_both_kinds_of_blocker_does_not_start(self):
+        self.ready()
+        self.write({**self.SIGNED, 'holds': 'merge'}, {**self.SIGNED, 'missing': 'the spec'})
+        said = self.go(status=1)
+        self.assertIn('blocker 2: the spec', said)
+        self.assertNotIn('blocker 1', said)
+
+    def test_what_a_blocker_holds_is_refused_when_it_is_no_known_value(self):
+        register = self.ws / 'sessions/export/blockers.md'
+        before = register.read_text()
+        for value in ('Merge', 'merge ', 'dispatch', 'merge,dispatch', '', True, ['merge'], {'merge': 1}):
+            with self.subTest(value):
+                self.assertIn('holds is "merge", or left out', self.write({**self.SIGNED, 'holds': value}, status=1))
+                self.assertEqual(register.read_text(), before)
+        self.write({**self.SIGNED, 'holds': None})
+        self.assertNotIn('holds=', register.read_text())
+
+    def test_a_mark_nobody_can_read_holds_the_dispatch_and_the_merge(self):
+        day = '2026-01-05'
+        row = lambda status: {'id': '1', 'items': 'W-1', 'status': status}
+        for status in (f'open {day} holds=merg', f'open {day} holds=merge,dispatch', f'open {day} holds=merge holds=dispatch', 'open holds=merge',
+                       f'open {day} ask=scope holds = merge', f'open {day} holds=', f'open {day} holds=Merge no_ask: they know',
+                       f'open {day} Holds=merge', f'open {day} HOLDS=MERGE', f'open {day} holds: merge', f'open {day} hold=merge', f'open {day} holds merge',
+                       f'open {day} holds=merge ask=scope', f'open {day} ask=scope, holds=merge', f'open {day} holds'):
+            with self.subTest(status):
+                self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (True, True))
+        for status in (f'open {day}', f'open {day} ask=scope', f'open {day}: holds=merge', f'open {day} no_ask: said holds=merge', 'open',
+                       f'open {day}: hold=merge', f'open {day} on the threshold'):
+            with self.subTest(status):
+                self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (True, False))
+        for status in (f'open {day} holds=merge', f'open {day} ask=scope holds=merge', f'open {day} ask=scope holds=merge: a note',
+                       f'open {day} holds=merge no_ask: they know'):
+            with self.subTest(status):
+                self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (False, True))
+        for status in (f'cleared {day} holds=merge', f'cleared {day}', f'cleared {day} holds=merg'):
+            with self.subTest(status):
+                self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (False, False))
+
+    def test_an_edit_keeps_what_a_row_holds_and_never_changes_it(self):
+        self.write({**self.SIGNED, 'holds': 'merge'}, {**self.SIGNED, 'missing': 'the spec', 'ask': None, 'no_ask': 'they know'})
+        its = lambda: [(run.holds_build(b), run.holds_merge(b)) for b in run.Run(self.ws, 'export').blockers()]
+        self.write({'op': 'edit', 'id': '1', 'status': 'open', 'note': 'asked again'}, {'op': 'edit', 'id': '2', 'status': 'open', 'note': 'holds=merge'})
+        self.assertEqual(its(), [(False, True), (True, False)])
+        for number, value in (('2', 'merge'), ('1', 'dispatch'), ('1', '')):
+            self.assertIn('write a new row', self.write({'op': 'edit', 'id': number, 'holds': value}, status=1))
+        self.write({'op': 'edit', 'id': '1', 'holds': 'merge', 'resume': 'they signed'}, {'op': 'edit', 'id': '2', 'holds': None, 'resume': 'it is there'})
+        self.assertEqual(its(), [(False, True), (True, False)])
+        self.write({'op': 'edit', 'id': '1', 'status': 'cleared'}, {'op': 'edit', 'id': '1', 'status': 'open'})
+        self.assertEqual(its()[0], (False, True))
+        self.write({'op': 'edit', 'id': '2', 'status': 'open'})
+        self.assertEqual(its()[1], (True, False))
+
+    def test_a_mark_nobody_can_read_still_holds_everything_after_an_edit_of_its_status(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        f = self.ws / 'sessions/export/blockers.md'
+        f.write_text(f.read_text().replace('holds=merge', 'holds=merg'))
+        self.write({'op': 'edit', 'id': '1', 'status': 'open', 'note': 'asked again'})
+        row, = run.Run(self.ws, 'export').blockers()
+        self.assertEqual((run.holds_build(row), run.holds_merge(row)), (True, True))
+
+    def test_a_row_cut_before_its_status_holds_the_dispatch_and_the_merge(self):
+        its = run.Run(self.ws, 'export')
+        for cut, held in (('| 1 | the sign-off | W-1 | Rob', ['W-1']), ('| 1 | the sig', ['W-1', 'W-3']), ('| 1 | the sign-off | W-3 | Robin Vale | it is', ['W-3'])):
+            with self.subTest(cut):
+                (self.ws / 'sessions/export/blockers.md').write_text(cut)
+                self.assertEqual([i for i in ('W-1', 'W-3') if its.waiting_on(i)], held)
+                self.assertEqual([i for i in ('W-1', 'W-3') if its.merge_waits(i)], held)
+
+    def test_the_report_still_counts_a_marked_row_as_an_ask(self):
+        self.write({**self.SIGNED, 'holds': 'merge'})
+        r = run.Run(self.ws, 'export')
+        rows, whole = event.read_back(r, 'blockers', r.text('blockers'))
+        self.assertTrue(whole)
+        self.assertEqual(event.ROW_STATUS.match(rows[0]['status'])[1], 'direction')
 
     def test_a_brief_missing_a_section_or_holding_an_open_point_is_refused(self):
         self.ready()

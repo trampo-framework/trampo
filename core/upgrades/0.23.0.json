@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "copy",
+  "file": "modes/run.md",
+  "from": "modules/mode-run/seeds/modes/run.md",
+  "new": [
+   "When the missing thing stops only the merge, add \"holds\": \"merge\" to the row",
+   "list them in the block record, ten at most",
+   "when the list of steps the code-host slot gives lacks merge or status",
+   "Never call merge to find out"
+  ],
+  "say": "Take over four sentences: a blocker that holds only the merge, the list of control files in an ask, the refusal when the code-host slot has no step for merging, and the question about it before the start."
+ }
+]

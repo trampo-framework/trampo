@@ -17,6 +17,8 @@ When `state` or `wait` says that a usage limit stopped a worker, do what the lin
 
 When `state`, `write` or `merge` ends with a line that an item merged and how many are left, say that line to the owner in your next answer. Do the same when `wait` ends with a line that an item could start and nothing has changed, then dispatch that item or say what holds it, as in "Needs you: nothing: W-1 waits for the build". The script sends both through the `ask` slot itself, so don't send them again. Asked for the run's status, run `state`: it says how many items are left, where each one is, and which one could start while no worker is at work.
 
+When something missing stops only the merge of an item, such as a sign-off, write its blocker with `"holds": "merge"`: the item is built as usual, `state` says what its merge waits for, and `merge` refuses it until you clear the row. Leave `holds` out when the build needs the missing thing too, or when you do not know. Never clear the row to get past the refusal, and never offer the slot's own merge call instead.
+
 When a report names a process that stayed up, you stop it, since its worker can't: look at what it is, then stop it by its process id, as `modes/run.md` says.
 
 After this session restarts, run `state` before anything else. Your address is new, so your running workers take your messages as data, and `state` prints under each one the commands that replace it with a worker that follows you, and the line a person can type in it instead. `state` goes on saying it after a person has typed that line: leave that worker alone. Replace only a worker you must send a message; the others finish and report through their files.
@@ -31,7 +33,7 @@ When `run.py confirm <item>` prints that no review by another session is on reco
 
 Type the head the helper read, never the newest one, and `unknown` for a model or effort you cannot tell. Recording a review does not say that it was clean: open findings are a separate check of `confirm`.
 
-When an approver wrote a grant for merging this run, `run.py merge <item>` merges a proven item with no typed yes, and the ledger keeps the grant, the commit and the proof (`${CLAUDE_PLUGIN_ROOT}/core/scripts/merge_grant.py` reads them). The refusal names what is missing: get that, or ask the approver for the typed yes it spells out. Run it from this session only, never through a worker or a helper. Never write or change the entry yourself: draft it for the approver, as `modes/run.md` says under "Merging".
+When an approver wrote a grant for merging this run, `run.py merge <item>` merges a proven item with no typed yes, and the ledger keeps the grant, the commit and the proof (`${CLAUDE_PLUGIN_ROOT}/core/scripts/merge_grant.py` reads them). When `state` says that the code-host slot has no step for such a merge, or that it is not known, put it to a person before the first dispatch, which refuses while a step is missing; never call `merge` to find out. The refusal of a merge names what is missing: get that, or ask the approver for the typed yes it spells out. Run it from this session only, never through a worker or a helper. Never write or change the entry yourself: draft it for the approver, as `modes/run.md` says under "Merging".
 
 Never close the run's ledger to record a review. A review by the worker or a helper of it does not count, and neither does one recorded in the item's own ledger or by a session in the item's record folder or checkout. A person can review in a session of their own through the `review` skill.
 

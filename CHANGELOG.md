@@ -6,6 +6,27 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
+### Added
+
+- A blocker can hold only the merge of an item (new): a `block` record for `run.py write` takes `"holds": "merge"`. The item is then dispatched and built as
+  usual, `run.py state` says what its merge waits for, and `run.py merge` refuses it while the row is open, under a grant and on a typed yes alike. Until now an open
+  blocker stopped the build too. A row without it works as before. **Upgrade:** nothing. A blocker that is open now and is only about the merge: clear it and write
+  it again with `"holds": "merge"`. A copy still on an older version reads such a row as one that stops the build, and its `run.py merge` doesn't
+  look at it, so bring all copies of a run to this version first.
+- A run with a grant for merging can learn before its first item starts that the code-host slot has no step for it (new). The slot gets an optional verb, `code-host steps`,
+  which lists its verbs and writes nothing. When the list lacks `merge` or `status`, `run.py dispatch` refuses and names the step, and `run.py state` says so earlier. A slot
+  without the verb holds nothing: `state` says that it isn't known whether the slot can merge, until a merge under a grant has gone through, and readiness asks a person about it.
+  **Upgrade:** nothing is needed. For a run with a grant for merging, a person can add `steps` to `slots/code-host`, as `core/protocols/slots.md` describes.
+
+### Fixed
+
+- An ask for changes to control files gives the exact line to type, one line for all its files, such as `Approved slots/code-host and grants.md`.
+  Until now an answer such as "yes for both" opened nothing, since it names no file, and the person had to type again. `run.py write` prints the line
+  for the control files a blocker's record lists under the new field `files` (ten at most), the refusal of a command that changes several shows it, and the readiness skill ends the ask with it. What counts as
+  a yes is unchanged. **Upgrade:** nothing.
+
 ## [0.22.2] - 2026-12-30
 
 ### Fixed

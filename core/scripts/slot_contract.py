@@ -33,7 +33,7 @@ from pathlib import Path
 import common
 import severity
 from doctor import SECRET_PATTERNS
-from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used, version_rows
+from slot import NAME, NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used, version_rows
 
 ITEM = ('id', 'state', 'assignee', 'title', 'needs')
 ATTACHMENT = ('attachment', 'name', 'bytes', 'type')
@@ -259,6 +259,10 @@ def code_host(c, write):
     for row in c.call('deploys', 'contract-check'):
         why = deploy_row(row, time.time())[1]
         c.expect(not why, f'deploys prints a row the release monitor cannot use: {why}')
+    has = [str(row.get('verb')) for row in c.call('steps', fields=('verb',))]
+    odd, left = [v for v in has if not NAME.fullmatch(v)], [v for v in ('list', 'status') if v not in has]
+    c.expect(not odd, f'steps: {odd[:1]} is no verb: small letters, digits and dashes')
+    c.expect(not has or not left, f"steps leaves out {' and '.join(left)}, which every code host slot has")
     if not write:
         return
     made = c.call('open-review', 'contract-check', c.draft('contract check\n\nOpened by the contract check. Safe to close.\n'), fields=('review',), one=True)
