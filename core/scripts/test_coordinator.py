@@ -1405,6 +1405,9 @@ class Said(unittest.TestCase):
             self.assertIn('keeps only small things itself', text)
             self.assertIn('Building, reviewing and releasing parts of a product go to a controller', text)
             self.assertNotIn('does no work itself', text)
+        seed = ' '.join(seed.split())
+        self.assertIn('gets a session of its own, which the person opens', seed)
+        self.assertIn('An edit to a product is building, a small one too', seed)
 
     def test_the_part_names_no_command_that_records_or_starts(self):
         for f in PART.rglob('*.md'):

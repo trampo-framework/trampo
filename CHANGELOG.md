@@ -23,8 +23,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the next hook call, and only a changed skill, agent or list of hooks needs a reload. It costs a flag at each start, or a variable in your own settings. The normal install stays
   supported. `docs/wiki/Adopting-it.md` holds both, the way over and the way back. **Upgrade:** nothing.
 - A coordinator keeps small things itself, such as triage or a question to look into, or gives them to a helper. Building, reviewing and releasing parts of a product still go to a
-  controller. Until now its text said that it does no work itself (issue #398). **Upgrade:** if your workspace has `modes/coordinator.md`, take over its first paragraph
-  and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`.
+  controller. Until now its text said that it does no work itself (issue #398). **Upgrade:** if your workspace has `modes/coordinator.md`, take over its first paragraph,
+  the two points below it and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`. A coordinator's record that holds
+  the old rule as the first line of its `## Goal` gets the new one there.
 
 ### Fixed
 

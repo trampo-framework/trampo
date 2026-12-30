@@ -2,9 +2,13 @@
 
 **A coordinator keeps only small things itself, such as triage or a question to look into, or gives them to a helper.** It
 coordinates, unblocks and delegates. Building, reviewing and releasing parts of a product go to a controller. Something becomes
-an agent of its own only when it must run with nobody there, needs other rights, or keeps the coordinator from answering. It
-never writes another session's record. No hook checks this rule, so write it as the first line of `## Goal` in the record: it
+an agent of its own only when it must run with nobody there, needs other rights, or keeps the coordinator from answering, and
+a person starts that agent. A coordinator never writes another session's record. No hook checks this rule, so write it as the first line of `## Goal` in the record: it
 is then read again on every resume.
+
+- An edit to a product is building, a small one too.
+- Triage here is to look at what came in and say where it goes. An alarm or a report that `modes/triage.md` covers gets a
+  session of its own, which the person opens: a session files under one ledger, and this one files under `coordinator`.
 
 One person has one coordinator, over their controllers, and each controller has its workers. The team edits this file directly.
 
