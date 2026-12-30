@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -75,6 +75,59 @@ class Case(unittest.TestCase):
 
     def asks(self, *events, profile='desk'):
         self.put(f'.trampo/state/ask/{profile}.jsonl', ''.join(json.dumps(e) + '\n' for e in events))
+
+
+class ADayForAControlFile(Case):
+    def edit(self, *said):
+        return self.gate('Write', {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'x'}, *said)
+
+    def later(self, hours):
+        now = common.clock()
+        return mock.patch.object(common, 'clock', lambda: now + hours * 3600)
+
+    def test_a_yes_opens_a_control_file_for_24_hours_and_then_asks_for_a_new_one(self):
+        yes = ('human', 'yes, change workspace.yaml')
+        with self.later(20.9):
+            self.assertIsNone(self.edit(yes))
+        with self.later(21.1):
+            why = self.edit(yes) or 'opened'
+        self.assertIn('is not from the last 24 hours', why)
+        self.assertIn('Approved workspace.yaml', why)
+
+    def test_a_no_stands_however_old_and_an_ended_yes_hides_none(self):
+        with self.later(48):
+            self.assertIn('latest message on workspace.yaml', self.edit(('human', 'yes, change workspace.yaml'), ('human', 'no, do not change workspace.yaml')) or 'opened')
+            why = self.edit(('human', 'no, do not change workspace.yaml'), ('human', 'yes, change workspace.yaml')) or 'opened'
+            self.assertIn('is not from the last 24 hours', why)
+            self.assertNotIn('latest message on workspace.yaml', why)
+
+    def test_a_yes_from_a_day_ahead_or_with_no_time_opens_nothing_and_one_an_hour_ahead_does(self):
+        for at, fine in (('2026-02-05T09:00:00.000Z', False), ('soon', False), (None, False), ('2026-01-05T13:00:00.000Z', True)):
+            said = {'type': 'user', 'sessionId': 'c1', 'origin': {'kind': 'human'}, 'timestamp': at, 'message': {'content': 'yes, change workspace.yaml'}}
+            with self.subTest(at):
+                why = self.edit(said)
+                self.assertIsNone(why) if fine else self.assertIn('is not from the last 24 hours', why or 'opened')
+
+    def test_a_reply_through_the_bridge_ends_too(self):
+        self.asks({'ev': 'ask', 'key': 'q1', 'subject': 'workspace.yaml', 'at': '2026-01-05T08:00:00Z'},
+                  {'ev': 'answer', 'key': 'q1', 'id': '17', 'by': 'Robin Vale', 'text': 'yes', 'at': '2026-01-05T10:00:00Z'})
+        cmd = "printf 'x' >> workspace.yaml  # ask-yes 17"
+        self.assertIsNone(self.bash(cmd))
+        with self.later(48):
+            self.assertIn('not from the last 24 hours', self.bash(cmd) or 'opened')
+
+    def test_a_yes_for_another_gate_lasts_as_before(self):
+        with self.later(48):
+            self.assertIsNone(self.bash(SEND, ('human', 'yes, send refund-letter')))
+
+    def test_the_hook_reads_the_real_clock(self):
+        for hours, code in ((1, 0), (25, 2)):
+            at = datetime.fromtimestamp(time.time() - hours * 3600, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+            said = {'type': 'user', 'sessionId': 'c1', 'origin': {'kind': 'human'}, 'timestamp': at, 'message': {'content': 'yes, change workspace.yaml'}}
+            call = {'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / 'workspace.yaml'), 'content': 'x'}, 'cwd': str(self.ws), 'session_id': 'c1',
+                    'transcript_path': testenv.sitting(self.ws, 'c1', said)}
+            r = subprocess.run([sys.executable, '-B', str(HERE / 'hooks.py'), 'gate'], input=json.dumps(call), capture_output=True, text=True)
+            self.assertEqual(r.returncode, code, r.stderr)
 
 
 class SubjectOfTheCommand(Case):

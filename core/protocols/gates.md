@@ -121,7 +121,7 @@ for the `branch:` and `storage:` lines too, committed or not, and for any branch
   also when set for one command with `-c`; a fetch that names the ref it fetches into, or a `--refmap`; and any write
   under the git folder's `refs/`, `packed-refs` or `config`, the folder a worktree shares included. A command that runs a script of Trampo's own, or may
   run one by a path the text doesn't tell, waits for the same yes when its text also sets or names a variable that leads git elsewhere. Reading one (`$HOME`, `${HOME}`), taking one away (`unset`, `env -u`) and a quoted text
-  with spaces that is an argument to that script don't count, and the check reads the common ways to set one, not every way. The whole
+  with spaces that is an argument to that script don't count. Such a text does count where the script's path stands right behind an option with no `python3` before it. The check reads the common ways to set one, not every way. The whole
   line counts, so set such a variable for another program in a call of its own. A commit message and a command that only reads or prints files don't count. The variables: `HOME`, `XDG_CONFIG_HOME`, `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`,
   `GIT_SSL_NO_VERIFY`, `GIT_SSL_CAINFO`, a `GIT_CONFIG` variable, one that names another store of objects, namespace or history, `GIT_EXTERNAL_DIFF` and the
   `..._PATHSPECS` ones. A proxy, `GIT_ASKPASS`, `PATH` and `PYTHONPATH` are not asked about. A variable that a sourced file sets, that stands in the value of another variable, or whose name is put together while the command runs isn't seen, since the text doesn't show it. The scripts also leave out what their own environment holds of these:
@@ -522,6 +522,11 @@ merges, and the address of origin is the one in the clone's own settings. When m
   it is pushed from the machine where the yes was typed; one the team's copy already holds stands on any machine.
   A change made with a yes from a session that isn't open in the workspace passes, and nothing is recorded. The gate says so on that
   call: open a session and make the change again there, or the commit has no record to cite.
+  A yes for a control file lasts 24 hours (stricter than before). After that, or when its time is missing or more than 24 hours ahead of the clock, the gate asks for a new one, for a typed yes and for a bridge reply alike, and says why. The push
+  check holds a commit to the same day: one written more than 24 hours after the yes it cites is refused, also when the team already holds the record. It
+  goes by the author's time, which a replay or an amended message keeps, so a commit of that day may be pushed later. That time is set by whoever commits, so this
+  stops a forgotten yes and not a forged date. For a bridge reply it counts from the time of the record. An approver who types "Yes, I approve commit <commit>" lets a later
+  commit stand, and that yes has no such end. Of the other yeses only one typed in another window ends by age.
   One yes covers one commit. A yes is the message or the reply its record points to, with its gate and its subject,
   not the record's id: once a commit cites it, every record of the same yes is spent. The gate hook writes a record
   for each edit it lets through, so two records can hold one yes. A message that names two files is one yes for each,

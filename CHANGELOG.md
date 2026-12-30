@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-31
+
 ### Added
 
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
@@ -26,6 +28,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   controller. Until now its text said that it does no work itself (issue #398). **Upgrade:** if your workspace has `modes/coordinator.md`, take over its first paragraph,
   the two points below it and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`. A coordinator's record that holds
   the old rule as the first line of its `## Goal` gets the new one there.
+
+### Security
+
+- A yes for a control file lasts 24 hours (stricter than before). Until now one that no commit had cited stayed open without an end, and could open a later change to the
+  same file that nobody had asked about. The gate now asks again, and the push check refuses a commit written more than 24 hours after the yes it cites.
+  **Upgrade:** push commits that change a control file before you update, or have an approver type "Yes, I approve commit <commit>" for one that is refused, run `prepush.py adopt <workspace> <commit>` in that session and commit the record it names. An older yes that was not used yet is typed again.
+- The gate that asks before a command sets a git variable for one of Trampo's scripts sees more spellings of such a command. A script run without `python3` right behind an option can now be asked about
+  when a quoted note names such a variable. **Upgrade:** nothing.
 
 ### Fixed
 
