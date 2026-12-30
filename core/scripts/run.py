@@ -791,7 +791,7 @@ def slot_rows(ws, slot, *args):
     if not prog.is_file():
         return None
     try:
-        r = subprocess.run([str(prog), *args], cwd=ws, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        r = subprocess.run([str(prog), *args], cwd=ws, capture_output=True, text=True, errors='replace', timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:
@@ -841,7 +841,10 @@ def collides(ws, item, agent=None, run=None, stopping=False):
 def held(ws, item, agent, run, stopping):
     # either worker could leave words there that the other's tick or controller would read as its own
     import agent as agents
+    records, runs = set(), recorded_names(ws)
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        with contextlib.suppress(agents.Damaged):
+            records |= {u.casefold() for u in agents.begun_units(ws, f.stem)} - runs.keys()
         if f.stem == agent:
             continue
         try:
@@ -854,7 +857,8 @@ def held(ws, item, agent, run, stopping):
             other = Run(ws, f.parent.name)
         except Refused:
             continue
-        if other.name == run:
+        # an agent's worker writes that folder, so a ledger there is no run's
+        if other.name == run or other.name.casefold() in records:
             continue
         try:
             phases, ledger = other.phases(), other.ledger()

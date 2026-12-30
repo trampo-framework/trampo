@@ -679,5 +679,274 @@ class Meeting(Transcripts, CardWorker):
                 self.assertEqual((self.started(), len(self.told('could not be fetched'))), (starts, 1 - starts))
 
 
+class Spoilt(CardWorker):
+    def setUp(self):
+        super().setUp()
+        self.define('cap: 2')
+        settle = mock.patch.object(agent, 'SETTLE_SECONDS', 0)
+        settle.start()
+        self.addCleanup(settle.stop)
+        for item in self.items[1:]:
+            run.slot_rows(self.lead, 'tracker', 'assign', item, 'Robin Vale')
+        self.tick()
+
+    def again(self):
+        self.tearDown()
+        self.setUp()
+
+    def head(self, data):
+        (Path(run.git_folders(self.tree)[0]) / 'HEAD').write_bytes(data)
+
+    def other_starts(self):
+        run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Tin Agent')
+        self.tick()
+        self.tick()
+        self.assertEqual(self.states()[self.items[1]], 'in progress')
+
+    def test_words_of_git_that_are_no_text_count_as_no_answer(self):
+        for data in (b'ref: refs/heads/\xff\xfe\n', b'\xff\xfe\n'):
+            with self.subTest(data):
+                self.again()
+                self.head(data)
+                self.assertIsNone(agent.unshared(self.tree))
+                self.assertFalse(common.git(self.tree, 'rev-parse', '\0')[0])
+        self.assertTrue(common.git(self.code, 'rev-parse', 'HEAD')[0])
+
+    def test_a_checkout_whose_head_is_no_text_ends_no_tick_and_is_told(self):
+        for how in ('Robin Vale', None):
+            with self.subTest(how):
+                self.again()
+                self.commit(self.tree)
+                self.head(b'ref: refs/heads/\xff\n')
+                self.raw(worker(1, 'done'))
+                if how:
+                    run.slot_rows(self.lead, 'tracker', 'assign', self.item, how)
+                else:
+                    run.slot_rows(self.lead, 'tracker', 'move', self.item, 'ready', 'for', 'release')
+                self.other_starts()
+                self.assertEqual((len(self.told('git cannot read its checkout')), len(self.bound())), (1, 2))
+
+    def test_the_stop_of_an_ended_worker_runs_once_its_checkout_reads_again(self):
+        self.define('cap: 2', 'stop: agents/stop.sh')
+        stop = self.bot / 'agents/stop.sh'
+        stop.write_text(f'#!/bin/sh\necho "$2" >> {self.top}/stops\n')
+        stop.chmod(0o755)
+        was = (Path(run.git_folders(self.tree)[0]) / 'HEAD').read_bytes()
+        self.head(b'ref: refs/heads/\xff\n')
+        self.raw(worker(1, 'done'))
+        run.slot_rows(self.lead, 'tracker', 'move', self.item, 'ready', 'for', 'release')
+        self.tick()
+        self.tick()
+        self.assertFalse((self.top / 'stops').exists())
+        self.assertEqual(len(self.told('git cannot read its checkout')), 1)
+        self.head_file().write_bytes(was)
+        self.tick()
+        self.assertEqual((self.top / 'stops').read_text().split(), [self.item])
+
+    def head_file(self):
+        return next((self.code / '.git/worktrees').glob(f'{self.item}*')) / 'HEAD'
+
+    def test_a_pipe_a_worker_leaves_where_git_reads_holds_up_no_other_item(self):
+        own, shared = map(Path, run.git_folders(self.tree))
+        with mock.patch.object(card_worker, 'GIT_SECONDS', 5):
+            for item, pipe in ((self.items[1], own / 'HEAD'), (self.items[2], shared / 'refs/heads/pipe')):
+                with self.subTest(pipe.name):
+                    self.define('cap: 3')
+                    pipe.unlink(missing_ok=True)
+                    os.mkfifo(pipe)
+                    run.slot_rows(self.lead, 'tracker', 'assign', item, 'Tin Agent')
+                    self.tick()
+                    self.assertEqual(self.states()[item], 'in progress')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
+    def test_a_report_nobody_can_read_ends_no_tick(self):
+        for how in ('report.md', '.'):
+            with self.subTest(how):
+                self.again()
+                agent.mark(self.bot, NAME, 'opened', '{}')
+                held = agent.load(self.bot, NAME, 'sessions')
+                agent.mark(self.bot, NAME, 'sessions', json.dumps({self.item: {**held[self.item], 'session': None}}))
+                f = self.bot / 'sessions' / self.item / how
+                if how != '.':
+                    f.write_text('Commit: x')
+                f.chmod(0)
+                self.addCleanup(lambda f=f: f.exists() and f.chmod(0o755))
+                self.other_starts()
+                f.chmod(0o755)
+
+    def test_a_ledger_a_worker_puts_in_its_own_record_keeps_no_other_item_from_starting(self):
+        for text, what in ((b'\xff\xfe', 'unreadable'), (None, 'a folder'), (f'| {self.items[1]} | a title | | | | | |\n', 'a row')):
+            with self.subTest(what):
+                self.again()
+                f = self.bot / 'sessions' / self.item / 'run-ledger.md'
+                (f.parent / 'phase-log.md').write_text(f'2026-01-05T10:00Z {self.items[1]} Open -> Coding  started\n')
+                if text is None:
+                    f.mkdir()
+                else:
+                    f.write_bytes(text if isinstance(text, bytes) else text.encode())
+                self.other_starts()
+
+    def test_a_ledger_of_a_run_that_cannot_be_read_still_keeps_every_item_from_starting(self):
+        (self.bot / 'sessions/a-run').mkdir(parents=True)
+        (self.bot / 'sessions/a-run/run-ledger.md').write_bytes(b'\xff')
+        run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Tin Agent')
+        self.tick()
+        self.assertEqual(self.states()[self.items[1]], 'open')
+
+
+class Twice(CardWorker):
+    def setUp(self):
+        super().setUp()
+        self.alone()
+        self.assertEqual(self.tick(), 'launched')
+
+    def hand(self, who):
+        run.slot_rows(self.lead, 'tracker', 'assign', self.item, who)
+        self.tick()
+
+    def living(self, state='working'):
+        self.raw(worker(1, state, pid=os.getpid()))
+
+    def test_commits_left_unshared_a_second_time_are_told_again(self):
+        for shared in (True, False):
+            with self.subTest(shared):
+                self.tearDown()
+                self.setUp()
+                self.commit(self.tree)
+                self.raw(worker(1, 'done'))
+                self.hand('Robin Vale')
+                self.hand('Tin Agent')
+                self.assertEqual(self.started(), 2)
+                if shared:
+                    self.share()
+                self.commit(self.tree, 'more')
+                self.raw(worker(1, 'done'))
+                self.hand('Robin Vale')
+                self.tick()
+                self.assertEqual(len(self.told('not shared')), 2)
+                self.assertEqual(len(self.told('2 commits not shared')), 0 if shared else 1)
+
+    def test_an_item_that_comes_back_gets_no_second_worker_beside_the_one_that_still_runs(self):
+        for stop in (None, 'exit 0'):
+            for state in ('working', 'blocked'):
+                with self.subTest(stop=stop, state=state):
+                    self.tearDown()
+                    self.setUp()
+                    if stop:
+                        self.define('stop: agents/stop.sh')
+                        (self.bot / 'agents/stop.sh').write_text(f'#!/bin/sh\n{stop}\n')
+                        (self.bot / 'agents/stop.sh').chmod(0o755)
+                    self.living(state)
+                    self.hand('Robin Vale')
+                    self.tick()
+                    self.assertEqual(len(self.bound()), 1)
+                    self.hand('Tin Agent')
+                    self.tick()
+                    self.assertEqual((self.started(), self.states()[self.item]), (1, 'in progress'))
+                    said = self.told('still runs in its checkout')
+                    self.assertEqual(len(said), 1)
+                    self.assertIn(f'claude stop {full(1)[:8]}', said[0]['research'])
+                    self.raw(worker(1, 'stopped'))
+                    self.tick()
+                    self.assertEqual((self.started(), len(self.bound())), (2, 1))
+
+    def test_a_second_agent_starts_nobody_beside_the_worker_of_the_first(self):
+        (self.bot / 'agents/second.yaml').write_text((self.bot / 'agents/card-agent.yaml').read_text().replace('Tin Agent', 'Second Agent'))
+        for state, starts in (('working', 1), ('done', 2)):
+            with self.subTest(state):
+                self.living(state) if state == 'working' else self.raw(worker(1, state))
+                run.slot_rows(self.lead, 'tracker', 'assign', self.item, 'Second Agent')
+                self.tick()
+                agent.tick(self.bot, 'second')
+                agent.tick(self.bot, 'second')
+                self.assertEqual(self.started(), starts)
+                said = [n for n in agent.load(self.bot, 'second', 'notices').values() if 'still runs in its checkout' in n['research']]
+                self.assertEqual(len(said), 1)
+
+    def test_a_session_list_that_cannot_be_read_counts_as_a_worker_that_runs(self):
+        self.raw(worker(1, 'done'))
+        (self.fake / 'unreadable').touch()
+        self.hand('Robin Vale')
+        self.assertEqual(len(self.bound()), 1)
+        self.hand('Tin Agent')
+        self.tick()
+        self.assertEqual((self.started(), len(self.told('session list cannot be read'))), (1, 1))
+        (self.fake / 'unreadable').unlink()
+        self.tick()
+        self.assertEqual(self.started(), 2)
+
+    def test_the_binding_of_an_item_done_beside_a_worker_that_runs_goes_once_it_ended(self):
+        self.living()
+        run.slot_rows(self.lead, 'tracker', 'move', self.item, 'done')
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(len(self.bound()), 1)
+        self.raw(worker(1, 'done'))
+        self.tick()
+        self.assertEqual(self.bound(), [])
+
+    def test_a_worker_reassigned_away_a_second_time_is_told_again(self):
+        self.living()
+        self.hand('Robin Vale')
+        self.raw(worker(1, 'done'))
+        self.hand('Tin Agent')
+        self.assertEqual(self.started(), 2)
+        self.hand('Robin Vale')
+        said = self.told('reassigned away while its worker ran')
+        self.assertEqual(len(said), 2)
+        self.assertIn('claude stop', said[0]['research'])
+
+
+class Branches(CardWorker):
+    def setUp(self):
+        super().setUp()
+        self.alone()
+        self.branch = f'{NAME}/{self.item}'
+
+    def test_a_branch_found_for_an_item_never_started_is_not_worked_on(self):
+        git(self.code, 'branch', self.branch)
+        self.refused(self.branch)
+        self.assertFalse(self.tree.exists())
+        self.assertIn('A person', self.told(self.branch)[0]['research'])
+        git(self.code, 'branch', '-D', self.branch)
+        self.assertEqual(self.tick(), 'launched')
+
+    def test_a_branch_that_a_failed_start_made_does_not_stand_in_the_way_of_the_next(self):
+        real = card_worker.git_said
+        half = lambda folder, *a: (real(folder, 'branch', a[a.index('-b') + 1], a[-1]), (False, 'fatal: no space left'))[1] if a[0] == 'worktree' else real(folder, *a)
+        with mock.patch.object(card_worker, 'git_said', half):
+            self.tick()
+        self.assertEqual((self.started(), git(self.code, 'branch', '--list', self.branch)), (0, ''))
+        self.assertEqual(self.tick(), 'launched')
+
+    def test_a_worktree_starts_from_the_commit_the_origin_named_and_not_from_a_ref(self):
+        with mock.patch.object(card_worker, 'git_said', side_effect=card_worker.git_said) as asked:
+            self.assertEqual(self.tick(), 'launched')
+        starts = [c.args[-1] for c in asked.call_args_list if c.args[1] == 'worktree']
+        self.assertEqual(starts, [git(self.code, 'rev-parse', 'HEAD')])
+
+    def test_a_tracking_ref_that_cannot_be_read_holds_up_no_start_while_the_commit_is_there(self):
+        said, plain = card_worker.git_said, common.git
+        lost = lambda folder, *a: (False, 'error: cannot lock ref') if a[0] == 'fetch' else said(folder, *a)
+        unread = lambda folder, *a, **k: (False, '') if 'refs/remotes/origin/main' in a else plain(folder, *a, **k)
+        with mock.patch.object(card_worker, 'git_said', lost), mock.patch.object(common, 'git', unread):
+            self.assertEqual(self.tick(), 'launched')
+
+
+class Codes(CardWorker):
+    def test_an_answer_with_another_error_code_is_another_trouble(self):
+        for code in ('403', '403', '500', '403'):
+            said = f"fatal: unable to access 'https://code.example.org/': The requested URL returned error: {code}"
+            with mock.patch.object(card_worker, 'git_said', lambda *a: (False, said)):
+                self.tick()
+        self.assertEqual([len(self.told(f'error: {code}')) for code in (403, 500)], [1, 1])
+
+    def test_a_count_after_the_word_error_is_not_a_code(self):
+        for n in (512, 640, 128):
+            with mock.patch.object(card_worker, 'git_said', lambda *a: (False, f'error: {n} bytes of body are still expected')):
+                self.tick()
+        self.assertEqual(len(self.told('could not be fetched')), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

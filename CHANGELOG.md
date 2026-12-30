@@ -47,7 +47,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`, and the worker's prompt in `agents/worker-prompt.md`. Replace the
   `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see
   that. Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. Trampo doesn't know worktrees your program made: share their commits
-  first, since the item starts again in a new one. An approver says yes to each of these files.
+  first, since the item starts again in a new one. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
+  the first one running: end that one as the notice says.
 - The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
   is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
   **Upgrade:** nothing; a brief already written keeps its text.

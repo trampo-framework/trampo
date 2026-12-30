@@ -909,7 +909,7 @@ def team_ref(ws):
 def git(ws, *args, timeout=8, strip=True):
     try:
         r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):  # ValueError: a worker can make git say what is no text
         return False, ''
     return r.returncode == 0, r.stdout.strip() if strip else r.stdout
 

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -96,6 +97,17 @@ def clone_of(entry):
     return next(iter(found.values()))
 
 
+def without_pipes(clone):
+    # git waits for ever on a pipe where it looks for a ref, and each worker of the clone can write in these folders
+    shared = Path(common.git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1])
+    for top in ('worktrees', 'refs', 'logs', 'objects/info', 'objects/pack'):
+        for folder, _, names in os.walk(shared / top):
+            for f in (Path(folder) / n for n in names):
+                with contextlib.suppress(OSError):
+                    if stat.S_ISFIFO(f.lstat().st_mode):
+                        f.unlink()
+
+
 class Starts:
     def __init__(self, ws, cfg):
         self.ws, self.cfg, self.fetched = Path(ws).resolve(), cfg, None
@@ -118,16 +130,18 @@ class Starts:
         if not self.fetched:
             with for_all('clone'):
                 clone = clone_of(chosen(self.cfg, common.listed(approval.approved_config(self.ws), 'repositories')))
+                without_pipes(clone)
             ok, out = git_said(clone, 'ls-remote', '--symref', 'origin', 'HEAD')
             head, there = (re.search(rf'(?m)^{line}\tHEAD$', out) if ok else None for line in (r'ref: refs/heads/(\S+)', r'([0-9a-f]{40,64})'))
             if head:
                 ok, out = git_said(clone, 'fetch', '-q', 'origin', f'+refs/heads/{head[1]}:refs/remotes/origin/{head[1]}')
-                # another agent's fetch into the same clone holds git's lock, and then main is as fresh as this one would make it
-                ok = ok or bool(there) and common.git(clone, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{head[1]}') == (True, there[1])
-            if not head or not ok:
+                # another agent's fetch can hold the ref and a worker can spoil it, and the commit is all a start needs
+                ok = ok or bool(there) and common.git(clone, 'cat-file', '-e', f'{there[1]}^{{commit}}')[0]
+            if not (head and there and ok):
                 raise NoStart(f'the main branch of {clone} could not be fetched from its origin: {out if not ok else "it names none"}. A person makes '
                               'the fetch work there', 'fetch', varies=True)
-            self.fetched = clone, f'refs/remotes/origin/{head[1]}'
+            # by its id, since each worker of this clone can move the ref
+            self.fetched = clone, there[1]
         return self.fetched
 
     def place(self, item):
@@ -144,10 +158,16 @@ class Starts:
         # an item id may hold a colon and a branch name may not
         branch = f'{name}/{item}'.replace(':', '-')
         kept = common.git(clone, 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}')[0]
+        import agent
+        if kept and not agent.begun(self.ws, name, item):
+            raise Refused(f'the branch {branch} is in {clone} and {name} never started {item}, so another worker may have made it. A person reads it, then '
+                          f'removes it: `{shlex.join(["git", "-C", str(clone), "branch", "-D", branch])}`')
         self.folder.mkdir(parents=True, exist_ok=True)
         # with main as its upstream, commits shared on a branch would count as not shared until they are merged
         ok, out = git_said(clone, 'worktree', 'add', '-q', *([] if kept else ['--no-track', '-b', branch]), str(tree), branch if kept else main)
         if not ok:
+            if not kept:
+                common.git(clone, 'update-ref', '-d', f'refs/heads/{branch}', main)
             raise NoStart(f'git could not make the worktree {tree} from {clone}: {out}. A person makes `git worktree add` work there', varies=True)
         return tree
 
