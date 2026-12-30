@@ -47,6 +47,7 @@ class Case(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
             self.addCleanup(shutil.rmtree, folder, True)
         self.enterContext(mock.patch.dict(os.environ, {'TRAMPO_USER': 'Robin Vale'}))
+        self.enterContext(mock.patch.object(common, 'clock', time.time))
         self.enterContext(mock.patch.object(hooks, 'detach', lambda *a, **k: None))
         self.enterContext(mock.patch.object(slot, 'head_of', lambda *a, **k: self.head))
         self.head, self.last, self.count, self.places = HEAD, 0, 0, {}

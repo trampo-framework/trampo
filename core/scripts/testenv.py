@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 DISK = collections.namedtuple('usage', 'total used free')
@@ -22,11 +23,14 @@ os.environ['XDG_CONFIG_HOME'] = os.path.join(ROOT, 'config')
 os.environ['XDG_STATE_HOME'] = os.path.join(ROOT, 'state')
 os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(ROOT, 'runtime')
 os.environ['GIT_CONFIG_GLOBAL'] = '/dev/null'
+os.environ['GIT_AUTHOR_DATE'] = '2026-01-05T12:00:00Z'
 os.environ['GIT_CONFIG_SYSTEM'] = os.path.join(ROOT, 'gitconfig')
 Path(ROOT, 'gitconfig').write_text('[maintenance]\n\tauto = false\n')
 for name in ('GIT_CONFIG_NOSYSTEM', 'TRAMPO_USER', 'TRAMPO_SID', 'TRAMPO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE'):
     os.environ.pop(name, None)
 import common  # noqa: E402
+
+common.clock = lambda: datetime(2026, 1, 5, 12, tzinfo=timezone.utc).timestamp()
 
 for name in filter(common.credential_like, list(os.environ)):
     os.environ.pop(name)

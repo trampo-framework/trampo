@@ -22,6 +22,7 @@ import hours  # noqa: E402
 import setup  # noqa: E402
 import slot  # noqa: E402
 import sync  # noqa: E402
+import version_notice  # noqa: E402
 
 ANSWERS = '''team: Harbour Books
 storage: {storage}
@@ -1316,6 +1317,48 @@ class Hours(Case):
         text = (HERE.parent / 'skills/setup/SKILL.md').read_text()
         self.assertIn('**People hours and agent hours:**', text.split('## 0. Lite or full')[1].split('\n## ')[1])
         self.assertIn('the working week', text.split('## 0. Lite or full')[1].split('\n## ')[0])
+
+
+class VersionNotice(Case):
+    def after(self, said):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n') + said)
+        summary = self.run_setup('show')
+        self.built()
+        said = [line for line in summary.splitlines() if 'newer version' in line]
+        return said, version_notice.on(common.config(self.ws)), (self.ws / 'workspace.yaml').read_text().splitlines()
+
+    def test_a_yes_writes_the_line_with_one_comment(self):
+        said, on, lines = self.after('version_notice: yes\n')
+        self.assertTrue(said[0].endswith(': yes'), said)
+        self.assertTrue(on)
+        self.assertEqual([line for line in lines if 'version_notice' in line], ['version_notice: on'])
+        self.assertTrue(lines[lines.index('version_notice: on') - 1].startswith('# '))
+        self.assertEqual(doctor.check(self.ws)[0], [])
+
+    def test_a_no_writes_no_line_and_leaves_it_off(self):
+        said, on, lines = self.after('version_notice: no\n')
+        self.assertTrue(said[0].endswith(': no'), said)
+        self.assertEqual((on, [line for line in lines if 'version_notice' in line]), (False, []))
+
+    def test_without_the_answer_no_line_is_written_and_it_is_off(self):
+        said, on, lines = self.after('')
+        self.assertTrue(said[0].endswith(': no'), said)
+        self.assertEqual((on, [line for line in lines if 'version_notice' in line]), (False, []))
+
+    def test_another_answer_is_refused(self):
+        self.put_answers(ANSWERS.format(storage='git', remote='') + 'version_notice: weekly\n')
+        self.assertIn('version_notice takes on or off', self.run_setup('show', status=1))
+
+    def test_lite_takes_the_answer_too(self):
+        repo = Path(self.tmp.name) / 'shop'
+        repo.mkdir()
+        self.put_answers(f'setup: lite\nteam: Harbour Books\napprovers:\n  - Robin Vale\nrepositories:\n  - {repo}\nversion_notice: on\n')
+        self.built()
+        self.assertTrue(version_notice.on(common.config(self.ws)))
+
+    def test_the_skill_asks_it_in_both_interviews(self):
+        text = (HERE.parent / 'skills/setup/SKILL.md').read_text()
+        self.assertEqual(text.count('**Notice of a newer version'), 2)
 
 
 class TheSkill(unittest.TestCase):

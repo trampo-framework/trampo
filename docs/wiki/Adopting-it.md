@@ -3,7 +3,7 @@
 A path for a new team, from nothing to a first session. The commands are for Claude Code. The sources are
 `README.md`, `core/skills/setup/SKILL.md` and `docs/agents.md`.
 
-One person on their own can take the lite setup instead (card mode and runbooks, four questions): see
+One person on their own can take the lite setup instead (card mode and runbooks, five questions): see
 [Lite setup](Lite-setup.md).
 
 ## Before you start
@@ -18,7 +18,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 **Recommended: one folder for each version, and a link to the one in use.**
 
 ```bash
-version=0.24.0
+version=0.25.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -97,6 +97,7 @@ flowchart TD
    - whether direct pushes to the team branch are refused on the code host
    - the slots the chosen parts use: setup copies a stub into each. Fill one later, or choose the mock for a trial
    - the periodic review, the size prompts, the team's own rules, and the shared repository's address
+   - whether one line tells when a newer version of Trampo is out (off unless you say yes)
    - where lasting facts about a code repository are kept: the workspace's `memory/` (the default), or that repository's
      own memory file, which everyone who can read the repository can read. The first paragraph under "Memory" in
      `AGENTS.md` holds the choice, and it changes later on an approver's yes naming that file.
@@ -246,6 +247,17 @@ has opened for it" until the worker has opened its session.
 
 With a folder for each version, one command brings the new one and moves the link: "Sessions started from a folder" below.
 
+**To be told when a newer version is out,** have an approver approve the line `version_notice: on` in `workspace.yaml`. It is off by default, and
+the health check says so in a workspace that has no such line; `version_notice: off` ends that too. Any other value counts as off, and the health check says so. It
+counts once the team's shared copy holds it. To silence only your own copy, write `version_notice: off` in your own `workspace.yaml` and don't share that change. What turns
+telemetry off (`telemetry.py . off` for that copy of the workspace, `TRAMPO_TELEMETRY=0`, `DO_NOT_TRACK=1`) stops the question too; an answer that is known already is still told. A
+session start then says one line, at most once a day for a workspace on a machine: the version that is out, the one that runs, and whether anything between the
+two fixes a security problem, gives a person something to do or needs a reload (yes, no or "can't tell"). When the newest release says nothing of a version in between, a "no" becomes "can't tell", and a "yes" stays. The health check says the
+same line. The start reads an earlier answer from a file and never waits: when the last question on this machine is over a day old, it sets off a new one apart
+from the session, so the first line can come one session late. A question that fails isn't repeated before the next day, and nobody is told.
+Workers, unattended agents and sessions that run without permission prompts never ask and never show it.
+[TELEMETRY.md](../../TELEMETRY.md#what-else-leaves-the-machine) says what the host sees.
+
 With the normal install, an open session keeps running the older copy after an update. After every upgrade update the
 marketplace and the plugin, then start a new session, or type `/reload-plugins` in a running one:
 
@@ -271,7 +283,7 @@ folder is removed.
 Between the update and the reload a session runs the new scripts with the old list of hooks. A release therefore keeps
 every hook command of the one before it, so update one release at a time or start a new session.
 
-**Sessions started from a folder.** One command, run twice, with one typed yes in between:
+**Sessions started from a folder.** One command, run twice, with one typed yes in between. The version in use has to be 0.25.0 or later; from an older one, do it by hand once, as described below:
 
 ```bash
 python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link>
@@ -291,8 +303,8 @@ yes names a proposal, and the link moves before the other steps, since no memory
 
 The comparison covers the commit the tag names, each file with its content and its right to run, files that are missing or too many, and the version in the
 manifest. **It shows a complete copy, not an honest release**: releases aren't signed, so whoever can move a tag in the repository can also
-publish a version that passes. Nothing of the new version runs before the yes: the version in use reads its step files as data. The address comes from the plugin's own manifest, and git gets none of
-your settings, variables or passwords for it. A proxy set in git's settings isn't used, so behind one set `HTTPS_PROXY`, or clone by hand as below.
+publish a version that passes. Nothing of the new version runs before the yes: the version in use reads its step files as data. The address comes from the plugin's own manifest, and git leaves out its
+settings files, the `GIT_` and `XDG_` variables, your stored passwords and your language for it. A proxy set in git's settings isn't used, so behind one set `HTTPS_PROXY`, which is used with the password it holds, or clone by hand as below.
 
 A folder that is there already is used only when it holds exactly the release: every file, unchanged, and no other. Two things in it aren't looked at: its `.git`
 folder and the compiled files (`.pyc`) in `__pycache__` folders, which Python and the hooks write there while a version is in use. Python runs such a file in place of its

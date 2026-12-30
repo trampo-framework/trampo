@@ -20,6 +20,7 @@ from untrusted import SID_RE, clean, shown
 
 HERE = Path(__file__).resolve().parent
 TS = '%Y-%m-%dT%H:%M:%SZ'
+clock = time.time
 SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'TRAMPO_SESSION_ID')
 IDENTITY_HINT = ('nobody is declared on this machine: on storage: git a person sets `git config user.name`; on storage: '
                  'files a person puts their name on the first line of ~/.config/trampo/user. Never the assistant')

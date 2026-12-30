@@ -1182,6 +1182,25 @@ class StallMessage(RunMessages):
         self.write({'op': 'move', 'item': 'W-3', 'to': 'Coding', 'why': 'made up'})
         self.assertNotIn('could start', self.cmd('state'))
 
+    def test_a_pause_of_everything_wakes_no_controller_to_dispatch_and_the_stall_is_told_once_it_ends(self):
+        self.addCleanup(unpaused)
+        pause_all(self.ws)
+        self.assertFalse(self.told(self.wait()))
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(list(run.idle(run.Run(self.ws, 'export'))), [])
+        pause_all(self.ws, 'resume')
+        self.assertTrue(self.told(self.wait()))
+
+    def test_a_stall_told_before_a_pause_is_told_again_once_it_ends(self):
+        self.addCleanup(unpaused)
+        self.assertTrue(self.told(self.wait()))
+        pause_all(self.ws)
+        self.assertFalse(self.told(self.wait()))
+        start, self.clock.events = self.clock.now, [(self.clock.now + 600, lambda: pause_all(self.ws, 'resume'))]
+        self.assertTrue(self.told(self.wait()))
+        self.assertLess(self.clock.now - start, 600 + 90)
+        self.assertFalse(self.told(self.wait()))
+
     def test_a_stall_waits_for_the_controllers_own_limit(self):
         start = self.clock.now
         reset, transcript = start + 3 * 3600, Path(self.tmp.name) / 'mine.jsonl'
@@ -2828,6 +2847,132 @@ class WorkerWorld(DispatchWorld):
         return [(e['subject'], e['worker'], e['model'], e['effort'], e.get('note')) for e in common.load_events(self.ws)[0] if e['ev'] == 'spawn']
 
 
+def unpaused():
+    run.pause_file().unlink(missing_ok=True)
+
+
+def pause_all(ws, verb='pause'):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        agent.main(['--ws', str(ws), verb, '--all'])
+    return out.getvalue()
+
+
+class MachinePause(WorkerWorld):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(unpaused)
+
+    def ends_it(self, said):
+        command = next(c for c in re.findall(r'`([^`]+)`', said) if c.endswith('resume --all'))
+        subprocess.run(command, shell=True, check=True, capture_output=True, cwd=self.tmp.name)
+
+    def test_dispatch_says_since_when_and_the_command_that_ends_it_and_the_same_dispatch_then_starts(self):
+        pause_all(self.ws)
+        said = self.go(status=1)
+        self.assertRegex(said, r'^run: W-1 is not dispatched: every workspace of this account on this machine is paused since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ')
+        self.assertEqual(len(said.splitlines()), 1)
+        self.assertEqual(common.bindings(), [])
+        self.ends_it(said)
+        self.assertIn('claude --bg', self.go())
+
+    def test_pausing_again_keeps_since_when(self):
+        pause_all(self.ws)
+        f = run.pause_file()
+        f.write_text('2026-01-05T10:00:00Z')
+        self.assertIn('is paused since 2026-01-05T10:00:00Z', pause_all(self.ws))
+
+    def test_a_pause_that_cannot_be_read_holds_and_says_so_until_it_is_resumed(self):
+        pause_all(self.ws)
+        f = run.pause_file()
+        for name, put in (('empty', lambda: f.write_text('')), ('bytes', lambda: f.write_bytes(b'\xff')),
+                          ('link', lambda: f.symlink_to('nowhere')), ('shut', lambda: (f.write_text('2026-01-05T10:00:00Z'), f.chmod(0)))):
+            with self.subTest(name):
+                f.unlink(missing_ok=True)
+                put()
+                said = self.go(status=1)
+                self.assertIn('every workspace of this account on this machine counts as paused, since', said)
+                self.assertIn('cannot be read', said)
+                self.ends_it(said)
+                self.assertEqual(run.machine_pause(), '')
+        self.assertIn('claude --bg', self.go())
+
+    def test_one_file_says_the_pause_and_its_end_and_none_says_neither(self):
+        self.assertEqual((run.machine_pause(), run.pause_over()), ('', ''))
+        before = set(common.config_dir().iterdir())
+        pause_all(self.ws)
+        pause_all(self.ws, 'resume')
+        self.assertEqual(set(common.config_dir().iterdir()) - before, {run.pause_file()})
+        self.assertEqual(run.machine_pause(), '')
+        ended = run.pause_over()
+        self.assertRegex(ended, run.STAMP)
+        pause_all(self.ws, 'resume')
+        self.assertEqual(run.pause_over(), ended)
+        pause_all(self.ws)
+        self.assertIn('is paused since', run.machine_pause())
+        self.assertEqual(run.pause_over(), '')
+
+    def test_a_resume_that_cannot_be_written_says_so_and_the_pause_stands(self):
+        pause_all(self.ws)
+        with mock.patch.object(common, 'write_record', return_value=False), self.assertRaisesRegex(SystemExit, 'cannot be written, so the pause stands'):
+            pause_all(self.ws, 'resume')
+        self.assertIn('is paused since', run.machine_pause())
+
+    def test_it_holds_every_workspace_of_the_account_and_one_resume_ends_it_for_all(self):
+        top = Path(self.tmp.name)
+        other = testenv.workspace(top / 'files-one', storage='files')
+        said = pause_all(other)
+        self.assertIn('very workspace of this account on this machine is paused since', said)
+        self.assertIn('every workspace of this account on this machine', self.go(status=1))
+        self.assertIn('every workspace of this account on this machine', pause_all(self.ws, 'resume'))
+        self.assertIn('claude --bg', self.go())
+
+    def test_a_folder_that_is_no_workspace_is_refused_and_nothing_is_paused_or_resumed(self):
+        inside = self.ws / 'sessions'
+        for folder in (inside, self.ws / 'mistyped'):
+            with self.assertRaisesRegex(SystemExit, 'is no workspace'):
+                pause_all(folder)
+        self.assertEqual(run.machine_pause(), '')
+        pause_all(self.ws)
+        with self.assertRaisesRegex(SystemExit, 'is no workspace'):
+            pause_all(inside, 'resume')
+        self.assertTrue(run.machine_pause())
+
+    def test_state_says_it_once_at_the_top_and_offers_no_dispatch_until_it_ends(self):
+        offers = ('can be dispatched now', 'could start and no worker is at work')
+        for words in offers:
+            self.assertIn(words, self.cmd('state'))
+        pause_all(self.ws)
+        for args in (('state',), ('state', 'W-1')):
+            said = self.cmd(*args)
+            self.assertIn('every workspace of this account on this machine is paused since', said.splitlines()[0])
+            self.assertEqual(said.count('paused since'), 1)
+            for words in offers:
+                self.assertNotIn(words, said)
+        self.assertIn('W-2: Open (', said := self.cmd('state'))
+        self.ends_it(said)
+        for words in offers:
+            self.assertIn(words, self.cmd('state'))
+
+    def test_state_names_a_dead_worker_and_asks_for_no_new_one_until_it_ends(self):
+        self.coding(1)
+        self.listed((1, 'done'))
+        for words in ('To dispatch it again', 'claude attach'):
+            self.assertIn(words, self.cmd('state'))
+        pause_all(self.ws)
+        for args in (('state',), ('state', 'W-1')):
+            said = self.cmd(*args)
+            self.assertIn('its worker has ended', said)
+            self.assertNotIn('To dispatch it again', said)
+            self.assertNotIn('claude attach', said)
+            self.assertIn(f'Its work, committed or not, is in {self.tree.resolve()}', said)
+
+    def test_the_text_of_the_command_says_that_running_workers_go_on_and_where_to_see_them(self):
+        said = pause_all(self.ws)
+        self.assertIn('Workers that run go on', said)
+        self.assertIn('claude agents --json --all', said)
+
+
 class OfferedByState(WorkerWorld):
     OFFER, START = '(can be dispatched now)', 'W-1 could start and no worker is at work'
     RECORD = 'Once you know which session is the worker of W-1, record it with the move to Coding, with its id in place of SESSION_ID: '
@@ -3227,6 +3372,23 @@ class DeadWorker(WorkerWorld):
         self.refused('W-1 is at Coding', self.UNHEARD)
         self.assertEqual(self.follows(), ['41'])
         self.assertEqual(common.read_binding(self.binding())['controller'], '/tmp/socks/41.sock')
+
+    def test_during_a_pause_the_notice_stays_and_the_advice_to_replace_the_worker_goes(self):
+        self.addCleanup(unpaused)
+        self.called(41)
+        self.coding(1)
+        self.listed((1, 'busy'))
+        self.called(42)
+        advice = ('replace it', 'claude stop', 'dispatch W-1 into')
+        for words in (self.UNHEARD, *advice):
+            self.assertIn(words, self.cmd('state', 'W-1'))
+        pause_all(self.ws)
+        for args in (('state',), ('state', 'W-1')):
+            said = self.cmd(*args)
+            self.assertIn(self.UNHEARD, said)
+            self.assertIn('a person types a line in it', said)
+            for words in advice:
+                self.assertNotIn(words, said)
 
     def test_a_worker_dispatched_with_no_address_or_by_an_older_version_is_only_replaced(self):
         self.called(None)
@@ -4269,6 +4431,74 @@ class UsageLimit(WorkerWorld):
                 self.assertNotIn(advice, said)
             self.refused('W-1 is at Coding', self.GOES, without=['"parked"'])
 
+    def test_during_a_pause_state_says_when_the_limit_reset_and_sends_nobody_on_until_it_ends(self):
+        self.addCleanup(unpaused)
+        for reset, words in ((self.t - 900, 'and reset at'), (self.t + 900, 'It resets at')):
+            self.stopped_at(reset)
+            plain = self.said()
+            self.assertTrue(self.GOES in plain or self.WAITS in plain)
+            pause_all(self.ws)
+            for args in (('state',), ('state', 'W-1')):
+                said = self.cmd(*args)
+                for there in ('a usage limit stopped its worker', words, datetime.fromtimestamp(reset, timezone.utc).strftime(common.TS), 'It goes on once the pause ends'):
+                    self.assertIn(there, said)
+                for advice in (self.GOES, self.WAITS, 'send it on', 'claude attach', 'claude stop'):
+                    self.assertNotIn(advice, said)
+            pause_all(self.ws, 'resume')
+            self.assertEqual(self.said(), plain)
+
+    def test_a_running_wait_passes_over_a_reset_during_a_pause_and_ends_for_it_once_that_ends(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        clock = Clock(self.t)
+        clock.events = [(self.t + 2400, lambda: pause_all(self.ws, 'resume'))]
+        said = self.wait(clock=clock)
+        self.assertIn(self.GOES, said)
+        self.assertTrue(2400 <= clock.now - self.t < 2400 + 90, clock.now - self.t)
+        since = re.search(r'--since (\S+)', said)[1]
+        self.assertIn('no worker turn ended', self.wait(since, clock=Clock(clock.now)))
+
+    def test_the_minutes_of_a_wait_count_for_a_held_worker_whose_reset_has_passed_and_its_reset_is_not_lost(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        clock = Clock(self.t)
+        clock.events = [(self.t + 9000, lambda: self.fail('the wait went on past its minutes'))]
+        said = self.wait(clock=clock)
+        self.assertIn('no worker turn ended in 50 minutes', said)
+        self.assertTrue(3000 <= self.clock.now - self.t < 3000 + 90, self.clock.now - self.t)
+        clock = Clock(self.clock.now)
+        clock.events = [(clock.now + 600, lambda: pause_all(self.ws, 'resume'))]
+        self.assertIn(self.GOES, self.wait(re.search(r'--since (\S+)', said)[1], clock=clock))
+
+    def test_a_reset_passed_over_in_a_pause_is_not_lost_when_a_wait_ended_for_another_worker_meanwhile(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        mark = common.state_dir(self.ws) / 'worker-stop.W-3'
+        clock = Clock(self.t)
+        clock.events = [(self.t + 1800, lambda: mark.write_text(json.dumps({'at': run.stamp_of(self.t + 1800), 'session': 's'})))]
+        said = self.wait(clock=clock)
+        self.assertIn("W-3: its worker's turn ended", said)
+        self.assertNotIn('usage limit', said)
+        clock = Clock(clock.now)
+        clock.events = [(self.t + 3600, lambda: pause_all(self.ws, 'resume'))]
+        said = self.wait(re.search(r'--since (\S+)', said)[1], clock=clock)
+        self.assertIn(self.GOES, said)
+        self.assertNotIn('W-3', said)
+
+    def test_the_controllers_own_limit_ends_its_wait_during_a_pause(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        self.talk(5, self.notice(self.t - 60, self.t + 900))
+        pause_all(self.ws)
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': sid(5)}):
+            said = self.wait()
+        self.assertIn('the usage limit that stopped this session has reset', said)
+        self.assertNotIn(self.GOES, said)
+        self.assertLess(self.clock.now - self.t, 900 + 180)
+
     def test_three_stops_with_no_tool_call_between_them_park_the_item_and_tell_the_owner(self):
         for n, word, more in ((1, 'done', {}), (2, 'blocked', {}), (3, 'done', {'pid': 9})):
             self.stopped_at(self.t - 900, word, n, **more)
@@ -4896,7 +5126,7 @@ class Fence(DispatchWorld):
         for inside in (self.tree / 'src/app.py', self.ws / 'sessions/W-1/report.md'):
             self.assertNotIn('outside what its sandbox', self.write(inside), inside)
         for outside in (self.ws / 'memory/shared/notes.md', self.ws / 'sessions/W-2/report.md', self.ws / 'workspace.yaml',
-                        Path(self.tmp.name) / 'elsewhere.txt'):
+                        Path(self.tmp.name) / 'elsewhere.txt', self.ws / 'sessions/W-1/sessions/W-1/report.md'):
             self.assertIn('outside what its sandbox allows', self.write(outside), outside)
         self.assertNotIn('outside what its sandbox', self.write(self.ws / 'memory/shared/notes.md', item=None))
 

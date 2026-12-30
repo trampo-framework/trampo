@@ -38,6 +38,7 @@ import pushcheck
 import python_version
 import shellread
 import slot
+import version_notice
 import window
 from untrusted import shown
 
@@ -432,7 +433,8 @@ def ask(ws, data, gate, key, text, **fields):
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, person_rows(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
+    why, by, via, ref, proof = approval.decide(ws, key, person_rows(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked,
+                                               lasts=approval.CONTROL_YES_LASTS if gate == 'control file' else None)
     if window.on(cfg):
         window.begin(ws)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
@@ -3048,6 +3050,19 @@ def team_branch_news(ws):
     return said + ([f'Trampo: {note}. Tell the person.'] if note else [])
 
 
+def ask_for_newer(ws):
+    if version_notice.may_ask(ws) and version_notice.first_today('asked'):
+        detach([sys.executable, '-B', str(common.HERE / 'version_notice.py')], os.devnull)
+
+
+def newer_version(ws, data):
+    if spawned(data) or not version_notice.wanted(ws) or not window.of_a_person(ws, data):
+        return None
+    said = version_notice.due_line(ws)
+    guarded(ws, 'version_question', lambda: ask_for_newer(ws))
+    return said and f'{said} Tell the person.'
+
+
 def start(data):
     cwd = data.get('cwd') or os.getcwd()
     ws = common.find_workspace(cwd)
@@ -3057,6 +3072,8 @@ def start(data):
         approval.keep_folder(ws, data.get('transcript_path'))
     install_checks(ws, cwd, data, said, left, STOP_SECONDS)
     said += [not_reached(left)] if left else []
+    news = ws and guarded(ws, 'version_notice', lambda: newer_version(ws, data))
+    said += [news] if news else []
     if not ws or common.storage_of(ws) != 'git':
         return {'say': '\n'.join(said)} if said else None
     said[:0] = guarded(ws, 'team_branch', lambda: team_branch_news(ws)) or []
