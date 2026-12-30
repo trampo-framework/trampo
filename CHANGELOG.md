@@ -45,6 +45,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** pause each agent (`agent.py --ws . pause <name>`), wait until none of its ticks runs, move to this version, and remove a leftover folder
   `.trampo/agents/agent-<name>.lock` with `rmdir`. Then resume the agent. The timer's command stays the same. Don't let ticks of both versions run: an earlier one doesn't know the new lock.
   Have each launch program print its session's id, since a person is now told of each worker without one. Pause an agent before you end one of its workers by hand, or its next tick resumes it.
+- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
+  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
+  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
 
 ## [0.24.0] - 2026-12-30
 

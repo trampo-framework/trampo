@@ -20,6 +20,8 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import agent  # noqa: E402
 import colours  # noqa: E402
+import common  # noqa: E402
+import hooks  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
 import review_agent  # noqa: E402
@@ -106,6 +108,10 @@ class Restart(StandIn):
     def recorded_as(self, **more):
         held = agent.load(self.bot, 'card-agent', 'sessions')
         agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({u: {**r, **more} for u, r in held.items()}))
+
+    def capped(self, n):
+        yaml = self.bot / 'agents/card-agent.yaml'
+        yaml.write_text(re.sub('cap: .*', f'cap: {n}', yaml.read_text()))
 
     def let_go(self):
         self.assertEqual(agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', self.items[0]]), 0)
@@ -255,10 +261,6 @@ class Worker(Restart):
         self.timer()
         self.assertEqual(len(self.launches()), 2)
 
-    def capped(self, n):
-        yaml = self.bot / 'agents/card-agent.yaml'
-        yaml.write_text(re.sub('cap: .*', f'cap: {n}', yaml.read_text()))
-
     def test_a_dead_worker_is_resumed_only_where_its_place_is_under_the_cap(self):
         for cap, resumed in ((0, 0), (1, 1), (2, 2)):
             with self.subTest(cap):
@@ -347,6 +349,219 @@ class Worker(Restart):
         self.raw(worker(1, 'working', pid=old.pid), worker(2, 'working', pid=later))
         self.timer()
         self.assertEqual(agent.recovery_plan(self.bot, 'card-agent')[self.items[0]][0], 'live')
+
+
+class Transcripts:
+    def said(self, at, kind='text', **more):
+        return {'type': 'assistant', 'timestamp': agent.stamp(at), 'message': {'content': [{'type': kind}]}, **more}
+
+    def limit(self, at, reset):
+        return self.said(at, isApiErrorMessage=True, error='rate_limit', quotaLimits={'resetsAt': int(reset)})
+
+    def talk(self, n, *lines):
+        f = Path(self.tmp.name) / f'{full(n)}.jsonl'
+        f.write_text(''.join(json.dumps(line) + '\n' for line in lines))
+        common.pin_transcript(full(n), str(f))
+        return f
+
+
+class Limit(Transcripts, Restart):
+    STATES = 'blocked', 'done', 'failed', 'working'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(agent, 'SETTLE_SECONDS', 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.t = int(time.time())
+
+    def again(self):
+        self.tearDown()
+        self.setUp()
+
+    def go(self):
+        return agent.tick(self.bot, 'card-agent')[1]
+
+    def halt(self, n, *lines, state='blocked'):
+        self.kill(self.workers()[-1])
+        self.talk(n, *lines)
+        held = json.loads((self.fake / 'list.json').read_text())
+        self.row(n, state=state, **({'pid': held[0]['pid']} if state == 'working' and held else {}))
+
+    def stopped(self, *lines, state='blocked'):
+        self.go()
+        self.capped(3)
+        self.halt(1, self.said(self.t - 7200, 'tool_use'), *lines, state=state)
+
+    def pending(self, **more):
+        self.stopped(self.limit(self.t - 60, self.t + 900), **more)
+
+    def over(self, **more):
+        self.stopped(self.limit(self.t - 3600, self.t - 60), **more)
+
+    def pool(self):
+        return sorted(agent.load(self.bot, 'card-agent', 'pool'))
+
+    def waits(self):
+        return agent.load(self.bot, 'card-agent', 'waits')
+
+    def test_the_hooks_pin_the_transcript_of_an_agents_worker(self):
+        for step in ('gate', 'touch'):
+            with self.subTest(step):
+                f = Path(self.tmp.name) / f'{step}.jsonl'
+                f.write_text(json.dumps(self.limit(self.t - 60, self.t + 900)) + '\n')
+                call = {'session_id': f'{step}-1', 'transcript_path': str(f), 'cwd': str(self.bot), 'tool_name': 'Read', 'prompt': 'go on',
+                        'tool_input': {'file_path': str(self.bot / 'workspace.yaml')}}
+                subprocess.run([sys.executable, '-B', hooks.__file__, step], input=json.dumps(call), text=True, capture_output=True, cwd=self.bot,
+                               env={**self.env, 'TRAMPO_AGENT': 'card-agent', 'TRAMPO_WORKER': '1'})
+                self.assertEqual(common.limit_stop(f'{step}-1'), (self.t - 60, self.t + 900, 1))
+
+    def test_until_the_reset_the_worker_keeps_its_place_and_nothing_starts_and_nobody_is_told(self):
+        for state in self.STATES:
+            with self.subTest(state):
+                self.again()
+                self.pending(state=state)
+                for _ in range(2):
+                    notes = self.go()
+                    self.assertEqual([n for n in notes if agent.stamp(self.t + 900) in n], notes)
+                    self.assertEqual(len(notes), 1)
+                self.assertEqual((self.launches()[1:], self.pool(), self.waits()), ([], self.items[:1], {}))
+                self.assertEqual([self.states()[i] for i in self.items], ['in progress', 'open', 'open'])
+                self.assertEqual(self.notices(''), [])
+
+    def test_the_monitor_calls_a_worker_stuck_only_when_its_reset_is_long_past(self):
+        (self.bot / 'agents/agents-monitor.yaml').write_text('kind: monitor\nwatches:\n  - card-agent\nstuck_hours: 8\n')
+        for reset, stuck in ((self.t + 86400, False), (self.t - 60, True)):
+            with self.subTest(stuck=stuck):
+                self.go()
+                self.talk(1, self.limit(self.t - 120, reset))
+                found = agent.findings(self.bot, 'agents-monitor', self.t + 9 * 3600, fetch=False)
+                self.assertEqual(f'stuck:{self.items[0]}' in [key for _, _, key in found], stuck)
+
+    def test_a_dead_worker_beside_a_limit_waits_for_the_reset_too(self):
+        self.capped(2)
+        self.go()
+        self.talk(1, self.limit(self.t - 60, self.t + 900))
+        for pid in self.workers():
+            self.kill(pid)
+        self.raw(worker(1, 'blocked'), worker(2, 'failed'))
+        self.go()
+        self.assertEqual((len(self.launches()), self.pool()), (2, self.items[:2]))
+        self.talk(1, self.limit(self.t - 60, self.t + 900), {'type': 'user'})
+        self.go()
+        self.assertEqual(self.launches()[2:], [f'{self.items[1]} resume={full(2)}'])
+
+    def test_after_the_reset_the_worker_goes_on_in_its_conversation_and_new_items_start(self):
+        for state in self.STATES:
+            with self.subTest(state):
+                self.again()
+                self.over(state=state)
+                self.go()
+                first, *others = self.launches()[1:]
+                self.assertEqual(first, f'{self.items[0]} resume={full(1)}')
+                self.assertEqual(others, [f'{i} resume=' for i in self.items[1:]])
+                self.assertEqual(self.notices(''), [])
+
+    def test_going_on_after_a_limit_leaves_the_one_resume_after_a_death(self):
+        self.over()
+        self.capped(1)
+        self.go()
+        self.halt(2, self.said(self.t, 'tool_use'), state='failed')
+        self.go()
+        self.assertEqual(self.launches()[1:], [f'{self.items[0]} resume={full(n)}' for n in (1, 2)])
+        self.halt(3, self.said(self.t, 'tool_use'), self.limit(self.t - 50, self.t - 40))
+        self.go()
+        self.assertEqual(self.launches()[3:], [f'{self.items[0]} resume={full(3)}'])
+        self.halt(4, self.said(self.t, 'tool_use'), state='failed')
+        self.go()
+        self.assertEqual((len(self.launches()), len(self.notices('died again'))), (4, 1))
+
+    def test_three_limits_in_a_row_park_the_item_after_the_last_reset_also_over_new_transcripts(self):
+        for work, history in ((False, False), (False, True), (True, False)):
+            with self.subTest(work=work, history=history):
+                self.again()
+                ends = [self.limit(self.t - 900 + n, self.t - 800 + n) for n in range(3)]
+                self.stopped(ends[0])
+                self.capped(1)
+                self.go()
+                self.halt(2, *ends[:history], *[self.said(self.t - 850, 'tool_use')] * work, ends[1])
+                self.go()
+                self.halt(3, *(ends[:2] if history else []), self.limit(self.t - 9, self.t + 900))
+                self.go()
+                self.assertEqual((self.pool(), self.waits(), self.notices('')), (self.items[:1], {}, []))
+                self.halt(3, *(ends[:2] if history else []), ends[2])
+                self.go()
+                self.assertEqual(len(self.launches()), 4 if work else 3)
+                self.assertEqual(len(self.notices('a usage limit stopped its worker 3 times in a row')), 0 if work else 1)
+                self.assertEqual(list(self.waits()), [] if work else self.items[:1])
+
+    def test_a_worker_that_did_not_go_on_when_sent_on_counts_as_dead_and_is_not_sent_on_for_ever(self):
+        self.over()
+        self.capped(1)
+        self.go()
+        for _ in range(5):
+            self.recorded_as(session=full(1))
+            agent.mark(self.bot, 'card-agent', 'opened', json.dumps({self.items[0]: full(1)}))
+            self.row(state='blocked')
+            self.go()
+        self.assertEqual((len(self.launches()), len(self.notices('died again'))), (4, 1))
+
+    def test_a_resume_that_fails_beside_the_old_process_starts_no_fresh_worker(self):
+        for state in ('done', 'blocked'):
+            with self.subTest(state):
+                self.again()
+                self.over()
+                self.capped(1)
+                self.row(state=state, pid=os.getpid())
+                (self.top / 'no-start').touch()
+                for _ in range(3):
+                    self.go()
+                self.assertEqual(self.launches()[1:], [f'{self.items[0]} resume={full(1)}'] * 2)
+                self.assertEqual(len(self.notices('a usage limit stopped its worker and its resume failed twice')), 1)
+
+    def test_a_limit_that_no_longer_holds_the_worker_changes_nothing(self):
+        def goes_on():
+            self.talk(1, self.limit(self.t - 60, self.t + 900), {'type': 'user'})
+
+        def unread():
+            (Path(self.tmp.name) / f'{full(1)}.jsonl').unlink()
+
+        def hands_over(word):
+            agent.say(self.bot, 'card-agent', 'handover', self.items[0])
+            patch = mock.patch.object(agent.outward, 'deliver', lambda *a: (word, '', []))
+            patch.start()
+            self.addCleanup(patch.stop)
+        ways = {'goes on': goes_on, 'unread': unread, 'person': lambda: self.raw(person(1)), 'stopped': lambda: self.row(state='stopped'),
+                'handed over': lambda: hands_over('posted'), 'handover held': lambda: hands_over('waiting')}
+        for how, change in ways.items():
+            with self.subTest(how):
+                self.again()
+                self.pending()
+                change()
+                notes = self.go()
+                self.assertFalse([n for n in notes if 'usage limit' in n], notes)
+                self.assertTrue({f'{i} resume=' for i in self.items[1:]} <= set(self.launches()))
+                self.assertEqual(f'{self.items[0]} resume={full(1)}' in self.launches(), how == 'stopped')
+                self.assertEqual(len(self.notices('its worker is blocked')), how in ('goes on', 'unread'))
+
+    def test_after_the_reset_it_goes_on_only_where_a_dead_worker_would(self):
+        def close():
+            patch = mock.patch.object(agent.hours, 'open_now', lambda ws, key, now=None: key != 'agent_hours')
+            patch.start()
+            self.addCleanup(patch.stop)
+        ways = {'hours': (close, True), 'cap': (lambda: self.capped(0), True),
+                'red': (lambda: colours.write(self.bot, self.items[0], 'in', 'red', 'person', 'r1'), False),
+                'assignee': (lambda: run.slot_rows(self.lead, 'tracker', 'assign', self.items[0], 'Robin Vale'), False)}
+        for how, (change, keeps) in ways.items():
+            with self.subTest(how):
+                self.again()
+                self.over()
+                change()
+                self.go()
+                self.assertNotIn(f'{self.items[0]} resume={full(1)}', self.launches())
+                self.assertEqual(self.items[0] in self.pool(), keeps)
+                self.assertEqual(self.notices('its worker is blocked'), [])
+                mock.patch.stopall()
 
 
 class Listed(Restart):
@@ -475,7 +690,7 @@ class Stopped(Restart):
         self.assertEqual(self.notices('had stopped'), [])
 
 
-class Review(ReviewAgentWorld):
+class Review(Transcripts, ReviewAgentWorld):
     def lists(self, rows):
         found = rows if rows is None else runtime.rows_of(json.dumps(rows))
         patch = mock.patch.object(runtime, 'sessions', lambda *a: (found, '' if found is not None else 'unread'))
@@ -489,6 +704,21 @@ class Review(ReviewAgentWorld):
                 self.setUp()
                 self.lists(rows)
                 self.assertEqual((self.go(), len(self.sent())), ('launched', 1))
+
+    def test_no_reviewer_starts_into_a_known_limit_and_no_change_is_called_unreviewed(self):
+        now = int(time.time())
+        for more, started in (((), 1), (({'type': 'user'},), 2)):
+            with self.subTest(started=started):
+                self.tearDown()
+                self.setUp()
+                self.lists([worker(1, 'blocked')])
+                self.go()
+                agent.mark(self.bot, 'review-agent', 'opened', json.dumps({self.changes[0]: full(1)}))
+                self.talk(1, self.limit(now - 60, now + 900), *more)
+                yaml = self.bot / 'agents/review-agent.yaml'
+                yaml.write_text(yaml.read_text().replace('cap: 1', 'cap: 2'))
+                self.go()
+                self.assertEqual((self.sent(), self.comments(self.changes[1])), (self.changes[:started], []))
 
     def test_a_review_whose_tick_was_killed_before_its_launch_starts_at_the_next_one(self):
         self.lists([person(9)])
