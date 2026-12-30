@@ -1,0 +1,7 @@
+[
+ {
+  "kind": "person",
+  "when": "run",
+  "say": "Look for a start line that `run.py dispatch` printed before the version changed and nobody typed yet: the new version refuses it. Type it before the change, or dispatch the item again afterwards. That dispatch first refuses and prints the command that records the item's worker as gone. A person who knows that no worker started from the line lets the session run it, and then the item is dispatched again."
+ }
+]
