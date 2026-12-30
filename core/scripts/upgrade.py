@@ -7,8 +7,8 @@
                                     its card sessions, and what the change of version asks for it. And the versions the run
                                     itself ran on, with the times, the sessions and the commit that carries the yes
   upgrade.py WORKSPACE --switch LINK   the list, and then LINK, the link sessions are started from with --plugin-dir, points to
-                                    the folder of this upgrade.py. A person then types /reload-plugins in each session, unless the last
-                                    line says that none has to. The same command from the older folder is the way back
+                                    the folder of this upgrade.py. A person then types /reload-plugins in each session, or in those the
+                                    output names. The same command from the older folder is the way back
 
 Each release brings its steps in core/upgrades/<version>.json: `text` (words in a file of the workspace that change), `copy`
 (words the workspace's own copy of a seed or template lacks) and `person` (what no script can see). Words that are there
@@ -18,7 +18,8 @@ names a file every workspace has to have, so there a missing file is one.
 Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
 have decided otherwise, so they don't count as something to do.
 
-The last line says whether open sessions have to reload, from core/releases.json. When that can't tell, they have to.
+For a workspace that pins an older version, the last line says which open sessions have to reload, from core/releases.json. When
+that can't tell, all of them have to.
 
 Exit 0: nothing to do, also when such words are listed. 1: something to do. 2: it can't tell, because there is no
 workspace or no such run, the version can't be read, or the workspace is newer than this Trampo. With --switch, 0: LINK points
@@ -74,34 +75,45 @@ def releases():
                   key=lambda release: release[0])
 
 
+def once(pairs):
+    return dict(pairs) if len(dict(pairs)) == len(pairs) else None
+
+
 def answers(text):
     try:
-        rows = json.loads(text)
+        rows = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         return {}
-    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    versions = [numbers(row.get('version')) for row in rows]
-    return {version: row for version, row in zip(versions, rows)
-            if version and versions.count(version) == 1 and all(isinstance(row.get(answer), bool) for answer in ANSWERS)}
+    rows = rows if isinstance(rows, list) else []
+    versions = [numbers(row.get('version')) if isinstance(row, dict) else None for row in rows]
+    if None in versions or len(set(versions)) < len(versions):
+        return {}
+    return {version: {answer: row[answer] if isinstance(row.get(answer), bool) else None for answer in ANSWERS} for version, row in zip(versions, rows)}
 
 
-def between(answer, was, core):
-    known = [version for version, _ in releases()]
-    if was == core or was not in known or core not in known:
-        return None
+def own_answers():
     try:
-        told = answers(RELEASES.read_text(encoding='utf-8'))
+        return answers(RELEASES.read_text(encoding='utf-8'))
     except (OSError, ValueError):
+        return {}
+
+
+def between(told, answer, was, core):
+    if not (was and core):
         return None
-    said = [told[version][answer] if version in told else None for version in known if min(was, core) < version <= max(was, core)]
-    return True if True in said else None if None in said else False
+    # a version newer than this copy is known only from the file, and test_releases.py keeps that without gaps
+    known = {*told, *(version for version, _ in releases())}
+    said = [told.get(version, {}).get(answer) for version in known if min(was, core) < version <= max(was, core)]
+    if True in said:
+        return True
+    return False if said and None not in said and {was, core} <= known else None
 
 
 def reload_line(was, core):
-    needed = between('reload', was, core)
+    needed = between(own_answers(), 'reload', was, core)
     if needed is False:
-        return ('Open sessions: those started through a link that --switch moves need no reload, since no skill, agent or list of hooks changed. '
-                "With an installed plugin a person types /reload-plugins in each: until then its hooks are the old version's.")
+        return (f'Open sessions: one that was started or reloaded on {dotted(was)}, through a link that --switch moves, needs no reload, since no skill, '
+                'agent or list of hooks changed. In any other a person types /reload-plugins: an installed plugin keeps the hooks of the old version until then.')
     return ('Open sessions: a person types /reload-plugins in each, or starts a new one'
             + ('.' if needed else ', since it is not known whether this change of version needs it.'))
 
@@ -406,8 +418,9 @@ def undo_line(ws, link, old, before):
 def switch_lines(ws, link, was, core):
     old = Path(os.path.realpath(link)) if link.is_symlink() else None
     before, reload = trampo_in(old) if old else None, ['In each session started through it, a person types:', '/reload-plugins']
-    if between('reload', numbers(before), core) is False:
-        reload = [f'No open session has to reload: between {before} and {dotted(core)} no skill, agent or list of hooks changed.']
+    if between(own_answers(), 'reload', numbers(before), core) is False:
+        reload = [f'A session that was started or reloaded since the link moved to {before} needs no reload: between {before} and {dotted(core)} no '
+                  'skill, agent or list of hooks changed. In any other started through the link, a person types:', reload[1]]
     if old and common.folder_id(old) == common.folder_id(ROOT):
         return False, [f'{link} already points to {ROOT}, version {dotted(core)}. Nothing was moved.', *reload]
     said = ['', f'{link} now points to {ROOT}, version {dotted(core)}. The hooks of every session started through it run this version from now on.']

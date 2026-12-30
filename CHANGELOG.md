@@ -9,9 +9,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Added
 
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
-  open sessions have to reload (new, issue #481). `upgrade.py` ends with a line on the reload, and `--switch` asks for none when no skill, agent or
-  list of hooks changed. An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. It starts at 0.20.0 and
-  leaves out 0.22.1. **Upgrade:** nothing.
+  open sessions have to reload (new, issue #481). For a workspace that pins an older version, `upgrade.py` ends with a line on the reload. When no skill,
+  agent or list of hooks changed, `--switch` asks for it only in sessions that were not started or reloaded since the link moved to the version before.
+  An installed plugin still needs it at each update. Where the file can't tell, the line says to reload. The file starts at 0.20.0. **Upgrade:** nothing.
 
 ## [0.23.0] - 2026-12-30
 

@@ -19,7 +19,6 @@ MANIFEST_KEYS = {'name', 'version', 'description', 'author', 'homepage', 'reposi
 LOADED_FOLDERS = {'agents', 'commands', 'hooks', 'monitors', 'output-styles', 'themes', 'workflows'}
 LOADED_FILES = {'.mcp.json', '.lsp.json', 'settings.json', 'core/hooks/hooks.json'}
 FIRST_WITH_ENTRY = (0, 20, 0)
-LEFT_OUT = {'0.22.1'}
 GOOD = {'version': '0.23.0', 'security': False, 'person': True, 'reload': True}
 
 
@@ -52,6 +51,7 @@ def reload_shown(repo, before, version, current):
         return None
     ends = [old, new] if has(repo, new) else [old]
     changed = read(repo, 'diff', '--name-only', '--no-renames', *ends, '--').splitlines()
+    changed += [] if has(repo, new) else read(repo, 'ls-files', '--others', '--exclude-standard').splitlines()
     now = read(repo, 'show', f'{new}:{MANIFEST}') if has(repo, new) else (Path(repo) / MANIFEST).read_text()
     return any(map(loaded, changed)) or manifest(read(repo, 'show', f'{old}:{MANIFEST}')) != manifest(now)
 
@@ -62,10 +62,10 @@ class Entries(unittest.TestCase):
         self.steps = dict(upgrade.releases())
         self.current = json.loads((ROOT / MANIFEST).read_text())['version']
 
-    def test_every_release_since_0_20_0_has_an_entry_or_is_left_out_by_name(self):
+    def test_every_release_since_0_20_0_has_an_entry(self):
         there = {upgrade.numbers(row['version']) for row in self.rows}
         lacking = [upgrade.dotted(v) for v in self.steps if v >= FIRST_WITH_ENTRY and v not in there]
-        self.assertEqual(set(lacking), LEFT_OUT, 'core/releases.json has no entry for these: CONTRIBUTING.md, "At a release", says how to write one')
+        self.assertEqual(lacking, [], 'core/releases.json has no entry for these: CONTRIBUTING.md, "At a release", says how to write one')
 
     def test_every_entry_is_whole_and_the_newest_comes_first(self):
         versions = [upgrade.numbers(row['version']) for row in self.rows]
@@ -74,17 +74,20 @@ class Entries(unittest.TestCase):
         self.assertEqual(len(upgrade.answers(upgrade.RELEASES.read_text())), len(self.rows))
         for row in self.rows:
             self.assertEqual(set(row), set(GOOD), row)
+            self.assertEqual([type(row['person']), type(row['reload'])], [bool, bool], row)
+            self.assertIn(type(row['security']), (bool, type(None)), row)
 
-    def test_person_says_what_the_step_file_shows(self):
+    def test_a_release_with_a_step_gives_somebody_work(self):
         for row in self.rows:
-            self.assertEqual(row['person'], bool(self.steps[upgrade.numbers(row['version'])]), f"core/upgrades/{row['version']}.json")
+            if self.steps[upgrade.numbers(row['version'])]:
+                self.assertTrue(row['person'], f"core/upgrades/{row['version']}.json")
 
     def test_a_release_with_a_security_part_in_the_changelog_says_so(self):
         parts = re.split(r'(?m)^## \[([^\]]+)\].*$', (ROOT / 'CHANGELOG.md').read_text())
         notes = dict(zip(parts[1::2], parts[2::2]))
         for row in self.rows:
             if '\n### Security' in notes[row['version']]:
-                self.assertTrue(row['security'], row['version'])
+                self.assertIs(row['security'], True, row['version'])
 
     def test_reload_says_what_the_changed_files_show(self):
         order, wrong, unchecked = list(self.steps), [], []
@@ -110,13 +113,10 @@ class Entries(unittest.TestCase):
 
 
 class Gap(unittest.TestCase):
-    def test_a_version_left_out_hides_no_yes_and_lets_no_answer_be_no(self):
+    def test_a_version_with_no_answer_hides_no_yes_and_lets_no_answer_be_no(self):
         for was, core, said in (('0.22.0', '0.23.0', True), ('0.21.1', '0.22.1', True), ('0.22.2', '0.23.0', False), ('0.22.0', '0.22.1', None)):
-            self.assertIs(upgrade.between('security', upgrade.numbers(was), upgrade.numbers(core)), said, (was, core))
-        security = [{**GOOD, 'version': '0.23.0'}, {**GOOD, 'version': '0.22.2'}]
-        with mock.patch.object(upgrade, 'RELEASES') as file:
-            file.read_text.return_value = json.dumps(security)
-            self.assertIsNone(upgrade.between('security', (0, 22, 0), (0, 23, 0)))
+            self.assertIs(upgrade.between(upgrade.own_answers(), 'security', upgrade.numbers(was), upgrade.numbers(core)), said, (was, core))
+        self.assertIs(upgrade.between(upgrade.own_answers(), 'reload', (0, 22, 0), (0, 22, 1)), False)
 
 
 class ChangedFiles(unittest.TestCase):
@@ -172,6 +172,14 @@ class ChangedFiles(unittest.TestCase):
         self.put('modules/mode-x/skills/x/SKILL.md', 'two')
         self.assertIs(self.shown(current='1.1.0'), True)
 
+    def test_a_skill_not_added_to_git_yet_counts_and_an_ignored_one_does_not(self):
+        self.put('.gitignore', 'build/')
+        self.release('1.1.0', tag=False)
+        self.put('build/SKILL.md', 'new')
+        self.assertIs(self.shown(current='1.1.0'), False)
+        self.put('core/skills/new/SKILL.md', 'new')
+        self.assertIs(self.shown(current='1.1.0'), True)
+
     def test_without_the_tags_nothing_is_said(self):
         self.release('1.1.0', tag=False)
         self.assertIsNone(self.shown())
@@ -179,20 +187,26 @@ class ChangedFiles(unittest.TestCase):
 
 
 class Reader(unittest.TestCase):
-    def test_what_is_not_a_whole_entry_is_left_out(self):
-        self.assertEqual(upgrade.answers(json.dumps([{**GOOD, 'later': 1}])), {(0, 23, 0): {**GOOD, 'later': 1}})
+    def test_what_is_no_list_of_versions_says_nothing(self):
         for text in ('', '{', '[' * 100000, 'null', '{"version": "0.23.0"}', '[null, 3, "0.23.0"]'):
             self.assertEqual(upgrade.answers(text), {}, text[:30])
-        for wrong in ({'version': 'v0.23.0'}, {'version': None}, {'security': None}, {'person': 0}, {'reload': 'false'}):
-            self.assertEqual(upgrade.answers(json.dumps([{**GOOD, **wrong}])), {}, wrong)
+        for wrong in ('v0.23.0', None, ['0.23.0']):
+            self.assertEqual(upgrade.answers(json.dumps([{**GOOD, 'version': '0.22.0'}, {**GOOD, 'version': wrong}])), {}, wrong)
 
-    def test_a_text_nested_too_deep_is_left_out(self):
+    def test_an_answer_that_is_not_yes_or_no_is_not_known_and_the_others_stand(self):
+        good = {'security': False, 'person': True, 'reload': True}
+        self.assertEqual(upgrade.answers(json.dumps([{**GOOD, 'later': 1}])), {(0, 23, 0): good})
+        for wrong in ({'security': None}, {'person': 0}, {'reload': 'false'}):
+            self.assertEqual(upgrade.answers(json.dumps([{**GOOD, **wrong}])), {(0, 23, 0): {**good, **dict.fromkeys(wrong)}}, wrong)
+        self.assertEqual(upgrade.answers('[{"version": "0.23.0"}]'), {(0, 23, 0): dict.fromkeys(good)})
+
+    def test_a_text_nested_too_deep_says_nothing(self):
         with mock.patch.object(upgrade.json, 'loads', side_effect=RecursionError):
             self.assertEqual(upgrade.answers('[]'), {})
 
-    def test_a_version_that_is_there_twice_is_left_out(self):
+    def test_a_version_or_a_key_that_is_there_twice_says_nothing(self):
         self.assertEqual(upgrade.answers(json.dumps([GOOD, {**GOOD, 'reload': False}])), {})
-        self.assertEqual(upgrade.answers(json.dumps([{'version': '0.23.0'}, GOOD])), {})
+        self.assertEqual(upgrade.answers('[{"version": "0.23.0", "security": true, "security": false, "person": false, "reload": false}]'), {})
 
 
 class Between(unittest.TestCase):
@@ -208,13 +222,14 @@ class Between(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def said(self, was, core, reloads):
-        (self.top / 'answers').write_text(json.dumps([{**GOOD, 'version': v, 'reload': r} for v, r in reloads.items()]))
-        return upgrade.between('reload', upgrade.numbers(was), upgrade.numbers(core))
+        told = upgrade.answers(json.dumps([{**GOOD, 'version': v, 'reload': r} for v, r in reloads.items()]))
+        return upgrade.between(told, 'reload', upgrade.numbers(was), upgrade.numbers(core))
 
     def test_one_yes_is_a_yes_and_only_all_no_is_a_no(self):
         self.assertIs(self.said('1.0.0', '1.2.0', {'1.1.0': False, '1.2.0': False}), False)
         self.assertIs(self.said('1.0.0', '1.2.0', {'1.1.0': True, '1.2.0': False}), True)
-        self.assertIs(self.said('1.0.0', '1.2.0', {'1.2.0': True}), True)
+        self.assertIs(self.said('1.0.0', '1.2.0', {'1.1.0': None, '1.2.0': True}), True)
+        self.assertIsNone(self.said('1.0.0', '1.2.0', {'1.1.0': None, '1.2.0': False}))
         self.assertIsNone(self.said('1.0.0', '1.2.0', {'1.2.0': False}))
 
     def test_only_the_versions_between_count_in_both_directions(self):
@@ -223,12 +238,22 @@ class Between(unittest.TestCase):
         self.assertIs(self.said('1.2.0', '1.0.0', others), False)
         self.assertIs(self.said('1.2.0', '1.0.0', {**others, '1.1.0': True}), True)
 
-    def test_an_unknown_end_the_same_version_and_a_lost_file_cannot_tell(self):
+    def test_an_older_copy_takes_the_newer_versions_from_the_file(self):
+        newer = {'1.3.0': False, '1.4.0': False, '1.5.0': False}
+        self.assertIs(self.said('1.2.0', '1.5.0', newer), False)
+        self.assertIs(self.said('1.2.0', '1.5.0', {**newer, '1.4.0': True}), True)
+        self.assertIsNone(self.said('1.2.0', '1.5.0', {**newer, '1.4.0': None}))
+        self.assertIsNone(self.said('1.2.0', '1.5.0', {'1.4.0': False, '1.5.0': False}))
+
+    def test_an_unknown_end_and_the_same_version_cannot_tell(self):
         every = dict.fromkeys(('1.0.0', '1.1.0', '1.2.0', '1.3.0'), False)
-        for was in ('0.8.0', '1.4.0', '1.2.0', 'none'):
-            self.assertIsNone(self.said(was, '1.2.0', every), was)
-        (self.top / 'answers').unlink()
-        self.assertIsNone(upgrade.between('reload', (1, 0, 0), (1, 2, 0)))
+        for was, core in (('0.8.0', '1.2.0'), ('1.4.0', '1.2.0'), ('1.2.0', '1.4.0'), ('1.2.0', '1.2.0'), ('none', '1.2.0'), ('1.2.0', 'none')):
+            self.assertIsNone(self.said(was, core, every), (was, core))
+
+    def test_a_file_that_is_lost_or_not_in_utf_8_says_nothing(self):
+        self.assertEqual(upgrade.own_answers(), {})
+        (self.top / 'answers').write_bytes(b'\xff')
+        self.assertEqual(upgrade.own_answers(), {})
 
 
 if __name__ == '__main__':
