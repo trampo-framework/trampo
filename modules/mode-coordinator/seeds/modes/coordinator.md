@@ -7,7 +7,7 @@ a person starts that agent. A coordinator never writes another session's record.
 is then read again on every resume.
 
 - An edit to a product is building, a small one too.
-- Triage here is to look at what came in and say where it goes. An alarm or a report that `modes/triage.md` covers gets a
+- Triage here is to look at what came in and say where it goes. An alarm or a report that needs a record gets a
   session of its own, which the person opens: a session files under one ledger, and this one files under `coordinator`.
 
 One person has one coordinator, over their controllers, and each controller has its workers. The team edits this file directly.
