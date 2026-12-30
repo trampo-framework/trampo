@@ -399,6 +399,12 @@ class Limit(Transcripts, Restart):
     def over(self, **more):
         self.stopped(self.limit(self.t - 3600, self.t - 60), **more)
 
+    def said_by(self, verb):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            agent.main(['--ws', str(self.bot), verb, 'card-agent'])
+        return out.getvalue()
+
     def pool(self):
         return sorted(agent.load(self.bot, 'card-agent', 'pool'))
 
@@ -461,6 +467,17 @@ class Limit(Transcripts, Restart):
                 self.assertEqual(first, f'{self.items[0]} resume={full(1)}')
                 self.assertEqual(others, [f'{i} resume=' for i in self.items[1:]])
                 self.assertEqual(self.notices(''), [])
+
+    def test_the_pause_of_everything_holds_a_worker_whose_limit_has_reset_until_it_ends(self):
+        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        self.over()
+        agent.pause_all(self.bot, 'pause')
+        for verb in 'run', 'recover':
+            self.assertIn('paused', self.said_by(verb))
+        self.assertEqual((self.launches()[1:], self.pool()), ([], self.items[:1]))
+        agent.pause_all(self.bot, 'resume')
+        self.said_by('run')
+        self.assertEqual(self.launches()[1], f'{self.items[0]} resume={full(1)}')
 
     def test_going_on_after_a_limit_leaves_the_one_resume_after_a_death(self):
         self.over()

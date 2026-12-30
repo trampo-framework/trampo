@@ -25,6 +25,8 @@ STARTS_OR_STOPS = (
     ('Bash', {'command': 'python3 -B core/scripts/agent.py monitor watch'}),
     ('Bash', {'command': 'nohup modules/mode-agents/loop/agent-loop.sh /w run card &'}),
     ('Bash', {'command': "sh -c 'python3 agent.py --ws . pause watch'"}),
+    ('Bash', {'command': 'python3 -B core/scripts/agent.py --ws . pause --all'}),
+    ('Bash', {'command': 'python3 -B core/scripts/agent.py --ws . resume --all'}),
     ('Bash', {'command': 'launchctl bootout gui/501/org.example.card'}),
     ('Bash', {'command': 'launchctl load -w ~/Library/LaunchAgents/org.example.card.plist'}),
     ('Bash', {'command': 'systemctl --user stop agent-card.timer'}),
@@ -123,6 +125,9 @@ class AgentLaunch(unittest.TestCase):
                     self.assertEqual(agent.main(['--ws', str(ws), 'pause', 'watch']), 2, path)
                 self.assertIn(SAID, said.getvalue())
                 self.assertFalse(agent.mark(ws, 'watch', 'pause').exists(), path)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(agent.main(['--ws', str(ws), 'pause', '--all']), 2, path)
+                self.assertEqual(run.machine_pause(), '', path)
 
     def test_a_worker_cannot_start_stop_pause_or_schedule_an_agent(self):
         ws = self.workspace()

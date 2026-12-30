@@ -34,7 +34,8 @@ import prepush
 import records
 import runtime
 import severity
-from run import ITEM_ID, LIMIT_STOPS, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, never_an_item, old_python, ported, slot_rows, worker_config
+from run import (ENDED, ITEM_ID, LIMIT_STOPS, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, machine_pause, never_an_item,
+                 now_stamp, old_python, pause_ends, pause_file, ported, slot_rows, worker_config)
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -429,6 +430,10 @@ def alone(ws, name):
             held.write(cut.encode())
 
 
+# these start no worker, and a pause of everything must hide neither itself nor a bad release
+WATCHERS = ('monitor', 'release')
+
+
 def begin(ws, name, now, dry=False):
     # every tick opens here, whatever its kind: with a word beside the definition the tick must not act
     cfg = spec(ws, name)
@@ -444,7 +449,7 @@ def begin(ws, name, now, dry=False):
     told = mark(ws, name, 'damaged')
     if not bad:
         told.unlink(missing_ok=True)
-        if mark(ws, name, 'pause').exists():
+        if mark(ws, name, 'pause').exists() or cfg.get('kind') not in WATCHERS and machine_pause():
             return cfg, 'paused'
         if not dry:
             release_held(ws, name, now)
@@ -2063,6 +2068,9 @@ def findings(ws, name, now, fetch=True, dry=False):
                               + (f', its transcript has been quiet for {int(quiet // 60)} minutes' if quiet is not None else ''), f'stuck:{item}'))
         if mark(ws, watched, 'pause').exists() or (not here and far.get('paused')):
             found.append((4, f'{watched} is paused', f'paused:{watched}'))
+    held = machine_pause()
+    if held:
+        found.append((4, f'{held}: no agent and no run starts a worker', 'paused-all'))
     ok, status = common.git(ws, 'status', '--porcelain')
     old = [l[3:] for l in status.splitlines() if age_hours(ws, l[3:], now) > dirty] if ok else []
     if old:
@@ -2568,13 +2576,37 @@ def new(ws, name, kind):
     return f'wrote agents/{name}.yaml: fill in its launch program, then an approver says yes to agents/{name}.yaml'
 
 
+def pause_all(ws, verb):
+    f = pause_file()
+    if not (ws / 'workspace.yaml').is_file():
+        raise SystemExit(f'agent.py: {ws} is no workspace, so nothing was changed: type it from the top folder of one, or name it with --ws')
+    if verb == 'resume':
+        if machine_pause() and not common.write_record(f, ENDED + now_stamp()):
+            raise SystemExit(f'agent.py: {f} cannot be written, so the pause stands until a person can write it or removes it')
+        return ('The pause of every workspace of this account on this machine is over. An agent with a pause of its own stays paused until '
+                '`resume <name>`.')
+    if not machine_pause() and not common.write_record(f, stamp(time.time())):
+        raise SystemExit(f'agent.py: {f} cannot be written, so nothing is paused')
+    held = machine_pause()
+    return (f'{held[:1].upper()}{held[1:]}: no agent and no run starts a worker. Workers that run go on: `claude agents --json --all` lists them. '
+            f'The agents monitor and the release monitor go on too. `{pause_ends(ws)}` ends the pause for all.')
+
+
+def defined(ws, name):
+    names = sorted(f.stem for f in (ws / 'agents').glob('*.yaml'))
+    if name not in names:
+        raise SystemExit(f"agent.py: no agent is named {shown(name, 60)}: {ws / 'agents'} defines {shown(', '.join(names), 400) or 'none'}")
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait', 'close-watch',
                                     'handover', 'pause', 'resume', 'last', 'questions', 'recover', 'estimate', 'let-go', *JUDGING))
-    p.add_argument('name')
+    p.add_argument('name', nargs='?' if '--all' in argv else None)
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
+    p.add_argument('--all', action='store_true', help='pause, resume: in place of NAME, every agent and run in every workspace of this account on this machine')
     for flag in ('--findings', '--diff'):
         p.add_argument(flag, help='reviewed: what the review worker wrote, in its worktree or sessions/REVIEW/')
     p.add_argument('--current', action='store_true', help='replay: a run of the reviewer as it stands, kept as one of the two the change is judged against')
@@ -2583,6 +2615,8 @@ def main(argv=None):
     p.add_argument('--worktree', help='reviewed: ignored; the evidence is checked in the worktree the launch program named')
     p.add_argument('--dry-run', action='store_true', help='monitor, release: a trial tick that posts, shares and remembers nothing')
     a = p.parse_args(argv)
+    if a.all and (a.name or a.verb not in ('pause', 'resume')):
+        p.error('--all goes with pause or resume, in place of NAME')
     ws = Path(a.ws).resolve()
     who = not_the_monitor(ws) if a.verb in STARTS + JUDGING else None
     if a.verb in JUDGING and not who and os.environ.get(AGENT_ENV):
@@ -2614,7 +2648,9 @@ def main(argv=None):
         why = close_watch(ws, a.name, a.rest[0])
         print(why or f'closed the watch of {a.rest[0]}')
         return 1 if why else 0
-    if a.verb == 'wait':
+    if a.all:
+        print(pause_all(ws, a.verb))
+    elif a.verb == 'wait':
         if len(a.rest) != 2:
             p.error('wait takes NAME ITEM KEY')
         print(wait(ws, a.name, *a.rest)[1][0])
@@ -2624,7 +2660,7 @@ def main(argv=None):
         print(handover(ws, a.name, a.rest[0]))
     elif a.verb == 'recover':
         with alone(ws, a.name) as busy:
-            word, notes = (busy, []) if busy else recover(ws, a.name)
+            word, notes = (busy, []) if busy else ('paused', []) if machine_pause() else recover(ws, a.name)
         print('\n'.join(notes) if notes else word)
     elif a.verb == 'estimate':
         import review_judge
@@ -2645,9 +2681,11 @@ def main(argv=None):
         print(review_agent.reported(ws, a.name, a.rest[0], ' '.join(a.rest[1:]) if a.verb == 'not-reviewed' else None,
                                     a.findings, a.diff))
     elif a.verb == 'pause':
+        defined(ws, a.name)
         moved_once(ws)
         mark(ws, a.name, 'pause', stamp(time.time()))
     elif a.verb == 'resume':
+        defined(ws, a.name)
         moved_once(ws)
         mark(ws, a.name, 'pause').unlink(missing_ok=True)
     elif a.verb == 'questions':
