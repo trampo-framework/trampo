@@ -741,7 +741,7 @@ class Hours(Transcripts, Restart):
                     self.at(hours)
                 self.assertEqual((self.ended(), list(self.held('pool')), self.held('waits')), ([], self.items[:1], {}))
                 self.assertEqual(len(self.notices('End it by hand')), 1)
-                self.assertEqual(any('claude stop' in r for r in self.research('End it by hand')), how == 'fails')
+                self.assertEqual(any('claude stop' in r for r in self.research('End it by hand')), how != 'no id')
                 self.assertEqual(len(self.launches()), 1)
 
     def test_a_session_a_person_has_open_is_not_stopped_and_gives_one_notice_a_day(self):
@@ -775,6 +775,75 @@ class Hours(Transcripts, Restart):
                     self.row(state='stopped')
                 self.assertEqual(self.typed_let_go()[0], 0)
                 self.assertIn(f'{self.items[0]}: worker started', self.at(9.3))
+
+    def test_the_let_go_line_starts_no_second_worker_while_nobody_can_tell_that_the_first_has_ended(self):
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        ways = {'unread': (lambda: (self.fake / 'unreadable').touch(), 1), 'no process id': (lambda: self.row(state='working'), 1),
+                'cleared and running': (lambda: self.raw({**worker(5, 'working'), 'id': full(1)[:8]}), 1),
+                'ended with a process': (lambda: self.row(state='failed', pid=os.getpid()), 1),
+                'stopped': (lambda: self.row(state='stopped'), 0), 'no longer listed': (lambda: self.raw(), 0),
+                'process gone': (lambda: self.row(state='working', pid=gone.pid), 0)}
+        for how, (change, code) in ways.items():
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                self.fails()
+                self.at(9)
+                change()
+                got, said = self.typed_let_go()
+                self.assertEqual((got, list(self.held('pool'))), (code, self.items[:code]), said)
+                self.assertEqual(f'`claude stop {full(1)[:8]}` first' in said and '`claude agents --json --all`' in said, bool(code))
+
+    def test_a_runtime_with_no_session_list_can_still_let_a_worker_go(self):
+        self.at(0)
+        with mock.patch.object(runtime, 'of', lambda cfg: 'other'):
+            self.at(9)
+            self.assertNotIn('claude stop', self.research('End it by hand')[0])
+            self.assertEqual(self.typed_let_go()[0], 0)
+
+    def without_tracker(self):
+        slot = self.bot / 'slots/tracker'
+        slot.rename(slot.with_suffix('.away'))
+        return lambda: slot.with_suffix('.away').rename(slot)
+
+    def test_the_time_counts_and_the_limit_holds_while_the_tracker_gives_no_answer(self):
+        self.allow(1)
+        self.at(0)
+        back = self.without_tracker()
+        for at in (0.25, 0.5, 0.75):
+            self.at(at, worked=False)
+            self.goes_on()
+        self.at(1.1, worked=False)
+        self.assertEqual(self.ended(), [full(1)[:8]])
+        self.parked()
+        self.assertEqual(json.loads((self.bot / 'sessions/agents/card-agent.json').read_text())['pool'], {})
+        self.row(state='stopped')
+        back()
+        self.at(1.3, worked=False)
+        self.parked()
+        self.assertEqual((len(self.launches()), self.held('sessions')), (1, {}))
+
+    def test_without_the_tracker_a_handover_still_exempts_and_what_is_not_stopped_is_told(self):
+        ways = {'handover': (lambda: agent.say(self.bot, 'card-agent', 'handover', self.items[0]), None),
+                'open': (lambda: self.raw(person(1)), 'Close that session and the agent goes on'), 'fails': (self.fails, 'End it by hand')}
+        for how, (change, words) in ways.items():
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                self.without_tracker()
+                change()
+                for at in (9, 9.2):
+                    self.at(at)
+                self.assertEqual((self.ended(), list(self.held('pool')), self.held('waits')), ([], self.items[:1], {}))
+                self.assertEqual([words in n for n in self.notices(self.items[0])], [True] if words else [])
+
+    def test_a_recovery_by_hand_without_the_tracker_keeps_the_limit_too(self):
+        self.at(0)
+        self.at(7.9)
+        self.without_tracker()
+        self.assertEqual(agent.recover(self.bot, 'card-agent', self.t + 8.3 * 3600)[0], 'refused')
+        self.parked()
 
     def test_no_let_go_is_taken_for_a_worker_within_its_hours(self):
         self.at(0)
