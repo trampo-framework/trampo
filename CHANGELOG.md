@@ -42,7 +42,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - The card agent's tick writes its worker's rules itself (new, stricter than before). Until now the team's launch program named a settings file written by hand, so a worker could run with no
   deny rule and no fence around its file tools. The tick now makes the item's worktree, binds it and writes the same settings as `run.py dispatch`, and hands the launch program
-  the finished line in `TRAMPO_START`, for a resume too. When any of it can't be done, it claims and starts nothing and tells a person once. A person can
+  the finished line in `TRAMPO_START`, for a resume too. When any of it can't be done, it starts nothing and tells a person once of each reason; trouble with one item leaves the others going. A person can
   give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
   when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`, and the worker's prompt in `agents/worker-prompt.md`. Replace the
   `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see

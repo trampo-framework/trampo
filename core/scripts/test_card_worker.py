@@ -2,7 +2,9 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +18,8 @@ import common  # noqa: E402
 import doctor  # noqa: E402
 import hooks  # noqa: E402
 import run  # noqa: E402
-from test_sessions import StandIn, full, worker  # noqa: E402
+from test_restart import Transcripts  # noqa: E402
+from test_sessions import StandIn, full, person, worker  # noqa: E402
 
 NAME = 'card-agent'
 LAUNCH = (HERE.parent.parent / 'docs/agents.md').read_text().split('### An example launch program')[1].split('```sh\n')[1].split('```')[0]
@@ -66,6 +69,9 @@ class CardWorker(StandIn):
         git(tree, 'add', name)
         git(tree, 'commit', '-q', '-m', name)
         return git(tree, 'rev-parse', 'HEAD')
+
+    def share(self):
+        git(self.tree, 'push', '-q', 'origin', f'HEAD:{self.top.name}-{git(self.tree, "rev-parse", "--short", "HEAD")}')
 
     def refused(self, words):
         self.assertNotEqual(self.tick(), 'launched')
@@ -230,6 +236,7 @@ class Refusals(CardWorker):
         self.assertEqual(self.tick(), 'launched')
 
     def test_files_that_cannot_be_written_after_the_claim_put_the_item_back(self):
+        self.alone()
         self.work.parent.mkdir(parents=True, exist_ok=True)
         self.work.write_text('no folder')
         self.refused('File exists')
@@ -313,6 +320,9 @@ class Again(CardWorker):
         self.tick()
         self.assertEqual((self.started(), git(self.tree, 'rev-parse', 'HEAD')), (2, head))
 
+    def hand(self, who):
+        run.slot_rows(self.lead, 'tracker', 'assign', self.item, who)
+
     def hand_away(self, how):
         self.raw(worker(1, 'done'))
         if how == 'done':
@@ -366,6 +376,307 @@ class Again(CardWorker):
         agent.mark(self.bot, NAME, 'waits', '{}')
         self.tick()
         self.assertEqual(self.started(), 2)
+
+    def waiting(self):
+        self.commit(self.tree)
+        agent.mark(self.bot, NAME, 'pool', '{}')
+        agent.mark(self.bot, NAME, 'waits', json.dumps({self.item: 'Q-1'}))
+
+    def test_commits_of_a_waiting_item_are_told_once_it_left_the_agent_or_is_done(self):
+        for how in ('done', 'reassigned'):
+            with self.subTest(how):
+                if how != 'done':
+                    self.tearDown()
+                    self.setUp()
+                self.waiting()
+                self.raw(worker(1, 'done'))
+                self.tick()
+                self.assertEqual(self.told('not shared'), [])
+                self.hand_away(how)
+                self.tick()
+                self.tick()
+                self.assertEqual((len(self.told('1 commit not shared')), len(self.bound())), (1, 1))
+
+    def test_a_stop_that_waits_does_not_hide_the_commits_of_a_waiting_item_that_left(self):
+        self.define('stop: agents/stop.sh')
+        (self.bot / 'agents/stop.sh').write_text('#!/bin/sh\n')
+        (self.bot / 'agents/stop.sh').chmod(0o755)
+        self.waiting()
+        self.raw(person(1))
+        self.alone()
+        self.hand('Robin Vale')
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(len(self.told('1 commit not shared')), 1)
+
+    def test_an_item_that_returns_and_leaves_again_with_unshared_commits_is_told_again(self):
+        self.commit(self.tree)
+        self.hand_away('reassigned')
+        self.tick()
+        self.share()
+        self.tick()
+        self.assertEqual(self.bound(), [])
+        self.raw(worker(1, 'done'))
+        self.hand('Tin Agent')
+        self.tick()
+        self.assertEqual((self.started(), len(self.bound())), (2, 1))
+        self.commit(self.tree, 'more')
+        self.hand('Robin Vale')
+        self.tick()
+        self.tick()
+        self.assertEqual((len(self.told('1 commit not shared')), len(self.bound())), (2, 1))
+
+    def test_a_checkout_git_cannot_read_keeps_its_binding_and_is_told_once_until_it_reads_again(self):
+        self.commit(self.tree)
+        pointer = (self.tree / '.git').read_text()
+        (self.tree / '.git').write_text('gitdir: /nowhere\n')
+        self.hand_away('reassigned')
+        self.tick()
+        self.tick()
+        said = self.told('git cannot read its checkout')
+        self.assertEqual((len(said), len(self.bound())), (1, 1))
+        self.assertIn(str(self.tree), said[0]['research'])
+        self.assertIn('A person', said[0]['text'])
+        (self.tree / '.git').write_text(pointer)
+        self.tick()
+        self.assertEqual(len(self.told('1 commit not shared')), 1)
+        (self.tree / '.git').write_text('gitdir: /nowhere\n')
+        self.tick()
+        self.assertEqual(len(self.told('git cannot read its checkout')), 2)
+
+
+class OneOfTwo(CardWorker):
+    def setUp(self):
+        super().setUp()
+        self.define('cap: 2')
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
+    def test_what_a_worker_spoils_in_its_own_folders_stops_its_own_item_only(self):
+        for name, data, mode in (('locked', b'x', 0), ('gitdir', b'\xff\xfe\n', 0o644)):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Robin Vale')
+                self.tick()
+                run.slot_rows(self.lead, 'tracker', 'assign', self.items[2], 'Robin Vale')
+                for suffix in ('pool', 'opened', 'sessions'):
+                    agent.mark(self.bot, NAME, suffix, '{}')
+                spoilt = Path(run.git_folders(self.tree)[0]) / name
+                spoilt.write_bytes(data)
+                spoilt.chmod(mode)
+                was = self.started()
+                run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Tin Agent')
+                self.tick()
+                self.assertEqual((self.started() - was, self.states()[self.items[1]]), (1, 'in progress'))
+                self.tick()
+                said = self.told(f'{self.item}: no worker starts on it')
+                self.assertEqual(len(said), 1)
+                self.assertIn('a person', said[0]['research'].lower())
+                self.assertIn(str(spoilt if name == 'locked' else self.tree), said[0]['research'])
+
+    def test_a_prompt_that_cannot_be_read_stops_the_whole_agent_and_is_told_once(self):
+        (self.bot / 'agents/worker-prompt.md').write_bytes(b'\xff\xfe')
+        self.refused('worker-prompt.md')
+
+
+class Reasons(CardWorker):
+    def away(self):
+        git(self.code, 'remote', 'set-url', 'origin', str(self.top / 'nowhere'))
+
+    def test_a_second_reason_is_told_and_a_mended_one_that_comes_back_too(self):
+        self.define(trees=False)
+        self.tick()
+        self.away()
+        self.define()
+        self.tick()
+        self.tick()
+        self.assertEqual((len(self.told('names no folder')), len(self.told('could not be fetched'))), (1, 1))
+        self.define(trees=False)
+        self.tick()
+        self.tick()
+        self.assertEqual(len(self.told('names no folder')), 2)
+
+    def test_a_second_reason_of_one_item_is_told(self):
+        self.alone()
+        record = self.bot / 'sessions' / self.item
+        record.mkdir(parents=True)
+        (record / 'CLAUDE.md').write_text('do this')
+        self.tick()
+        (record / 'CLAUDE.md').unlink()
+        self.tree.mkdir(parents=True)
+        self.tick()
+        self.tick()
+        self.assertEqual((len(self.told('CLAUDE.md')), len(self.told('is not a git worktree'))), (1, 1))
+
+    def test_the_same_trouble_in_other_words_of_git_is_not_told_each_tick_and_another_one_is(self):
+        def tick(said):
+            with mock.patch.object(card_worker, 'git_said', lambda *a: (False, said)):
+                self.tick()
+        for n in range(4):
+            tick(f'fatal: request 7f3a{n}bc at 10:0{n}:11 failed: connection timed out after {n}23 ms')
+        self.assertEqual(len(self.told('could not be fetched')), 1)
+        for _ in range(3):
+            tick('fatal: Authentication failed')
+            tick('fatal: request 1 at 11:00:00 failed: connection timed out after 5 ms')
+        self.assertEqual(len(self.told('could not be fetched')), 2)
+        for word in 'abcdefgh':
+            tick(f'fatal: {word * 9}')
+        self.assertEqual(len(self.told('could not be fetched')), agent.WORDINGS)
+
+    def test_an_origin_that_answers_again_and_then_fails_again_is_told_again(self):
+        url = git(self.code, 'remote', 'get-url', 'origin')
+        self.away()
+        self.tick()
+        git(self.code, 'remote', 'set-url', 'origin', url)
+        self.assertEqual(self.tick(), 'launched')
+        self.away()
+        self.define('cap: 2')
+        self.tick()
+        self.assertEqual(len(self.told('could not be fetched')), 2)
+
+    def test_a_resume_that_needs_no_fetch_does_not_end_the_notice_of_an_origin_that_fails(self):
+        self.tick()
+        self.away()
+        self.define('cap: 2')
+        with mock.patch.object(agent, 'SETTLE_SECONDS', 0):
+            for _ in range(2):
+                self.gone_on()
+                agent.noted(self.bot, NAME, self.item, before=None)
+                self.tick()
+        self.assertEqual((self.started(), len(self.told('could not be fetched'))), (3, 1))
+
+
+class Pauses(CardWorker):
+    def ways(self):
+        yield 'its own', lambda: agent.mark(self.bot, NAME, 'pause', 'now'), lambda: agent.mark(self.bot, NAME, 'pause').unlink()
+        yield 'all', lambda: agent.pause_all(self.bot, 'pause'), lambda: agent.pause_all(self.bot, 'resume')
+
+    def each(self):
+        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        for _, pause, go_on in self.ways():
+            self.tearDown()
+            self.setUp()
+            yield pause, go_on
+
+    def untouched(self):
+        self.assertEqual((self.started(), set(self.states().values())), (0, {'open'}))
+        self.assertEqual((agent.load(self.bot, NAME, 'notices'), agent.load(self.bot, NAME, 'pool')), ({}, {}))
+
+    def test_a_pause_set_during_the_fetch_claims_and_starts_nothing_and_tells_nobody(self):
+        real = card_worker.git_said
+        for pause, go_on in self.each():
+            with mock.patch.object(card_worker, 'git_said', lambda folder, *a: (a[0] == 'fetch' and pause(), real(folder, *a))[1]):
+                self.tick()
+            self.untouched()
+            go_on()
+            self.assertEqual(self.tick(), 'launched')
+
+    def test_a_pause_set_after_the_claim_puts_the_item_back(self):
+        real = run.bind
+        for pause, go_on in self.each():
+            with mock.patch.object(run, 'bind', lambda *a, **k: (real(*a, **k), pause())):
+                self.tick()
+            self.untouched()
+            go_on()
+            self.assertEqual(self.tick(), 'launched')
+
+    def test_a_pause_set_while_a_resume_is_prepared_counts_as_nothing(self):
+        real = agent.not_resumed
+        for pause, go_on in self.each():
+            with mock.patch.object(agent, 'SETTLE_SECONDS', 0):
+                self.tick()
+                self.gone_on()
+                before = agent.load(self.bot, NAME, 'sessions')
+                with mock.patch.object(agent, 'not_resumed', lambda *a: (pause(), real(*a))[1]):
+                    self.tick()
+                after = agent.load(self.bot, NAME, 'sessions')
+                self.assertEqual([after[self.item].get(k) for k in ('session', 'before', 'unstarted')], [before[self.item]['session'], None, None])
+                self.assertEqual((self.started(), list(agent.load(self.bot, NAME, 'pool')), agent.load(self.bot, NAME, 'notices')), (1, [self.item], {}))
+                go_on()
+                self.tick()
+                self.assertEqual(self.started(), 2)
+
+
+class Meeting(Transcripts, CardWorker):
+    def setUp(self):
+        super().setUp()
+        settle = mock.patch.object(agent, 'SETTLE_SECONDS', 0)
+        settle.start()
+        self.addCleanup(settle.stop)
+
+    def go(self, now):
+        return agent.tick(self.bot, NAME, now)[1]
+
+    def test_after_a_usage_limit_the_same_session_goes_on_under_the_same_rules(self):
+        now = int(time.time())
+        self.go(now)
+        first = self.conf()
+        self.talk(1, self.said(now - 7200, 'tool_use'), self.limit(now - 60, now + 900))
+        self.raw(worker(1, 'blocked'))
+        self.go(now)
+        self.assertEqual(self.started(), 1)
+        self.go(now + 1000)
+        self.assertEqual((self.started(), self.conf()), (2, first))
+        self.assertIn('--resume', self.args())
+
+    def test_a_worker_over_its_hours_is_parked_and_the_next_one_works_in_the_same_checkout(self):
+        now = int(time.time())
+        self.define('worker_hours: 1')
+        self.go(now)
+        head = self.commit(self.tree)
+        self.raw(worker(1, 'working', pid=os.getpid()))
+        for n in range(1, 5):
+            self.go(now + n * 1800)
+        self.assertEqual((self.stopped(), agent.load(self.bot, NAME, 'waits')), ([full(1)[:8]], {self.item: f'failed:{self.item}'}))
+        self.assertEqual((len(self.bound()), self.started()), (1, 1))
+        self.raw(worker(1, 'stopped'))
+        self.share()
+        self.assertEqual(agent.main(['--ws', str(self.bot), 'let-go', NAME, self.item]), 0)
+        self.go(now + 9000)
+        self.assertEqual((self.started(), git(self.tree, 'rev-parse', 'HEAD')), (2, head))
+
+    def test_a_persons_own_move_after_the_claim_is_not_undone(self):
+        for how, args, state in (('moved', ('move', 'in', 'review'), 'in review'), ('taken', ('assign', 'Robin Vale'), 'in progress'), ('nothing', (), 'open')):
+            with self.subTest(how):
+                self.tearDown()
+                self.setUp()
+                self.alone()
+
+                def fails(*a, **k):
+                    if args:
+                        run.slot_rows(self.lead, 'tracker', args[0], self.item, *args[1:])
+                    raise OSError(28, 'No space left on device')
+                with mock.patch.object(run, 'bind', fails):
+                    self.tick()
+                self.assertEqual((self.started(), self.states()[self.item]), (0, state))
+
+    def test_two_agents_at_once_in_one_clone_each_start_their_own_item(self):
+        (self.bot / 'agents/second.yaml').write_text((self.bot / 'agents/card-agent.yaml').read_text().replace('Tin Agent', 'Second Agent'))
+        self.alone()
+        run.slot_rows(self.lead, 'tracker', 'assign', self.items[1], 'Second Agent')
+        ticks = [subprocess.Popen([sys.executable, '-B', str(HERE / 'agent.py'), '--ws', str(self.bot), 'tick', name], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True) for name in (NAME, 'second')]
+        said = [p.communicate(timeout=120)[0] for p in ticks]
+        self.assertEqual(self.started(), 2, said)
+        self.assertEqual({b['item']: b['agent'] for b in self.bound()}, {self.item: NAME, self.items[1]: 'second'})
+        self.assertEqual([git(self.tree.parent / i, 'branch', '--show-current') for i in self.items[:2]], [f'{NAME}/{self.item}', f'second/{self.items[1]}'])
+
+    def test_a_fetch_that_lost_to_the_one_of_another_agent_is_no_trouble_unless_main_is_older_here(self):
+        real = card_worker.git_said
+        for there, starts in ((None, 1), ('0' * 40, 0)):
+            with self.subTest(starts):
+                self.tearDown()
+                self.setUp()
+                now = git(self.code, 'rev-parse', 'origin/main')
+
+                def lost(folder, *a):
+                    if a[0] == 'fetch':
+                        return False, 'error: cannot lock ref'
+                    ok, out = real(folder, *a)
+                    return ok, out.replace(now, there or now)
+                with mock.patch.object(card_worker, 'git_said', lost):
+                    self.tick()
+                self.assertEqual((self.started(), len(self.told('could not be fetched'))), (starts, 1 - starts))
 
 
 if __name__ == '__main__':

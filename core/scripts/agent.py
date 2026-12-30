@@ -377,7 +377,7 @@ def acting(ws):
     return None
 
 
-def not_ours(ws, assignee, item):
+def not_ours(ws, assignee, item, at=AGENT_STATES):
     # read again at the write: a person's takeover holds from the moment they make it
     rows = slot_rows(ws, 'tracker', 'read', str(item)) if ITEM_ID.fullmatch(str(item)) else None
     if not rows:
@@ -385,14 +385,14 @@ def not_ours(ws, assignee, item):
     held, state = str(rows[0].get('assignee') or ''), str(rows[0].get('state') or '')
     if not common.same(held, assignee):
         return f"{shown(item, 60)} is assigned to {shown(held or 'nobody', 60)} now, not to {assignee}, so nothing is written to it"
-    if state not in AGENT_STATES:
+    if state not in at:
         return f'{shown(item, 60)} is at {shown(state, 40)}, where an agent writes nothing'
     return None
 
 
-def written(ws, cfg, verb, item, *rest):
+def written(ws, cfg, verb, item, *rest, at=AGENT_STATES):
     # the only way agent code writes to the tracker
-    why = not_ours(ws, cfg['assignee'], item)
+    why = not_ours(ws, cfg['assignee'], item, at)
     if why:
         return None, why
     rows = slot_rows(ws, 'tracker', verb, str(item), *rest)
@@ -438,6 +438,10 @@ def alone(ws, name):
 WATCHERS = ('monitor', 'release')
 
 
+def paused(ws, cfg):
+    return mark(ws, cfg['name'], 'pause').exists() or cfg.get('kind') not in WATCHERS and bool(machine_pause())
+
+
 def begin(ws, name, now, dry=False):
     # every tick opens here, whatever its kind: with a word beside the definition the tick must not act
     cfg = spec(ws, name)
@@ -453,7 +457,7 @@ def begin(ws, name, now, dry=False):
     told = mark(ws, name, 'damaged')
     if not bad:
         told.unlink(missing_ok=True)
-        if mark(ws, name, 'pause').exists() or cfg.get('kind') not in WATCHERS and machine_pause():
+        if paused(ws, cfg):
             return cfg, 'paused'
         if not dry:
             release_held(ws, name, now)
@@ -489,39 +493,60 @@ def starts(ws, cfg):
     if 'starts' not in cfg:
         try:
             cfg['starts'] = card_worker.Starts(ws, cfg)
-        except card_worker.AgentWide as e:
+        except card_worker.NoStart as e:
             cfg['starts'] = e
     if isinstance(cfg['starts'], Exception):
         raise cfg['starts']
     return cfg['starts']
 
 
-WIDE = 'no-worker-start'
+NO_START = 'no-worker-start'
+WORDINGS = 3
+
+
+def reason_told(ws, name, about, who, e, now):
+    why, varies = str(e), getattr(e, 'varies', False)
+    # words with a digit are the times and ids git puts into the same trouble
+    same = ' '.join(w for w in why.split() if not re.search(r'\d', w)) if varies else why
+    kind = f'{about}:{"git" if varies else "own"}-'
+    key = kind + hashlib.sha256(same.encode()).hexdigest()[:12]
+    # a reason in Trampo's own words stands alone, and git may word one trouble in a few ways by turns
+    untold(ws, name, lambda k: k.rpartition(':')[0] == about and k != key and not (varies and k.startswith(kind)))
+    if len({k for k in load(ws, name, 'told') if k.startswith(kind)} - {key}) >= WORDINGS:
+        return
+    fits = not internal(why) and len(f'{name}: {who}, as {why}.') <= NOTICE_CHARS
+    told_until(ws, name, key, f'{who}, as {why}.' if fits else f'{who}, since what a worker needs could not be made ready. '
+               f'"questions {name}" shows why and what a person does.', now, research=why)
 
 
 def prepared(ws, cfg, unit, now, act):
-    name = cfg['name']
+    name, got, bad = cfg['name'], None, None
     try:
-        return act(starts(ws, cfg)), ''
+        got = act(starts(ws, cfg))
     except (Refused, OSError, ValueError) as e:
-        if isinstance(e, Refused) and not isinstance(e, card_worker.AgentWide):
-            key, who = f'{WIDE}:{unit}', f'{unit}: no worker starts on it'
-        else:
-            cfg['starts'], key, who = e, WIDE, f'{name} claims and starts nothing'
-        why = str(e)
-        fits = not internal(why) and len(f'{name}: {who}, as {why}.') <= NOTICE_CHARS
-        told_until(ws, name, key, f'{who}, as {why}.' if fits else f'{who}, since what a worker needs could not be made ready. '
-                   f'"questions {name}" shows why and what a person does.', now, research=why)
-        return None, NotReady(shown(why, NOTICE_CHARS))
+        bad = e
+    stage = getattr(bad, 'stage', '')
+    if stage:
+        cfg['starts'] = bad
+    over = card_worker.STAGES[:card_worker.STAGES.index(stage)] if stage else cfg['starts'].passed()
+    untold(ws, name, lambda k: k.startswith(tuple(f'{NO_START}/{s}:' for s in over)))
+    if bad is None:
+        return got, ''
+    reason_told(ws, name, f'{NO_START}/{stage}' if stage else f'{NO_START}:{unit}',
+                f'{name} claims and starts nothing' if stage else f'{unit}: no worker starts on it', bad, now)
+    return None, NotReady(shown(str(bad), NOTICE_CHARS))
 
 
 def start_env(ws, cfg, unit, ports, now, **resume):
     if cfg.get('kind') != 'card':
         return {}, ''
     line, why = prepared(ws, cfg, unit, now, lambda s: s.line(unit, kept(ws) / 'workers', ports, **resume))
-    for key in (WIDE, f'{WIDE}:{unit}') if line else ():  # only here, since the look before the claim can pass and this fail
-        told_until(ws, cfg['name'], key, '', now)
+    if line:  # only here, since the look before the claim can pass and this fail
+        untold(ws, cfg['name'], lambda k: k.rpartition(':')[0] == f'{NO_START}:{unit}')
     return {'TRAMPO_START': line}, why
+
+
+PAUSED_SINCE = 'a pause was set since this tick began'
 
 
 def start(ws, cfg, pool, unit, now, lane=None, brief=None):
@@ -540,6 +565,8 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     if why:
         return False, why
     extra, why = start_env(ws, cfg, unit, ports, now) if brief is None else ({}, '')
+    if not why and extra and paused(ws, cfg):
+        why = NotReady(PAUSED_SINCE)
     if why:
         return False, why
     # on disk before the launch: a tick killed after it must not start the unit again
@@ -746,7 +773,7 @@ def others_worker(ws, name, item):
     return None
 
 
-def let_go(ws, name, cfg, units, now, skip=(), released=()):
+def let_go(ws, name, cfg, units, now, skip=(), released=(), left_us=()):
     # commits its upstream lacks are never removed, and a binding that went away proves nothing about them
     held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
     before = json.dumps(held, sort_keys=True)
@@ -780,7 +807,7 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
         if n is None:
             continue
         # its next worker goes on in the same checkout once the answer is there
-        if n and load(ws, name, 'waits').get(unit) not in (None, f'failed:{unit}'):
+        if n and unit not in left_us and load(ws, name, 'waits').get(unit) not in (None, f'failed:{unit}'):
             continue
         if n:
             said = f'{unit} has {plural(n, "commit")} its upstream does not hold, left by its worker'
@@ -815,20 +842,28 @@ def let_go(ws, name, cfg, units, now, skip=(), released=()):
     return wrote, notes
 
 
-def let_bindings_go(ws, name, by_id, now):
+def let_bindings_go(ws, name, left_us, now):
     # the binding is the only record of where an item's unshared commits are
-    here, busy, notes = os.path.realpath(ws), holds(ws, name) | set(load(ws, name, 'retry')), []
-    for b in [b for b in common.bindings() if b.get('agent') == name and os.path.realpath(str(b['workspace'])) == here]:
+    ours = lambda: [b for b in common.bindings() if os.path.realpath(str(b['workspace'])) == os.path.realpath(ws)]
+    # a wait keeps no item busy that left the agent or is done: nothing else ends that wait
+    busy, notes = {u for suffix in ('pool', 'launched', 'retry') for u in load(ws, name, suffix)}, []
+    for b in [b for b in ours() if b.get('agent') == name]:
         item, tree = str(b.get('item')), Path(str(b.get('worktree')))
-        if item in busy or by_id.get(item, {}).get('state', 'done') != 'done':
+        if item in busy or not left_us(item):
             continue
         n = unshared(tree) if tree.is_dir() else 0
+        told_until(ws, name, f'unreadable:{item}', '' if n is not None else f'{item}: it left this agent, and git cannot read its checkout, so nobody can '
+                   'tell whether all its commits are shared. A person repairs the checkout, or removes its folder when nothing in it is needed.', now,
+                   research=f'the checkout: {tree}')
         if n:
             tell(ws, name, [f'unshared:{item}'], f'{item}: it left this agent, and its checkout holds {plural(n, "commit")} not shared. It is left in place. '
                  'A person shares or drops them.', now, every=float('inf'), research=str(tree))
         elif n == 0:
             unbind(ws, None, item, agent=name)
             notes.append(f'{item}: it left this agent and its checkout holds no commit that is not shared, so another worker may take it')
+    if not common.unread_bindings():
+        bound = {str(b.get('item')) for b in ours()}
+        untold(ws, name, lambda k: k.startswith(('unshared:', 'unreadable:')) and k.partition(':')[2] not in bound)
     return notes
 
 
@@ -946,10 +981,14 @@ def limited_until(ws, name, now):
 def told_until(ws, name, key, text, now, research=''):
     if text:
         tell(ws, name, [key], text, now, every=float('inf'), research=research)
-        return
+    else:
+        untold(ws, name, lambda k: k == key)
+
+
+def untold(ws, name, over):
     told = load(ws, name, 'told')
-    if key in told:
-        mark(ws, name, 'told', json.dumps({k: v for k, v in told.items() if k != key}))
+    if any(map(over, told)):
+        mark(ws, name, 'told', json.dumps({k: at for k, at in told.items() if not over(k)}))
 
 
 UNANSWERED = 'findings-unanswered'
@@ -1681,7 +1720,7 @@ def tick(ws, name, now=None):
         if unproven:
             notes.append(f'{item}: left unclaimed, {unproven}')
             continue
-        why = prepared(ws, cfg, item, now, lambda s: s.files(item))[1]
+        why = prepared(ws, cfg, item, now, lambda s: s.files(item))[1] or paused(ws, cfg) and PAUSED_SINCE
         if why:
             notes.append(f'{item}: no worker started and nothing claimed, {why}')
             continue
@@ -1698,8 +1737,9 @@ def tick(ws, name, now=None):
         else:
             notes.append(f'{item}: the worker did not start ({said})')
             if isinstance(said, NotReady) and state == 'open':
-                back = written(ws, cfg, 'move', item, 'open')[1]
+                back = written(ws, cfg, 'move', item, 'open', at=('in progress',))[1]
                 notes.append(f'{item}: not put back to open, {back}' if back else f'{item}: put back to open')
+    left_us = lambda i: by_id.get(i, {}).get('state', 'done') == 'done'
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
     # what ended this tick keeps others off its item until its stop has run
@@ -1707,12 +1747,13 @@ def tick(ws, name, now=None):
     gone = set(load(ws, name, 'sessions')) - set(pool)
     wrote += settle(ws, name, cfg, pool, now)
     try:
-        let, said = let_go(ws, name, cfg, gone, now, skip=reassigned)
+        let, said = let_go(ws, name, cfg, gone, now, skip=reassigned, left_us=set(filter(left_us, waits)))
     finally:
         mark(ws, name, 'launched', json.dumps(ran))
     busy = set(ran) | set(load(ws, name, 'retry'))
     prune(ws, name, lambda i: i not in busy and (by_id[i]['state'] == 'done' if i in by_id else closed(ws, i)))
-    notes += said + let_bindings_go(ws, name, by_id, now)
+    notes += said + let_bindings_go(ws, name, left_us, now)
+    untold(ws, name, lambda k: k.startswith(f'{NO_START}:') and left_us(k.rpartition(':')[0].partition(':')[2]))
     wrote += let
     outward_records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
     return finish(ws, name, word, notes + share_promoted(ws, name, now, ledgers + outward_records + wrote))
@@ -1922,6 +1963,8 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
     if why:
         return Held(f'{unit}: not resumed yet, {why}. It keeps its place and the next tick tries again.')
     why = not_resumed(ws, name, unit, old, now)
+    if not why and paused(ws, cfg):
+        why = Held(f'{unit}: not resumed yet, {PAUSED_SINCE}. It keeps its place.')
     if why:
         return why
     ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said, **extra}, now=now)

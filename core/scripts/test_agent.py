@@ -829,7 +829,7 @@ class CardAgent6(CardAgentWorld):
         text = (HERE / 'agent.py').read_text()
         for verb in ('sim-merge', 'sim-approve', "'create'", "'resolve'"):
             self.assertNotIn(verb, text)
-        self.assertEqual(re.findall(r"'move'.*", text), ["'move', item, 'open')[1]", "'move', item, *READY.split())[1]"])
+        self.assertEqual(re.findall(r"'move'.*", text), ["'move', item, 'open', at=('in progress',))[1]", "'move', item, *READY.split())[1]"])
         self.assertEqual(agent.READY, 'ready for release')
 
     def test_a_tracker_that_does_not_answer_is_said_not_guessed_at(self):
