@@ -615,8 +615,29 @@ class Hours(Transcripts, Restart):
         kept = re.sub('worker_hours: .*\n', '', yaml.read_text())
         yaml.write_text(kept if hours is None else f'{kept}worker_hours: {hours}\n')
 
-    def at(self, hours):
-        return agent.tick(self.bot, 'card-agent', self.t + hours * 3600)[1]
+    def at(self, hours, worked=True):
+        now, held = self.t + hours * 3600, self.held('sessions')
+        for r in held.values() if worked else ():
+            skipped = now - 900 - agent.when(r.get('looked') or r['at'])
+            if skipped > 0:
+                r.update(ran=r.get('ran', 0) + skipped, looked=agent.stamp(now - 900))
+        if held:
+            agent.mark(self.bot, 'card-agent', 'sessions', json.dumps(held))
+        return agent.tick(self.bot, 'card-agent', now)[1]
+
+    def typed_let_go(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', self.items[0]])
+        return code, out.getvalue()
+
+    def fails(self):
+        f = self.fake / 'bin/claude'
+        f.write_text(f.read_text().replace('\n', '\n[ "$1" = stop ] && exit 1\n', 1))
+
+    def no_id(self):
+        self.recorded_as(session=None)
+        agent.mark(self.bot, 'card-agent', 'opened', '{}')
 
     def held(self, suffix):
         return agent.load(self.bot, 'card-agent', suffix)
@@ -662,12 +683,39 @@ class Hours(Transcripts, Restart):
                 self.at(at)
                 self.goes_on()
 
-    def test_the_hours_hold_outside_agent_hours_and_a_paused_tick_stops_nothing_until_the_agent_goes_on(self):
+    def test_a_night_asleep_or_a_pause_counts_for_two_intervals_at_most(self):
+        for paused in (False, True):
+            with self.subTest(paused=paused):
+                self.again()
+                self.at(0)
+                self.at(7.4)
+                if paused:
+                    agent.mark(self.bot, 'card-agent', 'pause', 'x')
+                    self.at(30, worked=False)
+                    agent.mark(self.bot, 'card-agent', 'pause').unlink()
+                self.at(40, worked=False)
+                self.goes_on()
+                self.at(40.25, worked=False)
+                self.parked()
+                self.assertIn('ran for 8.2 hours', self.notices('parked')[0])
+
+    def test_the_time_adds_up_from_tick_to_tick_and_a_clock_set_back_adds_nothing(self):
+        self.allow(1)
+        for at in (0, 0.25, 0.5, -5, -4.75, -4.5):
+            self.at(at, worked=False)
+            self.goes_on()
+        self.at(-4.2, worked=False)
+        self.parked()
+
+    def test_a_start_that_cannot_be_read_counts_for_two_intervals_at_most(self):
         self.at(0)
-        agent.mark(self.bot, 'card-agent', 'pause', 'x')
-        self.at(9)
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({self.items[0]: 'x'}))
+        self.recorded_as(at='x')
+        self.at(0.25, worked=False)
         self.goes_on()
-        agent.mark(self.bot, 'card-agent', 'pause').unlink()
+
+    def test_the_hours_hold_outside_agent_hours(self):
+        self.at(0)
         with mock.patch.object(agent.hours, 'open_now', lambda ws, key, now=None: key != 'agent_hours'):
             self.at(9.1)
         self.parked()
@@ -684,15 +732,7 @@ class Hours(Transcripts, Restart):
         self.goes_on()
 
     def test_a_worker_that_cannot_be_stopped_or_told_is_not_parked_and_a_person_is_told_once_a_day(self):
-        def fails():
-            f = self.fake / 'bin/claude'
-            f.write_text(f.read_text().replace('\n', '\n[ "$1" = stop ] && exit 1\n', 1))
-
-        def no_id():
-            self.recorded_as(session=None)
-            agent.mark(self.bot, 'card-agent', 'opened', '{}')
-        for how, change in {'a person has it open': lambda: self.raw(person(1)), 'unread': lambda: (self.fake / 'unreadable').touch(),
-                            'fails': fails, 'no id': no_id}.items():
+        for how, change in {'unread': lambda: (self.fake / 'unreadable').touch(), 'fails': self.fails, 'no id': self.no_id}.items():
             with self.subTest(how):
                 self.again()
                 self.at(0)
@@ -704,13 +744,76 @@ class Hours(Transcripts, Restart):
                 self.assertEqual(any('claude stop' in r for r in self.research('End it by hand')), how == 'fails')
                 self.assertEqual(len(self.launches()), 1)
 
+    def test_a_session_a_person_has_open_is_not_stopped_and_gives_one_notice_a_day(self):
+        self.at(0)
+        self.raw(person(1))
+        for hours in (9, 9.3, 9.6):
+            self.at(hours)
+        self.assertEqual((self.ended(), list(self.held('pool')), self.held('waits')), ([], self.items[:1], {}))
+        self.assertEqual(len(self.notices(self.items[0])), 1)
+        self.assertIn('Close that session and the agent goes on', self.notices(self.items[0])[0])
+        self.row(state='idle')
+        self.at(9.9)
+        self.assertEqual(self.ended(), [full(1)[:8]])
+        self.parked()
+
+    def test_the_let_go_line_of_the_notice_works_at_once_when_the_worker_has_ended_and_not_while_it_runs(self):
+        for how, change in {'no id': self.no_id, 'fails': self.fails, 'unread': lambda: (self.fake / 'unreadable').touch()}.items():
+            with self.subTest(how):
+                self.again()
+                self.at(0)
+                kept = (self.fake / 'list.json').read_text()
+                change()
+                self.at(9)
+                self.assertIn(agent.let_go_line(self.bot, 'card-agent', self.items[0]), self.research('End it by hand')[0])
+                (self.fake / 'unreadable').unlink(missing_ok=True)
+                if how != 'no id':
+                    self.assertEqual((self.fake / 'list.json').read_text(), kept)
+                    code, said = self.typed_let_go()
+                    self.assertEqual((code, list(self.held('pool'))), (1, self.items[:1]))
+                    self.assertIn(f'`claude stop {full(1)[:8]}` first', said)
+                    self.row(state='stopped')
+                self.assertEqual(self.typed_let_go()[0], 0)
+                self.assertIn(f'{self.items[0]}: worker started', self.at(9.3))
+
+    def test_no_let_go_is_taken_for_a_worker_within_its_hours(self):
+        self.at(0)
+        self.at(7)
+        self.assertEqual(self.typed_let_go()[0], 1)
+        self.goes_on()
+
+    def test_a_recovery_by_hand_parks_a_worker_ended_for_its_hours_and_resumes_one_that_died_before(self):
+        for hours, resumed in ((9, 0), (7, 1)):
+            with self.subTest(hours):
+                self.again()
+                self.at(0)
+                (self.fake / 'unreadable').touch()
+                self.at(hours)
+                (self.fake / 'unreadable').unlink()
+                self.kill(self.workers()[-1])
+                self.row(state='stopped')
+                agent.recover(self.bot, 'card-agent', self.t + (hours + 0.1) * 3600)
+                self.assertEqual(self.launches()[1:], [f'{self.items[0]} resume={full(1)}'] * resumed)
+                self.assertEqual(list(self.held('waits')), [] if resumed else self.items[:1])
+
+    def test_only_a_handover_or_a_wait_on_an_asked_question_exempts_a_worker(self):
+        for key, waits in (('Q-404', 'failed:{}'), ('Q-1', 'Q-1')):
+            with self.subTest(key):
+                self.again()
+                self.at(0)
+                agent.say(self.bot, 'card-agent', 'wait', self.items[0], key=key)
+                with mock.patch.object(agent, 'asked', lambda ws: {'Q-1'}):
+                    self.at(9)
+                self.assertEqual(self.held('waits'), {self.items[0]: waits.format(self.items[0])})
+                self.assertEqual(self.ended(), [] if key == 'Q-1' else [full(1)[:8]])
+
     def test_a_worker_a_person_ended_after_that_notice_is_parked_and_not_resumed(self):
         self.at(0)
         (self.fake / 'unreadable').touch()
         self.at(9)
         (self.fake / 'unreadable').unlink()
         self.row(state='stopped')
-        self.at(12)
+        self.at(12, worked=False)
         self.parked()
         self.assertIn('ran for 9 hours', self.notices('parked')[0])
         self.assertEqual(len(self.launches()), 1)
@@ -721,10 +824,10 @@ class Hours(Transcripts, Restart):
         slot.rename(slot.with_suffix('.away'))
         self.at(9)
         self.row(state='stopped')
-        self.at(9.3)
+        self.at(9.3, worked=False)
         self.assertEqual((self.held('waits'), len(self.launches())), ({}, 1))
         slot.with_suffix('.away').rename(slot)
-        self.at(9.6)
+        self.at(9.6, worked=False)
         self.parked()
         self.assertEqual(len(self.launches()), 1)
 
@@ -750,7 +853,7 @@ class Hours(Transcripts, Restart):
         self.at(0)
         self.kill(self.workers()[-1])
         self.row(state='failed')
-        self.at(9)
+        self.at(9, worked=False)
         self.assertEqual(self.launches()[1:], [f'{self.items[0]} resume={full(1)}'])
         self.at(16)
         self.goes_on()
