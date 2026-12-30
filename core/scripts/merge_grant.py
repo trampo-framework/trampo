@@ -104,7 +104,7 @@ def unshared(ws):
 def ledger(ws):
     events, bad = common.load_events(ws)
     if bad:
-        raise Unknown(f'the ledger cannot be read whole, so what was merged is unknown: {bad[0]}')
+        raise Unknown(f'the ledger cannot be read whole, so how often a grant was used is unknown: {bad[0]}')
     return events
 
 
@@ -122,7 +122,7 @@ def shared_lines(ws):
         whole = False
     lines = [common.ledger_event(line) for line in r.stdout.decode('utf-8', 'replace').split('\n') if line.strip()] if whole else [None]
     if None in lines:
-        raise Unknown("the ledgers on the team's branch cannot be read whole, so how many merges were made is unknown")
+        raise Unknown("the ledgers on the team's branch cannot be read whole, so how often a grant was used is unknown")
     return lines
 
 
@@ -133,6 +133,56 @@ def used(ws, g):
         if e.get('ev') == 'spend' and e.get('grant_id') == ident(g['title']) and not e.get('use'):
             seen[e.get('event_id') or n] = e
     return len(seen)
+
+
+READ = {}
+
+
+def read_once(read, ws, state):
+    # the gate counts twice for one call, the second time under a lock, and a large ledger takes a second to read
+    key = (read.__name__, str(ws), state)
+    if key not in READ:
+        READ[key] = read(ws)
+    return READ[key]
+
+
+def lines_of(ws):
+    try:
+        held = tuple((str(f), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) for f in common.ledger_files(ws) for st in [os.lstat(f)])
+    except OSError as e:
+        raise Unknown(f'the ledger cannot be read whole, so how often a grant was used is unknown: {shown(e, 200)}')
+    return read_once(ledger, ws, held)
+
+
+def full(ws, home, g, more):
+    # why a grant for any other gate has no room for `more` uses; `home` is the checkout whose ledger the session writes
+    name, mine = shown(g['title'], 100), ident(g['title'])
+    try:
+        lines = [*lines_of(ws), *(lines_of(home) if common.folder_id(home) != common.folder_id(ws) else [])]
+        if common.team_copy(ws):
+            lines += read_once(shared_lines, ws, common.git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[1])
+    except Unknown as e:
+        return str(e)
+    # a line that an older version wrote has no id and names the entry by its heading alone
+    spent = len({e.get('event_id') or n for n, e in enumerate(lines) if e.get('ev') == 'approve' and e.get('via') == e.get('by') == 'grant'
+                 and (e['grant_id'] == mine if e.get('grant_id') else e.get('ref') == name and common.same(str(e.get('gate')), g['gate']))})
+    if spent + more <= g['most']:
+        return None
+    return (f"its ceiling is {g['most']}, and {spent} use{' is' if spent == 1 else 's are'} on record"
+            + (f', while this line needs {more}' if more > 1 else ''))
+
+
+def claim(ws, held, e):
+    # the slot runner opens one call on each recorded use, or a script could go on calling on the first one
+    g = next((g for g in held if common.same(g['gate'], str(e.get('gate'))) and shown(g['title'], 100) == e.get('ref')), None)
+    if not g or not g['most']:
+        return None
+    taken = common.proof_dir(ws) / 'uses' / approval.sha(str(e.get('event_id')))[:32]
+    try:
+        taken.parent.mkdir(parents=True, exist_ok=True)
+        taken.open('x').close()
+    except OSError as err:
+        return f'the use of the grant "{shown(g["title"], 100)}" on record is taken or can not be marked as taken ({err.strerror or err}), and each call needs a use of its own'
 
 
 def settle(ws):
@@ -485,19 +535,19 @@ def evidence(run, item, review, g):
 
 
 @contextlib.contextmanager
-def alone(ws):
+def alone(ws, seconds=LOCK_SECONDS):
     import run as runs
     f = common.proof_dir(ws) / 'merge-grants.lock'
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         lock = f.open('a')
     except OSError as e:
-        raise Unknown(f'the count of its merges could not be held for this call ({e.strerror or e})')
+        raise Unknown(f'the count of its uses could not be held for this call ({e.strerror or e})')
     with lock:
         try:
-            runs.hold(lock, LOCK_SECONDS)
+            runs.hold(lock, seconds)
         except OSError as e:
-            raise Unknown(f'the count of its merges could not be held for this call ({e.strerror or e})')
+            raise Unknown(f'the count of its uses could not be held for this call ({e.strerror or e})')
         yield
 
 

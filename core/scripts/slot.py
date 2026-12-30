@@ -468,6 +468,7 @@ def unapproved(ws, name, call, opened=(), left_out=None):
     # the gate hook reads the line as typed; these are the arguments the shell made of it, variables included
     import event
     import hooks
+    import merge_grant
     import prepush
     import window
     if not any(os.environ.get(v) for v in prepush.SESSION_MARKS) or hooks.hook_mode(ws, 'gate') != 'block':
@@ -476,6 +477,7 @@ def unapproved(ws, name, call, opened=(), left_out=None):
     here = common.active(ws, os.environ.get('CLAUDE_CODE_SESSION_ID'))
     lines = [e for e in (common.session_events(ws, here[0]) if here else [])
              if e.get('ev') == 'approve' and approval.names(said, str(e.get('key') or e.get('subject') or ''))]
+    held = approval.standing(ws) if any(e.get('via') == 'grant' for e in lines) else ()
     for gate, pattern in hooks.gate_patterns(approval.approved_config(ws), ws):
         if gate in opened or not (pattern.search(f'slot.py WS {name} {said}') or pattern.search(f'slots/{name} {said}')):
             continue
@@ -484,7 +486,8 @@ def unapproved(ws, name, call, opened=(), left_out=None):
         # one from another window is used up here, so any other comes first
         whys = []
         for e in sorted(mine, key=lambda e: bool(e.get('code'))):
-            whys.append(approval.line_problem(ws, e, words, words) or e.get('code') and window.slot_problem(ws, e, [name, *call]))
+            whys.append(approval.line_problem(ws, e, words, words) or e.get('code') and window.slot_problem(ws, e, [name, *call])
+                        or e.get('via') == 'grant' and merge_grant.claim(ws, held, e))
             if not whys[-1]:
                 break
         if not whys or whys[-1]:

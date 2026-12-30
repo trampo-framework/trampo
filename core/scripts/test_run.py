@@ -2156,6 +2156,17 @@ class Dispatch2(DispatchWorld):
         written.write_text(json.dumps(box))
         self.assertIn('differs from what dispatch writes', gate(command))
 
+    def test_a_line_from_before_the_sandbox_had_to_run_asks_for_a_new_dispatch(self):
+        self.ready()
+        self.probes()
+        command, written = self.go(), self.ws / 'sessions/export/workers/W-1.settings.json'
+        gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
+        older = json.loads(written.read_text())
+        self.assertIs(older['sandbox'].pop('failIfUnavailable'), True)
+        written.write_text(json.dumps(older))
+        self.assertIn('dispatch it again', gate(command))
+        self.assertIsNone(gate(self.go()))
+
     def test_a_workers_plain_rebase_takes_the_backend_that_leaves_no_cherry_pick_open(self):
         self.ready()
         self.go()

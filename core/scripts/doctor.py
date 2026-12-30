@@ -511,6 +511,9 @@ def check(ws, rebuild=False):
         warns.append(f'repositories share the short name {name}: a review id {name}#<number> cannot tell them apart, so it '
                      'is refused until a person gives one a distinct name')
     warns += [n for n in [common.branch_note(ws)] if n]
+    if common.left_out(common.AS_GIVEN):
+        warns.append(f"the environment sets {', '.join(common.left_out(common.AS_GIVEN))}, and Trampo's scripts leave that out, with the programs they start: it can lead "
+                     'git to another repository or other settings. If a fetch or a push needs it, a person puts the setting into git\'s own config file')
     warns += parts_warnings(cfg)
     warns += check_failed(ws)
     if 'timezone' in cfg and not common.known_zone(cfg['timezone']):

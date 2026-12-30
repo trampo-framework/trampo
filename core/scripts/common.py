@@ -848,8 +848,53 @@ def read_only_git(env):
     return out
 
 
-# every program this process starts (slots, launch programs, a worker's start) inherits it
-os.environ.update(read_only_git(os.environ))
+# a list of what may stay, since a setting nobody thought of could name another address or another file of settings
+KEPT_SETTINGS = re.compile(r'(?is)safe\.directory|(?:user|author|committer)\.\w+|(?:commit|tag)\.gpgsign|gpg\.(?:format|(?:\w+\.)?program)|credential\..+|core\.sshcommand|'
+                           r'http\.(?:.+\.)?(?:extraheader|proxy\w*|ssl\w+)|rebase\.backend|diff\.autorefreshindex')
+IN_QUOTES = r"'[^']*'(?:\\['!]'[^']*')*"
+GIVEN_SETTING = re.compile(rf'{IN_QUOTES}(?:=(?:{IN_QUOTES})?)?')
+# from `git help git`: each names another repository, store, history or settings, or changes which paths are meant
+LEADS_AWAY = {*GIT_PLACES, 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+              'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_EXTERNAL_DIFF',
+              'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'}
+NUMBERED = re.compile(r'GIT_CONFIG_(?:KEY|VALUE)_\d+')
+
+
+def given_settings(env):
+    # the number of the variable, its name and its value, as far as git itself would read them
+    count = env.get('GIT_CONFIG_COUNT', '')
+    held = sorted(int(k[15:]) for k in env if re.fullmatch(r'GIT_CONFIG_KEY_\d{1,6}', k))
+    return [(n, env[f'GIT_CONFIG_KEY_{n}'], env[f'GIT_CONFIG_VALUE_{n}']) for n in held
+            if count.isdecimal() and n < int(count) and f'GIT_CONFIG_VALUE_{n}' in env]
+
+
+def own_git_env(env):
+    out = {k: v for k, v in env.items() if k not in LEADS_AWAY and not NUMBERED.fullmatch(k)}
+    kept = [(key, value) for _, key, value in given_settings(env) if KEPT_SETTINGS.fullmatch(key)]
+    for n, (key, value) in enumerate(kept):
+        out.update({'GIT_CONFIG_COUNT': str(len(kept)), f'GIT_CONFIG_KEY_{n}': key, f'GIT_CONFIG_VALUE_{n}': value})
+    given = env.get('GIT_CONFIG_PARAMETERS', '')
+    words = GIVEN_SETTING.findall(given)
+    words = [w for w in words if KEPT_SETTINGS.fullmatch(shlex.split(w)[0].partition('=')[0])] if ' '.join(words) == given.strip() else []
+    return {**out, 'GIT_CONFIG_PARAMETERS': ' '.join(words)} if words else out
+
+
+def left_out(env):
+    # names of variables only: a key can hold an address with a password in it
+    dropped = {f'GIT_CONFIG_KEY_{n}' for n, key, _ in given_settings(env) if not KEPT_SETTINGS.fullmatch(key)}
+    return sorted(dropped | {k for k in env if k in LEADS_AWAY and k != 'GIT_CONFIG_COUNT' and env[k] != own_git_env(env).get(k)})
+
+
+AS_GIVEN = {k: v for k, v in os.environ.items() if k in LEADS_AWAY or NUMBERED.fullmatch(k)}
+for _name in AS_GIVEN:
+    del os.environ[_name]
+# every git call of this process, and every program it starts (slots, launch programs, a worker's start), inherits it
+os.environ.update(read_only_git(own_git_env({**os.environ, **AS_GIVEN})))
+
+
+def env_as_given():
+    # a git hook asks about the push or the commit that git runs it for, and hands git's own words on to the hook after it
+    return {**os.environ, **AS_GIVEN}
 
 
 def team_ref(ws):

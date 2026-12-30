@@ -1,4 +1,5 @@
 [
+  {"version": "0.24.0", "security": true, "person": true, "reload": true},
   {"version": "0.23.0", "security": false, "person": true, "reload": true},
   {"version": "0.22.2", "security": true, "person": true, "reload": true},
   {"version": "0.22.1", "security": null, "person": false, "reload": false},

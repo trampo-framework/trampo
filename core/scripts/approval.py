@@ -651,6 +651,23 @@ def strong_class(gate, cfg):
     return said or ('listed under strong_gates' if any(same(s, gate) for s in listed(cfg, 'strong_gates')) else None)
 
 
+CEILING_LINE = re.compile(r'(?im)^(?:[^\w\n]|[\d_])*ceilings?\b')
+CEILING = re.compile(r'[1-9][0-9]{0,8}')
+
+
+def ceiling_problems(g, body, titles):
+    import merge_grant
+    lines, most = CEILING_LINE.findall(body), CEILING.fullmatch(g['ceiling'])
+    g['most'] = int(most[0]) if most else 0
+    if not lines:
+        return []
+    out = [] if most and len(lines) == 1 else ['its "Ceiling:" is not one plain line with a whole number above zero and nothing else, such as "Ceiling: 10", the most '
+                                               'uses it covers']
+    if [merge_grant.ident(t) for t in titles].count(merge_grant.ident(g['title'])) > 1:
+        out.append('another entry has the same heading, so their uses cannot be counted apart')
+    return out
+
+
 def grants(ws, cfg=None, text=None):
     cfg = cfg if cfg is not None else approved_config(ws)
     text = approved_text(ws, GRANTS) if text is None else text
@@ -684,6 +701,8 @@ def grants(ws, cfg=None, text=None):
         if same(g['gate'], MERGE_GATE):
             import merge_grant
             merge_grant.complete(g, body, text, cfg)
+        else:
+            g['problems'] += ceiling_problems(g, body, parts[1::2])
         out.append(g)
     return out
 
@@ -706,7 +725,8 @@ def standing(ws, cfg=None):
     return [g for g in grants(ws, cfg) if not g['problems'] and not (g['expires'] and g['expires'] < today)]
 
 
-def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
+def granted(ws, gate, kind, sid, cwd, commands, cfg=None, room=lambda g, mine: False):
+    # `room` says whether a grant with a ceiling still has uses left for the commands that are `mine`
     if same(gate, MERGE_GATE):
         # only `run.py merge` has the proof such an entry asks for
         return [None for _ in commands]
@@ -716,7 +736,8 @@ def granted(ws, gate, kind, sid, cwd, commands, cfg=None):
     def covers(g, args):
         return any(in_scope(ws, s, cwd, args) for s in g['scope']) and (
             not g['target'] or any(t.rstrip('/') == g['target'].rstrip('/') for t in args))
-    return [next((g for g in held if covers(g, args)), None) for args in commands]
+    covered = [(g, [covers(g, args) for args in commands]) for g in held]
+    return [next((g for g, mine in covered if mine[n] and (not g['most'] or room(g, mine))), None) for n in range(len(commands))]
 
 
 def grant_findings(ws, cfg):
@@ -760,18 +781,40 @@ def project_dirs(ws, top=None):
     return out
 
 
-SAID, MOST_SAID = {}, 32
+# the kind `said_by_person` looks for as JSON writes it: plain, or with any of its letters escaped
+MARKS_A_PERSON = (b'"human"', b'\\u006', b'\\u0075')
 
 
+def kept_by_state(read):
+    # a push or a health check asks about each approve line, and one conversation can hold hundreds of MB
+    kept = functools.lru_cache(maxsize=32)(lambda path, *state: read(path))
+
+    def now(path):
+        st = os.stat(path)
+        return kept(str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return now
+
+
+@kept_by_state
+def person_rows(path):
+    # decoding a whole conversation takes seconds, so only the rows that can hold such a message are; a \r ends a row too
+    with common.open_plain(path) as fh:
+        raw = fh.read()
+    rows = {}
+    for mark in MARKS_A_PERSON:
+        at = raw.find(mark)
+        while at >= 0:
+            start, end = raw.rfind(b'\n', 0, at) + 1, raw.find(b'\n', at)
+            end = len(raw) if end < 0 else end
+            start, cut = raw.rfind(b'\r', start, at) + 1 or start, raw.find(b'\r', at, end)
+            rows[start] = end = end if cut < 0 else cut
+            at = raw.find(mark, end)
+    return b'\n'.join(raw[start:end] for start, end in sorted(rows.items())).decode('utf-8', 'replace')
+
+
+@kept_by_state
 def said_in(path):
-    # a push or a health check asks about each approve line, and one conversation can hold tens of MB
-    st = os.stat(path)
-    key = (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    if key not in SAID:
-        if len(SAID) >= MOST_SAID:
-            SAID.clear()
-        SAID[key] = said_by_person(common.plain_text(path, 'replace'))
-    return SAID[key]
+    return said_by_person(person_rows(path))
 
 
 def sitting_transcripts(ws, sitting, top=None, read=lambda f: common.plain_text(f, 'replace')):
@@ -908,12 +951,20 @@ def typed_at(path, stamp):
     return [t for t in said_by_person(lines_with(path, stamp)) if t['stamp'] == stamp]
 
 
+def of_this_session(ws):
+    # the session that would act now: a hook is told of it and a script has it in its environment
+    import window
+    handed, names = window.CALL.get('transcript_path'), (window.CALL.get('session_id'), common.runtime_session_id())
+    found = [f for name in dict.fromkeys(filter(None, names)) for f in transcripts_named(ws, str(name))[0]]
+    return found + ([Path(handed)] if isinstance(handed, str) and os.path.isfile(handed) else [])
+
+
 def later_no(ws, yes, files, key, action, until=float('inf')):
     # read as `decide` reads a call that nothing asked for yet, so a record opens no more and no less than the gate
-    heard = [t for f in files for t in said_by_person(lines_with(f, '"human"'))]
+    heard = [t for f in dict.fromkeys([*files, *of_this_session(ws)]) for t in said_in(f)]
     noes = [{**t, 'at': t['at'] or float('inf'), 'yes': False} for t in heard if read_yes(ws, t['text'], key, (key,) if t['midturn'] else (), action) == 'no']
     last = latest([{**yes, 'yes': True}, *(t for t in noes if t['at'] <= until)])
-    return None if last['yes'] else f'a later message typed in that sitting, {json.dumps(shown(last["text"], 80))}, is a no'
+    return None if last['yes'] else f'a later message typed in that sitting or in this session, {json.dumps(shown(last["text"], 80))}, is a no'
 
 
 def in_team_copy(ws, e):
@@ -965,14 +1016,17 @@ def line_problem(ws, e, also=(), action=(), until=float('inf')):
                     why = why or later_no(ws, t, dict.fromkeys([*found, *transcripts_named(ws, str(e.get('asker') or ''))[0]]), str(e.get('key') or ''), action, until)
                     if not why:
                         return None
-            except OSError:
-                shut.append(f)
+            except OSError as err:
+                shut.append(str(err.filename or f))
     if shut:
-        return f'the transcript of its sitting, {shown(shut[0], 300)}, is there and can not be read'
+        return f'the transcript {shown(shut[0], 300)} is there and can not be read'
     if found:
         return why
     if storage_of(ws) == 'files' or in_team_copy(ws, e):
-        return None
+        try:
+            return None if e.get('via') == 'bridge' else later_no(ws, {'at': when({'at': e.get('msg_at') or e.get('ts')})}, (), str(e.get('key') or ''), action, until)
+        except OSError as err:
+            return f'what was typed in this session since then can not be read ({err.strerror or err})'
     return ("the transcript of its sitting is not on this machine, in a folder that the runtime named to this workspace's hooks, "
             "and the line is not in the team's shared copy")
 
