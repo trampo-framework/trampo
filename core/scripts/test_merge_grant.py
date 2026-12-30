@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import agent  # noqa: E402
 import approval  # noqa: E402
 import colours  # noqa: E402
 import common  # noqa: E402
@@ -284,7 +286,7 @@ class HeldMerge(World):
 
 
 class MergeStep(World):
-    NONE = 'merge) echo "no such step" >&2; exit 3;;'
+    UNKNOWN = 'not known whether slots/code-host can merge; a person checks before the start'
 
     def adapter(self, *cases):
         here, real = self.ws / 'slots/code-host', Path(self.tmp.name) / 'real/code-host'
@@ -296,157 +298,140 @@ class MergeStep(World):
         here.write_text(f'#!/bin/sh\nreal="{real}"\necho "$@" >> "{self.log}"\ncase "$1" in\n' + '\n'.join(cases) + '\nesac\nexec "$real" "$@"\n')
         here.chmod(0o755)
 
+    def lists(self, *verbs):
+        return 'steps) ' + ''.join(f'echo \'{{"verb": "{v}"}}\'; ' for v in verbs) + 'exit 0;;'
+
     def calls(self, verb):
         return [line.split()[1:] for line in self.log.read_text().splitlines() if line.split()[0] == verb]
 
     def go(self, status=0):
         self.ready()
         self.write({'op': 'item', 'item': 'W-3', 'set': {'worker': 'gone'}})
+        return self.start_of(status)
+
+    def start_of(self, status=0):
         return self.cmd('dispatch', 'W-3', '--brief', self.brief(test_run.BRIEF), '--worktree', str(self.tree), status=status)
 
-    def held(self, *words):
-        for said in (self.go(status=1), self.cmd('state')):
-            for w in (*words, 'merge what the export run finished', 'slots/code-host', GRANTS):
-                self.assertIn(w, said)
-        self.assertEqual((self.state_of(), self.uses()), ('open', []))
-
-    def free(self):
+    def test_a_missing_step_stops_the_first_dispatch_and_is_named_with_what_a_person_does(self):
+        for has, lacks in ((('status', 'list'), '`merge`'), (('merge', 'list'), '`status`'), (('list',), '`merge` and `status`')):
+            with self.subTest(lacks):
+                self.adapter(self.lists(*has))
+                for said in (self.go(status=1), self.cmd('state')):
+                    for word in (f'has no {lacks} step', 'merge what the export run finished', 'A person', GRANTS):
+                        self.assertIn(word, said)
+        self.adapter(self.lists('merge', 'status'))
         self.assertIn('--bg', self.go())
-        said = self.cmd('state')
-        self.assertNotIn('merge under the grant', said)
-        self.assertEqual((self.state_of(), self.uses()), ('open', []))
-        return said
+        self.assertNotIn('slots/code-host', self.cmd('state'))
 
-    def test_no_item_starts_under_a_grant_while_the_code_host_has_no_merge_step_and_state_says_so(self):
-        self.adapter(self.NONE)
-        self.held('no `merge` step')
-        self.adapter()
-        self.free()
+    def test_the_mock_lists_its_steps_and_holds_nothing(self):
+        self.assertIn('--bg', self.go())
+        self.assertNotIn('slots/code-host', self.cmd('state'))
 
-    def test_a_run_with_no_grant_in_force_is_asked_nothing_and_starts(self):
+    def test_an_answer_that_lists_nothing_readable_holds_nothing_and_state_says_it_is_not_known(self):
+        for case in ('exit 3', 'exit 1', 'exit 0', 'echo merge; exit 0', 'echo "[]"; exit 0', 'echo \'{"verb": 1}\'; exit 0', 'printf "\\377\\n"; exit 0',
+                     'echo \'{"verb": "list"}\'; echo oops; exit 0', 'echo \'{"verb": "list"}\'; exit 1', 'echo \'{"step": "list"}\'; exit 0', 'kill -9 $$'):
+            with self.subTest(case):
+                self.adapter(f'steps) {case};;')
+                self.assertIn('--bg', self.go())
+                self.assertEqual(self.cmd('state').count(self.UNKNOWN), 1)
+        (self.ws / 'slots/code-host').chmod(0o644)
+        self.assertIn('--bg', self.go())
+        self.assertIn(self.UNKNOWN, self.cmd('state'))
+
+    def test_the_line_ends_with_the_first_merge_that_went_through_under_a_grant(self):
+        self.adapter('steps) exit 3;;', 'merge) exit 1;;')
+        self.stopped('counts', uses=1)
+        self.assertIn(self.UNKNOWN, self.cmd('state'))
+        self.adapter('steps) exit 3;;')
+        self.merges()
+        self.assertNotIn(self.UNKNOWN, self.cmd('state'))
+        self.adapter(self.lists('status'))
+        self.assertIn('has no `merge` step', self.cmd('state'))
+
+    def test_only_a_real_merge_ever_calls_merge(self):
+        for case in ('exit 3', 'exit 1', 'exit 0', 'echo \'{"verb": "list"}\'; exit 0'):
+            with self.subTest(case):
+                self.adapter(f'steps) {case};;', f'merge) exec "$real" sim-merge {self.ref};;')
+                self.cmd('state')
+                self.cmd('state', 'W-1')
+                self.go(status=1 if 'verb' in case else 0)
+                self.colour('red')
+                self.stopped('Red')
+                self.colour('green')
+                self.assertEqual((self.calls('merge'), self.state_of()), ([], 'open'))
+        self.merges()
+        self.assertEqual(self.calls('merge'), [[self.ref, self.at()]])
+
+    def colour(self, name):
+        colours.save(self.ws, 'W-1', self.graded(name, name))
+
+    def test_a_request_of_somebody_else_with_missing_fields_stops_no_dispatch(self):
+        row = '{"review": "R77", "state": "open", "checks": null}'
+        self.adapter(f"list) echo '{row}'; exit 0;;", f"status) [ \"$2\" = R77 ] && echo '{row}' && exit 0;;")
+        self.assertIn('--bg', self.go())
+
+    def test_a_grant_that_is_used_up_or_not_in_force_is_asked_nothing_and_stops_nothing(self):
+        self.grant(entry(Ceiling='1'))
+        self.adapter(self.lists('status'))
+        self.go(status=1)
+        self.stopped_with_a_use()
+        self.quiet()
         for entries in ((), (entry(Target='billing'),), (entry(Gate='release'),), (entry(Expires=day(-1), title=f'{day(-3)} merge'),), (entry(Ceiling=None),)):
             with self.subTest(entries):
                 self.grant(*entries)
-                self.adapter(self.NONE)
-                self.free()
-                self.assertEqual(self.calls('merge'), [])
-                self.assertNotIn(merge_grant.NO_REVIEW, self.log.read_text())
-
-    def test_a_grants_file_nobody_can_read_is_no_grant_in_force(self):
+                self.quiet()
         f = self.ws / GRANTS
-        f.write_bytes(f.read_bytes() + b'\xff\n')
+        f.write_bytes(entry().encode() + b'\xff\n')
         self.share()
-        self.adapter(self.NONE)
-        self.free()
+        self.quiet()
 
-    def test_the_question_names_no_request_and_no_commit_that_can_exist(self):
-        self.adapter()
-        self.free()
-        self.assertTrue(self.calls('merge'))
-        self.assertEqual({tuple(c) for c in self.calls('merge')}, {('2147483647', '0' * 40)})
+    def stopped_with_a_use(self):
+        self.adapter(self.lists('status'), 'merge) exit 3;;')
+        self.stopped('may have merged', 'counts', uses=1)
 
-    def test_with_several_repositories_the_question_names_one_in_scope(self):
-        self.team('')
-        cfg = self.ws / 'workspace.yaml'
-        cfg.write_text(cfg.read_text().replace('repositories:\n', 'repositories:\n  - /home/x/docs\n'))
-        self.share()
-        self.adapter(self.NONE)
-        self.assertIn('no `merge` step', self.cmd('state'))
-        self.assertEqual(self.calls('merge'), [['code#2147483647', '0' * 40]])
-
-    def test_an_adapter_that_ignores_the_commit_merges_nothing_when_asked(self):
-        self.adapter('merge) exec "$real" sim-merge "$2";;')
-        self.free()
-        self.merges()
-
-    def test_an_adapter_that_answers_for_any_request_is_never_asked_to_merge(self):
-        head = 'a' * 40
-        self.adapter(f'status) echo \'{{"review": "R1", "state": "open", "head": "{head}"}}\'; exit 0;;', f'merge) exec "$real" sim-merge {self.ref};;')
-        said = self.cmd('state')
-        self.assertIn('could not be told', said)
-        self.assertEqual(self.calls('merge'), [])
-        self.adapter()
-        self.assertEqual(self.state_of(), 'open')
-
-    def test_an_adapter_that_counts_its_arguments_first_is_asked_with_as_many_as_a_merge_has(self):
-        self.adapter('merge) [ $# -eq 3 ] || exit 3;;')
-        self.free()
-        self.adapter('merge) [ $# -eq 3 ] && exit 3;;')
-        self.held('no `merge` step')
-
-    def test_an_adapter_that_says_it_merged_what_does_not_exist_is_held(self):
-        self.adapter('merge) exit 0;;')
-        self.held('does not exist')
-
-    def test_a_slow_adapter_is_told_as_unclear_and_holds_nothing(self):
-        for verb in ('merge', 'status'):
-            with self.subTest(verb), mock.patch.object(merge_grant, 'ASK_SECONDS', 0.5):
-                self.adapter(f'{verb}) [ "$2" = 2147483647 ] && exec sleep 5;;')
-                self.assertIn('--bg', self.go())
-                self.assertIn('could not be told', self.cmd('state'))
-
-    def test_a_status_step_that_is_missing_or_gives_too_little_holds_it_and_is_named(self):
-        self.adapter('status) exit 3;;')
-        for said in (self.go(status=1), self.cmd('state')):
-            self.assertIn('no `status` step', said)
-        cut = lambda name: f'status) "$real" "$@" > "$0.out" || exit 1; sed "s/\\"{name}\\"/\\"other\\"/" "$0.out"; exit 0;;'
-        for name in ('head', 'base', 'checks', 'open_findings'):
-            with self.subTest(name):
-                self.adapter(cut(name))
-                self.held(f'`status` gives no usable `{name}`')
-        self.adapter(cut('author'))
-        self.free()
-
-    def test_with_no_open_request_to_read_the_fields_of_status_hold_nothing(self):
-        self.slot('code-host', 'sim-merge', self.ref)
-        self.adapter()
+    def quiet(self):
+        self.adapter(self.lists('status'))
         self.assertIn('--bg', self.go())
+        self.assertNotIn('slots/code-host', self.cmd('state'))
+        self.assertEqual(self.calls('steps'), [])
 
-    def test_a_slot_that_is_not_there_or_cannot_start_holds_it(self):
-        self.adapter()
-        here = self.ws / 'slots/code-host'
-        here.chmod(0o644)
-        self.assertIn('cannot be started', self.go(status=1))
-        here.rename(here.with_name('gone'))
-        self.assertIn('there is no program', self.go(status=1))
-
-    def test_a_merge_call_the_team_gates_is_not_asked(self):
-        cfg = self.ws / 'workspace.yaml'
-        cfg.write_text(cfg.read_text().replace('gated_commands:\n', 'gated_commands:\n  ship the code: code-host merge\n'))
-        self.share()
-        self.adapter()
-        self.assertIn('could not be told', self.cmd('state'))
-        self.assertEqual(self.calls('merge'), [])
-
-    def test_a_worker_that_reads_the_state_asks_nothing(self):
-        self.adapter(self.NONE)
-        with mock.patch.dict(os.environ, {'TRAMPO_WORKER': 'W-1'}):
-            self.assertNotIn('no `merge` step', self.cmd('state'))
-        self.assertEqual(self.calls('merge'), [])
-
-    def test_a_merge_step_that_is_missing_uses_no_merge_of_the_grant(self):
+    def test_another_grant_with_merges_left_is_looked_at_after_a_used_up_one(self):
         self.grant(entry(Ceiling='1'))
-        self.adapter(self.NONE)
-        said = self.stopped('did not happen', 'no `merge` step', 'on the code host')
-        self.assertNotIn('counts', said)
-        self.assertEqual({c[0] for c in self.calls('merge')}, {merge_grant.NO_REVIEW})
-        self.adapter()
+        self.stopped_with_a_use()
+        self.grant(entry(Ceiling='1'), entry(title=f'{day(-1)} merge the rest'))
+        self.assertIn('merge the rest', self.go(status=1))
+
+    def test_an_adapter_that_answers_three_for_an_unknown_request_still_merges_a_known_one(self):
+        self.adapter(f'status|merge) [ "$2" = {self.ref} ] || exit 3;;')
+        self.assertIn('--bg', self.go())
         self.merges()
 
-    def test_each_try_that_may_have_reached_the_code_host_still_counts(self):
-        for name, case in (('it failed', '*) exit 1;;'), ('it ended as not filled in all the same', '*) exit 3;;'), ('it died', '*) kill -9 $$;;')):
-            with self.subTest(name):
-                self.again()
-                self.grant(entry(Ceiling='1'))
-                self.adapter(f'merge) case "$2" in 2147483647) exit 1;; {case} esac;;')
-                self.stopped('may have merged', 'counts', uses=1)
-                self.assertEqual(self.calls('merge')[-1], [self.ref, self.at()])
-                self.stopped('covers 1, and 1', uses=1)
+    def test_a_hanging_adapter_holds_a_dispatch_no_longer_than_one_time_limit(self):
+        self.adapter('*) sleep 30; exit 1;;')
+        with mock.patch.object(merge_grant, 'STEPS_SECONDS', 1):
+            began = time.monotonic()
+            self.assertIn('--bg', self.go())
+        self.assertLess(time.monotonic() - began, 15)
+        self.assertEqual(self.log.read_text(), 'steps\n')
 
-    def test_a_try_that_timed_out_or_whose_question_did_still_counts(self):
-        with mock.patch.object(slot, 'TIMEOUT', 1), mock.patch.object(merge_grant, 'ASK_SECONDS', 0.5):
-            self.adapter('merge) exec sleep 5;;')
-            self.stopped('may have merged', 'counts', uses=1)
+    def test_a_worker_and_an_agents_clone_are_told_nothing_by_state_and_never_reach_merge(self):
+        self.ready()
+        self.write({'op': 'item', 'item': 'W-3', 'set': {'worker': 'gone'}})
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        for name, env, who in (('a worker', {'TRAMPO_WORKER': 'W-1'}, None), ('an agent', {'TRAMPO_AGENT': 'card-agent'}, None),
+                               ('a read worker', {'TRAMPO_READ_ONLY': '/x'}, None), ("an agent's clone", {}, 'Tin Agent')):
+            with self.subTest(name), mock.patch.dict(os.environ, env), mock.patch.object(agent, 'acting', return_value=who):
+                self.adapter(self.lists('status'))
+                self.assertNotIn('slots/code-host', self.cmd('state'))
+                self.assertEqual(self.calls('steps'), [])
+                self.assertIn('has no `merge` step', self.start_of(status=1))
+                self.assertEqual(self.calls('merge'), [])
+        self.assertIn('has no `merge` step', self.cmd('state'))
+
+    def test_state_says_it_before_the_run_is_planned(self):
+        self.grant(entry(Target='later'))
+        self.adapter(self.lists('status'))
+        self.assertIn('has no `merge` step', self.cmd('state', run_name='later'))
 
 
 class Entry(World):
@@ -1143,7 +1128,7 @@ class Ceiling(World):
         real, here = Path(self.tmp.name) / 'real', self.ws / 'slots/code-host'
         real.mkdir()
         shutil.move(here, real / 'code-host')
-        here.write_text(f'#!/bin/sh\n[ "$1" = merge ] && [ "$2" != 2147483647 ] && kill -9 $PPID && exit 1\nexec "{real}/code-host" "$@"\n')
+        here.write_text(f'#!/bin/sh\n[ "$1" = merge ] && kill -9 $PPID && exit 1\nexec "{real}/code-host" "$@"\n')
         here.chmod(0o755)
         call = self.start('W-1')
         said = call.communicate(timeout=120)

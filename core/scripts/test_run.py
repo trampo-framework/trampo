@@ -1560,10 +1560,13 @@ class Dispatch(DispatchWorld):
         day = '2026-01-05'
         row = lambda status: {'id': '1', 'items': 'W-1', 'status': status}
         for status in (f'open {day} holds=merg', f'open {day} holds=merge,dispatch', f'open {day} holds=merge holds=dispatch', 'open holds=merge',
-                       f'open {day} ask=scope holds = merge', f'open {day} holds=', f'open {day} holds=Merge no_ask: they know'):
+                       f'open {day} ask=scope holds = merge', f'open {day} holds=', f'open {day} holds=Merge no_ask: they know',
+                       f'open {day} Holds=merge', f'open {day} HOLDS=MERGE', f'open {day} holds: merge', f'open {day} hold=merge', f'open {day} holds merge',
+                       f'open {day} holds=merge ask=scope', f'open {day} ask=scope, holds=merge', f'open {day} holds'):
             with self.subTest(status):
                 self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (True, True))
-        for status in (f'open {day}', f'open {day} ask=scope', f'open {day}: holds=merge', f'open {day} no_ask: said holds=merge', 'open'):
+        for status in (f'open {day}', f'open {day} ask=scope', f'open {day}: holds=merge', f'open {day} no_ask: said holds=merge', 'open',
+                       f'open {day}: hold=merge', f'open {day} on the threshold'):
             with self.subTest(status):
                 self.assertEqual((run.holds_build(row(status)), run.holds_merge(row(status))), (True, False))
         for status in (f'open {day} holds=merge', f'open {day} ask=scope holds=merge', f'open {day} ask=scope holds=merge: a note',

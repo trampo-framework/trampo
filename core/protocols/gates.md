@@ -374,16 +374,11 @@ none (a missing comma, a typing mistake, words) protects nothing, so the entry o
 one match in any of them is enough, since one line names the paths of all: a folder that only one repository has is no mistake. So
 the match does not show that each repository's paths are named.
 
-**Before an item starts** (new) in a run with such an entry in force, `run.py dispatch` asks whether a merge could go through at all, and refuses with the
-name of the missing step while one is missing: `code-host merge`, `code-host status`, or a field the proof reads from `status` (`head`, `base`, `checks`,
-`open_findings`). `run.py state` says the same earlier, except to a worker or an agent. The fields are read from an open review request, one of the run's own first, so
-they are looked at only once there is one. A run with no entry in force is asked nothing. What could not be told, such as no answer in 20 seconds, is said by
-`state` and holds nothing.
-`merge` is asked with the request `2147483647` and a commit of 40 zeros, neither of which exists, and with as many arguments as a merge has. Only its exit
-status is read: `3` is a missing step, `0` an adapter whose word shows no merge, and both refuse. `status` is asked for that same request first, and when it
-finds one, the adapter takes any id for a known one, so `merge` is not asked. It is not asked either while the team gates the call itself. An adapter
-that ignores the commit thus still has no request to merge. An adapter that would answer `status` truthfully and then merge something it was not
-asked for could do so at any merge, and no check here sees that.
+**Before an item starts** (new) in a run with such an entry in force and merges left, `run.py dispatch` asks the slot once for `code-host steps`, the list of
+its verbs, for at most 10 seconds. It refuses when the list lacks `merge` or `status`, and names the step. With no list (the verb is optional), a failed or slow
+call or one that can't be read, nothing is held. `run.py state` says the same, except to a worker, an agent or a clone that acts as one: which step is missing, or that it
+is "not known whether slots/code-host can merge" while the ledgers here hold no merge that went through under a grant. `merge` is never called to find out:
+asking can merge. So a listed step is not proof that it works, and a try the slot answers with `3` has used one.
 
 **For each merge** all of this is shown, and the refusal names each part that is missing or cannot be read. The status row is read once, and
 every part is judged against the `head` and `base` in it. It is read again right before the merge, and a request that moved merges nothing:
@@ -427,12 +422,12 @@ instructions, hooks and build definitions. A top-level `hooks` folder, a reposit
 need one too. A build definition or instruction file with another name is not known: the approver adds it to `Data-paths:`.
 
 **A blocker on the merge** (new) closes `run.py merge` for each item it names, whatever opens it, a grant or a typed yes: an open row written with
-`"holds": "merge"` (`write.md`). It is looked at before the proof and, under a grant, again right before the merge, for every item behind the request.
+`"holds": "merge"` (`write.md`). It is looked at first, for each item of this run behind the request, and under a grant again right before the merge, for the items of every run
+behind it. On a typed yes, a blocker in another run's register is not read.
 
 **The use** is a `spend` line in the run's ledger with the grant, the commit and what was relied on. It is written before the merge starts,
 under a lock, after the team's branch was fetched and the entry, the item and the status row were read again. So a call that is
-killed, or a merge the code host refuses, has used one, and so has one that timed out or whose end is unclear. Before it is written the slot is asked once
-more whether it has the step, as above: a step that is missing then uses none (new). When the call fails, the code host may have merged all the same: the text says so, and `run.py state` records it. A second line marks a merge that went through. The count is by the entry's
+killed, or a merge the code host refuses, has used one. When the call fails, the code host may have merged all the same: the text says so, and `run.py state` records it. A second line marks a merge that went through. The count is by the entry's
 heading, over the ledgers here and on the team's branch. A ledger file or line that cannot be read in either, such as one cut in the middle,
 makes it unknown, and nothing merges. So does `telemetry/events` on the team's branch when it is a link, or anything but a folder of plain files.
 A gate the team wrote for the call itself stays closed.

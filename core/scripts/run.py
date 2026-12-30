@@ -8,8 +8,8 @@
                                                 area to be claimed, or was stopped by a usage limit, with what to do
                                                 about it, the finished worktrees, how many items are left, and an item
                                                 that could start while no worker is at work, with since when
-                                                (for a run with a grant for merging it also says what the
-                                                code-host slot lacks for a merge, and dispatch refuses then)
+                                                (for a run with a grant for merging it also says when the
+                                                code-host slot has no step for it, and dispatch refuses then)
                                                 (state, write and merge end with one line for the merges they recorded,
                                                 and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
@@ -205,9 +205,13 @@ def register_of(text):
 MARK = re.compile(r'(?:open|cleared) \d{4}-\d\d-\d\d(?: ask=\w+)? holds=merge(?=: | no_ask: |$)')
 
 
+# written by hand and meant as a mark, in any spelling, before a note begins
+NEAR_MARK = re.compile(r'(?i)(?:open|cleared)[^:]*?(?<![a-z])holds?(?![a-z])')
+
+
 def mark_of(row):
     status = row.get('status', '')
-    return ' holds=merge' if MARK.match(status) else ' holds=unclear' if re.search(r'\sholds\s*=', status.split(':')[0]) else ''
+    return ' holds=merge' if MARK.match(status) else ' holds=unclear' if NEAR_MARK.match(status) else ''
 
 
 def open_row(row):
@@ -957,9 +961,12 @@ def merge_held(run, item, phase):
 def merge_ready(run):
     import agent
     import merge_grant
-    if any(os.environ.get(v) for v in (WORKER_ENV, agent.AGENT_ENV, reader.ENV)):
+    if any(os.environ.get(v) for v in (WORKER_ENV, agent.AGENT_ENV, reader.ENV)) or agent.acting(run.ws):
         return []
-    return list(filter(None, merge_grant.readiness(run)))
+    lacks, known = merge_grant.merge_step(run)
+    if known or merge_grant.merged_before(run.ws):
+        return [lacks] if lacks else []
+    return ['not known whether slots/code-host can merge; a person checks before the start']
 
 
 def state(run, item=None):
@@ -2287,7 +2294,7 @@ def dispatch(run, item, brief, worktree):
     if waits:
         raise Refused(f"{item} cannot start: {'; '.join(waits)}")
     import merge_grant
-    lacks = merge_grant.readiness(run)[0]
+    lacks = merge_grant.merge_step(run)[0]
     if lacks:
         raise Refused(f'{item} is not dispatched: {lacks}')
     text = Path(brief).read_text(encoding='utf-8') if Path(brief).is_file() else ''
