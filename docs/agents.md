@@ -114,6 +114,8 @@ It starts the worker in the item's record folder, never in the workspace, since 
 {"env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "rebase.backend", "GIT_CONFIG_VALUE_0": "apply"}}
 ```
 
+Set `"failIfUnavailable": true` under `sandbox` in that file too, as `run.py dispatch` does for its workers, so that the worker doesn't start where the sandbox can't.
+
 The worker prompt (`agents/worker-prompt.md`), a starting point to make your own:
 
 ```text

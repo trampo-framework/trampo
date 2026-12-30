@@ -257,6 +257,13 @@ def transcript_of(data):
         return ''
 
 
+def person_rows(data):
+    try:
+        return approval.person_rows(data.get('transcript_path') or '')
+    except OSError:
+        return ''
+
+
 # with the longest wait of each hook these stay under its limit in hooks.json
 MARK_SECONDS, SECRET_SECONDS, GATE_SECONDS, PUSH_SECONDS, STOP_SECONDS, TURN_SECONDS = 1.0, 2.5, 6.0, 4.0, 6.0, 15.0
 # a second reading that is not done by then is dropped, so that the push check still runs
@@ -273,6 +280,7 @@ class OutOfTime(BaseException):
 
 # within the limits in hooks.json of the gate, the needs-you check and the sync gate
 GATE_ENDS, ASK_ENDS, SYNC_ENDS, NOTE_SECONDS = 13.5, 9.0, 18.0, 1.0
+USE_SECONDS = 3
 
 
 def decided(ends, check):
@@ -373,7 +381,7 @@ def subject_of(ws, sid):
 
 class Reading:
     def __init__(self):
-        self.yeses, self.waits, self.asks, self.unnamed = [], {}, [], None
+        self.yeses, self.waits, self.asks, self.unnamed, self.uses = [], {}, [], None, []
 
 
 READING = []
@@ -402,6 +410,13 @@ def slots_opened(line):
     return [[w for w in call[2:] if w != '--rows'] for call in found if call]
 
 
+UNRECORDED_YES = []
+
+
+def open_line(ws):
+    return f'python3 -B {shlex.quote(str(common.HERE / "event.py"))} open --ws {shlex.quote(str(ws))} --kind <kind> --subject <subject>'
+
+
 def record(ws, session, **fields):
     here = common.active(ws, session)
     return approve(ws, here[0], fields) if here else None
@@ -417,7 +432,7 @@ def ask(ws, data, gate, key, text, **fields):
     approval.keep_folder(ws, data.get('transcript_path'))
     pending = [line for reading in READING for w, _, line in reading.yeses if w == ws]
     fits, line = binding.reader(ws, gate, key, fields.pop('outside', None), pending), binding.line_for(gate, key)
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
+    why, by, via, ref, proof = approval.decide(ws, key, person_rows(data), text, cfg, also=also, since=since, action=action, accept=accept, fits=fits, line=line, windows=asked)
     if window.on(cfg):
         window.begin(ws)
     if not why and (proof.get('msg_sha') in used or proof.get('msg_at') in used or ref in used):
@@ -426,6 +441,9 @@ def ask(ws, data, gate, key, text, **fields):
     if not why:
         why = record(home, data.get('session_id'), gate=gate, by=by, via=via, ref=ref, key=key, asker=data.get('session_id') if proof.get('code') else None,
                      **{'sitting': data.get('session_id'), **proof}, **fields, **seen, **{binding.MARK: True})
+        if not why and gate == 'control file' and not common.active(home, data.get('session_id')):
+            UNRECORDED_YES.append(f'The yes for {key} opened this change, but no approval was recorded: this session is not open in the workspace {home}. Open it first '
+                                  f'({open_line(home)}) and make the change again there, or its commit has no approve record to cite')
     if asked and READING and (not why or common.is_approver(ws, common.identity(ws), cfg)):
         READING[0].asks.append((asked, why, proof.get('code')))
     return why
@@ -659,14 +677,47 @@ INSTRUCTION_PATH = re.compile(rf'(?i)(?<![^\s;&|<>"\'=(),])[^\s;&|<>"\'=(),]*(?<
 # what a program does to a link it writes onto: opens the file it leads to, or puts another file in its place
 OPENS, REPLACES = ('tee', 'truncate', 'dd', 'curl', 'wget', 'cp'), ('ln', 'mv', 'install', 'rsync', 'sed', 'perl')
 REDIRECT = '\1'
+INTO = {'-t', '--target-directory'}
 UNPLACED = ('the path of the folder this command changes to is too long to tell which instruction file (AGENTS.md, CLAUDE.md) it writes. Give `cd` a '
             'short path, or name the file by its full path, and run it again')
+
+
+MAY_OPEN = re.compile(rf'>|(?<![\w-])(?:{"|".join(OPENS)})(?![\w-])')
+
+
+def led_to_control(ws, path):
+    # the look at the checkouts asks git, and a control file's own path is read by its name elsewhere
+    real = os.path.realpath(path)
+    if not any(approval.control_label(real[m.end():]) for m in re.finditer('/', real)):
+        return None
+    tops = [f'{top}/' for top in (os.path.abspath(ws), *approval.checkouts(str(ws))) if path.startswith(f'{top}/')]
+    return None if any(approval.control_label(path[len(top):]) for top in tops) else approval.control_at(ws, real)
+
+
+def opened_to_write(toks):
+    ends = [n for n, tok in enumerate(toks) if tok == REDIRECT]
+    beside = {at for n in ends for at in (n, n + 1, *([n - 1] if n and toks[n - 1].isdigit() else []))}
+    rest = [tok for n, tok in enumerate(toks) if n not in beside]
+    rest = rest[shellread.program_at(rest):] or ['']
+    program, (opts, paths) = os.path.basename(rest[0]), shellread.options(rest[1:], INTO)
+    out = [toks[n + 1] for n in ends if n + 1 < len(toks)]
+    if program == 'cp':
+        into = [opts[o] for o in INTO if o in opts] or paths[-1:]
+        out += [path for d in into for path in (d, *(os.path.join(d, os.path.basename(p)) for p in paths))]
+    elif program == 'dd':
+        out += [p[3:] for p in paths if p.startswith('of=')]
+    elif program in ('tee', 'truncate'):
+        out += paths
+    elif program in ('curl', 'wget'):
+        out += [path for option, path in zip(rest, rest[1:]) if option in ('-o', '-O')]
+    return out
 
 
 def instruction_writes(ws, cmd, cwd, read=shellread.placed_within):
     bare = re.sub(r"""[\\"']""", '', cmd).casefold()
     if not any(f.casefold() in bare for f in approval.INSTRUCTIONS):
-        return []
+        if not MAY_OPEN.search(cmd):
+            return []
     # a redirect stands as a word of its own, since placed_within() leaves redirects out
     line = re.sub(r'[&<]?>+[|&]?(?!\()', f' {REDIRECT} ', shellread.joined_outputs_split(cmd) + shellread.downloads_spelled_out(cmd))
     whole = shellread.write_texts(cmd)
@@ -684,12 +735,15 @@ def instruction_writes(ws, cmd, cwd, read=shellread.placed_within):
         words = toks[shellread.program_at(toks):] or ['']
         program = os.path.basename(words[0])
         command = shellread.Split(' '.join(toks).replace(REDIRECT, '>')) if text is None else text
+        at = lambda word: os.path.normpath(os.path.join(folder, os.path.expanduser(word)))
+        if folder is not None and (program in ('rm', 'unlink', 'mv') or words[:2] in (['git', 'rm'], ['git', 'mv']) and not {'--cached', '-n', '--dry-run'} & set(words)):
+            gone.update(map(at, words[1:]))
+        for path in map(at, opened_to_write(toks)) if folder is not None and not shellread.too_long(folder) else ():
+            out.append({None if path in gone else led_to_control(ws, path)})
         for word, redirected in dict.fromkeys((m[0], n > 0 and toks[n - 1] == REDIRECT) for n, t in enumerate(toks) if folder is not None for m in INSTRUCTION_PATH.finditer(t)):
             to = os.path.expanduser(word)
             lost = shellread.too_long(folder) and not os.path.isabs(to)
             path = to if lost else os.path.normpath(os.path.join(folder, to))
-            if program in ('rm', 'unlink', 'mv') or words[:2] in (['git', 'rm'], ['git', 'mv']) and not {'--cached', '-n', '--dry-run'} & set(words):
-                gone.add(path)
             own = UNPLACED if lost else approval.control_at(ws, path)
             target = own if lost else approval.control_at(ws, os.path.realpath(path)) or own
             if not target or not shellread.shell_write(command, [rf'(?<![^\s;&|<>"\'=(,]){re.escape(word)}(?![\w-]|\.\w)'], raw=True):
@@ -701,7 +755,6 @@ def instruction_writes(ws, cmd, cwd, read=shellread.placed_within):
 
 
 REMOVERS = ('rm', 'rmdir', 'unlink', 'mv', 'git rm', 'git mv')
-INTO = {'-t', '--target-directory'}
 
 
 def removals(folder, toks):
@@ -984,7 +1037,7 @@ def store_write(ws, cwd, cmd, path):
 def team_copy_why(ws, data, cmd, path, cwd):
     if common.storage_of(ws) != 'git':
         return None
-    did = cmd and shellread.moves_team_copy(cmd)
+    did = cmd and (shellread.moves_team_copy(cmd) or shellread.leads_own_git(cmd, str(cwd)))
     if not did:
         writes, text_only = store_write(ws, cwd, cmd, path)
         did = writes and "it writes into git's refs or config" + (script_note('the ref file') if text_only else '')
@@ -1208,7 +1261,7 @@ def adopt_why(ws, data, cmd):
             return f'{said}: no session is open here, so there is nothing to tie the yes to. Open a session first'
         if any(e.get('gate') == prepush.ADOPTED and e.get('commit') == full for e in common.session_events(ws, here[0], (b'approve',))):
             continue
-        why, by, via, _, proof = approval.decide(ws, key, transcript_of(data))
+        why, by, via, _, proof = approval.decide(ws, key, person_rows(data))
         if why or via != 'typed':
             return (f'{said} is an approval, so it needs the approver\'s own typed yes naming the commit, for example '
                     f'"Yes, I approve commit {key}". Show them what the commit changes first (git show {key}).\n'
@@ -1296,6 +1349,29 @@ def session_home(ws, data, cmd):
     return next((w for w, its in zip(held, theirs) if mine[0] and its == mine), ws)
 
 
+def times(chosen, typed, own):
+    # the parts as typed and the commands in them are the same ones twice, and a shell that runs a text is none of its own
+    return max(sum(chosen[:typed]), sum(map(bool.__and__, chosen[typed:], own)), 1)
+
+
+def grant_closed(g, why):
+    return f'The grant "{shown(g["title"], 100)}" does not open it: {why}.\n'
+
+
+def use_grants(ws, home, sid, gate, subject, each):
+    # one line for each command under a ceiling, numbered so that a call read twice is still counted once
+    import merge_grant
+    for g, n in each:
+        for reading in READING if g['most'] else ():
+            reading.uses.append((ws, home, g, n))
+        for nth in range(1, n + 1 if g['most'] else 2):
+            why = approve(home, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(g['title'], 100),
+                                      'grant_id': merge_grant.ident(g['title']), 'nth': nth if nth > 1 else None})
+            if why:
+                return why
+    return None
+
+
 def gated_why(ws, cfg, data, cmd):
     why = direct_slot_why(ws, data, cmd)
     if why:
@@ -1304,26 +1380,38 @@ def gated_why(ws, cfg, data, cmd):
     parts = [(text, words, ' '.join(slot_call(words))) for text, words in parts]
     for gate, pattern in gate_patterns(cfg, ws):
         runs = [words for text, words, slot_line in parts if pattern.search(text) or pattern.search(slot_line)]
-        runs += [words for words in (subject_words(pattern, *c) for c in commands) if words is not None]
+        typed, found = len(runs), [(subject_words(pattern, *c), not shellread.texts_to_run(c[1])) for c in commands]
+        own = [its for words, its in found if words is not None]
+        runs += [words for words, _ in found if words is not None]
         if not runs:
             continue
         home = session_home(ws, data, cmd)
         here = common.active(home, data.get('session_id'))
         if not here:
             return (f'"{gate}" is a gated action and no session is open here, so there is nothing to tie a yes to: open a session first '
-                    f'(python3 -B {shlex.quote(str(common.HERE / "event.py"))} open --ws {shlex.quote(str(ws))} --kind <kind> --subject <subject>)')
+                    f'({open_line(ws)})')
         sid, kind = here
         subject = subject_of(home, sid)
-        grants = approval.granted(ws, gate, kind, sid, data.get('cwd') or str(ws), runs, cfg)
+        closed = {}
+
+        def room(g, mine):
+            import merge_grant
+            if g['title'] not in closed:
+                closed[g['title']] = merge_grant.full(ws, home, g, times(mine, typed, own)) or ''
+                closed[g['title']] = closed[g['title']] and grant_closed(g, closed[g['title']])
+            return not closed[g['title']]
+        grants = approval.granted(ws, gate, kind, sid, data.get('cwd') or str(ws), runs, cfg, room)
+        spent = ''.join(closed.values())
         if all(grants):
-            why = approve(home, sid, {'gate': gate, 'by': 'grant', 'via': 'grant', 'subject': subject, 'ref': shown(grants[0]['title'], 100)})
+            each = {g['title']: g for g in grants}.values()
+            why = use_grants(ws, home, sid, gate, subject, [(g, times([its is g for its in grants], typed, own)) for g in each])
             if why:
                 return why
             continue
         if not all(g or approval.names(' '.join(args), subject) for g, args in zip(grants, runs)):
             for reading in READING:
                 reading.unnamed = ws, gate
-            return (f'"{gate}" is a gated action and this command names no {subject}: a yes is for one subject, and each gated '
+            return (f'{spent}"{gate}" is a gated action and this command names no {subject}: a yes is for one subject, and each gated '
                     f'command on the line must name it. Write {subject}, or a path that holds it, as a plain argument: a variable, '
                     "a substitution, a redirect's file or an option's value beside another argument does not count. The word after an "
                     f'option is read as its value: write {subject} before the options, or after a `--` where the program takes one')
@@ -1331,9 +1419,9 @@ def gated_why(ws, cfg, data, cmd):
         mine, words = f'{gate}: {subject}', approval.action_words(gate)
         alone = set(waiting) <= {mine}
         why = ask(ws, data, gate, subject, cmd, home=home, anywhere=True, subject=subject, action=words, also=words if alone else (),
-                  since=waiting.get(mine, len(approval.typed(transcript_of(data)))))
+                  since=waiting.get(mine, len(approval.typed(person_rows(data)))))
         if why:
-            waiting.setdefault(mine, len(approval.typed(transcript_of(data))))
+            waiting.setdefault(mine, len(approval.typed(person_rows(data))))
         else:
             waiting.pop(mine, None)
         keep_waiting(ws, store, waiting)
@@ -1342,7 +1430,7 @@ def gated_why(ws, cfg, data, cmd):
                    f'{opener(subject, words)}' if len(waiting) == 1 and words else
                    f'{len(waiting)} gated actions are waiting in this sitting ({"; ".join(sorted(waiting))}), so the yes must '
                    f'name {subject}{binding.such_as(gate, subject)}')
-            return f'"{gate}" is a gated action.\n{why}.\n{how}'
+            return f'{spent}"{gate}" is a gated action.\n{why}.\n{how}'
     return None
 
 
@@ -1373,7 +1461,7 @@ def outside_why(ws, cfg, data, path):
     trees = [b['worktree'] for b in common.bindings() if os.path.realpath(b['workspace']) == os.path.realpath(ws)]
     if any(inside(path, top) for top in (ws, *temp_dirs(), *areas(), *trees)):
         return None
-    name, said = Path(path).name, len(approval.typed(transcript_of(data)))
+    name, said = Path(path).name, len(approval.typed(person_rows(data)))
     gate = next((g for g, pattern in gate_patterns(cfg) if pattern.search(str(path))), 'outside the workspace')
     store, waiting = waiting_in(ws, data)
     alone = list(waiting) == [name]
@@ -2185,12 +2273,13 @@ def gate_said(data):
         why = gate(data)
     except OutOfTime:
         intime.broken(data, 'OutOfTime', intime.REFUSAL)
-    return {'refuse': why} if why else None
+    return {'refuse': why} if why else {'tell': UNRECORDED_YES[0], 'context': UNRECORDED_YES[0]} if UNRECORDED_YES else None
 
 
 def gate_why(data, last=lambda *call: None):
     PENDING.clear()
     FAILED.clear()
+    UNRECORDED_YES.clear()
     window.CALL.clear()
     window.CALL.update(data)
     began, one, held = time.monotonic(), guarded(None, 'as_shells_read', lambda: joined_call(data)), []
@@ -2238,6 +2327,24 @@ def gate_why(data, last=lambda *call: None):
 
 
 def settle(why, held):
+    uses = [] if why else [use for r in held for use in r.uses]
+    if not uses:
+        return settled(why, held)
+    import merge_grant
+    # counted again under a lock, since calls of one moment each saw the same uses
+    with contextlib.ExitStack() as locks:
+        try:
+            for ws in {str(use[0]): use[0] for use in uses}.values():
+                locks.enter_context(merge_grant.alone(ws, USE_SECONDS))
+            whys = [(use, merge_grant.full(*use)) for use in uses]
+        except merge_grant.Unknown as e:
+            whys = [(use, str(e)) for use in uses]
+        why = next((grant_closed(use[2], said) + 'An approver\'s typed yes opens it instead' for use, said in whys
+                    if said and hook_mode(use[0], 'gate') != 'log'), None)
+        return settled(why, held)
+
+
+def settled(why, held):
     # a refused call uses up no yes, and one read more than once uses each once
     yeses = [] if why else {json.dumps([str(y[0]), *y[1:]]): y for r in held for y in r.yeses}.values()
     # every ledger is tried before the first line, or a refused call would leave the yes used in one of them
@@ -3528,7 +3635,7 @@ def main(argv=None):
             keep_version(payload)
     except Exception:
         pass
-    found = {'say': [], 'block': [], 'refuse': [], 'tell': []}
+    found = {'say': [], 'block': [], 'refuse': [], 'tell': [], 'context': []}
     for step in steps:
         try:
             res = HOOKS[step](payload) or {}
@@ -3544,6 +3651,8 @@ def main(argv=None):
     decision = {'decision': 'block', 'reason': '\n\n'.join(found['block'])} if found['block'] else {}
     if found['tell']:
         decision['systemMessage'] = found['tell'][0]
+    if found['context']:
+        decision['hookSpecificOutput'] = {'hookEventName': 'PreToolUse', 'additionalContext': found['context'][0]}
     if decision:
         print(json.dumps(decision))
     if found['refuse']:
