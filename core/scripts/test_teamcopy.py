@@ -341,6 +341,8 @@ class LedElsewhere(Case):
         "env -S'GIT_DIR=/tmp/x A=1' python3 {s}/sync.py .", 'env "HOME=/tmp/a b" python3 {s}/sync.py .', 'HOME+="/tmp/a b" python3 {s}/sync.py .',
         'S={s}/sync.py GIT_SSH_COMMAND="ssh -i /tmp/k" python3 {s}/sync.py .', 'export S={s}/sync.py GIT_SSH_COMMAND="ssh -i k"; python3 $S .',
         'env PYTHONPATH={s}/sync.py "GIT_CONFIG_GLOBAL=/tmp/a b" python3 {s}/sync.py .', 'make {s}/sync.py "HOME=/tmp/a b"; python3 {s}/sync.py .',
+        'env -C {s}/sync.py "HOME=/tmp/a b" python3 {s}/sync.py .', 'exec -a {s}/sync.py env "HOME=/tmp/a b" python3 {s}/sync.py .',
+        'sudo -p {s}/sync.py env "GIT_CONFIG_GLOBAL=/tmp/a b" python3 {s}/sync.py .', 'nohup env -C {s}/event.py "GIT_SSH_COMMAND=ssh -i k" python3 {s}/sync.py . &',
         'env -u HOME GIT_DIR=/tmp/x python3 {s}/sync.py .', 'unset GIT_DIR; HOME=/tmp/h python3 {s}/sync.py .', 'unset HOME; export HOME=/tmp/h; python3 {s}/sync.py .',
         'HOME=/tmp/h unset X; python3 {s}/sync.py .', 'HOME=/tmp/h python3 {s}/event.py note --text "a b"', 'sh -c "HOME=/tmp/h python3 {s}/event.py note --text x"',
     ]
@@ -354,7 +356,8 @@ class LedElsewhere(Case):
         'HOME=/tmp/h python3 tools/x.py "$A"', 'grep -n "GIT_CONFIG_COUNT=1 python3 {s}/sync.py" notes.md',
         "git commit -m 'GIT_CONFIG_COUNT=1 python3 {s}/sync.py . is refused'",
         'python3 {s}/event.py note --text "set GIT_DIR=/x for the tests"', 'LC_ALL=C python3 -B {s}/event.py note --text "set GIT_DIR=/x for the tests"',
-        '{s}/event.py note --text "set GIT_DIR=/x for the tests"', 'python3 {s}/run.py --ws . write R-1 --blocker "HOME=/tmp breaks it"',
+        '{s}/event.py note --text "set GIT_DIR=/x for the tests"', 'env -i python3 -B {s}/event.py note --text "set GIT_DIR=/x for the tests"',
+        'env -u A {s}/event.py note --text "set GIT_DIR=/x for the tests"', 'timeout -k 5 60 {s}/event.py note --text "set GIT_DIR=/x for the tests"', 'python3 {s}/run.py --ws . write R-1 --blocker "HOME=/tmp breaks it"',
         'unset GIT_DIR; python3 {s}/doctor.py .', 'unset HOME GIT_DIR && python3 {s}/doctor.py .', 'env -u GIT_DIR python3 {s}/doctor.py .',
         'env --unset=GIT_DIR --unset HOME python3 {s}/doctor.py .',
     ]

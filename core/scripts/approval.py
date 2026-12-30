@@ -167,6 +167,7 @@ STRONG_CLASSES = {
 FIELD = re.compile(r'(?m)^(Gate|Scope|Holder|Target|Ceiling|Expires|Reviewed|Approved-by|Data-paths|Merge-releases):[ \t]*(.*)$')
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 REVIEW_DAYS = 90
+CONTROL_YES_LASTS = 24 * 3600
 TRAILER = re.compile(r'(?mi)^Approved-by:[ \t]*(.+)$')
 
 
@@ -584,7 +585,7 @@ def read_as(said):
     return str(said.get('line') or said['text'])
 
 
-def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None, windows=None):
+def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None, fits=lambda proof, said: None, line=None, windows=None, lasts=None):
     # before message number `since` the names in `also` don't count, and a yes that names the subject itself does
     import window
     cfg = cfg if cfg is not None else approved_config(ws)
@@ -617,6 +618,9 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     except (OSError, ValueError, StopIteration):
         why = f'reply {rid} could not be read from the bridge records'
     said = windows.beside(said, me) if windows and mine else said
+    # a time a day ahead is no clock running a little fast
+    ended = [t for t in said if t['yes'] and lasts and abs(common.clock() - t['at']) > lasts]
+    said = [t for t in said if t not in ended]
     last = latest(said)
     if last and last['yes'] and not why:
         # every yes since the last no still stands, so one used up hides no older one
@@ -628,9 +632,11 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), 
     if last and last['yes'] and not why:
         proof = {k: v for k, v in proof_of(last).items() if k in ('msg_sha', 'msg_at', 'sitting', 'code')}
         return None, last['who'], last['via'], last.get('ref'), proof
-    if last and not last['yes'] and not why:
+    if last and not last['yes'] and not why and all(t['at'] < last['at'] for t in ended):
         why = (f"{shown(last['who'], 60)}'s latest message on {key}, {json.dumps(str(last['text'])[:80])}, is a no; it decides "
                'over any earlier yes')
+    if ended and not why:
+        why = f'the yes for {key} is not from the last {lasts // 3600} hours, and one for a control file lasts no longer: an approver types a new one'
     if unnamed and not why:
         why = f'a yes typed while the assistant was working counts only when it names {key}'
     if mine and not why and any(names_another_file(ws, t['text'], key, action) for t, v in read if not v):

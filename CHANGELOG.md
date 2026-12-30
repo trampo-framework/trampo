@@ -6,6 +6,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
+  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
+  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
+
+## [0.25.0] - 2026-12-31
+
 ### Added
 
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
@@ -27,6 +36,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the two points below it and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`. A coordinator's record that holds
   the old rule as the first line of its `## Goal` gets the new one there.
 
+### Security
+
+- A yes for a control file lasts 24 hours (stricter than before). Until now one that no commit had cited stayed open without an end, and could open a later change to the
+  same file that nobody had asked about. The gate now asks again, and the push check refuses a commit written more than 24 hours after the yes it cites.
+  **Upgrade:** push commits that change a control file before you update, or have an approver type "Yes, I approve commit <commit>" for one that is refused, run `prepush.py adopt <workspace> <commit>` in that session and commit the record it names. An older yes that was not used yet is typed again.
+- The gate that asks before a command sets a git variable for one of Trampo's scripts sees more spellings of such a command. A script run without `python3` right behind an option can now be asked about
+  when a quoted note names such a variable. **Upgrade:** nothing.
+
 ### Fixed
 
 - With `window_yes: on`, an answer typed in another window within a few milliseconds of the question is no longer passed over. Linux can stamp a file slightly
@@ -45,10 +62,6 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   **Upgrade:** pause each agent (`agent.py --ws . pause <name>`), wait until none of its ticks runs, move to this version, and remove a leftover folder
   `.trampo/agents/agent-<name>.lock` with `rmdir`. Then resume the agent. The timer's command stays the same. Don't let ticks of both versions run: an earlier one doesn't know the new lock.
   Have each launch program print its session's id, since a person is now told of each worker without one. Pause an agent before you end one of its workers by hand, or its next tick resumes it.
-- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
-  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
-  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
-  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
 
 ## [0.24.0] - 2026-12-30
 
