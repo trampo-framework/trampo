@@ -1,6 +1,6 @@
 ---
 name: mode-review
-version: 0.25.0
+version: 0.26.0
 depends:
   - core
 kind: review

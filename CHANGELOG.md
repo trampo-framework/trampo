@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-31
+
 ### Fixed
 
 - `agent.py pause <name>` and `resume <name>` refuse a name no definition has, and list the names there are. Until now a mistyped name ended without a word and
