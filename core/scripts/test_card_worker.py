@@ -218,8 +218,21 @@ class Refusals(CardWorker):
         self.alone()
         self.tree.mkdir(parents=True)
         (self.tree / 'note').write_text('mine')
+        Path(f'{self.tree}.aside').mkdir()
         self.refused('is not a git worktree')
         self.assertEqual((self.tree / 'note').read_text(), 'mine')
+        lines = re.findall('`([^`]+)`', self.told('is not a git worktree')[0]['research'])
+        self.assertEqual([line.split()[0] for line in lines], ['ls', 'mv'])
+        for line in lines:
+            subprocess.run(['/bin/sh', '-c', line], check=True, capture_output=True)
+        self.assertEqual(self.tick(), 'launched')
+        self.assertEqual(Path(f'{self.tree}.aside-2/note').read_text(), 'mine')
+
+    def test_a_file_in_the_place_of_the_worktree_keeps_the_words_of_dispatch(self):
+        self.alone()
+        self.tree.parent.mkdir(parents=True)
+        self.tree.write_text('mine')
+        self.refused('make one first')
 
     def test_the_folder_of_another_workspaces_item_is_refused(self):
         git(self.code, 'worktree', 'add', '-q', '-b', 'theirs', str(self.tree))
@@ -1173,6 +1186,56 @@ class Branches(CardWorker):
         unread = lambda folder, *a, **k: (False, '') if 'refs/remotes/origin/main' in a else plain(folder, *a, **k)
         with mock.patch.object(card_worker, 'git_said', lost), mock.patch.object(common, 'git', unread):
             self.assertEqual(self.tick(), 'launched')
+
+
+class Launches(CardWorker):
+    def says(self, words):
+        script = self.fake / 'bin/claude'
+        self.plain = getattr(self, 'plain', script.read_text())
+        script.write_text(self.plain.replace('[ -f $d/no-start ] && exit 1;', f'[ -f $d/no-start ] && {{ echo "{words}" >&2; exit 1; }};'))
+        (self.fake / 'no-start').touch()
+
+    def of_launch(self):
+        return self.told('its launch program starts no worker')
+
+    def test_a_refusal_of_trust_that_hits_every_item_is_told_once_with_the_folders_and_again_after_a_start_that_worked(self):
+        self.define('cap: 3')
+        for item in self.items[1:]:
+            run.slot_rows(self.lead, 'tracker', 'assign', item, 'Tin Agent')
+        self.says('Added folder not trusted: $(grep -o "[^ ]*/trees/[^ ]*" $d/args | head -1) (part of the repository). Leave out its --add-dir')
+        for _ in range(3):
+            self.tick()
+        said = self.of_launch()
+        self.assertEqual((self.started(), len(said)), (9, 1))
+        for words in ('Added folder not trusted', f'once in {os.path.realpath(self.code)} and once in {self.bot.resolve()}', 'accepts its question'):
+            self.assertIn(words, said[0]['research'])
+        (self.fake / 'no-start').unlink()
+        self.assertEqual(self.tick(), 'launched')
+        self.assertEqual([k for k in agent.load(self.bot, NAME, 'told') if '/launch:' in k], [])
+        for _ in range(2):
+            agent.launch_failed(self.bot, agent.spec(self.bot, NAME), self.item, 'Added folder not trusted', time.time())
+        self.assertEqual(len(self.of_launch()), 2)
+
+    def test_each_reason_of_a_failing_launch_is_told_and_one_without_trust_names_no_trust(self):
+        self.alone()
+        for words in ('no such option', 'no such option', 'you are logged out', ''):
+            self.says(words)
+            self.tick()
+        said = self.of_launch()
+        self.assertEqual(len(said), 3)
+        self.assertNotIn('accepts its question', str(said))
+
+    def test_an_item_id_without_a_digit_makes_no_reason_of_its_own(self):
+        for unit in ('alpha', 'beta'):
+            agent.launch_failed(self.bot, agent.spec(self.bot, NAME), unit, f'cannot use /trees/{unit} here', time.time())
+        self.assertEqual(len(self.of_launch()), 1)
+
+    def test_a_launch_that_ran_past_its_limit_is_told_by_its_own_notice_only(self):
+        self.alone()
+        (self.bot / 'agents/launch.sh').write_text('#!/bin/sh\nexec sleep 20\n')
+        with mock.patch.object(agent, 'PROGRAM_SECONDS', 1):
+            self.tick()
+        self.assertEqual((len(self.told('ran past its limit')), self.of_launch()), (1, []))
 
 
 class Codes(CardWorker):

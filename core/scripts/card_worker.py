@@ -214,7 +214,14 @@ class Starts:
         why = run.linked(tree)
         if why:
             raise Refused(why)
-        area = run.work_area(self.ws, tree, item)
+        try:
+            area = run.work_area(self.ws, tree, item)
+        except Refused as e:
+            if new or not tree.is_dir() or 'is not a git worktree' not in str(e):
+                raise
+            raise Refused(f'{tree} is there and is not a git worktree, so it is left as it is. A person looks what it holds: '
+                          f'`{shlex.join(["ls", "-la", str(tree)])}`. Then this sets it aside: '
+                          f'`{shlex.join(["mv", str(tree), free(tree, os.path.lexists)])}`. The item then starts anew') from e
         own, shared = map(Path, run.git_folders(area))
         lock, away = own / 'locked', lambda: aside(shared, self.branch(item), area)
         if lock.is_file() and lock.read_text(encoding='utf-8', errors='replace').strip() == 'initializing':

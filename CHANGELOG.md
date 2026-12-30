@@ -14,7 +14,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
   when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`, and the worker's prompt in `agents/worker-prompt.md`. Replace the
   `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see
-  that. Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. Trampo doesn't know worktrees your program made: share their commits
+  that. On the machine and under the account that runs the timer, a person starts
+  the runtime once in the clone of the code repository and once in the workspace folder and accepts its question: without that trust the runtime refuses each start. A person is now told once of each reason why the launch program fails.
+  Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. Trampo doesn't know worktrees your program made: share their commits
   first, since the item starts again in a new one. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
   the first one running: end that one as the notice says. The tick deletes nothing in the clone: a folder or branch it has no record of stays, and holds its item until a person has looked and typed the lines of the notice, which rename it and remove nothing.
 

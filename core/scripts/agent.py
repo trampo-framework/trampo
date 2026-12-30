@@ -508,7 +508,8 @@ ANSWER_CODE = re.compile(r'(?i)(?:\berror:|\bhttp(?:/[\d.]+)?|\bstatus(?: code)?
 def reason_told(ws, name, about, who, e, now):
     why, varies = str(e), getattr(e, 'varies', False)
     # words with a digit are the times and ids git puts into the same trouble, all but a server's answer code
-    same = ' '.join([w for w in why.split() if not re.search(r'\d', w)] + ANSWER_CODE.findall(why)) if varies else why
+    unit = getattr(e, 'unit', None)
+    same = ' '.join([w for w in why.split() if not re.search(r'\d', w) and not (unit and unit in w)] + ANSWER_CODE.findall(why)) if varies else why
     kind = f'{about}:{"git" if varies else "own"}-'
     key = kind + hashlib.sha256(same.encode()).hexdigest()[:12]
     # a reason in Trampo's own words stands alone, and git may word one trouble in a few ways by turns
@@ -613,7 +614,22 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
         spawned(ws, cfg, unit, said, now)
         # what was told of its earlier worker is over: the same of this one is news
         untold(ws, cfg['name'], lambda k: k in {f'{about}:{unit}' for about in ('unshared', 'unreadable', 'reassigned', LEFT_RUNNING, 'still-running')})
+        untold(ws, cfg['name'], lambda k: k.startswith(f'{NO_START}/launch:'))
+    elif cfg.get('kind') == 'card' and 'ran past its limit' not in said:
+        launch_failed(ws, cfg, unit, said, now)
     return ok, said
+
+
+def launch_failed(ws, cfg, unit, said, now):
+    why = f'it says: {said or "nothing"}'
+    if 'not trusted' in said:
+        tree = bound_tree(ws, unit)
+        shared = Path(tree and common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1] or 'the clone of the code repository')
+        why += (f'. Only a person can trust a folder: on this machine and under the account that runs the timer, a person starts the runtime once in '
+                f'{shared.parent if shared.name == ".git" else shared} and once in {Path(ws).resolve()} and accepts its question')
+    bad = card_worker.NoStart(why, varies=True)
+    bad.unit = unit
+    reason_told(ws, cfg['name'], f'{NO_START}/launch', 'its launch program starts no worker', bad, now)
 
 
 SESSION_ID = re.compile(r'[A-Za-z0-9][\w.-]{0,127}')
