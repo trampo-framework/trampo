@@ -177,7 +177,9 @@ next sync sends them. If it stops after some commits were shared, it names the l
 The sync at a session start does not wait for a person there:
 when such a folder is no longer provably its own (the workspace was moved, or a cleaner deleted files in it), it leaves
 the folder as it is and replays the local commits in a new one. The next session start names the old folder once, because
-a conflict settled there is not in the new replay. It also says when the last sync did not finish, and why.
+a conflict settled there is not in the new replay. It also says when the last sync did not finish, and why. For everything it
+asks of origin this sync has 300 seconds together. Then git and the program that holds its connection are ended, the replay and the lock go, and the commits stay on
+the branch for the next sync. A sync that a person or a session runs has no such limit.
 
 The stop hook holds a turn that leaves its own files, its session ledger or a file one of its shell commands wrote
 uncommitted or unshared, and names each. A session start syncs in the background and installs git's hooks in the workspace

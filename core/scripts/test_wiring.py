@@ -120,7 +120,7 @@ class Habits(Case):
     def test_the_memory_routes_and_gate_rules_are_said_at_start_after_a_clear_and_after_a_compaction(self):
         (self.ws / 'memory.md').write_text('## Categories\n\nshared: memory/shared/shared.md\n')
         for source in ('startup', 'clear', 'compact'):
-            ran = fire('SessionStart', {'cwd': str(self.ws), 'session_id': 'c1', 'source': source}, source)
+            ran = fire('SessionStart', {'cwd': str(self.ws), 'session_id': 'c1', 'source': source, 'permission_mode': 'bypassPermissions'}, source)
             self.assertTrue(any('memory/shared/shared.md' in out for _, out, _ in ran), source)
 
 

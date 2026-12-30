@@ -45,11 +45,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import common
+import intime
 from untrusted import walked
 
 PUSH_ATTEMPTS = 3
 ROUNDS = 4
 WAIT_SECONDS, GUARD_SECONDS, POLL = 60, 2, .5
+# for all that a session start's sync asks of origin: nobody sees it wait, and its lock keeps every other sync out
+SESSION_SECONDS = 300
 NET_LIMIT = ('-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=40')
 REFUSAL_MAX = 4000
 ADOPTS = re.compile(r'prepush\.py adopt <workspace> ([0-9a-f]{10})\b')
@@ -80,10 +83,10 @@ def say(text):
     print(f'sync: {text}', flush=True)
 
 
-def git(cwd, *args):
+def git(cwd, *args, call=None):
     # a sync only moves text, so no large file is fetched on the way
-    return subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
-                          env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
+    return (call or subprocess.run)([*common.GIT, '-C', str(cwd), *args], capture_output=True,
+                                    env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
 
 
 def run(cwd, *args, binary=False):
@@ -181,10 +184,27 @@ def vacant(folder):
         return False
 
 
+def until(ends):
+    def call(argv, timeout=SESSION_SECONDS, env=None, **_):
+        seconds = min(timeout, ends - time.monotonic())
+        if seconds <= 0:
+            raise subprocess.TimeoutExpired(argv, 0)
+        with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as p:
+            try:
+                out, err = p.communicate(timeout=seconds)
+            except BaseException:
+                # with the program that holds the connection, which would wait on without git
+                intime.end(p.pid)
+                raise
+        return subprocess.CompletedProcess(argv, p.returncode, out, err)
+    return call
+
+
 class Sync:
-    def __init__(self, ws, strand=False):
+    def __init__(self, ws, strand=False, ends=None):
         self.ws = Path(ws).resolve()
         self.strand = strand
+        self.call = None if ends is None else until(ends)
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME
         self.lock = self.common_dir / f'{NAME}.lock'
@@ -201,8 +221,12 @@ class Sync:
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
     def fetch(self):
         for _ in range(5):
-            if ok(self.ws, *NET_LIMIT, 'fetch', '-q', 'origin'):
-                return
+            try:
+                if git(self.ws, *NET_LIMIT, 'fetch', '-q', 'origin', **({'call': self.call} if self.call else {})).returncode == 0:
+                    return
+            except subprocess.TimeoutExpired:
+                raise Stop(1, f'fetch from origin ended with the {SESSION_SECONDS} seconds that the sync of a session start has for origin '
+                              '(does the network work, and does origin answer?)')
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times (does the network work, and does origin answer?)')
 
@@ -555,7 +579,11 @@ class Sync:
     def push_worktree(self):
         for attempt in range(1, PUSH_ATTEMPTS + 1):
             head = self.head(self.w)
-            r = subprocess.run(['git', '-C', str(self.w), *NET_LIMIT, 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True)
+            argv = ['git', '-C', str(self.w), *NET_LIMIT, 'push', '-q', 'origin', f'HEAD:{self.branch}']
+            try:
+                r = (self.call or subprocess.run)(argv, capture_output=True)
+            except subprocess.TimeoutExpired:
+                r = subprocess.CompletedProcess(argv, 1, b'', b'the push, with the checks this machine runs before it, did not end in time')
             if r.returncode == 0:
                 return
             text = (r.stderr + r.stdout).decode('utf-8', 'replace').strip()
@@ -988,7 +1016,7 @@ class Sync:
             raise Stop(1, 'this is a linked worktree: the sync serves the main checkout')
         self.take_lock(WAIT_SECONDS if mode in ('', '--continue', '--abort') else 0)
         try:
-            common.keep_branch(self.ws) if common.kept_branch(common.git_store(self.ws))[1] else common.ask_origin(self.ws)
+            common.keep_branch(self.ws) if common.kept_branch(common.git_store(self.ws))[1] else common.ask_origin(self.ws, run=self.call)
             if common.team_branch(self.ws) is None:
                 raise Stop(1, common.branch_note(self.ws))
             self.branch, self.origin = common.branch_of(self.ws), common.team_ref(self.ws)
@@ -1064,15 +1092,16 @@ class Sync:
             self.release_lock()
 
 
-def main(argv=None):
+def main(argv=None, ends=None):
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[1] if len(argv) > 1 else ''
     if mode == '--session':
         # the session start step: nobody is there to continue a replay, so what a stranding run cannot settle is dropped
         print(f"== {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}", flush=True)
-        code = main([argv[0], '--strand'])
+        ends = time.monotonic() + SESSION_SECONDS
+        code = main([argv[0], '--strand'], ends)
         if code == 2:
-            main([argv[0], DROP_UNSETTLED])
+            main([argv[0], DROP_UNSETTLED], ends)
         print(f'exit={code}', flush=True)
         return code
     if not argv or argv[0].startswith('-') or mode not in ('', '--continue', '--abort', '--strand', '--no-wait', DROP_UNSETTLED):
@@ -1089,7 +1118,7 @@ def main(argv=None):
         print('sync: this workspace is not on storage: git; a shared folder is synced by its own client')
         return 1
     try:
-        Sync(argv[0], strand=mode == '--strand').go(mode)
+        Sync(argv[0], strand=mode == '--strand', ends=ends).go(mode)
     except Stop as e:
         print(f'sync: {e}', file=sys.stderr if e.code == 1 else sys.stdout, flush=True)
         return e.code

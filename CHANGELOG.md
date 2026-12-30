@@ -20,6 +20,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   first, since the item starts again in a new one. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
   the first one running: end that one as the notice says. The tick deletes nothing in the clone: a folder or branch it has no record of stays, and holds its item until a person has looked and typed the lines of the notice, which rename it and remove nothing.
 
+### Fixed
+
+- The sync at a session start gives up when origin takes more than 300 seconds in all (new). Until now an origin that took the connection over ssh and never answered held it, and its lock, without
+  end: every later session start left without a sync, and so did a person's own after 60 seconds. The commits stay on the branch, and the next session start says that the sync did not
+  finish. The time holds for the push with the check that runs before it, too. A sync you run yourself has no such limit. **Upgrade:** nothing. A sync that hangs from before the upgrade still holds the lock: the refusal of the next sync names its process, which a person ends.
+- `upgrade.py <workspace> --to newest --switch <link>` names the new version's folder like the one in use: beside `trampo-framework-0.25.0`, version 0.26.0 goes into
+  `trampo-framework-0.26.0`. Until now it went into `0.26.0`. When the name in use doesn't end in its version, or is the version alone, the new folder is `trampo-framework-<version>`. A folder with the version alone as its name that is there
+  already and holds exactly the release is used. **Upgrade:** nothing. The version you come from makes the folder, so the new name comes with the next update on.
+
 ## [0.26.0] - 2026-12-31
 
 ### Fixed
