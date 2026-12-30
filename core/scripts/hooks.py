@@ -2987,10 +2987,12 @@ def reload_words(was, now):
     try:
         import upgrade
         needed = upgrade.between(upgrade.own_answers(), 'reload', upgrade.numbers(was), upgrade.numbers(now))
-    except Exception:
+    except (Exception, SystemExit):
         needed = None
     if needed is False:
-        return 'This change of version needs no reload; one asked for earlier still does.'
+        # a cleared or resumed session can hold skills older than the version on its record
+        return (f'If this session was started or reloaded on {was}, it needs no reload. If it is older, which a clear or a resume can hide, a person types '
+                '/reload-plugins.')
     return ('Unless this session was restarted, its skills and its list of hooks change once a person types /reload-plugins: '
             'if nobody has, ask for it.')
 

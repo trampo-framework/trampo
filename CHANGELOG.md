@@ -26,7 +26,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Fixed
 
 - The first prompt after a change of version asks for `/reload-plugins` only when a skill, an agent or the list of hooks changed, or when `core/releases.json`
-  can't tell. Until now it asked each time (issue #481). **Upgrade:** nothing.
+  can't tell. Otherwise it says that a session started or reloaded on the version before needs none. Until now it asked each time (issue #481). **Upgrade:** nothing.
 - An unattended agent goes on after a crash. Until now a tick that was killed, or cut off by a power loss, left its lock behind, and every later tick of that agent,
   a monitor's too, ended without a word. The system now frees the lock, and the next tick tells a person once that the agent had stopped. A lock an earlier
   version left does not free itself: the agent tells a person once what to check and what to remove.

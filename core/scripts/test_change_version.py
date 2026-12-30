@@ -108,14 +108,16 @@ class Noticed(Case):
                 self.began(session=f'{self.session}{told}')
                 said = self.hook('touch', f'{self.session}{told}')
                 self.assertIn('lists what is left to do', said)
-                self.assertEqual(['/reload-plugins' in said, 'needs no reload' in said], [asked, not asked])
+                self.assertEqual(['if nobody has, ask for it' in said, 'started or reloaded on 0.13.1, it needs no reload' in said], [asked, not asked])
+                self.assertIn('/reload-plugins', said)
 
     def test_a_list_that_cannot_be_read_asks_and_costs_nothing_else(self):
-        with mock.patch.object(upgrade, 'own_answers', side_effect=ValueError):
-            self.began()
-            said = self.hook('touch')
-        self.assertIn('/reload-plugins', said)
-        self.assertEqual(self.record.read_text(), NOW)
+        for n, broken in enumerate((ValueError, SystemExit)):
+            session = f'{self.session}{n}'
+            with self.subTest(broken=broken), mock.patch.object(upgrade, 'own_answers', side_effect=broken):
+                self.began(session=session)
+                self.assertIn('if nobody has, ask for it', self.hook('touch', session))
+                self.assertEqual((self.record.parent / session).read_text(), NOW)
 
     def test_in_a_run_it_is_on_record_and_the_state_comes_next(self):
         self.began()
