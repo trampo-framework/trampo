@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import shlex
 import signal
 import sys
@@ -17,6 +18,7 @@ from untrusted import shown
 DAY, SKEW = 24 * 3600, 60
 ASK_LIMIT = 60
 MOST_RELEASES = 200
+COMMIT = re.compile('[0-9a-f]{40}')
 SAID = {True: 'yes', False: 'no', None: "can't tell"}
 
 
@@ -58,11 +60,11 @@ def first_today(name):
         return False
 
 
-def form(at, newest, told, tags):
+def form(at, newest, commit, told, tags):
     import upgrade
     rows = [{'version': upgrade.dotted(v), **row, 'before': row['before'] and upgrade.dotted(row['before'])} for v, row in sorted(told.items(), reverse=True) if v <= newest]
     out = [upgrade.dotted(v) for v in sorted(tags, reverse=True) if v <= newest]
-    return json.dumps({'at': at, 'newest': upgrade.dotted(newest), 'tags': out[:MOST_RELEASES], 'releases': rows[:MOST_RELEASES]})
+    return json.dumps({'at': at, 'newest': upgrade.dotted(newest), 'commit': commit, 'tags': out[:MOST_RELEASES], 'releases': rows[:MOST_RELEASES]})
 
 
 def answer():
@@ -72,10 +74,11 @@ def answer():
     import upgrade
     try:
         held = json.loads(text)
-        at, newest, told = held['at'], upgrade.numbers(held['newest']), upgrade.answers(json.dumps(held['releases']))
+        at, newest, commit, told = held['at'], upgrade.numbers(held['newest']), held['commit'], upgrade.answers(json.dumps(held['releases']))
         tags = {upgrade.numbers(tag) for tag in held['tags']}
         # whatever this program would not have written itself makes the whole file no answer
-        return (newest, told, tags) if type(at) is int and newest in tags and form(at, newest, told, tags) == text else None
+        own = type(at) is int and newest in tags and COMMIT.fullmatch(commit) and form(at, newest, commit, told, tags) == text
+        return (newest, commit, told, tags) if own else None
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -85,7 +88,7 @@ def line(ws):
     if not held:
         return None
     import upgrade
-    running, (newest, told, tags) = upgrade.numbers(common.core_version()), held
+    running, (newest, _, told, tags) = upgrade.numbers(common.core_version()), held
     if not running or newest <= running:
         return None
     cut_short = len(tags) >= MOST_RELEASES and running < min(tags)
@@ -131,16 +134,16 @@ def ask():
             upgrade.far(top, upgrade.ASK_SECONDS, 'init', '-q', '--template=')
             address = upgrade.source()
             found = upgrade.tagged(top, address)
-            newest, running, own = max(found, default=None), upgrade.numbers(common.core_version()), upgrade.own_answers()
-            known, held, _ = answer() or (running, {}, None)
-            told = {**own, **held} if known > running else {**held, **own}
-            if newest and newest > running and newest not in told:
-                told = {**told, **read(top, address, newest, found[newest])}
+            newest = max(found, default=None)
+            commit, held = found.get(newest), answer()
+            told = held[2] if held and held[:2] == (newest, commit) else {}
+            if newest and not told:
+                told = read(top, address, newest, commit)
         finally:
             for sign in signs:
                 signal.signal(sign, signal.SIG_IGN)
     if newest:
-        common.write_record(folder() / 'answer', form(int(time.time()), newest, told, found))
+        common.write_record(folder() / 'answer', form(int(time.time()), newest, commit, told, found))
 
 
 def read(top, address, version, commit):

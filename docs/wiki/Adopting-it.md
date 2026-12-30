@@ -250,7 +250,7 @@ With a folder for each version, one command brings the new one and moves the lin
 **To be told when a newer version is out,** have an approver approve the line `version_notice: on` in `workspace.yaml`. It is off by default, and
 the health check says so in a workspace that has no such line; `version_notice: off` ends that too. Any other value counts as off, and the health check says so. It
 counts once the team's shared copy holds it. To silence only your own copy, write `version_notice: off` in your own `workspace.yaml` and don't share that change. What turns
-telemetry off on a machine (`telemetry.py . off`, `TRAMPO_TELEMETRY=0`, `DO_NOT_TRACK=1`) stops the question too; an answer that is known already is still told. A
+telemetry off (`telemetry.py . off` for that copy of the workspace, `TRAMPO_TELEMETRY=0`, `DO_NOT_TRACK=1`) stops the question too; an answer that is known already is still told. A
 session start then says one line, at most once a day for a workspace on a machine: the version that is out, the one that runs, and whether anything between the
 two fixes a security problem, gives a person something to do or needs a reload (yes, no or "can't tell"). When the newest release says nothing of a version in between, a "no" becomes "can't tell", and a "yes" stays. The health check says the
 same line. The start reads an earlier answer from a file and never waits: when the last question on this machine is over a day old, it sets off a new one apart

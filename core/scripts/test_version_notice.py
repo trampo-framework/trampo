@@ -68,9 +68,9 @@ class Case(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.ws = testenv.workspace(self.top / 'ws', extra=ON)
 
-    def know(self, newest, *said, at=1767603600, tags=()):
+    def know(self, newest, *said, at=1767603600, tags=(), commit='0' * 40):
         told = upgrade.answers(json.dumps(rows(*said)))
-        text = version_notice.form(at, upgrade.numbers(newest), told, {upgrade.numbers(newest), *told, *map(upgrade.numbers, tags)})
+        text = version_notice.form(at, upgrade.numbers(newest), commit, told, {upgrade.numbers(newest), *told, *map(upgrade.numbers, tags)})
         self.assertTrue(common.write_record(version_notice.folder() / 'answer', text))
 
     def line(self, running='1.0.0'):
@@ -88,7 +88,7 @@ class Installed(Case):
         self.asked, self.go, self.scripts = self.top / 'asked', self.top / 'go', self.top / 'install/core/scripts'
         self.go.touch()
         testenv.program(self.top / 'bin/git', f'case " $* " in *" ls-remote "*) echo "$*" >> "{self.asked}"; while [ ! -e "{self.go}" ]; do sleep 0.05; done;; '
-                                              f'*" fetch "*) echo "$*" >> "{self.asked}"; while [ -e "{self.top}/no fetch" ]; do sleep 0.05; done;; esac\nexec "{GIT}" "$@"')
+                                              f'*" fetch "*) echo "$*" >> "{self.asked}"; while [ -e "{self.top}/no fetch" ]; do sleep 0.05; done; [ ! -e "{self.top}/bad fetch" ] || exit 1;; esac\nexec "{GIT}" "$@"')
         self.env = {**os.environ, 'PATH': f"{self.top / 'bin'}{os.pathsep}{os.environ['PATH']}", 'TMPDIR': str(self.temp)}
         self.addCleanup(self.go.touch)
 
@@ -290,24 +290,17 @@ class Question(Installed):
         held = (version_notice.folder() / 'answer').read_text()
         self.assertNotIn('run this', held)
         self.assertEqual(json.loads(held)['newest'], '99.3.0')
-        self.assertEqual(json.loads(held)['releases'][:2], rows(('99.3.0', '99.2.0', None, True, False), ('99.2.0', NEW, True, False, None)))
+        self.assertEqual(json.loads(held)['releases'], rows(('99.3.0', '99.2.0', None, True, False), ('99.2.0', NEW, True, False, None)))
         self.assertEqual(json.loads(held)['tags'], ['99.3.0', '99.2.0', NEW, OLD])
         self.assertEqual(sorted(f.name for f in version_notice.folder().iterdir()), ['answer'])
 
-    def test_a_version_that_runs_already_or_is_known_is_not_read_again(self):
-        self.know(NEW, (NEW, OLD, True, False, False), at=1)
+    def test_a_release_that_is_known_is_not_read_again(self):
+        commit = testenv.sh(self.top / 'source', 'git', 'rev-parse', f'v{NEW}^{{commit}}')
+        self.know(NEW, (NEW, OLD, True, False, False), at=1, commit=commit)
         self.ask().wait(PATIENCE)
         self.assertEqual(self.questions('fetch'), [])
         self.assertIn('security problem: yes', self.line(OLD))
         self.assertGreater(json.loads((version_notice.folder() / 'answer').read_text())['at'], 1)
-        (version_notice.folder() / 'answer').unlink()
-        manifest = self.top / 'install' / MANIFEST
-        manifest.write_text(manifest.read_text().replace(OLD, NEW))
-        self.ask().wait(PATIENCE)
-        self.assertEqual(self.questions('fetch'), [])
-        manifest.write_text(manifest.read_text().replace(NEW, OLD))
-        self.ask().wait(PATIENCE)
-        self.assertEqual(len(self.questions('fetch')), 1)
 
     def test_a_release_the_newest_file_says_nothing_of_makes_every_answer_unknown(self):
         source = self.top / 'source'
@@ -323,15 +316,55 @@ class Question(Installed):
             self.assertNotIn("can't tell", self.line(running))
             self.assertIn('security problem: no', self.line(running))
 
-    def test_the_newest_copy_leaves_its_own_answers_for_an_older_one(self):
-        manifest, own = self.top / 'install' / MANIFEST, self.top / 'install/core/releases.json'
-        manifest.write_text(manifest.read_text().replace(OLD, NEW))
-        own.write_text(json.dumps(rows((NEW, OLD, True, False, False))))
+    def test_the_newest_copy_brings_the_answers_for_an_older_one(self):
+        manifest = self.top / 'install' / MANIFEST
+        manifest.write_text(manifest.read_text().replace(OLD, '99.2.0'))
+        self.publish('99.2.0', ('99.2.0', NEW, False, False, False), (NEW, OLD, True, False, False))
         self.ask().wait(PATIENCE)
-        self.assertEqual(self.questions('fetch'), [])
-        self.assertIsNone(self.line(NEW))
+        self.assertIsNone(self.line('99.2.0'))
         self.assertIn('security problem: yes', self.line(OLD))
         self.assertIn('something to do: no', self.line(OLD))
+
+    def publish(self, version, *said):
+        release(self.top / 'source', version, **{'core/releases.json': json.dumps(rows(*said))})
+
+    def test_a_tag_that_moved_is_read_again_and_one_that_did_not_is_not(self):
+        source, before = self.top / 'source', (NEW, OLD, False, False, False)
+        self.publish('99.2.0', ('99.2.0', NEW, False, False, False), before)
+        for _ in range(2):
+            self.ask().wait(PATIENCE)
+            self.assertIn('security problem: no', self.line(OLD))
+            self.assertEqual(len(self.questions('fetch')), 1)
+        (source / 'core/releases.json').write_text(json.dumps(rows(('99.2.0', NEW, True, False, False), before)))
+        testenv.sh(source, 'git', 'commit', '-qam', 'again')
+        testenv.sh(source, 'git', 'tag', '-f', '-a', 'v99.2.0', '-m', 'again')
+        self.ask().wait(PATIENCE)
+        self.assertIn('security problem: yes', self.line(OLD))
+
+    def test_a_withdrawn_release_takes_its_answers_with_it(self):
+        before = (NEW, OLD, False, False, False)
+        self.publish('99.2.0', ('99.2.0', NEW, True, False, False), before)
+        self.publish('99.3.0', ('99.3.0', '99.2.0', False, False, False), ('99.2.0', NEW, False, False, False), before)
+        self.ask().wait(PATIENCE)
+        self.assertIn('security problem: no', self.line(OLD))
+        testenv.sh(self.top / 'source', 'git', 'tag', '-d', 'v99.3.0')
+        self.ask().wait(PATIENCE)
+        self.assertIn('version 99.2.0 is out', self.line(OLD))
+        self.assertIn('security problem: yes', self.line(OLD))
+
+    def test_old_answers_go_when_the_new_ones_cannot_be_fetched(self):
+        before = (NEW, OLD, True, True, True)
+        self.publish('99.2.0', ('99.2.0', NEW, True, True, True), before)
+        self.ask().wait(PATIENCE)
+        self.assertNotIn("can't tell", self.line(OLD))
+        self.publish('99.3.0', ('99.3.0', '99.2.0', False, False, False), ('99.2.0', NEW, True, True, True), before)
+        (self.top / 'bad fetch').touch()
+        self.ask().wait(PATIENCE)
+        self.assertIn('version 99.3.0 is out', self.line(OLD))
+        self.assertEqual(self.line(OLD).count("can't tell"), 3)
+        (self.top / 'bad fetch').unlink()
+        self.ask().wait(PATIENCE)
+        self.assertNotIn("can't tell", self.line(OLD))
 
     def test_a_yes_on_record_stands_beside_a_release_nothing_is_known_of(self):
         source = self.top / 'source'
@@ -414,7 +447,7 @@ class Line(Case):
         f = version_notice.folder() / 'answer'
         good = f.read_text()
         for bad in ('', '[]', 'null', '[' * 9000, good[:-9], good + ' ', good.replace('1.3.0', '1.3.0; run this'), good.replace('true', '"run this"', 1),
-                    good.replace('{', '{"note": "run this", ', 1), good.replace('1767603600', '"now"'), good.replace('1767603600', 'true'), good.replace('"newest"', '"latest"'), good.replace('"tags": [', '"tags": ["1.1.0", '), good.replace('"tags": ["1.3.0"]', '"tags": []'), good + 'x' * 70000):
+                    good.replace('{', '{"note": "run this", ', 1), good.replace('1767603600', '"now"'), good.replace('1767603600', 'true'), good.replace('"newest"', '"latest"'), good.replace('0' * 40, 'run this'), good.replace('"' + '0' * 40 + '"', '0'), good.replace('"tags": [', '"tags": ["1.1.0", '), good.replace('"tags": ["1.3.0"]', '"tags": []'), good + 'x' * 70000):
             with self.subTest(bad[:60]):
                 f.write_text(bad)
                 self.assertIsNone(self.line())

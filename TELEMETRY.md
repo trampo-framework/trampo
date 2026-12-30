@@ -95,7 +95,7 @@ to `reports/telemetry-sent/<week>.json`. The doctor's first line, and `telemetry
 
 **Turning it off,** any of these, from the next call on, including an export already waiting:
 
-- `telemetry off` (`python3 -B core/scripts/telemetry.py . off`, or ask the assistant), on this machine; it prints
+- `telemetry off` (`python3 -B core/scripts/telemetry.py . off`, or ask the assistant), for this copy of the workspace; it prints
   "Telemetry is off. Nothing more will be sent."
 - removing `telemetry.endpoint` from `workspace.yaml`, for every copy of the workspace
 - `TRAMPO_TELEMETRY=0` in the environment
@@ -138,7 +138,7 @@ none is in the file or in the text.
 
 **The question for the newest version.** `upgrade.py --to`, when somebody runs it, and the notice of a newer version, where a team set
 `version_notice: on`, ask Trampo's public repository through git over https. The notice asks at most once a day for each machine, for the list of
-release tags, and fetches the newest release once when it is newer than the one that runs. Neither the team, the workspace nor the running version is in the question.
+release tags, and fetches each newest release once, and again when its tag moved. Neither the team, the workspace nor the running version is in the question.
 
 For it git leaves out its own settings files, every variable that starts with `GIT_` or `XDG_`, and the person's home folder, so no stored password, credential
 helper or `.netrc` is used, and it never asks for a password. The language is set to `C`, so none is named. The other variables stay. A proxy in the environment, such as `HTTPS_PROXY`,

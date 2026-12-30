@@ -7,7 +7,7 @@
   telemetry.py WORKSPACE share     write the anonymous measures export to reports/telemetry-sent/ and print it with a prefilled
                                    issue link for the public repository; a person reads it and submits it by hand. With
                                    telemetry off it does the same, and telemetry stays off
-  telemetry.py WORKSPACE off       stop sending on this machine at once, delete what waits and reset the team id
+  telemetry.py WORKSPACE off       stop sending from this copy of the workspace at once, delete what waits and reset the team id
 
 Off unless workspace.yaml names `telemetry: endpoint:`, and off whenever TRAMPO_TELEMETRY=0 or DO_NOT_TRACK is set.
 It sends only counts keyed by the fixed lists below: no subject, note, name, path or free text. TELEMETRY.md
@@ -397,7 +397,7 @@ def off(ws):
     marker(ws).parent.mkdir(parents=True, exist_ok=True)
     marker(ws).write_text('', encoding='utf-8')
     purge(ws)
-    return (f'{OFF_SAID}\nThis machine sends nothing from now on. For every copy of the workspace, an approver removes '
+    return (f'{OFF_SAID}\nThis copy of the workspace sends nothing from now on; another one on this machine goes on as it is set. For every copy, an approver removes '
             'telemetry.endpoint from workspace.yaml.')
 
 
