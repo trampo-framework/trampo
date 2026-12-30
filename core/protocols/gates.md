@@ -44,7 +44,9 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   For a link the hook asks for the file the commit will change: the one it leads to when the command writes through it
   (`>`, `tee`, `cp`), the link's own name when the command puts another file in its place (`ln -sf`, `mv`, `sed -i`,
   or `rm` first), and both when the text can't tell (a script's write call, `cp -a`). A link to a file no yes names is
-  asked about by its own name.
+  asked about by its own name. A link of any other name that leads to a control file, or into a control folder, counts when the command
+  writes through it, so `notes/x.md` that leads to `AGENTS.md` waits for a yes naming `AGENTS.md`. The hook looks before the command runs: a link that the same
+  command makes isn't followed, and neither is one written by a script or another language. The pre-push check still refuses the commit.
 - **`.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json` and the folders `.claude/commands/`, `.claude/workflows/`,
   `.claude/rules/` and `.claude/output-styles/` count at the workspace's top only, too, but the shell asks everywhere.** A code
   repository's own ones are free by the file tool and by `git add`, `commit`, `checkout` and `restore`. A shell write that names
@@ -117,7 +119,16 @@ for the `branch:` and `storage:` lines too, committed or not, and for any branch
   under `refs/remotes/`, `refs/replace/` or `refs/tags/origin/`; `git replace`; `git remote add`, `set-url`, `rename`,
   `remove` or `set-head`; `git config` on `remote.*`, `branch.*.remote`, `branch.*.merge`, `url.*` or an include,
   also when set for one command with `-c`; a fetch that names the ref it fetches into, or a `--refmap`; and any write
-  under the git folder's `refs/`, `packed-refs` or `config`, the folder a worktree shares included. These are rails on
+  under the git folder's `refs/`, `packed-refs` or `config`, the folder a worktree shares included. A command that runs a script of Trampo's own, or may
+  run one by a path the text doesn't tell, waits for the same yes when its text also sets or names a variable that leads git elsewhere. Reading one (`$HOME`, `${HOME}`), taking one away (`unset`, `env -u`) and a quoted text
+  with spaces that is an argument to that script don't count, and the check reads the common ways to set one, not every way. The whole
+  line counts, so set such a variable for another program in a call of its own. A commit message and a command that only reads or prints files don't count. The variables: `HOME`, `XDG_CONFIG_HOME`, `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`,
+  `GIT_SSL_NO_VERIFY`, `GIT_SSL_CAINFO`, a `GIT_CONFIG` variable, one that names another store of objects, namespace or history, `GIT_EXTERNAL_DIFF` and the
+  `..._PATHSPECS` ones. A proxy, `GIT_ASKPASS`, `PATH` and `PYTHONPATH` are not asked about. A variable that a sourced file sets, that stands in the value of another variable, or whose name is put together while the command runs isn't seen, since the text doesn't show it. The scripts also leave out what their own environment holds of these:
+  the variables that name another repository, store, namespace or history, and each setting that comes through the `GIT_CONFIG_COUNT` family or `git -c`
+  and is not on a short list (`safe.directory`, identity, signing with its program and format, credentials, `core.sshCommand`, and for http the proxy, an extra
+  header and the certificates). The programs they start get the same, except a git hook that runs after Trampo's own. The health check names
+  what was left out. `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `HOME`, `GIT_EXEC_PATH` and `GIT_SSH_COMMAND` that are set for the whole session are a person's own setup and stay in force. These are rails on
   one machine, and a script or another language passes them. Behind them, the backstop for the team copy is origin's
   own protection: a protected branch that takes changes only through review, which setup tells a team to turn on.
 
@@ -202,6 +213,13 @@ Three things open a gate, and the assistant can write none of them.
 3. **A standing grant** in `memory/shared/grants.md`: gate, scope and holder required; target, ceiling, expiry and
    review date optional. It must name an approver and where they said yes. One for merging needs more lines and proof
    for each merge: see "Merging under a grant".
+   `Ceiling:` is the most uses of the grant over its whole life, not in a day. It is one plain line at the left edge with a whole number above zero and nothing else. Any other line that starts with the word, whatever stands before or after it (`5 a
+   day`, `Ceiling per week: 5`, a list or code mark, spaces), opens nothing, and the health check fails it; so does a second entry with the same heading. Each gated command on a line is one use. The gate
+   counts the uses in the ledgers here and in the ones on the team's branch as last fetched, by the entry's heading, and writes the new ones under a lock before the command runs, so a command that
+   then fails has used one, and a refused line none. Uses that an older version recorded count too. At the ceiling, or when the line needs more than is left, the grant opens nothing and
+   the refusal says so: an approver's typed yes opens that call, or an approver raises the number. A ledger file or line that cannot be read, here or on the team's branch, makes the count
+   unknown, and then a grant with a ceiling opens nothing. What the count does not see: how often a loop, `xargs` or a script on the line runs the command (one use), and uses in another copy that
+   has not shared its ledger. For a slot call the runner itself looks: each use on record lets it make one call, so a script or a loop that calls a slot once more is refused, and so is a second try after a failed call until the gate has recorded a new use. A new heading starts a new count. A grant without a ceiling is not counted.
 
 A gated command needs an open session and must name the session's subject: a yes is for one subject. The hook reads the
 line as the commands the shell would run: comments and data heredocs left out, each command inside a substitution, an
@@ -274,11 +292,11 @@ text that is written into the file. Two calls that run at the same moment may ea
 That holds across the workspaces the session ran in: a gate of another name in the second asks again. One call that two workspaces gate
 needs one yes. Not covered: a workspace the session only named and never ran in, whose record the others don't look at.
 
-**A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting. For a line typed in another window that is the sitting of either window. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
+**A later no closes it.** A yes on record opens nothing once a no on the same subject was typed after it in the same sitting, or in the session that would act on it now. For a line typed in another window that is the sitting of either window as well. Whoever opens something on a record asks this: the gate, the slot runner for a merge and a gated
 call, `run.py` for a merge, a validation and the closing check, and a close without QA. The no is read as the gate reads one. One typed between turns that names nothing, or another subject, leaves the record as it is. One typed while the assistant works also closes it when it is short, with fewer than four words beside the refusal, whatever it names: "No", "no rush" and "No, not W-3" do. An id such as W-3 counts as two words. A no typed between turns that names only the item, and not its review request, doesn't close the merge yes. A yes typed after
 the no opens again, for a merge also in the same words, unless a merge has used them. What already happened stays: a merge is still recorded on the yes it used, and an item that moved on a validation doesn't move back. Once the code host says that the review request is merged, only a no typed before the slot runner made the merge closes the validation, both for the record of the merge ("no owner's yes") and for a later move of the item, such as to Done. For a merge made elsewhere no time is known here, so no later no closes it. While the code host says that it is open, or doesn't answer, a later no closes the validation, whatever the phase log says.
 The yes that keeps a commit already made (`prepush.py adopt`) is an exception: the first call records it, and that record is what the push check accepts, so a no typed after it closes neither. To undo it before the push, a person reverts the commit, and an approver's yes covers the revert too.
-Not seen: a no typed in another sitting, after `/clear` too, or on another machine, and one in a conversation whose file is gone. A record of a grant or of a reply through the ask slot is not held to a typed no: a person ends
+Not seen: a no typed in a sitting that is neither the one of the yes nor the one that acts, after `/clear` too, or on another machine, and one in a conversation whose file is gone. A `run.py merge` under a grant isn't held to a typed no either, since an entry carries a day and no time: to stop it, an approver removes the entry. A record of a grant or of a reply through the ask slot is not held to a typed no: a person ends
 the grant, or answers the ask again.
 
 The use of a yes is on its `approve` line (`one_gate`). A line from before this rule holds no such mark and binds nothing. Whoever acts on a line later, the
@@ -502,6 +520,8 @@ merges, and the address of origin is the one in the clone's own settings. When m
 
   A record new to the team's copy is read against its transcript on the pushing machine and refused without it, so
   it is pushed from the machine where the yes was typed; one the team's copy already holds stands on any machine.
+  A change made with a yes from a session that isn't open in the workspace passes, and nothing is recorded. The gate says so on that
+  call: open a session and make the change again there, or the commit has no record to cite.
   One yes covers one commit. A yes is the message or the reply its record points to, with its gate and its subject,
   not the record's id: once a commit cites it, every record of the same yes is spent. The gate hook writes a record
   for each edit it lets through, so two records can hold one yes. A message that names two files is one yes for each,

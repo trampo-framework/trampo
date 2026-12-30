@@ -49,6 +49,8 @@ sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at
   record: add the line the warning names, with an approver's yes, since it is a control file.
 - A gated action with no backstop named in `workspace.yaml`: ask an approver what stops it outside the hook.
 - A grant with no ceiling and no expiry that nobody has reviewed for the team's number of days.
+- A grant whose `Ceiling:` is no whole number above zero, or whose heading another entry has too: it opens nothing until an approver
+  corrects it.
 - Text that looks like an email address, a phone number, a street address or a secret (pattern guesses): take it out,
   in this session.
 - A document, archive, screenshot or recording git would take: move it out or add its type to the ignore file.

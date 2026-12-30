@@ -284,7 +284,7 @@ class OlderWords(Case):
         self.assertIn('[0.12.0] modes/run.md', older)
         self.assertIn('[0.13.0] modes/review.md', older)
         self.assertNotIn('[0.14.0]', older)
-        self.assertNotIn('health check', out)
+        self.assertNotIn('[0.13.0] Run the health check', out)
 
 class FileThatHasToBeThere(Case):
     def said(self, version):

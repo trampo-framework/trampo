@@ -384,6 +384,62 @@ def moves_team_copy(cmd):
     return None
 
 
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+LEADS_GIT = (r'GIT_(?:CONFIG(?:_(?:COUNT|PARAMETERS|GLOBAL|SYSTEM|NOSYSTEM|(?:KEY|VALUE)_\d+))?|DIR|COMMON_DIR|WORK_TREE|OBJECT_DIRECTORY|'
+             r'ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|EXEC_PATH|SSH|SSH_COMMAND|PROXY_COMMAND|SSL_NO_VERIFY|SSL_CAINFO|REPLACE_REF_BASE|GRAFT_FILE|'
+             r'SHALLOW_FILE|EXTERNAL_DIFF|(?:LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS)|HOME|XDG_CONFIG_HOME')
+# only $NAME and ${NAME} read one: the ways to set one are many, so any other word that holds the name counts
+NAMES_A_LEAD = re.compile(rf'(?:(?<![\w$])|^-\w*S)(?<!\$\{{)({LEADS_GIT})(?!\w)|\$\{{({LEADS_GIT}):?=')
+SETS_A_LEAD = re.compile(rf'(?:(?<![\w$])|^-\w*S)({LEADS_GIT})\+?=')
+RUNS_A_FILE = re.compile(r'(?:\S*/)?python[\d.]*')
+
+
+def own_script(folder, word):
+    # a path that holds a variable, or stands in a folder the text doesn't tell, is taken for ours by its name
+    at, name = os.path.split(word)
+    if not UNTOLD.search(name) and (not name.endswith('.py') or name.startswith('test_') or not os.path.isfile(os.path.join(SCRIPTS, name))):
+        return False
+    at = os.path.expanduser(at)
+    if not UNTOLD.search(name) and (UNTOLD.search(at) or not os.path.isabs(at) and (not folder or UNTOLD.search(folder))):
+        return True
+    at = os.path.normpath(os.path.join(folder or os.sep, at))
+    return at.endswith(os.path.join(os.sep, 'core', 'scripts')) or os.path.realpath(at) == os.path.realpath(SCRIPTS)
+
+
+def file_run(toks):
+    # the word an interpreter would take for its script
+    at = next((n for n, tok in enumerate(toks) if RUNS_A_FILE.fullmatch(tok)), len(toks))
+    return next((tok for tok in toks[at + 1:] if not tok.startswith('-')), '')
+
+
+def leads_own_git(cmd, cwd):
+    if not re.search(LEADS_GIT, re.sub(r"""['"\\]""", '', cmd)):
+        return None
+    fed = bool(PIPED_TO_A_RUNNER.search(cmd))
+    names, runs = {}, False
+    for folder, toks in [*placed_within(cmd, cwd), *placed_if_cd_fails(cmd, cwd)]:
+        line = ' '.join(toks[program_at(toks):])
+        printed = SAYS.search(line) and (fed or ' -v ' in line)
+        if toks[:1] == ['unset'] or (ONLY_READS.search(line) or COMMIT.search(line)) and not printed:
+            continue
+        words = [word for tok in toks for word in (tok.split() if printed else [tok])]
+        ours = [own_script(folder, f'{word}.py' if before == '-m' else word) for before, word in zip(['', *words], words)]
+        # a quoted text is free only behind the script that is run, since our path can stand in an assignment or an option too
+        run = program_at(words)
+        if run < len(words) and RUNS_A_FILE.fullmatch(words[run]):
+            run = next((n for n in range(run + 1, len(words)) if not words[n].startswith('-')), len(words))
+        for n, word in enumerate(words):
+            removed = 'env' in map(os.path.basename, words[:n]) and (words[n - 1] in ('-u', '--unset') or word.startswith('--unset='))
+            text = re.search(r'\s', word)
+            if not removed and not (text and n > run and ours[run]):
+                names.update((m[1] or m[m.lastindex], 1) for m in (SETS_A_LEAD if text else NAMES_A_LEAD).finditer(word))
+        runs = runs or bool(UNTOLD.search(file_run(words))) or any(ours)
+    if names and runs:
+        return (f"it names {', '.join(names)} on a line that runs a script of Trampo's own, or may run one, which would then ask another repository, "
+                'or ask it through another program or with other settings')
+    return None
+
+
 PLAIN_ARGUMENT = r"""(?:[\w./@%+,:=~-]++|'[^']*+'|"[^"$`\\!]*+")++"""
 REST_OF_A_PART = rf'(?:[ \t]++{PLAIN_ARGUMENT})*+[ \t]*+(?:;|&&|\n)'
 BEFORE_A_COMMIT = re.compile(rf'[ \t\n]*+(?:cd|git[ \t]++add){REST_OF_A_PART}')

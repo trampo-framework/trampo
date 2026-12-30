@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,6 +25,7 @@ import common  # noqa: E402
 import doctor  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import merge_grant  # noqa: E402
 import slot  # noqa: E402
 import shellread  # noqa: E402
 
@@ -213,7 +215,7 @@ class SubjectOfTheCommand(Case):
         self.assertIn('names no refund-letter', why or '')
 
     def test_a_grant_is_not_met_by_a_target_that_only_takes_the_output(self):
-        granted = [{'title': 'x', 'problems': [], 'gate': 'send to client', 'expires': '', 'holder': ['any'], 'scope': ['sessions'],
+        granted = [{'title': 'x', 'problems': [], 'gate': 'send to client', 'expires': '', 'most': 0, 'holder': ['any'], 'scope': ['sessions'],
                     'target': 'sessions/refund-letter/reply.txt'}]
         with mock.patch.object(approval, 'grants', return_value=granted):
             self.assertIsNone(self.bash(SEND + ' 2>&1'))
@@ -1144,9 +1146,243 @@ class Grants(Case):
         old = (date.today() - timedelta(days=120)).isoformat()
         self.put('memory/shared/grants.md', grant().replace('2026-01-05', old))
         self.assertTrue(any('has not been reviewed' in w for w in doctor.check(self.ws)[1]))
-        for extra in ({'Expires': '2099-01-01'}, {'Ceiling': '5 a day'}, {'Reviewed': date.today().isoformat()}):
+        for extra in ({'Expires': '2099-01-01'}, {'Ceiling': '5'}, {'Reviewed': date.today().isoformat()}):
             self.put('memory/shared/grants.md', grant(**extra).replace('(2026-01-05)', f'({old})'))
             self.assertFalse(any('has not been reviewed' in w for w in doctor.check(self.ws)[1]), extra)
+
+
+class GrantCeilings(Case):
+    def grants(self, *entries):
+        self.put('memory/shared/grants.md', '# Standing grants\n\n' + '\n'.join(entries))
+        return approval.grants(self.ws)
+
+    def uses(self):
+        return [e for e in common.load_events(self.ws)[0] if e.get('ev') == 'approve' and e.get('via') == 'grant']
+
+    def test_it_opens_its_gate_as_often_as_its_ceiling_says_and_then_a_typed_yes_does(self):
+        self.grants(grant(Ceiling='2'))
+        self.assertEqual([self.bash(SEND) is None for _ in range(4)], [True, True, False, False])
+        why = self.bash(SEND)
+        for words in ('Replies to clients go out', 'its ceiling is 2', '2 uses are on record', 'needs a yes for refund-letter'):
+            self.assertIn(words, why)
+        self.assertEqual(len(self.uses()), 2)
+        self.assertIsNone(self.bash(SEND, ('human', 'Yes, send refund-letter to the client.')))
+        self.grants(grant(Ceiling='3'))
+        self.assertIsNone(self.bash(SEND))
+        self.assertIsNotNone(self.bash(SEND))
+
+    def test_a_refused_call_uses_nothing_and_a_grant_without_a_ceiling_counts_as_before(self):
+        self.grants(grant(Ceiling='1'))
+        self.assertIsNotNone(self.bash(f'{SEND} && echo x > slots/ask'))
+        self.assertEqual(self.uses(), [])
+        self.grants(grant())
+        self.assertEqual([self.bash(SEND) is None for _ in range(4)], [True] * 4)
+        self.assertEqual(len(self.uses()), 4)
+
+    def test_each_gated_command_on_a_line_is_one_use(self):
+        self.grants(grant(Ceiling='3'))
+        for cmd, uses in ((SEND, 1), (f'cd . && {SEND}', 2), (f'{SEND}; {SEND}', 2)):
+            with self.subTest(cmd):
+                self.assertEqual((self.bash(cmd) is None, len(self.uses())), (cmd != f'{SEND}; {SEND}', uses))
+        self.assertIn('this line needs 2', self.bash(f'{SEND}; {SEND}'))
+
+    def test_a_command_that_a_shell_runs_from_a_text_is_one_use(self):
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('gated_commands:\n', 'gated_commands:\n  run the nightly checks: nightly\\.sh\n'))
+        self.grants(grant(Ceiling='3', Gate='run the nightly checks', Target='', Scope=str(self.ws)))
+        for n, cmd in enumerate(('bash -c "./nightly.sh a"', "eval './nightly.sh a'", 'echo "$(./nightly.sh a)"'), 1):
+            with self.subTest(cmd):
+                self.assertIsNone(self.bash(cmd))
+                self.assertEqual(len(self.uses()), n)
+        self.assertIsNotNone(self.bash('bash -c "./nightly.sh a"'))
+
+    def test_a_use_of_another_version_counts_and_one_of_another_grant_does_not(self):
+        other = grant(Gate='deploy to staging', Target='').replace('Replies to clients go out', 'Staging goes out')
+        self.grants(grant(Ceiling='2'), other)
+        title = 'Replies to clients go out without a yes each (2026-01-05)'
+        line = {'ev': 'approve', 'gate': 'send to client', 'by': 'grant', 'via': 'grant', 'subject': 'refund-letter', 'ref': title}
+        common.append(self.ws, self.sid, {**line, 'gate': 'deploy to staging'})
+        common.append(self.ws, self.sid, {**line, 'ref': 'Staging goes out without a yes each (2026-01-05)', 'gate': 'deploy to staging'})
+        common.append(self.ws, 'elsewhere', line)
+        self.assertEqual([self.bash(SEND) is None for _ in range(2)], [True, False])
+
+    def test_a_ledger_that_cannot_be_read_opens_nothing_under_a_ceiling(self):
+        bad = self.ws / 'telemetry/events/other.jsonl'
+        for text in ('{"ev": "approve", "by": "gra', '{}\n'):
+            with self.subTest(text):
+                bad.write_text(text)
+                self.grants(grant(Ceiling='5'))
+                self.assertIn('cannot be read', self.bash(SEND) or '')
+                self.grants(grant())
+                self.assertIsNone(self.bash(SEND))
+        self.assertEqual(len(self.uses()), 2)
+
+    def test_a_ceiling_that_is_no_whole_number_above_zero_opens_nothing_and_the_health_check_says_so(self):
+        for said in ('5 a day', '0', '-1', '1.5', 'ten', '05', '10 uses'):
+            with self.subTest(said):
+                self.assertIn('whole number above zero', ''.join(self.grants(grant(Ceiling=said))[0]['problems']))
+                self.assertIsNotNone(self.bash(SEND))
+                self.assertIn('whole number above zero', ''.join(doctor.check(self.ws)[0]))
+        for line in ('Ceiling:\n', '- Ceiling: 5\n', '**Ceiling:** 5\n', 'ceiling: 5\n', 'Ceiling: 5\nCeiling: 9\n'):
+            with self.subTest(line):
+                self.grants(grant().replace('Gate:', f'{line}Gate:', 1))
+                self.assertIsNotNone(self.bash(SEND))
+        self.assertEqual(self.uses(), [])
+
+    def test_a_line_that_starts_with_the_word_and_is_not_the_plain_one_opens_nothing(self):
+        for line in ('Ceiling per week: 2', 'Ceiling (uses): 2', 'Ceiling 2', '`Ceiling: 2`', '1. Ceiling: 2', '| Ceiling: 2 |', '\tCeiling: 2', '    Ceiling: 2',
+                     '> - Ceiling: 2', '### Ceiling: 2', 'Ceilings: 2', '<!-- Ceiling: 2 -->', 'Ceiling: 5\n`Ceiling: 2`'):
+            with self.subTest(line):
+                self.grants(grant().replace('Gate:', f'{line}\nGate:', 1))
+                self.assertIsNotNone(self.bash(SEND))
+                self.assertIn('Replies to clients go out', ''.join(f for f in doctor.check(self.ws)[0] if 'whole number above zero' in f))
+        self.grants(grant().replace('**How', 'We spoke of the ceiling: none was agreed. High ceilings of rooms.\n**How'))
+        self.assertIsNone(self.bash(SEND))
+
+    def test_two_grants_on_one_line_each_count_their_own_commands(self):
+        second = grant(Ceiling='1', Target='sessions/refund-letter/b.txt').replace('Replies to clients', 'Second replies')
+        self.grants(grant(Ceiling='1'), second)
+        both = f'{SEND}; ./deliver.sh sessions/refund-letter/b.txt'
+        self.assertIsNone(self.bash(both))
+        self.assertEqual(sorted(e['ref'][:6] for e in self.uses()), ['Replie', 'Second'])
+        self.assertIsNotNone(self.bash(both))
+        self.assertIsNotNone(self.bash(SEND))
+
+    def test_two_entries_with_one_heading_cannot_be_counted_apart(self):
+        self.assertIn('same heading', ''.join(self.grants(grant(Ceiling='1'), grant(Ceiling='1'))[0]['problems']))
+        self.assertIsNotNone(self.bash(SEND))
+        self.grants(grant(), grant())
+        self.assertIsNone(self.bash(SEND))
+
+    def test_calls_at_the_same_moment_do_not_pass_the_ceiling_together(self):
+        self.grants(grant(Ceiling='1'))
+        data = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': SEND}, 'cwd': str(self.ws), 'session_id': 'c1',
+                           'transcript_path': testenv.sitting(self.ws, 'c1')})
+        running = [subprocess.Popen([sys.executable, '-B', str(HERE / 'hooks.py'), 'gate'], cwd=self.ws, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        for each in running:
+            each.stdin.write(data)
+            each.stdin.close()
+        for each in running:
+            each.stderr.read()
+            each.wait()
+            each.stdout.close()
+            each.stderr.close()
+        self.assertEqual(sorted(each.returncode for each in running), [0, 2, 2, 2])
+        self.assertEqual(len(self.uses()), 1)
+
+    def test_a_use_that_another_call_wrote_since_the_first_count_is_seen(self):
+        self.grants(grant(Ceiling='1'))
+        alone = merge_grant.alone
+
+        @contextlib.contextmanager
+        def after_another(ws, seconds):
+            with alone(ws, seconds):
+                common.append(ws, 'c9', {'ev': 'approve', 'gate': 'send to client', 'by': 'grant', 'via': 'grant', 'subject': 'refund-letter',
+                                         'grant_id': merge_grant.ident('Replies to clients go out without a yes each (2026-01-05)')})
+                yield
+        with mock.patch.object(merge_grant, 'alone', after_another):
+            self.assertIn('its ceiling is 1', self.bash(SEND) or '')
+            self.assertEqual(len(self.uses()), 1)
+            with (self.ws / 'workspace.yaml').open('a') as cfg:
+                cfg.write('hooks:\n  gate: log\n')
+            self.grants(grant(Ceiling='2'))
+            self.assertIsNone(self.bash(SEND))
+
+    def test_the_count_waits_for_the_call_that_holds_it(self):
+        self.grants(grant(Ceiling='5'))
+        with merge_grant.alone(self.ws), mock.patch.object(hooks, 'USE_SECONDS', 0.1):
+            self.assertIn('could not be held', self.bash(SEND) or '')
+        self.assertEqual(self.uses(), [])
+        self.assertIsNone(self.bash(SEND))
+
+    def test_a_command_the_joined_reading_finds_is_counted(self):
+        for most, opens in (('1', False), ('2', True)):
+            with self.subTest(most):
+                self.grants(grant(Ceiling=most))
+                self.assertEqual(self.bash(f'{SEND}; ./deli\\\nver.sh sessions/refund-letter/reply.txt') is None, opens)
+        self.assertEqual(len(self.uses()), 2)
+
+    def test_uses_in_the_checkout_that_holds_the_session_count(self):
+        self.grants(grant(Ceiling='1'))
+        tree = Path(self.tmp.name) / 'tree'
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'grant')
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--detach', str(tree))
+        self.grants(grant())
+        there = f'{SEND}; ls {self.ws}/notes'
+        self.assertIsNone(self.bash(there, cwd=tree))
+        self.assertGreater(len(self.uses()), 0)
+        self.assertIsNotNone(self.bash(there, cwd=tree))
+
+    def runner(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {'CLAUDECODE': '1', 'CLAUDE_CODE_SESSION_ID': 'c1'}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return slot.main([str(self.ws), 'tracker', 'comment', 'refund-letter', 'msg.md']), out.getvalue()
+
+    def test_the_slot_runner_takes_one_call_for_each_use_on_record(self):
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('gated_commands:\n', 'gated_commands:\n  note on the item: slot\\.py \\S+ tracker comment\n') + 'hooks:\n  gate: block\n')
+        self.put('slots/tracker', '#!/bin/sh\necho posted\n').chmod(0o755)
+        entry = {'Gate': 'note on the item', 'Target': '', 'Scope': str(self.ws)}
+        cmd = 'python3 -B core/scripts/slot.py . tracker comment refund-letter msg.md'
+        self.put('msg.md', 'hello')
+        self.grants(grant(Ceiling='2', **entry))
+        self.assertEqual(self.runner()[0], 2)
+        for uses in (1, 2):
+            self.assertIsNone(self.bash(cmd))
+            self.assertEqual((self.runner()[0], len(self.uses())), (0, uses))
+            code, said = self.runner()
+            self.assertEqual(code, 2)
+            self.assertIn('needs a use of its own', said)
+        self.assertIsNotNone(self.bash(cmd))
+        self.grants(grant(Ceiling='3', **entry))
+        self.assertIsNone(self.bash(cmd))
+        taken = common.proof_dir(self.ws) / 'uses'
+        taken.chmod(0o500)
+        code, said = self.runner()
+        taken.chmod(0o700)
+        self.assertEqual(code, 2)
+        self.assertIn('can not be marked as taken (Permission denied)', said)
+        self.assertEqual(self.runner()[0], 0)
+        self.grants(grant(Ceiling='5', **entry))
+        self.assertIsNone(self.bash(f'{cmd}; {cmd}'))
+        self.assertEqual([self.runner()[0] for _ in range(3)], [0, 0, 2])
+        self.grants(grant(**entry))
+        self.assertIsNone(self.bash(cmd))
+        self.assertEqual([self.runner()[0] for _ in range(3)], [0, 0, 0])
+
+
+class CeilingOfATeam(Case):
+    who = 'Sam Okoro'
+
+    def test_uses_on_the_teams_branch_count_and_are_counted_once(self):
+        top = Path(self.tmp.name)
+        testenv.sh(top, 'git', 'init', '-q', '--bare', '-b', 'main', 'team.git')
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'origin', str(top / 'team.git'))
+        self.put('memory/shared/grants.md', grant(Ceiling='2'))
+        self.share()
+        self.assertIsNone(self.bash(SEND))
+        self.share()
+        self.assertIsNone(self.bash(SEND))
+        self.assertIsNotNone(self.bash(SEND))
+        self.put('memory/shared/grants.md', grant(Ceiling='3'))
+        self.share()
+        own = self.ws / f'telemetry/events/{self.sid}.jsonl'
+        own.write_text(''.join(line for line in own.read_text().splitlines(True) if '"grant"' not in line))
+        self.assertIsNone(self.bash(SEND))
+        self.assertIsNotNone(self.bash(SEND))
+        (self.ws / 'telemetry/events/other.jsonl').write_text('{"ev": "appro')
+        self.share()
+        (self.ws / 'telemetry/events/other.jsonl').unlink()
+        self.put('memory/shared/grants.md', grant(Ceiling='9'))
+        self.assertIn('cannot be read', self.bash(SEND) or '')
+
+    def share(self):
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', 'share')
+        testenv.sh(self.ws, 'git', 'push', '-q', 'origin', 'HEAD:main')
+        testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
 
 
 class StrongClasses(unittest.TestCase):
@@ -1485,6 +1721,27 @@ class InstructionFiles(Case):
             self.assertIsNone(self.bash(f'echo x > {there}/sub/AGENTS.md', cwd=here))
             self.assertIsNone(self.bash(f'echo x > {self.beside}/AGENTS.md', cwd=here))
 
+    def test_a_write_through_a_link_of_any_name_waits_for_the_file_it_leads_to(self):
+        (self.ws / 'AGENTS.md').write_text('x')
+        self.put('slots/chat', 'x')
+        self.put('notes/plain.md', 'x')
+        for name, to in (('link.md', '../AGENTS.md'), ('second.md', 'link.md'), ('set.md', '../workspace.yaml'), ('dir', '../slots'), ('fine.md', 'plain.md'), ('new.md', 'none.md')):
+            (self.ws / 'notes' / name).symlink_to(to)
+        for cmd, want in (('echo x > notes/link.md', 'AGENTS.md'), ('echo x >> "notes/link.md"', 'AGENTS.md'), ('echo x >notes/second.md', 'AGENTS.md'),
+                          ('cd notes && echo x > link.md', 'AGENTS.md'), (f'echo x > {self.ws}/notes/link.md', 'AGENTS.md'), ('echo x | tee -a notes/link.md', 'AGENTS.md'),
+                          ('cp a.md notes/link.md', 'AGENTS.md'), ('cp a/link.md notes', 'AGENTS.md'), ('cp -t notes a/link.md', 'AGENTS.md'), ('sh -c "echo x > notes/link.md"', 'AGENTS.md'),
+                          ('truncate -s 0 notes/link.md', 'AGENTS.md'), ('dd if=a of=notes/link.md', 'AGENTS.md'), ('curl -onotes/link.md https://x.invalid', 'AGENTS.md'),
+                          ('F=notes/link.md; echo x > $F', 'AGENTS.md'), ('mv notes/link.md old.md; echo x > notes/set.md', 'workspace.yaml'),
+                          ('echo x > notes/set.md', 'workspace.yaml'), ('echo x > notes/dir/chat', 'slots/chat')):
+            with self.subTest(cmd):
+                self.asked(want, self.bash(cmd), cmd)
+                self.assertIsNone(self.bash(cmd, ('human', f'Yes, change {want}')))
+        for cmd in ('echo x > notes/fine.md', 'echo x > notes/new.md', 'echo x > notes/plain.md', 'cp notes/link.md /tmp/x', 'cat notes/link.md > notes/plain.md', 'ls > /dev/null 2>&1',
+                    'mv a.md notes/link.md', 'rm notes/link.md', "sed -i '' s/a/b/ notes/link.md", 'ln -sf plain.md notes/link.md', 'rm notes/link.md && echo x > notes/link.md',
+                    'git commit -m "echo x > notes/link.md"', 'cat notes/link.md', "cat > notes/new.md <<'E'\necho x > notes/link.md\nE"):
+            with self.subTest(cmd):
+                self.assertIsNone(self.bash(cmd))
+
     def named(self, why):
         return set(re.findall(r'([A-Z]+\.md) is a control file', why or ''))
 
@@ -1508,6 +1765,87 @@ class InstructionFiles(Case):
         (self.ws / 'CLAUDE.md').unlink()
         (self.ws / 'CLAUDE.md').symlink_to('code/rules.md')
         self.asked('CLAUDE.md', self.bash('echo x > CLAUDE.md'))
+
+
+class RowsOfAPerson(unittest.TestCase):
+    NO = {'type': 'user', 'uuid': 'u1', 'sessionId': 'c1', 'origin': {'kind': 'human'}, 'timestamp': '2026-01-05T09:00:00.000Z', 'message': {'content': 'No, do not merge R-1 \u2019'}}
+    QUEUED = {'type': 'attachment', 'uuid': 'u2', 'sessionId': 'c1', 'timestamp': '2026-01-05T09:01:00.000Z',
+              'attachment': {'type': 'queued_command', 'commandMode': 'prompt', 'prompt': 'stop', 'origin': {'kind': 'human'}}}
+    OTHER = {'type': 'user', 'uuid': 'u3', 'sessionId': 'c1', 'message': {'content': [{'type': 'tool_result', 'content': 'a "human" said \x1b[0m k'}]}}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / 'c1.jsonl'
+
+    def both(self, raw):
+        self.path.write_bytes(raw)
+        old = approval.said_by_person(common.plain_text(self.path, 'replace'))
+        self.assertEqual(approval.said_by_person(approval.person_rows(self.path)), old, raw)
+        self.assertEqual(approval.said_in(self.path), old, raw)
+        return len(old)
+
+    def test_each_shape_of_a_row_is_read_as_before(self):
+        no, queued, other = (json.dumps(row).encode() for row in (self.NO, self.QUEUED, self.OTHER))
+        spaced = json.dumps(self.NO, separators=(' , ', ' : '), ensure_ascii=False).encode()
+        for raw, found in ((no, 1), (queued, 1), (other, 0), (spaced, 1), (no + b'\n' + queued + b'\n', 2), (no + b'\r\n' + queued + b'\r\n', 2), (no + b'\r' + queued, 2),
+                           (other + b'\r' + no + b'\r' + other + b'\n' + queued, 2), (no.replace(b', ', b',\r', 1), 0), (no + b'\n' + no, 1), (no + b'\n' + queued[:-9], 1),
+                           (no + b'\n' + queued[:-1], 1), (no.replace(b'human', b'\\u0068uman'), 1), (no.replace(b'human', b'h\\u0075man'), 1), (no.replace(b'human', b'hu\\u006Dan'), 1),
+                           (no.replace(b'human', b'hum\\u0061n'), 1), (no.replace(b'human', b'huma\\u006e'), 1), (no.replace(b'"kind"', b'"k\\u0069nd"'), 1),
+                           (no.replace(b'origin', b'\\u006frigin'), 1), (no.replace(b'"user"', b'"\\u0075ser"'), 0), (no.replace(b'merge', b'me\xffrge'), 1), (b'\xe2\x80' + no, 0),
+                           (no.replace(b'R-1', b'R-1 \xe2\x80'), 1), (b'\xef\xbb\xbf' + no, 0), (b'\n\n' + no + b'\n\n', 1), (b'', 0), (no + b'\x00', 0), (no + b'\xe2\x80\xa8' + queued, 0),
+                           (b'[' + no + b']', 0), (no.replace(b'human', b'peer'), 0)):
+            with self.subTest(raw):
+                self.assertEqual(self.both(raw), found)
+
+    def test_made_up_conversations_are_read_as_before(self):
+        rng, seen = random.Random(28), 0
+        rows = [json.dumps(row, ensure_ascii=ascii_only).encode() for row in (self.NO, self.QUEUED, self.OTHER) for ascii_only in (True, False)]
+        rows += [b'{"type": "assistant", "message": {"content": "the user \\u0068 is human"}}', b'null', b'"human"', b'{', b'']
+        for _ in range(3000):
+            raw = b''
+            for n in range(rng.randrange(7)):
+                row = rng.choice(rows).replace(b'"uuid": "u', b'"uuid": "%d-' % rng.randrange(4))
+                for _ in range(rng.choice((0, 0, 0, 1, 2))):
+                    at = rng.randrange(len(row) + 1)
+                    row = row[:at] + rng.choice((b'\xff', b'\r', b'\n', b'\\', b'"', b'\xe2\x82', b'\\u0061', b' ', b'')) + row[at + rng.randrange(2):]
+                for letter in b'human' if rng.random() < .3 else b'':
+                    if rng.random() < .3:
+                        row = row.replace(b'"human"', b'"human"'.replace(bytes([letter]), rng.choice((b'\\u%04x', b'\\u%04X')) % letter))
+                raw += row + rng.choice((b'\n', b'\n', b'\r\n', b'\r', b''))
+            seen += self.both(raw[:rng.randrange(len(raw) + 1)] if rng.random() < .2 else raw)
+        self.assertGreater(seen, 1000)
+
+    def test_one_gate_call_reads_the_conversation_once(self):
+        case = Case('setUp')
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        opened, real = [], common.open_plain
+        with mock.patch.object(common, 'open_plain', side_effect=lambda path: opened.append(str(path)) or real(path)):
+            case.assertIsNotNone(case.bash(SEND, ('human', 'go on')))
+        self.assertEqual(len([path for path in opened if path.endswith('c1.jsonl')]), 1)
+
+
+class AYesWithNoSessionOpen(Case):
+    SAID = [('human', 'Yes, change workspace.yaml and slots/tracker')]
+
+    def edit(self, rel, *said, **kw):
+        return self.gate('Edit', {'file_path': str(self.ws / rel), 'old_string': 'a', 'new_string': 'b'}, *said, **kw)
+
+    def test_a_change_from_a_session_that_is_not_open_says_that_nothing_was_recorded(self):
+        def said(sid, *lines):
+            return hooks.gate_said({'tool_name': 'Edit', 'tool_input': {'file_path': str(self.ws / 'workspace.yaml'), 'old_string': 'a', 'new_string': 'b'}, 'cwd': self.tmp.name,
+                                    'session_id': sid, 'transcript_path': testenv.sitting(Path(self.tmp.name), sid, *lines)})
+        for kind in ('tell', 'context'):
+            self.assertIn('no approval was recorded', said('c7', *self.SAID)[kind])
+            self.assertIn('event.py open', said('c7', *self.SAID)[kind])
+        self.assertEqual(list(said('c7')), ['refuse'])
+        self.assertIsNone(self.edit('workspace.yaml', *self.SAID))
+        self.assertIsNone(hooks.gate_said({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.ws), 'session_id': 'c1'}))
+        out = io.StringIO()
+        with mock.patch.dict(hooks.HOOKS, {'gate': lambda data: said('c7', *self.SAID)}), mock.patch('sys.stdin', io.StringIO('{}')), contextlib.redirect_stdout(out):
+            self.assertIsNone(hooks.main(['gate']))
+        self.assertIn('no approval was recorded', json.loads(out.getvalue())['hookSpecificOutput']['additionalContext'])
 
 
 class APathInAYes(Case):

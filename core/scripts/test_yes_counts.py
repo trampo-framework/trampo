@@ -22,6 +22,7 @@ import hooks  # noqa: E402
 import prepush  # noqa: E402
 import run  # noqa: E402
 import slot  # noqa: E402
+import window  # noqa: E402
 
 GATE, KEY, STAMP = event.OWNER_GATE, 'R-1', '2026-01-05T09:00:00.000Z'
 SAY = 'Yes, validate R-1.'
@@ -590,6 +591,79 @@ class LaterNo(Case):
         self.share()
         f.unlink()
         self.assertTrue(self.counts())
+
+    def calling(self, *said, sid='c2'):
+        testenv.sitting(self.ws, sid, *(person(sid, text, stamp) for text, stamp in said))
+        return mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': sid})
+
+    def test_a_later_no_in_the_session_that_acts_closes_a_yes_of_another_one(self):
+        self.yes()
+        after, before = '2026-01-05T09:05:00.000Z', '2026-01-05T08:00:00.000Z'
+        for said, stands in ((((self.NO, after),), False), ((('Stop. Do not validate R-1, the export is wrong.', after),), False),
+                             (((self.NO, before),), True), ((('No, do not validate R-2.', after),), True), ((('go on', after),), True), ((), True)):
+            with self.subTest(said), self.calling(*said):
+                self.assertEqual(self.counts(), stands)
+        with self.calling((self.NO, after)):
+            self.refused('a later message', 'is a no')
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'c3'}):
+            self.assertTrue(self.counts())
+
+    def test_a_later_no_in_the_session_that_acts_closes_a_yes_whose_conversation_is_not_here(self):
+        f = self.yes()
+        self.share()
+        f.unlink()
+        with self.calling((self.NO, '2026-01-05T08:00:00.000Z')):
+            self.assertTrue(self.counts())
+        with self.calling((self.NO, '2026-01-05T09:05:00.000Z')):
+            self.refused('a later message', 'is a no')
+
+    def test_a_reply_whose_record_only_the_shared_copy_holds_stays(self):
+        self.plant(via='bridge', ref='r1')
+        self.share()
+        with self.calling((self.NO, '2026-01-05T09:05:00.000Z')):
+            self.assertTrue(self.counts())
+
+    def test_the_gate_asks_the_conversation_the_runtime_hands_it(self):
+        self.yes()
+        elsewhere = self.top / 'resumed.jsonl'
+        testenv.transcript(elsewhere, person('c2', self.NO, '2026-01-05T09:05:00.000Z'))
+        with mock.patch.dict(window.CALL, {'session_id': 'c2', 'transcript_path': str(elsewhere)}):
+            self.assertFalse(self.counts())
+
+    def test_the_gate_asks_the_session_the_runtime_names(self):
+        self.yes()
+        testenv.sitting(self.ws, 'c2', person('c2', self.NO, '2026-01-05T09:05:00.000Z'))
+        with mock.patch.dict(window.CALL, {'session_id': 'c2'}):
+            self.assertFalse(self.counts())
+
+    def test_a_conversation_that_cannot_be_read_opens_nothing_and_is_the_one_named(self):
+        yes = self.yes()
+        with self.calling(('go on', '2026-01-05T09:05:00.000Z')):
+            acts = testenv.project(self.ws) / 'c2.jsonl'
+            acts.chmod(0)
+            self.addCleanup(acts.chmod, 0o600)
+            why = approval.line_problem(self.ws, event.on_record(self.ws, GATE, KEY)[0])
+            self.assertIn(f'{acts} is there and can not be read', why)
+            self.assertNotIn(str(yes), why)
+            self.share()
+            yes.unlink()
+            self.refused('what was typed in this session since then can not be read')
+
+    def test_a_merge_in_the_session_that_was_told_no(self):
+        head, merge = 'a' * 40, 'python3 -B core/scripts/slot.py . code-host merge R-1'
+        said = f'Yes, merge R-1 at {head[:12]}.'
+        slots = self.ws / 'slots/code-host'
+        slots.parent.mkdir()
+        slots.write_text('#!/bin/sh\necho \'{"head": "' + head + '"}\'\n')
+        slots.chmod(0o755)
+        self.plant(gate=event.MERGE_GATE, msg_sha=approval.sha(said), head=head)
+        self.heard(first=said)
+        for text, stamp, opens in (('go on', '2026-01-05T09:05:00.000Z', True), ('No, do not merge R-1.', '2026-01-05T08:00:00.000Z', True),
+                                   ('No, do not merge R-1.', '2026-01-05T09:05:00.000Z', False)):
+            with self.subTest(text, stamp=stamp), self.calling((text, stamp)):
+                data = {'session_id': 'c2', 'transcript_path': str(testenv.project(self.ws) / 'c2.jsonl'), 'cwd': str(self.ws)}
+                self.assertEqual(hooks.review_yes_why(self.ws, data, merge) is None, opens)
+                self.assertEqual(slot.merge_check(self.ws, ['R-1'])[0] is None, opens)
 
     def test_a_reply_through_the_ask_slot_stays(self):
         folder = common.state_dir(self.ws) / 'ask'

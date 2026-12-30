@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -520,6 +521,42 @@ class Once(Case):
         self.assertEqual(sorted(codes), [0, 2, 2, 2])
         self.assertEqual(codes[1], 2)
         self.assertEqual([e.get('asker') for e in self.approvals()], [B])
+
+    def one_wins(self, take):
+        start, won = threading.Barrier(4), []
+
+        def run():
+            start.wait()
+            won.append(take())
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(won), [False, False, False, True])
+
+    def test_31c_one_ask_is_used_up_once_however_many_try_at_the_same_moment(self):
+        ask = window.Ask(self.ws, self.payload(B, tool_name='Bash', tool_input={'command': SEND}), 'g', 'refund-letter', 'h')
+        window.folder().mkdir(parents=True, exist_ok=True)
+        for n in range(200):
+            (window.folder() / f'{ask.name}.{n:08x}').write_text('{}')
+            self.one_wins(lambda: ask.over(f'{n:08x}'))
+        self.assertEqual(list(window.folder().glob('used-*')), [])
+
+    def test_31d_one_use_opens_one_slot_call_however_many_try_at_the_same_moment(self):
+        call = ['tracker', 'comment', 'refund-letter', 'c.md']
+        for n in range(200):
+            e = {'via': 'typed', 'code': f'{n:08x}', 'sid': 's1'}
+            self.assertTrue(window.tie(self.ws, 's1', e, [call]))
+            self.one_wins(lambda: window.slot_problem(self.ws, e, call) is None)
+        self.assertEqual(list((common.proof_dir(self.ws) / window.TIES).glob('used-*')), [])
+
+    def test_31b_an_ask_that_another_call_uses_up_between_two_looks_is_no_fault(self):
+        self.say(A, self.line())
+        ask = window.Ask(self.ws, self.payload(B, tool_name='Bash', tool_input={'command': SEND}), 'g', 'refund-letter', 'h')
+        found = [{'at': time.time() - 60, 'act': None, 'line': 'x', 'code': 'c'}]
+        with mock.patch.object(ask, 'standing', side_effect=[found, *[[]] * 9]):
+            self.assertEqual(ask.beside([], 'Robin Vale'), [])
 
     def test_32_a_used_yes_opens_nothing_for_the_window_it_was_typed_in_or_a_new_session(self):
         self.window(C, 'refund-letter')

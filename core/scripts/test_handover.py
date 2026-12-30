@@ -122,14 +122,17 @@ class TeamSettings(Case):
         plain = self.settings({})
         self.assertEqual(self.settings({'hooks': None, 'env': None, 'permissions': None, 'sandbox': None}), plain)
 
-    def test_a_credential_the_team_hides_stays_hidden_and_a_sandbox_that_must_run_still_must(self):
+    def test_a_credential_the_team_hides_stays_hidden(self):
         plain = self.settings({})['sandbox']['credentials']['envVars']
         hide, mask = {'name': 'TIDE_KEY', 'mode': 'deny'}, {'name': 'OTHER_KEY', 'mode': 'mask'}
-        out = self.settings({'sandbox': {'failIfUnavailable': True, 'credentials': {
+        out = self.settings({'sandbox': {'credentials': {
             'envVars': [hide, mask], 'files': [{'path': 'keys/a', 'mode': 'deny'}, {'path': '~/b', 'mode': 'deny'}]}}})['sandbox']
         self.assertEqual(out['credentials'], {'envVars': [*plain, hide], 'files': [{'path': f'{self.ws}/keys/a', 'mode': 'deny'},
                                                                                   {'path': '~/b', 'mode': 'deny'}]})
-        self.assertIs(out['failIfUnavailable'], True)
+
+    def test_a_workers_sandbox_must_run_whatever_the_team_says(self):
+        for team in ({}, {'sandbox': {'failIfUnavailable': True}}, {'sandbox': {'failIfUnavailable': False}}):
+            self.assertIs(self.settings(team)['sandbox']['failIfUnavailable'], True)
 
     def test_any_other_setting_is_handed_over_as_it_is_and_the_workers_own_win(self):
         out = self.settings({'attribution': {'commit': ''}, 'worktree': {'bgIsolation': 'on'}, 'claudeMdExcludes': ['**/old/**', '**/sessions/**']})

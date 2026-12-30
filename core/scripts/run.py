@@ -2003,7 +2003,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     # a worker files under its own session, never in the records a yes is read from or the runbooks later sessions read
     state = common.state_dir(ws)
     cfg = worker_config(ws)
-    box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
+    box = {'enabled': True, 'failIfUnavailable': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys, ws)],
                           'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), str(common.proof_dir(ws)), *git_deny, *keys,
