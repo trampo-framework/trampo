@@ -19,7 +19,8 @@
                                                 check the item may start and that its hooks would find
                                                 Python 3.12 or later, bind its worktree, write its sandbox
                                                 settings, print the command that starts its worker; refused while a
-                                                worker of the item runs, or may
+                                                worker of the item runs, or may, and while the workspace is
+                                                paused (agent.py pause --all)
   run.py --ws W --run R publish ITEM            every outward act from the files the item's worker left: share its commit,
                                                 deploy it to the test environment under its lock, post its proof once it is
                                                 marked `Status: final` and ask its question, each said before it is done; a
@@ -918,6 +919,36 @@ def typed(run):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve()), '--ws', str(Path(run.ws).resolve()), '--run', run.name])
 
 
+def pause_file(ws):
+    # an agent works in a clone of its own, so clones of one origin share it
+    place = os.path.realpath(ws)
+    if common.storage_of(ws) == 'git':
+        ok, place = common.git(ws, *common.CHECKOUT)
+        known, origin = common.git(ws, 'config', '--get', '--default', '', 'remote.origin.url')
+        if not (ok and known):
+            return None
+        place = f"{origin}\n{place.partition(chr(10))[2]}" if origin else place
+    return common.config_dir() / 'paused' / common.binding_name(place)
+
+
+def workspace_pause(ws):
+    # '' when none stands; one that can't be read holds
+    f = pause_file(ws)
+    try:
+        since = f and os.lstat(f) and common.read_record(f)
+    except FileNotFoundError:
+        return ''
+    except OSError:
+        since = None
+    if since and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', since):
+        return f'is paused since {since}'
+    return f"counts as paused, since {f'its pause in {f} cannot be read' if f else 'git does not say which workspace this is'}"
+
+
+def pause_ends(ws):
+    return shlex.join(['python3', '-B', str(Path(__file__).resolve().with_name('agent.py')), '--ws', str(Path(ws).resolve()), 'resume', '--all'])
+
+
 def area_note(run, item, phase, seen):
     # parking and Ready release the area on purpose, so nothing waits there
     return outward.area_waits(run.ws, item, f'{typed(run)} publish {item}', seen, stages(run, item)) if phase in ('Open', *WORKED) else None
@@ -976,6 +1007,7 @@ def merge_ready(run):
 
 def state(run, item=None):
     ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
+    offer = '' if workspace_pause(run.ws) else 'can be dispatched now'
     if item:
         lines += [f'{item}: ' + ', '.join(f'{k} {v}' for k, v in ledger.get(item, {}).items() if v and k in LEDGER_CELLS)]
         lines += [f'  {at} {was} -> {to}  {why}' for at, i, was, to, why in run.moves() if i == item]
@@ -1001,7 +1033,7 @@ def state(run, item=None):
         fate = fates.get(i)
         halted = fate and limited(run, i, fate[0], fate[2])
         held = phase == 'Open' and keeps_open(run, i, fate)
-        mark = 'can be dispatched now' if phase == 'Open' and not waits and not held else '; '.join(waits)
+        mark = offer if phase == 'Open' and not waits and not held else '; '.join(waits)
         reason = next((why for _, item, _, _, why in reversed(run.moves()) if item == i), '') if phase == 'parked' else ''
         at = f'{phase}: {shown(reason, PARKED_CHARS)}' if reason else phase
         lines.append(f"{i}: {at}{'' if (halted or phase in WORKED) and fate[0] == 'ended' else worker_seen(run, i, row)}" + (f' ({mark})' if mark else ''))
@@ -1300,7 +1332,7 @@ def idle(run):
     log = [line for line in run.text('phase-log').splitlines() if MOVE.match(line)]
     # a line the readers skip could be the one that says an item waits or is worked on
     whole = all(run.text(name) == text for name, text in run.render(ledger, log, run.blockers()).items())
-    if not whole or any(at_work(run, i) for i in {**ledger, **phases}):
+    if not whole or any(at_work(run, i) for i in {**ledger, **phases}) or workspace_pause(run.ws):
         return
     for item in ledger:
         if phases.get(item, 'Open') in ('Open', 'parked') and not run.waiting_on(item):
@@ -1386,8 +1418,10 @@ def worker_next(run, item, fate, why, row):
     if fate == 'limited':
         known = (f'{why}, so it is not sent on again. Tell the owner.'
                  + ('' if row['state'] in runtime.ENDED and not row['process'] else f' End it with `claude stop {ident}` before another worker starts.'))
-    return (known + (f' First send out what it handed over: `{me} publish {item}`.' if waiting else '')
-            + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
+    known += f' First send out what it handed over: `{me} publish {item}`.' if waiting else ''
+    if workspace_pause(run.ws):
+        return known
+    return (known + ' To dispatch it again, park the item, which frees what it holds' + (' and puts its open question on the register' if asked else '')
             + f': `printf %s {shlex.quote(batch)} | {me} write -`.'
             + (f' Its work, committed or not, is in {last[1]}: leave it there and dispatch the item into it again.' if last else ''))
 
@@ -1396,7 +1430,7 @@ def unheard(run, item, row):
     me, here = dispatcher(), os.path.realpath(run.ws)
     bound = next((b for b in common.bindings() if (b.get('item'), b.get('run')) == (item, run.name)
                   and os.path.realpath(str(b.get('workspace'))) == here), None)
-    if not me or not bound or bound.get('controller') == me:
+    if not me or not bound or bound.get('controller') == me or workspace_pause(run.ws):
         return ''
     ident = runtime.short(row['session'], row)
     # a worker dispatched with no address has the runtime's hold on its inbox, which no typed line lifts
@@ -2286,6 +2320,9 @@ def dispatch(run, item, brief, worktree):
     old = old_python({**os.environ, **{k: str(v) for k, v in sets.items()}}, starts, *([worktree] if os.path.isdir(worktree) else []))
     if old:
         raise Refused(f'{item} is not dispatched: {old}')
+    held = workspace_pause(run.ws)
+    if held:
+        raise Refused(f'{item} is not dispatched: the workspace {held}, and a person ends that with `{pause_ends(run.ws)}`')
     card_check.snapshot(run.ws, item)
     carded(run, item)
     hosts = worker_hosts(run, item)
@@ -3298,6 +3335,9 @@ def main(argv=None):
         elif a.cmd == 'state':
             with merges_told(run):
                 merged = record_merges(run)
+                held = workspace_pause(run.ws)
+                if held:
+                    print(f'the workspace {held}: no worker starts until a person ends that with `{pause_ends(run.ws)}`')
                 print('\n'.join([*merged, *record_spawns(run, run.ledger()), *state(run, a.item)]))
         elif a.cmd == 'write':
             raw = sys.stdin.read() if a.file == '-' else Path(a.file).read_text(encoding='utf-8')

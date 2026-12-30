@@ -3,6 +3,7 @@ import ast
 import contextlib
 import hashlib
 import inspect
+import io
 import json
 import os
 import re
@@ -297,6 +298,49 @@ class CardAgent(CardAgentWorld):
         self.assertEqual(self.sent(), [])
         agent.main(['--ws', str(self.bot), 'resume', 'card-agent'])
         self.assertEqual(self.tick(), 'launched')
+
+
+    def main(self, ws, *argv):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(agent.main(['--ws', str(ws), *argv]), 0)
+        return out.getvalue().strip()
+
+    def test_the_workspaces_pause_and_an_agents_own_each_end_alone(self):
+        self.main(self.lead, 'pause', '--all')
+        self.main(self.bot, 'pause', '--all')
+        self.main(self.bot, 'pause', 'card-agent')
+        self.main(self.bot, 'resume', 'card-agent')
+        self.assertEqual(self.main(self.bot, 'recover', 'card-agent'), 'paused')
+        self.assertEqual(self.tick(), 'paused')
+        self.main(self.bot, 'pause', 'card-agent')
+        self.main(self.bot, 'resume', '--all')
+        self.assertEqual(self.tick(), 'paused')
+        self.assertEqual(self.sent(), [])
+        self.main(self.bot, 'resume', 'card-agent')
+        self.assertEqual(self.main(self.bot, 'recover', 'card-agent'), 'recovered')
+        self.assertEqual(self.tick(), 'launched')
+
+    def test_all_goes_with_pause_and_resume_alone_and_never_beside_a_name(self):
+        for argv in (('pause',), ('resume',), ('pause', 'card-agent', '--all'), ('run', '--all'), ('run', 'card-agent', '--all')):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+                agent.main(['--ws', str(self.bot), *argv])
+            self.assertEqual(refused.exception.code, 2)
+        self.assertEqual(run.workspace_pause(self.bot), '')
+
+    def test_the_monitor_says_the_workspaces_pause_once_and_not_for_each_agent(self):
+        (self.watch / 'agents' / 'second.yaml').write_text('kind: card\ninterval: 15\n')
+        (self.watch / 'agents/agents-monitor.yaml').write_text('kind: monitor\nwatches:\n  - card-agent\n  - second\n')
+        now = time.time()
+        for name in ('card-agent', 'second'):
+            agent.mark(self.watch, name, 'beat', agent.stamp(now))
+        self.main(self.watch, 'pause', '--all')
+        self.assertEqual(agent.monitor(self.watch, 'agents-monitor', now)[0], 'told')
+        self.assertEqual(agent.monitor(self.watch, 'agents-monitor', now + 60)[0], 'known')
+        said = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'paused' in n['text']]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn('the whole workspace is paused since', said[0])
+        self.main(self.watch, 'resume', '--all')
+        self.assertEqual(agent.monitor(self.watch, 'agents-monitor', now + 120)[0], 'quiet')
 
 
 class StopsItsOwn(CardAgentWorld):
@@ -3230,6 +3274,16 @@ class Foundation(World):
             self.assertEqual(self.sent(), [], kind)
             self.assertEqual(seen(), before, kind)
             self.assertEqual(run.slot_rows(self.lead, 'ask', 'sim-notes'), [], kind)
+
+    def test_the_workspaces_pause_holds_the_tick_of_every_kind_but_the_monitor(self):
+        self.call('pause', '--all')
+        for kind in agent.kinds():
+            self.call('new', f'held-{kind}', kind)
+            yaml = self.bot / 'agents' / f'held-{kind}.yaml'
+            yaml.write_text(yaml.read_text().replace('<agent name>', 'card-agent'))
+            said = self.call('run', f'held-{kind}')[1].strip()
+            (self.assertNotEqual if kind == 'monitor' else self.assertEqual)(said, 'paused', kind)
+        self.assertEqual(self.sent(), [])
 
     def test_nothing_an_agent_of_any_kind_keeps_is_within_a_workers_reach(self):
         top = Path(self.tmp.name)
