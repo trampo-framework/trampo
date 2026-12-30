@@ -31,7 +31,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
   To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
 
-## [0.25.0] - 2026-12-31
+## [0.25.0] - 2026-12-30
 
 ### Added
 
