@@ -1485,6 +1485,16 @@ def stats_lines(events, since='', asof=''):
 MAX_CHECKPOINT_HOURS = 24 * 30
 
 
+def worker_hours(cfg):
+    if 'worker_hours' not in cfg:
+        return None, None
+    try:
+        hours = float(cfg['worker_hours'])
+    except (OverflowError, TypeError, ValueError):
+        hours = 0
+    return (hours, None) if 0 < hours < float('inf') else (None, 'worker_hours is a number of hours above 0, or left out for no limit')
+
+
 def checkpoints(cfg):
     raw = cfg.get('checkpoints_hours')
     if raw is None:

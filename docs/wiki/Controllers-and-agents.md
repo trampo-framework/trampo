@@ -216,7 +216,7 @@ The agents:
 Setting up the card agent:
 
 1. In its own clone, set the git user name to the agent's name.
-2. Write `agents/<name>.yaml` (kind, assignee, cap, interval, launch) and a `launch` program that starts one worker
+2. Write `agents/<name>.yaml` (kind, assignee, cap, interval, worker_hours, launch) and a `launch` program that starts one worker
    for an item. These are control files: an approver says yes to them. `docs/agents.md` has an example launch
    program and worker prompt.
 3. Assign an item to the agent (`tracker assign <id> <agent>`). With the agents mode's gates in place this waits
