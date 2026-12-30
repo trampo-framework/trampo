@@ -64,7 +64,7 @@ def deny_write(record, *others):
 
 def edit_rules(record):
     # the runtime's own file tools run outside the sandbox
-    return [f'Edit(/{literal(record)}/{p})' for p in (*RUNTIME, 'sessions/**', *PATTERNS)]
+    return [f'Edit(/{literal(record)}/{p})' for p in (*RUNTIME, *PATTERNS)]
 
 
 def excludes(ws):
