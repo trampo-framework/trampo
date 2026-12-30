@@ -10,7 +10,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 - `agent.py --ws . pause --all` stops every start of a worker, by unattended agents and by runs, in every workspace of your account on this machine, until
   `resume --all` (new). `run.py dispatch` then refuses with since when and the command that ends it, and `run.py state` says it at the top. Workers that run go
-  on, and so do the agents monitor and the release monitor. An agent's own pause stays its own.
+  on, and so do the agents monitor and the release monitor. A worker that a usage limit stopped is sent on only after the pause. An agent's own pause stays its own.
   **Upgrade:** nothing to change. It holds only where the agents' timers and the controllers' sessions run this version.
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
   open sessions have to reload (new, issue #481). For a workspace that pins an older version, `upgrade.py` ends with a line on the reload. When no skill,

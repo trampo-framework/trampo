@@ -34,8 +34,8 @@ import prepush
 import records
 import runtime
 import severity
-from run import (ITEM_ID, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, machine_pause, never_an_item, old_python,
-                 pause_ends, pause_file, ported, slot_rows, worker_config)
+from run import (ITEM_ID, WORKER_ENV, Refused, Run, collides, credential_env, credentials_unproven, machine_pause, never_an_item, now_stamp,
+                 old_python, pause_ends, pause_file, ported, slot_rows, worker_config)
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
 from untrusted import read_held, shown, walked
 
@@ -2543,6 +2543,8 @@ def pause_all(ws, verb):
     if not (ws / 'workspace.yaml').is_file():
         raise SystemExit(f'agent.py: {ws} is no workspace, so nothing was changed: type it from the top folder of one, or name it with --ws')
     if verb == 'resume':
+        if machine_pause():
+            common.write_record(f.with_name('pause-ended'), now_stamp())
         try:
             f.unlink(missing_ok=True)
         except OSError as e:

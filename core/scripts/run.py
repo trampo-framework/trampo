@@ -937,6 +937,12 @@ def machine_pause():
     return 'every workspace of this account on this machine ' + (f'is paused since {since}' if ok else f'counts as paused, since {f} cannot be read')
 
 
+def pause_over():
+    # when the last one ended: what it held back then counts as new
+    at = common.read_record(common.config_dir() / 'pause-ended') or ''
+    return at if STAMP.fullmatch(at) and at <= now_stamp() else ''
+
+
 def pause_ends(ws):
     return shlex.join(['python3', '-B', str(Path(__file__).resolve().with_name('agent.py')), '--ws', str(Path(ws).resolve()), 'resume', '--all'])
 
@@ -1374,6 +1380,9 @@ def worker_next(run, item, fate, why, row):
     halted = limited(run, item, fate, row)
     if halted and halted[2] < LIMIT_STOPS:
         stop, reset = (datetime.fromtimestamp(at, timezone.utc).strftime(common.TS) for at in halted[:2])
+        if held:
+            when = f'at {stop}. It resets at {reset}.' if time.time() < halted[1] else f'at {stop} and reset at {reset}.'
+            return f'a usage limit stopped its worker, session {row["session"]}, {when} It goes on once the pause ends, with its conversation and its worktree.'
         if time.time() < halted[1]:
             said = (f'a usage limit stopped its worker, session {row["session"]}, at {stop}. It resets at {reset}, and nothing is to be done '
                     'until then, unless a person lifted the limit: then send it on now.')
@@ -2631,7 +2640,7 @@ def record_files(run):
 
 
 def record_digest(run):
-    return hashlib.sha256(json.dumps([(f.name, f.read_text(encoding='utf-8', errors='replace')) for f in record_files(run)]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([(f.name, f.read_text(encoding='utf-8', errors='replace')) for f in record_files(run)] + [at for at in (pause_over(),) if at]).encode()).hexdigest()
 
 
 def unchanged(run):
@@ -3235,16 +3244,16 @@ def limit_over(halted):
 
 
 def limit_ends(run, since, read, ends):
-    now, due, coming = now_stamp(), [], False
+    now, due, coming, held, over = now_stamp(), [], False, machine_pause(), pause_over()
     fresh, listing = Run(run.ws, run.name), functools.cache(runtime.listing)
     for item in filter(functools.partial(at_work, fresh), fresh.ledger()):
-        halts = {s: at for s, at in ((s, limit_over(read(s))) for s in marked(run.ws, item)) if since < at and (ends or at <= now)}
+        halts = {s: max(at, over) for s, at in ((s, limit_over(read(s))) for s in marked(run.ws, item)) if at and since < max(at, over) and (ends or at <= now)}
         if not halts:
             continue
         unread = listing()[0] is None
         fate = worker_fate(fresh, item, listing)
         at = max(halts.values()) if unread else limited(fresh, item, fate[0], fate[2], read) and halts.get(fate[2]['session'])
-        if at and at > now:
+        if at and (held or at > now):
             coming = coming or any(read(s)[2] < LIMIT_STOPS for s in halts if halts[s] == at)
         elif at and (ends or not unread):
             due.append((item, at, 'a usage limit that stopped its worker has reset, and the session list cannot be read now: run.py state '

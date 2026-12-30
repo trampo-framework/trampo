@@ -1183,13 +1183,23 @@ class StallMessage(RunMessages):
         self.assertNotIn('could start', self.cmd('state'))
 
     def test_a_pause_of_everything_wakes_no_controller_to_dispatch_and_the_stall_is_told_once_it_ends(self):
-        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        self.addCleanup(unpaused)
         pause_all(self.ws)
         self.assertFalse(self.told(self.wait()))
         self.assertEqual(self.sent(), [])
         self.assertEqual(list(run.idle(run.Run(self.ws, 'export'))), [])
         pause_all(self.ws, 'resume')
         self.assertTrue(self.told(self.wait()))
+
+    def test_a_stall_told_before_a_pause_is_told_again_once_it_ends(self):
+        self.addCleanup(unpaused)
+        self.assertTrue(self.told(self.wait()))
+        pause_all(self.ws)
+        self.assertFalse(self.told(self.wait()))
+        start, self.clock.events = self.clock.now, [(self.clock.now + 600, lambda: pause_all(self.ws, 'resume'))]
+        self.assertTrue(self.told(self.wait()))
+        self.assertLess(self.clock.now - start, 600 + 90)
+        self.assertFalse(self.told(self.wait()))
 
     def test_a_stall_waits_for_the_controllers_own_limit(self):
         start = self.clock.now
@@ -2837,6 +2847,11 @@ class WorkerWorld(DispatchWorld):
         return [(e['subject'], e['worker'], e['model'], e['effort'], e.get('note')) for e in common.load_events(self.ws)[0] if e['ev'] == 'spawn']
 
 
+def unpaused():
+    for f in (run.pause_file(), common.config_dir() / 'pause-ended'):
+        f.unlink(missing_ok=True)
+
+
 def pause_all(ws, verb='pause'):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -2847,7 +2862,7 @@ def pause_all(ws, verb='pause'):
 class MachinePause(WorkerWorld):
     def setUp(self):
         super().setUp()
-        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        self.addCleanup(unpaused)
 
     def ends_it(self, said):
         command = next(c for c in re.findall(r'`([^`]+)`', said) if c.endswith('resume --all'))
@@ -3339,7 +3354,7 @@ class DeadWorker(WorkerWorld):
         self.assertEqual(common.read_binding(self.binding())['controller'], '/tmp/socks/41.sock')
 
     def test_during_a_pause_the_notice_stays_and_the_advice_to_replace_the_worker_goes(self):
-        self.addCleanup(run.pause_file().unlink, missing_ok=True)
+        self.addCleanup(unpaused)
         self.called(41)
         self.coding(1)
         self.listed((1, 'busy'))
@@ -4395,6 +4410,61 @@ class UsageLimit(WorkerWorld):
             for advice in ('claude stop', '"parked"', 'dispatch it', self.WAITS):
                 self.assertNotIn(advice, said)
             self.refused('W-1 is at Coding', self.GOES, without=['"parked"'])
+
+    def test_during_a_pause_state_says_when_the_limit_reset_and_sends_nobody_on_until_it_ends(self):
+        self.addCleanup(unpaused)
+        for reset, words in ((self.t - 900, 'and reset at'), (self.t + 900, 'It resets at')):
+            self.stopped_at(reset)
+            plain = self.said()
+            self.assertTrue(self.GOES in plain or self.WAITS in plain)
+            pause_all(self.ws)
+            for args in (('state',), ('state', 'W-1')):
+                said = self.cmd(*args)
+                for there in ('a usage limit stopped its worker', words, datetime.fromtimestamp(reset, timezone.utc).strftime(common.TS), 'It goes on once the pause ends'):
+                    self.assertIn(there, said)
+                for advice in (self.GOES, self.WAITS, 'send it on', 'claude attach', 'claude stop'):
+                    self.assertNotIn(advice, said)
+            pause_all(self.ws, 'resume')
+            self.assertEqual(self.said(), plain)
+
+    def test_a_running_wait_passes_over_a_reset_during_a_pause_and_ends_for_it_once_that_ends(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        clock = Clock(self.t)
+        clock.events = [(self.t + 7200, lambda: pause_all(self.ws, 'resume'))]
+        said = self.wait(clock=clock)
+        self.assertIn(self.GOES, said)
+        self.assertTrue(7200 <= clock.now - self.t < 7200 + 90, clock.now - self.t)
+        since = re.search(r'--since (\S+)', said)[1]
+        self.assertIn('no worker turn ended', self.wait(since, clock=Clock(clock.now)))
+
+    def test_a_reset_passed_over_in_a_pause_is_not_lost_when_a_wait_ended_for_another_worker_meanwhile(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        pause_all(self.ws)
+        mark = common.state_dir(self.ws) / 'worker-stop.W-3'
+        clock = Clock(self.t)
+        clock.events = [(self.t + 1800, lambda: mark.write_text(json.dumps({'at': run.stamp_of(self.t + 1800), 'session': 's'})))]
+        said = self.wait(clock=clock)
+        self.assertIn("W-3: its worker's turn ended", said)
+        self.assertNotIn('usage limit', said)
+        clock = Clock(clock.now)
+        clock.events = [(self.t + 3600, lambda: pause_all(self.ws, 'resume'))]
+        said = self.wait(re.search(r'--since (\S+)', said)[1], clock=clock)
+        self.assertIn(self.GOES, said)
+        self.assertNotIn('W-3', said)
+
+    def test_the_controllers_own_limit_ends_its_wait_during_a_pause(self):
+        self.addCleanup(unpaused)
+        self.stopped_at(self.t + 900)
+        self.talk(5, self.notice(self.t - 60, self.t + 900))
+        pause_all(self.ws)
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': sid(5)}):
+            said = self.wait()
+        self.assertIn('the usage limit that stopped this session has reset', said)
+        self.assertNotIn(self.GOES, said)
+        self.assertLess(self.clock.now - self.t, 900 + 180)
 
     def test_three_stops_with_no_tool_call_between_them_park_the_item_and_tell_the_owner(self):
         for n, word, more in ((1, 'done', {}), (2, 'blocked', {}), (3, 'done', {'pid': 9})):
