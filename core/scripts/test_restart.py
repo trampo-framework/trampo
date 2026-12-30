@@ -25,7 +25,7 @@ import hooks  # noqa: E402
 import run  # noqa: E402
 import runtime  # noqa: E402
 import review_agent  # noqa: E402
-from test_agent import ReviewAgentWorld  # noqa: E402
+from test_agent import FindingsAgentWorld, ReviewAgentWorld  # noqa: E402
 from test_sessions import StandIn, full, person, worker  # noqa: E402
 
 LOOP = HERE.parent.parent / 'modules/mode-agents/loop/agent-loop.sh'
@@ -487,13 +487,43 @@ class Limit(Transcripts, Restart):
                 self.halt(2, *ends[:history], *[self.said(self.t - 850, 'tool_use')] * work, ends[1])
                 self.go()
                 self.halt(3, *(ends[:2] if history else []), self.limit(self.t - 9, self.t + 900))
+                self.capped(3)
                 self.go()
-                self.assertEqual((self.pool(), self.waits(), self.notices('')), (self.items[:1], {}, []))
+                self.assertEqual((len(self.launches()), self.pool(), self.waits(), self.notices('')), (3, self.items[:1], {}, []))
+                self.capped(1)
                 self.halt(3, *(ends[:2] if history else []), ends[2])
                 self.go()
                 self.assertEqual(len(self.launches()), 4 if work else 3)
                 self.assertEqual(len(self.notices('a usage limit stopped its worker 3 times in a row')), 0 if work else 1)
                 self.assertEqual(list(self.waits()), [] if work else self.items[:1])
+
+    def test_the_notice_of_a_parked_worker_names_the_stop_command_before_the_let_go_while_its_session_is_listed(self):
+        for listed in (True, False):
+            with self.subTest(listed=listed):
+                self.again()
+                self.stopped(*(self.limit(self.t - 900 + n, self.t - 800 + n) for n in range(3)))
+                self.capped(1)
+                if not listed:
+                    self.raw(worker(9, 'done'))
+                self.go()
+                said = [n['research'].split('`')[1::2] for n in agent.load(self.bot, 'card-agent', 'notices').values() if 'parked' in n['text']]
+                stop = [f'claude stop {full(1)[:8]}'] if listed else []
+                self.assertEqual(said, [[*stop, agent.let_go_line(self.bot, 'card-agent', self.items[0])]])
+
+    def test_a_known_limit_holds_while_the_session_list_cannot_be_read(self):
+        for how, holds in (('pending', True), ('over', False), ('goes on', False), ('unread', False)):
+            with self.subTest(how):
+                self.again()
+                self.over() if how == 'over' else self.pending()
+                if how == 'goes on':
+                    self.talk(1, self.limit(self.t - 60, self.t + 900), {'type': 'user'})
+                elif how == 'unread':
+                    (Path(self.tmp.name) / f'{full(1)}.jsonl').unlink()
+                (self.fake / 'unreadable').touch()
+                notes = self.go()
+                self.assertEqual(self.launches()[1:], [] if holds else [f'{i} resume=' for i in self.items[1:]])
+                self.assertEqual(len([n for n in notes if agent.stamp(self.t + 900) in n]), holds)
+                self.assertEqual([self.states()[i] for i in self.items[1:]], ['open' if holds else 'in progress'] * 2)
 
     def test_a_worker_that_did_not_go_on_when_sent_on_counts_as_dead_and_is_not_sent_on_for_ever(self):
         self.over()
@@ -688,6 +718,40 @@ class Stopped(Restart):
         for _ in range(2):
             self.timer()
         self.assertEqual(self.notices('had stopped'), [])
+
+
+class Findings(Transcripts, FindingsAgentWorld):
+    def test_a_limit_that_passes_by_itself_asks_nobody_about_a_finding_and_leaves_its_state(self):
+        now, day = int(time.time()), 86400
+        patch = mock.patch.object(runtime, 'sessions', lambda *a: (runtime.rows_of(json.dumps([worker(1, 'blocked')])), ''))
+        patch.start()
+        self.addCleanup(patch.stop)
+        first = self.found('app', 'high')
+        self.ftick(now)
+        launch = self.bot / 'agents/launch.sh'
+        starts = launch.read_text()
+        launch.write_text('#!/bin/sh\nexit 1\n')
+        asked = self.found('app', 'high', 'open', 'asked')
+        self.ftick(now)
+        launch.write_text(starts)
+        state, told = self.kept('dispositions')[asked], len(self.notes())
+        self.assertEqual(state['kind'], 'ask')
+        agent.mark(self.bot, 'findings', 'opened', json.dumps({first: full(1)}))
+        self.talk(1, self.limit(now - 60, now + 5 * day))
+        new = [self.found('app', rank, 'open', rank) for rank in ('critical', 'high')]
+        for at in (now, now + day + 60, now + 4 * day):
+            notes = self.ftick(at)[1]
+            self.assertEqual((len(self.notes()), self.sent()), (told, [first]))
+            self.assertEqual(len([n for n in notes if agent.stamp(now + 5 * day) in n]), 1, notes)
+            kept = self.kept('dispositions')
+            self.assertEqual([kept[f]['kind'] for f in new], ['hold', 'hold'])
+            self.assertEqual(kept[asked] == state, at == now)
+        with mock.patch.object(agent, 'credentials_unproven', lambda ws: ['the sandbox does not hold']):
+            self.ftick(now + 4 * day + 60)
+        for f in new:
+            self.assertIn(f, self.ask_text())
+        self.ftick(now + 5 * day + 60)
+        self.assertEqual(sorted(self.sent()), sorted([first, asked, *new]))
 
 
 class Review(Transcripts, ReviewAgentWorld):

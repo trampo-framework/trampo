@@ -850,9 +850,12 @@ def proven_or_told(ws, name, now, read=False):
 
 
 def limited_until(ws, name, now):
-    plan = load(ws, name, 'pool') and recovery_plan(ws, name, now) or {}
+    pool = load(ws, name, 'pool')
+    plan = recovery_plan(ws, name, now) if pool else {}
+    if plan is None:  # a known limit holds without the list too
+        plan = {u: ('limited', halted) for u in pool for halted in [common.limit_stop(recorded(ws, name, u))] if halted and now < halted[1]}
     resets = [detail[1] for u, (outcome, detail) in plan.items() if outcome == 'limited' and not heard(ws, name, [u], now)]
-    return f'a usage limit stopped a worker of this agent and resets at {stamp(max(resets))}' if resets else ''
+    return Held(f'a usage limit stopped a worker of this agent and resets at {stamp(max(resets))}') if resets else ''
 
 
 def told_until(ws, name, key, text, now, research=''):
@@ -1738,10 +1741,12 @@ def noted(ws, name, unit, **more):
     mark(ws, name, 'sessions', json.dumps({**held, unit: {**(held.get(unit) or {}), **more}}))
 
 
-def park(ws, name, unit, why, pool, now, session):
+def park(ws, name, unit, why, pool, now, session, limit=False):
+    row = runtime.find(listed(ws)[0], session) if limit else None
+    stop = f"`claude stop {runtime.short(session, row)}`, then " if row else ''
     key, text = f'failed:{unit}:{pool.get(unit)}', f'{unit}: {why}, so it is parked and no worker starts on it. Once a person knows why, ' \
                                                    f'"questions {name}" shows the command that lets it start again.'
-    tell(ws, name, [key], text, now, every=float('inf'), research=f'`{let_go_line(ws, name, unit)}` (session: {session})')
+    tell(ws, name, [key], text, now, every=float('inf'), research=f'{stop}`{let_go_line(ws, name, unit)}` (session: {session})')
     if key in load(ws, name, 'told'):
         mark(ws, name, 'waits', json.dumps({**load(ws, name, 'waits'), unit: f'failed:{unit}'}))
         pool.pop(unit, None)
@@ -1772,7 +1777,8 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
             record(ws, name, unit, old)
             why = not_resumed(ws, name, unit, old, now)
             if why is None and was.get('unstarted'):
-                why = park(ws, name, unit, f'{"a usage limit stopped its worker" if halted else "its worker died"} and its resume failed twice', pool, now, old)
+                why = park(ws, name, unit, f'{"a usage limit stopped its worker" if halted else "its worker died"} and its resume failed twice', pool, now, old,
+                           limit=bool(halted))
             elif why is None:
                 noted(ws, name, unit, unstarted=True)
                 why = Held(f'{unit}: its resume failed and its old session has ended since. The next tick tries again. If this comes '
@@ -1854,7 +1860,7 @@ def recover(ws, name, now=None, mine=None):
                               start='' if outcome == 'held' else f':{pool[unit]}'))
         elif outcome == 'reset' and detail[2] >= LIMIT_STOPS:
             notes.append(park(ws, name, unit, f'a usage limit stopped its worker {detail[2]} times in a row with no work in between', pool, now,
-                              recorded(ws, name, unit)))
+                              recorded(ws, name, unit), limit=True))
         elif outcome == 'reset':
             notes.append(resumed(ws, name, cfg, unit, recorded(ws, name, unit), pool, now, detail))
         elif died_before(load(ws, name, 'sessions').get(unit) or {}):

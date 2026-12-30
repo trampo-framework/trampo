@@ -16,8 +16,8 @@ import outward
 import records
 import severity
 import slot
-from agent import (DAY, KNOWN, NOT_A_PASS, answered, begin, day_file, day_ledger, diary, findings_answer, findings_probe, finish, item_rows,
-                   items_agent, known_issue, load, mark, measured, not_an_approver, OUTSIDE_BRIEF, outside, places, pool_sizes, proven_or_told, prune, question, replies, room, shaped, share, stamp, start, tell,
+from agent import (DAY, KNOWN, NOT_A_PASS, Held, answered, begin, day_file, day_ledger, diary, findings_answer, findings_probe, finish, item_rows,
+                   items_agent, known_issue, limited_until, load, mark, measured, not_an_approver, OUTSIDE_BRIEF, outside, places, pool_sizes, proven_or_told, prune, question, replies, room, shaped, share, stamp, start, tell,
                    told_until, unranked, when, settle)
 from run import collides
 from untrusted import read_held, shown, walked
@@ -130,7 +130,7 @@ def stale(ws, name, cfg, setup, sources, now):
     return cut, wrote
 
 
-def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=None):
+def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=None, limit=''):
     told, given, asked = load(ws, name, 'told'), {}, asked or {}
     for i, expires in settles.items():
         given[i] = disposition('rule', now, datetime.fromisoformat(expires).replace(tzinfo=timezone.utc).timestamp(), now)
@@ -150,8 +150,11 @@ def disposed(ws, name, ids, settles, pool, left, queued, seen, done, now, asked=
     for row, reason in queued:
         at = seen[row['id']]
         given[row['id']] = disposition('hold', at, at + HOLD_DAYS * DAY, now, reason)
-    given = {i: d for i, d in given.items() if d}
     before = load(ws, name, 'dispositions')
+    for i in ids - done.keys() if limit else ():
+        if not counted(given.get(i), now):
+            given[i] = before[i] if counted(before.get(i), now) else disposition('hold', now, now + HOLD_DAYS * DAY, now, 'waits for a usage limit to reset')
+    given = {i: d for i, d in given.items() if d}
     mark(ws, name, 'dispositions', json.dumps(given))
     new = [f"{i} {d['kind']} " + ('while listed' if d['lapses'] == stamp(LISTED) else f"until {d['lapses']}")
            for i, d in given.items() if before.get(i) != d and counted(d, now)]
@@ -859,8 +862,11 @@ def tick(ws, name, now=None):
     if behind:
         notes.append(f"{plural(len(behind), 'finding')} from later sources {'waits' if len(behind) == 1 else 'wait'} {LATER}")
     free, left, touched = room(ws, cfg, pool), [], []
-    unproven = proven_or_told(ws, name, now, read=True) if waiting else ''
-    for row, cls in waiting[:setup['cap']]:
+    unproven = proven_or_told(ws, name, now, read=True) if waiting else limited_until(ws, name, now)
+    limit = unproven if isinstance(unproven, Held) else ''
+    if limit:
+        notes.append(f'{limit}: no finding is taken up until then')
+    for row, cls in () if limit else waiting[:setup['cap']]:
         why = unproven or ('no place in the worker pool is free' if free <= 0 else '') or collides(ws, row['id'], agent=name)
         if not why:
             brief(ws, name, setup, row, cls)
@@ -888,8 +894,8 @@ def tick(ws, name, now=None):
     mark(ws, name, 'proofs', json.dumps({**asleep['proofs'], **done}))
     files, said = outside(ws, name, cfg, sorted(set(done) - before), now)
     logged, notes = logged + files, notes + said
-    queued = [(row, 'waits for a place under the cap') for row, _ in waiting[setup['cap']:]] + [(row, f'waits {LATER}') for row, _ in held]
-    given, said = disposed(ws, name, covered, settles, pool, left, queued, seen, done, now, load(ws, name, QUESTIONS))
+    queued = [(row, 'waits for a place under the cap') for row, _ in waiting[setup['cap']:] if not limit] + [(row, f'waits {LATER}') for row, _ in held]
+    given, said = disposed(ws, name, covered, settles, pool, left, queued, seen, done, now, load(ws, name, QUESTIONS), limit)
     lacking = [i for i in needed if not counted(given.get(i), now)]
     notes += said + unseen(ws, name, lacking, now)
     held_rows, ledger_files, moved = blocked(ws, name, cfg['kind'], now)
