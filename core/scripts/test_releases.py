@@ -175,6 +175,10 @@ class Reader(unittest.TestCase):
         for wrong in ({'version': 'v0.23.0'}, {'version': None}, {'security': None}, {'person': 0}, {'reload': 'false'}):
             self.assertEqual(upgrade.answers(json.dumps([{**GOOD, **wrong}])), {}, wrong)
 
+    def test_a_text_nested_too_deep_is_left_out(self):
+        with mock.patch.object(upgrade.json, 'loads', side_effect=RecursionError):
+            self.assertEqual(upgrade.answers('[]'), {})
+
     def test_a_version_that_is_there_twice_is_left_out(self):
         self.assertEqual(upgrade.answers(json.dumps([GOOD, {**GOOD, 'reload': False}])), {})
         self.assertEqual(upgrade.answers(json.dumps([{'version': '0.23.0'}, GOOD])), {})
@@ -206,6 +210,7 @@ class Between(unittest.TestCase):
         others = {'1.0.0': True, '1.1.0': False, '1.2.0': False, '1.3.0': True}
         self.assertIs(self.said('1.0.0', '1.2.0', others), False)
         self.assertIs(self.said('1.2.0', '1.0.0', others), False)
+        self.assertIs(self.said('1.2.0', '1.0.0', {**others, '1.1.0': True}), True)
 
     def test_an_unknown_end_the_same_version_and_a_lost_file_cannot_tell(self):
         every = dict.fromkeys(('1.0.0', '1.1.0', '1.2.0', '1.3.0'), False)
