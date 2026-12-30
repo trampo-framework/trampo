@@ -15,7 +15,7 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
   or cloud product names, no hostnames, no paths from a machine. A mode reaches the outside only through a slot.
   `scripts/deny-scan.sh` runs in CI; its term list stays out of git.
 - **Test first.** A failing test, then the code, then tidy. Run every suite from `core/scripts`:
-  `GIT_CONFIG_GLOBAL=/dev/null python3 -B -m unittest discover -p 'test_*.py'`.
+  `python3 -B -m unittest discover -p 'test_*.py'`.
 - **Tests isolate git and never write to the real home.** Every test module imports `testenv` first.
 - **A hook is registered or it is prose.** Every hook is wired in `core/hooks/hooks.json`, for every shell-capable
   tool the wiring lists, and `core/scripts/test_wiring.py` has a test that fails when it is not.

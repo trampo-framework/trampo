@@ -238,6 +238,23 @@ class Conflict(Case):
         self.assertTrue(self.level())
         self.assertEqual((self.ws / 'notes.md').read_text(), 'one\ntheirs\nmine\n')
 
+    def test_a_commit_replayed_clean_or_settled_later_keeps_the_time_it_was_written(self):
+        testenv.sh(self.ws, 'git', 'reset', '-q', '--hard', 'HEAD~2')
+        written = {'mine': '1767603600', 'mine too': '1767603700'}
+        for (message, at), files in zip(written.items(), ({'notes.md': 'one\nmine\n'}, {'fine.md': 'fine\n'})):
+            with unittest.mock.patch.dict(os.environ, {'GIT_AUTHOR_DATE': f'{at} +0000'}):
+                self.commit(self.ws, message, **files)
+        with unittest.mock.patch.dict(os.environ):
+            del os.environ['GIT_AUTHOR_DATE']
+            _, text = self.sync()
+            w = Path(next(l for l in text.splitlines() if 'worktree: ' in l).split('worktree: ')[1])
+            (w / 'notes.md').write_text('one\ntheirs\nmine\n')
+            testenv.sh(w, 'git', 'add', 'notes.md')
+            code, text = self.sync('--continue')
+        self.assertEqual(code, 0, text)
+        log = testenv.sh(self.ws, 'git', 'log', '-2', '--format=%s|%at').split('\n')
+        self.assertEqual(dict(line.split('|') for line in log if line), written)
+
     def test_continue_on_a_replay_a_person_locked_refuses_before_pushing_and_then_continues(self):
         _, text = self.sync()
         w = Path(next(l for l in text.splitlines() if 'worktree: ' in l).split('worktree: ')[1])

@@ -1,7 +1,7 @@
 # What Trampo collects, masks and sends
 
 Trampo sends nothing on its own. It makes no network call unless a team turns telemetry on, and then only to the
-team's own collector. The project runs no collector and no server that receives anything. The one way data reaches
+team's own collector, or has it ask for [the newest version](#what-else-leaves-the-machine), which names nothing of the team. The project runs no collector and no server that receives anything. The one way data reaches
 the project is a report a person reads and then posts themselves: the issue reporter's file, the measures export of
 `telemetry.py . share`, or an export from `reports/telemetry-sent/` a team chooses to share in a pull request.
 
@@ -56,7 +56,7 @@ telemetry:
   endpoint: https://collector.example.test:4318
 ```
 
-With no `telemetry.endpoint`, nothing is sent and no network call is made: not at a session close, a tick or a doctor
+With no `telemetry.endpoint`, telemetry sends nothing and makes no network call: not at a session close, a tick or a doctor
 run. No upgrade, seed, default or migration turns it on; setup asks once, with no as the default, and writes
 `telemetry: off` unless the person says yes and names the collector. The data goes only to that collector, which the
 team runs and keeps for as long as it chooses. The project runs no collector and never receives it.
@@ -95,13 +95,13 @@ to `reports/telemetry-sent/<week>.json`. The doctor's first line, and `telemetry
 
 **Turning it off,** any of these, from the next call on, including an export already waiting:
 
-- `telemetry off` (`python3 -B core/scripts/telemetry.py . off`, or ask the assistant), on this machine; it prints
+- `telemetry off` (`python3 -B core/scripts/telemetry.py . off`, or ask the assistant), for this copy of the workspace; it prints
   "Telemetry is off. Nothing more will be sent."
 - removing `telemetry.endpoint` from `workspace.yaml`, for every copy of the workspace
 - `TRAMPO_TELEMETRY=0` in the environment
 - `DO_NOT_TRACK=1` in the environment
 
-Each deletes what waits to be sent and the team id.
+Each deletes what waits to be sent and the team id. The last two and `telemetry off` also stop the question for [the newest version](#what-else-leaves-the-machine).
 
 ## The measures export, shared by a person
 
@@ -135,6 +135,20 @@ verdict word outside its list is counted as `other` or not at all. A test fills 
 none is in the file or in the text.
 
 ## What else leaves the machine
+
+**The question for the newest version.** `upgrade.py --to`, when somebody runs it, and the notice of a newer version, where a team set
+`version_notice: on`, ask Trampo's public repository through git over https. The notice asks at most once a day for each machine, for the list of
+release tags, and fetches each newest release once, and again when its tag moved. Neither the team, the workspace nor the running version is in the question.
+
+For it git leaves out its own settings files, every variable that starts with `GIT_` or `XDG_`, and the person's home folder, so no stored password, credential
+helper or `.netrc` is used, and it never asks for a password. The language is set to `C`, so none is named. The other variables stay. A proxy in the environment, such as `HTTPS_PROXY`,
+is used, with the password it holds, which goes to the proxy. The host sees the machine's address, or the proxy's, git's version (a newer git adds the name of the
+operating system), and that a copy of Trampo may have asked.
+
+The notice is off unless the team's agreed `workspace.yaml` says `on`, and workers and unattended agents never ask. What turns telemetry off on this
+machine stops the notice's question too: `telemetry.py . off`, for that copy of the workspace, `TRAMPO_TELEMETRY=0` and `DO_NOT_TRACK=1`. A line from an answer that is
+known already can still come. `version_notice: off` in a person's own `workspace.yaml` stops both for that copy, whatever the team agreed; an `on` there switches nothing on
+until the team's copy has it. None of these stops `upgrade.py --to`, which a person runs.
 
 Nothing else from Trampo. A team's own slot programs, the runtime and the tools a team installs make their own calls under
 their own rules, and those are the team's to review.

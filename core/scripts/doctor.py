@@ -534,6 +534,8 @@ def check(ws, rebuild=False):
     for f in sorted((ws / 'agents').glob('*.yaml')):
         spec = common.parse_yaml(f.read_text(encoding='utf-8'))
         who = {f.stem, str(spec.get('assignee', ''))}
+        if spec.get('kind') == 'card' and common.worker_hours(spec)[1]:
+            fails.append(f'agents/{f.name}: {common.worker_hours(spec)[1]}')
         if spec.get('kind') == 'release':
             fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(spec)[1], alert_hours_problem(spec)) if why]
             if not listed(spec, 'systems'):
@@ -646,7 +648,11 @@ def main(argv):
         print(__doc__)
         return 2
     import telemetry
+    import version_notice
     print(telemetry.status(argv[0]))
+    notice = version_notice.health(argv[0])
+    if notice:
+        print(notice)
     fails, warns = check(argv[0], rebuild='--rebuild' in argv[1:])
     for w in warns:
         print(f'WARN  {w}')

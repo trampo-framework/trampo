@@ -6,6 +6,46 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- `agent.py pause <name>` and `resume <name>` refuse a name no definition has, and list the names there are. Until now a mistyped name ended without a word and
+  paused nothing. **Upgrade:** nothing.
+- A worker's shell command is no longer refused whole because it changes folder and then writes its own record by a path from the workspace's top, such as
+  `cd <workspace>; cat > sessions/<item>/report.md`. The runtime also tried that path from the record folder and matched the rule against a second `sessions`
+  folder there. The rule is gone: the sandbox and the gate refuse that folder already, and only that file. **Upgrade:** a line that was dispatched before
+  the upgrade and not started yet is refused: dispatch the item again. A worker that already runs keeps the old rule.
+- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
+  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
+  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
+
+### Added
+
+- The card agent can stop a worker that runs too long (new). With `worker_hours: 8` in its definition, a worker that has run longer than that since its last start or resume is stopped, its item is
+  parked, and a person is told once how long it ran and how to let it start again. Time in a usage limit doesn't count, a night asleep or a pause counts for two intervals of the agent at most, and a worker that handed over or finished is left alone. When it
+  can't be stopped safely, nothing is parked and a person is told to end it by hand. A paused agent stops nobody. The agents monitor leaves a worker that reached the limit to the agent.
+  **Upgrade:** a definition without the line has no limit, as before. To have one, add `worker_hours: 8` to `agents/<name>.yaml` of your card agent; an approver says yes to that file.
+  For a worker that already runs, the count starts then. `agent.py new` writes the line for a new card agent.
+- `agent.py let-go` always counts the commits a worker's checkout hasn't shared, and refuses while there are any or git can't tell. Until now it did so only once
+  the agent had told a person of them, so a second worker could start with nobody knowing. **Upgrade:** nothing.
+- `agent.py --ws . pause --all` stops every start of a worker, by unattended agents and by runs, in every workspace of your account on this machine, until
+  `resume --all` (new). `run.py dispatch` then refuses with since when and the command that ends it, and `run.py state` says it at the top. Workers that run go
+  on, and so do the agents monitor and the release monitor. A worker that a usage limit stopped is sent on only after the pause. An agent's own pause stays its own.
+  **Upgrade:** nothing to change. It holds only where the agents' timers and the controllers' sessions run this version.
+- One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
+  check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a
+  reload. The start reads the answer of an earlier question and never waits for a new one. The question goes to Trampo's public repository, once a day
+  at most for each machine, and names nothing of the team. Workers and unattended agents never ask, and `DO_NOT_TRACK=1` stops the question for every session started with it. `telemetry.py . off` or your own `version_notice: off` stops it for one copy of the workspace: another workspace on the machine can still ask. Setup asks whether to switch it on. **Upgrade:** nothing. It stays off in a workspace that exists already.
+  To switch it on, an approver approves the line `version_notice: on` in `workspace.yaml`; `version_notice: off` ends the health check's note about it.
+
+### Changed
+
+- The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
+  is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
+  **Upgrade:** nothing; a brief already written keeps its text.
+
+## [0.25.0] - 2026-12-30
+
 ### Added
 
 - `core/releases.json` says for each version whether it fixes a security problem, whether somebody has more to do than change the version line, and whether
@@ -19,9 +59,6 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 
-- The brief of a run's worker says to write texts with the file tool and to keep the words `git push` out of commands (new). The rule that keeps workers from pushing
-  is held to a command's words too, so one that only searches for `git push` or prints it is refused whole, and the refusal names no rule. The brief says so.
-  **Upgrade:** nothing; a brief already written keeps its text.
 - The recommended install is a folder for each version and a link to the one in use, given with `--plugin-dir`. Changed programs then reach open sessions at
   the next hook call, and only a changed skill, agent or list of hooks needs a reload. It costs a flag at each start, or a variable in your own settings. The normal install stays
   supported. `docs/wiki/Adopting-it.md` holds both, the way over and the way back. **Upgrade:** nothing.
@@ -29,6 +66,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   controller. Until now its text said that it does no work itself (issue #398). **Upgrade:** if your workspace has `modes/coordinator.md`, take over its first paragraph,
   the two points below it and the first point under "Unblock and delegate" from `modules/mode-coordinator/seeds/modes/coordinator.md`. A coordinator's record that holds
   the old rule as the first line of its `## Goal` gets the new one there.
+
+### Security
+
+- A yes for a control file lasts 24 hours (stricter than before). Until now one that no commit had cited stayed open without an end, and could open a later change to the
+  same file that nobody had asked about. The gate now asks again, and the push check refuses a commit written more than 24 hours after the yes it cites.
+  **Upgrade:** push commits that change a control file before you update, or have an approver type "Yes, I approve commit <commit>" for one that is refused, run `prepush.py adopt <workspace> <commit>` in that session and commit the record it names. An older yes that was not used yet is typed again.
+- The gate that asks before a command sets a git variable for one of Trampo's scripts sees more spellings of such a command. A script run without `python3` right behind an option can now be asked about
+  when a quoted note names such a variable. **Upgrade:** nothing.
 
 ### Fixed
 

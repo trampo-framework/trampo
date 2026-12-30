@@ -29,7 +29,7 @@ claude plugin install trampo@trampo
 ```
 
 Make an empty folder for the workspace, start Claude Code in it (a new session, so the plugin loads), and run
-`/trampo:setup`. It asks first: lite or full. Answer lite, then four
+`/trampo:setup`. It asks first: lite or full. Answer lite, then five
 questions, one at a time:
 
 1. The team or workspace name.
@@ -37,6 +37,7 @@ questions, one at a time:
 3. The approver: you. Setup reads your git user name, and asks for your name only if git has none.
 4. Telemetry: whether to send weekly counts to a collector your team runs. It shows a sample of what would be sent
    first. The default is no, and no leaves `telemetry: off` ([TELEMETRY.md](../../TELEMETRY.md)).
+5. Notice of a newer version: whether a session start says, at most once a day, that a newer version of Trampo is out. The default is no.
 
 Setup sets the rest: storage `git`, the card mode, a change outside the workspace waits for your yes, your
 repository folders go into your own `areas` file so edits there go ahead, no gated commands, slots stay stubs, lasting

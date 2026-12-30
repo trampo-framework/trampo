@@ -216,13 +216,15 @@ The agents:
 Setting up the card agent:
 
 1. In its own clone, set the git user name to the agent's name.
-2. Write `agents/<name>.yaml` (kind, assignee, cap, interval, launch) and a `launch` program that starts one worker
+2. Write `agents/<name>.yaml` (kind, assignee, cap, interval, worker_hours, launch) and a `launch` program that starts one worker
    for an item. These are control files: an approver says yes to them. `docs/agents.md` has an example launch
    program and worker prompt.
 3. Assign an item to the agent (`tracker assign <id> <agent>`). With the agents mode's gates in place this waits
    for an approver's yes, as creating an item does. Run `python3 core/scripts/agent.py --ws . tick <name>`.
 4. Install the timer. It runs `modules/mode-agents/loop/agent-loop.sh <workspace> <verb> <name>`. Pause with
-   `agent.py pause <name>`, resume with `resume`.
+   `agent.py pause <name>`, resume with `resume`. `pause --all` stops every start, by agents and runs
+   alike, in every workspace of your account on this machine, until `resume --all`. Workers that run go on. `docs/agents.md`,
+   "Pausing everything", has the details.
 5. Sync the agent's clone on a timer of its own: `python3 core/scripts/sync.py <workspace>`. A tick runs
    `sync.py` itself only when the agent's state changed, and once an hour for its beat. An idle tick in between
    does not, so without the timer a new or changed definition can wait up to an hour.
