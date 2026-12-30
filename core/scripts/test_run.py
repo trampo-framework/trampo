@@ -2337,7 +2337,8 @@ class StartFolder(DispatchWorld):
         self.assertEqual([w.resolve() for w in common.workspaces_above(self.own)], [self.top])
         self.assertEqual(hooks.also_asked(self.top, str(self.own)), [])
         self.assertEqual({w.resolve() for w in hooks.also_asked(None, str(self.tree))}, {self.top, self.tree.resolve()})
-        hooks.start({'cwd': str(self.own), 'session_id': 'w1'})
+        with mock.patch.object(hooks, 'detach'):
+            hooks.start({'cwd': str(self.own), 'session_id': 'w1'})
         named = prepush.RUNS_FOR.search((self.ws / '.git/hooks/pre-push').read_text())
         self.assertEqual((named[1], named[2]), (repr(str(self.top)), None))
 
