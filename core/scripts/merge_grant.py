@@ -21,6 +21,8 @@ PREFORMATTED = re.compile(r'(?is)<pre\b.*?(?:</pre\s*>|\Z)')
 # any other name with a dot in front may hold a tool's instructions or a build's definition
 PLAIN_DOTFILES = {'.gitignore', '.gitkeep', '.editorconfig'}
 LOCK_SECONDS, FETCH_SECONDS, NAMED = 10, 60, 5
+# neither exists on any code host; 0 would read as "none given" to many programs
+NO_REVIEW, NO_COMMIT, ASK_SECONDS = '2147483647', '0' * 40, 20
 
 
 class Unknown(Exception):
@@ -265,6 +267,73 @@ def stands(ws, review):
     return row, lacks
 
 
+def answer(ws, *call):
+    try:
+        return subprocess.run([str(ws / 'slots/code-host'), *call], cwd=ws, capture_output=True, timeout=ASK_SECONDS, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def merge_step(ws, repo):
+    # what the code-host slot lacks for a merge, and what could not be told
+    import slot
+    if common.path_problem(ws, 'slots/code-host'):
+        return [], [common.path_problem(ws, 'slots/code-host')]
+    if not (ws / 'slots/code-host').is_file():
+        return ['there is no program at slots/code-host'], []
+    review = f'{repo}#{NO_REVIEW}' if len(common.listed(approval.approved_config(ws), 'repositories')) > 1 else NO_REVIEW
+    try:
+        said = answer(ws, 'status', review)
+        if said and said.returncode == slot.NOT_FILLED:
+            return ['slots/code-host has no `status` step (it answers 3, not filled in)'], []
+        # an adapter that finds this request takes any id for one it knows, and could merge that one
+        if not said or said.returncode == 0 and said.stdout.strip():
+            return [], [f'its `status` {"answers for a request that does not exist" if said else f"did not answer in {ASK_SECONDS} seconds"}, so `merge` was not asked']
+        if slot.unapproved(ws, 'code-host', ['merge', review], (approval.MERGE_GATE,)):
+            return [], ['the team gates the call itself, so `merge` was not asked']
+        said = answer(ws, 'merge', review, NO_COMMIT)
+    except OSError as e:
+        return [f'slots/code-host cannot be started ({e.strerror or e})'], []
+    if not said:
+        return [], [f'its `merge` did not answer in {ASK_SECONDS} seconds']
+    if said.returncode == slot.NOT_FILLED:
+        return ['slots/code-host has no `merge` step (it answers 3, not filled in)'], []
+    return ['the `merge` step of slots/code-host says it merged a request that does not exist, so its word shows no merge'] if said.returncode == 0 else [], []
+
+
+def status_lacks(run):
+    import run as runs
+    import slot
+    rows = runs.slot_rows(run.ws, 'code-host', 'list') or []
+    there = [r['review'] for r in rows if r.get('state') == 'open' and isinstance(r.get('review'), str) and slot.FINDING_ID.fullmatch(r['review'])]
+    own = {row.get('review') for row in run.ledger().values()}
+    review = next((r for r in there if r in own), next(iter(there), None))
+    rows = runs.slot_rows(run.ws, 'code-host', 'status', review) if review else None
+    if not rows or len(rows) != 1 or rows[0].get('state') != 'open':
+        return []
+    row = rows[0]
+    usable = {'head': isinstance(row.get('head'), str) and COMMIT.fullmatch(row['head']), 'base': isinstance(row.get('base'), str) and COMMIT.fullmatch(row['base']),
+              'checks': isinstance(row.get('checks'), dict), 'open_findings': type(row.get('open_findings')) is int}
+    lacks = ', '.join(f'`{name}`' for name, there in usable.items() if not there)
+    return [f'its `status` gives no usable {lacks} for {review}'] if lacks else []
+
+
+STEP_HELP = (f'A person puts that right in slots/code-host as core/protocols/slots.md says, or takes the entry out of {approval.GRANTS} and merges on the code host, '
+             'where `run.py state` then records it')
+
+
+def readiness(run):
+    # a run with no grant in force is asked nothing
+    in_force = [g for g in of_run(run) if not g['problems'] and not ended(g)]
+    if not in_force or unshared(run.ws):
+        return None, None
+    lacks, unsure = merge_step(run.ws, in_force[0]['scope'][0])
+    lacks = lacks or status_lacks(run)
+    under = f"under the grant \"{shown(in_force[0]['title'], 100)}\""
+    return (lacks and f"no merge {under} can go through: {'; '.join(lacks)}. {STEP_HELP}",
+            unsure and f"whether a merge {under} can go through could not be told: {'; '.join(unsure)}")
+
+
 def folded(path):
     # a disk or a tool can take two spellings of one name for the same file
     text = unicodedata.normalize('NFKC', path)
@@ -474,7 +543,8 @@ class Use:
     def start(self):
         # the last look, then the use on record, then the merge: a call that dies in between has used one
         try:
-            return self.moved() or self.spend()
+            lacks = merge_step(self.run.ws, repository(approval.approved_config(self.run.ws), self.review))[0]
+            return f"{'; '.join(lacks)}. {STEP_HELP}" if lacks else self.moved() or self.spend()
         except Unknown as e:
             return str(e)
         except (OSError, SystemExit) as e:

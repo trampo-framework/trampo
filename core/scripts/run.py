@@ -8,6 +8,8 @@
                                                 area to be claimed, or was stopped by a usage limit, with what to do
                                                 about it, the finished worktrees, how many items are left, and an item
                                                 that could start while no worker is at work, with since when
+                                                (for a run with a grant for merging it also says what the
+                                                code-host slot lacks for a merge, and dispatch refuses then)
                                                 (state, write and merge end with one line for the merges they recorded,
                                                 and send it with the ask slot's notify when the team has set it up)
   run.py --ws W --run R write FILE|-            apply a batch to the three files, as one commit of those files
@@ -952,6 +954,14 @@ def merge_held(run, item, phase):
     return [] if phase in (*PERSONS, 'Abandoned') else [f'  {item}: its merge waits for {w}' for w in run.merge_waits(item)]
 
 
+def merge_ready(run):
+    import agent
+    import merge_grant
+    if any(os.environ.get(v) for v in (WORKER_ENV, agent.AGENT_ENV, reader.ENV)):
+        return []
+    return list(filter(None, merge_grant.readiness(run)))
+
+
 def state(run, item=None):
     ledger, phases, lines, listing, seen = run.ledger(), run.phases(), [], functools.cache(runtime.listing), claims_once(run)
     if item:
@@ -971,7 +981,7 @@ def state(run, item=None):
         return lines + ([f'  {item}: {blind}'] if blind else [])
     opened = [b for b in run.blockers() if b['status'].startswith('open')]
     fates = {i: worker_fate(run, i, listing) for i in ledger if phases.get(i, 'Open') in ('Open', 'parked', *WORKED)}
-    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run, fates), f'open blockers: {len(opened)}']
+    lines += [f'items left: {len(items_left(run))} of {len(ledger)}', *could_start(run, fates), *merge_ready(run), f'open blockers: {len(opened)}']
     lines += [f"  {b['id']}: {b['missing']} (items {b['items']}; owner {b['owner']}; resumes when {b['resume']}; {b['status']})" for b in opened]
     for i, row in ledger.items():
         phase = phases.get(i, 'Open')
@@ -2276,6 +2286,10 @@ def dispatch(run, item, brief, worktree):
     waits = run.waiting_on(item)
     if waits:
         raise Refused(f"{item} cannot start: {'; '.join(waits)}")
+    import merge_grant
+    lacks = merge_grant.readiness(run)[0]
+    if lacks:
+        raise Refused(f'{item} is not dispatched: {lacks}')
     text = Path(brief).read_text(encoding='utf-8') if Path(brief).is_file() else ''
     missing = [s for s in BRIEF_SECTIONS if not re.search(rf'(?m)^{re.escape(s)}\s*$', text)]
     if missing:

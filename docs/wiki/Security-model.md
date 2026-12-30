@@ -221,7 +221,8 @@ migration or a step on production data, for an item its owner has not validated 
 While the product holds no production data, the approver may write `Data-paths: none`, and a migration then needs no typed yes. Once it does, the
 approver writes the paths. The entry lasts at most 14 days, so the answer is given anew each time, and no script checks whether it is true. What cannot be read counts
 as missing. The team's branch is fetched and the entry read again right before the merge, so a removed entry ends at once.
-Each use is written to the ledger first, so a killed call counts.
+Each use is written to the ledger first, so a killed call counts. Before the first item starts, `run.py` asks the code-host slot whether it can merge at all, with a
+request and a commit that don't exist, and refuses the dispatch when it can't.
 
 What it does not prove: that the calling session is the one that dispatched the workers (any session of a person that opens the run counts, and so
 does a helper inside the controller's session), that a person gave the item its colour, or that the entry's answers are right. Two copies of the

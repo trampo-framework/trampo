@@ -13,6 +13,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   blocker stopped the build too. A row without it works as before. **Upgrade:** nothing. A blocker that is open now and is only about the merge: clear it and write
   it again with `"holds": "merge"`. A copy still on an older version reads such a row as one that stops the build, and its `run.py merge` doesn't
   look at it, so bring all copies of a run to this version first.
+- A run with a grant for merging learns before its first item starts whether the code-host slot can merge (new): `run.py dispatch` refuses and names the missing
+  step, `merge`, `status` or a field of `status`, and `run.py state` says it earlier. The slot is asked with a request and a commit that don't exist, so the question merges
+  nothing. A `merge` step that is missing no longer uses up a merge of the grant; each try that may have reached the code host still counts. Runs without such a
+  grant are not affected. **Upgrade:** for a run with a grant for merging, run `run.py state`. When it names a missing step, a person adds it to `slots/code-host`, or takes the entry
+  out of `memory/shared/grants.md` and merges on the code host. An adapter answers a request it doesn't know with an exit status other than `0` and `3`.
 
 ## [0.22.2] - 2026-12-30
 
