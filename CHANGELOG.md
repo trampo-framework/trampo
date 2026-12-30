@@ -6,7 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
-### Changed
+## [0.27.0] - 2026-12-31
+
+### Security
 
 - The card agent's tick writes its worker's rules itself (new, stricter than before). Until now the team's launch program named a settings file written by hand, so a worker could run with no
   deny rule and no fence around its file tools. The tick now makes the item's worktree, binds it and writes the same settings as `run.py dispatch`, and hands the launch program

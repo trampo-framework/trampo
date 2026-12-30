@@ -18,7 +18,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 **Recommended: one folder for each version, and a link to the one in use.**
 
 ```bash
-version=0.26.0
+version=0.27.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current

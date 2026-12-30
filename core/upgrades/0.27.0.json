@@ -1,0 +1,44 @@
+[
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent, which starts nothing until this and the steps below are done: add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>` when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`. An approver says yes to each file these steps change."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent: put its worker's prompt in `agents/worker-prompt.md`. Without that file it starts nothing."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent: replace the `claude` line of its launch program by `eval \"$TRAMPO_START\"`, as the example in `docs/agents.md` does. A program that keeps its own line goes on without the rules, and Trampo can't see that."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent: on the machine and under the account that runs the timer, a person starts the runtime once in the clone of the code repository and once in the workspace folder, and accepts its question each time. Without that trust the runtime refuses each start (\"Added folder not trusted\"). Nothing accepts it for a person."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent and your own settings file for its workers opened hosts: list them under `hosts:` in `agents/<name>.yaml` and under `run: allowed_domains` in `workspace.yaml`."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "say": "Only if you use the card agent and its launch program made worktrees: share their commits before the version changes. Trampo doesn't know those worktrees, so the item starts again in a new one."
+ },
+ {
+  "kind": "copy",
+  "file": "modes/agents.md",
+  "from": "modules/mode-agents/seeds/modes/agents.md",
+  "new": [
+   "The tick makes each item's worktree in the folder the definition names (`worktrees:`)",
+   "`hosts:` lists what its workers may dial, empty unless a person fills it",
+   "the tick hands those over to a card agent's worker, in the line the launch program runs (`TRAMPO_START`)",
+   "the binding that the run's dispatch or the card agent's tick writes in the machine's config folder"
+  ],
+  "say": "Take over the paragraph on the worktree, the rules and `hosts:` at the end of the card agent's part, and under \"What a worker loads\" the two sentences that now name the card agent's tick."
+ }
+]
