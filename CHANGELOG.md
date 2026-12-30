@@ -22,6 +22,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   can't be stopped safely, nothing is parked and a person is told to end it by hand. A paused agent stops nobody. The agents monitor leaves a worker that reached the limit to the agent.
   **Upgrade:** a definition without the line has no limit, as before. To have one, add `worker_hours: 8` to `agents/<name>.yaml` of your card agent; an approver says yes to that file.
   For a worker that already runs, the count starts then. `agent.py new` writes the line for a new card agent.
+- `agent.py let-go` always counts the commits a worker's checkout hasn't shared, and refuses while there are any or git can't tell. Until now it did so only once
+  the agent had told a person of them, so a second worker could start with nobody knowing. **Upgrade:** nothing.
 
 ### Changed
 
