@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker of the card agent that a usage limit stopped goes on in its own conversation after the reset (new). Until now it kept its place for good, or was resumed at once into the
+  same limit and then parked as dead. Until the reset the agent claims and starts nothing, and one note of its tick says when that is. After three limits in a row with no work
+  between them the item is parked and a person is told. The review and findings agents start no worker either while a limit holds one of theirs. **Upgrade:** nothing, when the launch
+  program passes `TRAMPO_RESUME` on as `docs/agents.md` says. One that doesn't starts a new worker from the item's records.
+
 ## [0.25.0] - 2026-12-31
 
 ### Added
