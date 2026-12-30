@@ -347,7 +347,7 @@ Every unattended agent goes through the same foundation in `core/scripts/agent.p
 
   | What it finds | What the tick does |
   | --- | --- |
-  | the reset is still to come (`limited`) | the worker keeps its place and is not resumed, parked or told as blocked. A limit covers the whole account, so the agent claims nothing and starts or resumes no other worker. One note of the tick says when the limit resets; nobody gets a notice, from the monitor neither |
+  | the reset is still to come (`limited`) | the worker keeps its place and is not resumed, parked or told as blocked. A limit covers the whole account, so the agent claims nothing and starts or resumes no other worker. One note of the tick says when the limit resets; nobody gets a notice, also not from a monitor in the same copy of the workspace. One in another copy can't see the limit, so past `stuck_hours` it says that the item had no report |
   | the reset has passed (`reset`) | the worker goes on in its own conversation, through the `launch` program with `TRAMPO_RESUME`, where a dead worker would be resumed. This is not its one resume after a death |
   | the reset has passed on the third limit in a row with no tool call between them | the item is parked and a person is told, as after a second death |
 
@@ -397,7 +397,7 @@ So one agent cannot switch off the monitor that watches it, or give itself more 
 - **It stops starts only.** Workers that run go on: `claude agents --json --all` lists them. A tick that has already begun finishes its starts, and a start line that `run.py dispatch` printed before the pause still works.
 - **A worker that a usage limit stopped isn't sent on either**, since it doesn't run. `run.py state` says when the limit reset and that the worker goes on once the pause ends, and `run.py wait` doesn't end for that reset. After `resume --all`, a `wait` that runs ends within about a minute for the reset and for an item that could start, also for one it had told before the pause. The controller's own limit ends its `wait` as always. The minutes of a `wait` count as always once the reset has passed.
 - **It is apart from an agent's own pause.** `resume <name>` doesn't end it, and `resume --all` ends no agent's own.
-- **It is one file, `paused` in Trampo's folder of the account** (`~/.config/trampo`, or under `XDG_CONFIG_HOME`). `resume --all` rewrites it to say when the pause ended; when it can't, the pause stands and the command fails. No file means no pause. An agent that runs under another account, another `XDG_CONFIG_HOME` or on another machine needs its own `pause --all` there. The state an agent shares says `paused: false` meanwhile, so an agents monitor on another machine doesn't see this pause.
+- **It is one file, `paused` in Trampo's folder of the account** (`~/.config/trampo`, or under `XDG_CONFIG_HOME`). `resume --all` rewrites it to say when the pause ended; when it can't, the pause stands and the command fails. No file means no pause. An agent that runs under another account, another `XDG_CONFIG_HOME` or on another machine needs its own `pause --all` there. The state an agent shares says `paused: false` meanwhile, so an agents monitor on another machine doesn't see this pause. In a pause longer than `stuck_hours` the monitor may call a worker stuck that waits for the pause to end.
 - **One that can't be read counts as paused**, and the message says so. `resume --all` replaces it.
 
 ## The backstop
