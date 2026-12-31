@@ -14,8 +14,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   `python3 -B <plugin>/core/scripts/mode_texts.py <workspace>`: it prints what is Trampo's and goes, what your team wrote and stays, and what of the present text your copy lacks.
   Everybody who uses the workspace updates Trampo before that: an older version reads only the workspace's file, and has almost no instructions left after the split. Read the last list, since each sentence
   in it applies afterwards, then run it with `--write` and commit. Where your team's words stood beside Trampo's, such as a heading "Not used here", it names the places and writes that file only
-  with `--read <name>`: Trampo's text there applies everywhere again, unless your file says otherwise. It refuses a file with changes that aren't committed. Before anybody goes back to an older version, bring the old files
-  back from git with the command its last line prints. A file in `modes/` that is wholly your own stays, and Trampo's text now applies beside it: read that once with `mode_texts.py <workspace> <name>`. Notes of older releases that say to take over words in
+  with the `--read <name>=<hash>` it prints: Trampo's text there applies everywhere again, unless your file says otherwise. It refuses a file with changes that aren't committed. Before anybody goes back to an older version, bring the old files
+  back from git with the command that the last line of each split prints for its own files. A file in `modes/` that is wholly your own stays, and Trampo's text now applies beside it: read that once with `mode_texts.py <workspace> <name>`. Notes of older releases that say to take over words in
   `modes/<name>.md` need nothing more after that. If you keep your copy, the third list shows what it lacks. When `agents/worker-prompt.md` says to follow `modes/card.md`, an approver changes that line to
   "Run the card skill for the item named above and follow the card text it names, Trampo's and then the team's." A brief of your own for a run's worker names the card text by its full path in the product.
 

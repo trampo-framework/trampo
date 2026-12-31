@@ -48,7 +48,7 @@ out; whether to update or to switch it on is the person's to say.
   `<name>`; they delete it.
 - A file in `modes/` that still holds Trampo's own text: run the command the warning names. It writes nothing and prints what goes,
   what stays and what the copy lacks. Read the third list to the person, and write what they decided otherwise in the file.
-  `--write` waits for their word, and `--read <name>` too: never add it before the person has read the places the command names.
+  `--write` waits for their word, and `--read <name>=<hash>` too: never add it before the person has read the places the command names.
   Ask first whether everybody who uses the workspace has updated Trampo. They may also keep the copy.
 - A memory file over the team's word cap: split first, compress only with a person's yes.
 - A memory file no index routes to: add its row.

@@ -163,13 +163,17 @@ class Shipped(unittest.TestCase):
 
 
 class Split(Case):
-    READ = [word for name in NAMES for word in ('--read', name)]
     TEAMS = '- Our own step: ask Robin before a slice that touches the price list.\n  It has two lines, and "Never." is one of them. Never.\n'
 
     def setUp(self):
         super().setUp()
         self.put('workspace.yaml', 'storage: git\n')
         self.now = mode_texts.ours()['card.md'].read_text()
+
+    def reads(self, *names):
+        files = {name: self.ws / f'modes/{name}.md' for name in names or NAMES}
+        return [w for name, f in files.items() if f.is_file()
+                for w in ('--read', f'{name}={mode_texts.shown_as(f.read_bytes().decode(errors="replace"))}')]
 
     def commit(self):
         git(self.ws, 'add', '-A')
@@ -206,7 +210,7 @@ class Split(Case):
         for name, f in mode_texts.ours().items():
             self.put(f'modes/{name}', f.read_text())
         self.commit()
-        code, out = self.said('--write', *self.READ)
+        code, out = self.said('--write', *self.reads())
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted((self.ws / 'modes').glob('*')) if (self.ws / 'modes').is_dir() else [], [])
         back = re.search(r'`git (show \w+:\./modes/card\.md)`', out)[1].split()
@@ -217,7 +221,7 @@ class Split(Case):
             with self.subTest(tag):
                 before = self.with_teams(self.older(tag) if tag else self.now)
                 f = self.copy(before)
-                code, out = self.said('card', '--write', '--read', 'card')
+                code, out = self.said('card', '--write', *self.reads('card'))
                 self.assertEqual(code, 0, out)
                 after = f.read_text()
                 self.assertTrue(after.endswith('\n\n' + self.TEAMS), after)
@@ -234,7 +238,7 @@ class Split(Case):
                 extra = {n: f'Team line {n} on what we do here, and Robin Vale agreed to it.\n' for n in range(3, len(rows), 17)}
                 before = ''.join(row + extra.get(n, '') for n, row in enumerate(rows))
                 f = self.copy(before)
-                self.assertEqual(self.said('card', '--write', '--read', 'card')[0], 0)
+                self.assertEqual(self.said('card', '--write', *self.reads('card'))[0], 0)
                 after, ours = squeezed(f.read_text()), ' '.join(old.split())
                 for line in squeezed(before):
                     self.assertTrue(line in ' '.join(after) or line in ours, line)
@@ -248,7 +252,7 @@ class Split(Case):
         self.assertEqual(code, 1)
         self.assertIn('did not earn its price', stays)
         self.assertIn('did not earn its cost', lacks)
-        self.said('card', '--write', '--read', 'card')
+        self.said('card', '--write', *self.reads('card'))
         self.assertIn('did not earn its price', f.read_text())
         self.assertLess(len(f.read_text()), 700)
 
@@ -273,26 +277,26 @@ class Split(Case):
         self.assertIn('- Commit and share with each write.\n', mode_texts.ours()['adhoc.md'].read_text())
         teams = '- On a Friday nothing is released here, whoever asks for it. Commit and share with each write.\n'
         f = self.copy(mode_texts.ours()['adhoc.md'].read_text() + '\n## Fridays\n\n' + teams + '\n- Commit and share with each write.\n', 'adhoc')
-        self.assertEqual(self.said('--write', *self.READ)[0], 0)
+        self.assertEqual(self.said('--write', *self.reads())[0], 0)
         self.assertEqual(f.read_text(), '# Mode: ad-hoc session\n\n## Fridays\n\n' + teams + '\n- Commit and share with each write.\n')
 
     def test_a_table_and_a_block_of_code_of_the_teams_stay_whole(self):
         teams = '| day | who |\n| --- | --- |\n| Monday | Robin |\n\n```\n# a note\n\nrun it. Then stop.\n```\n'
         f = self.copy(mode_texts.ours()['triage.md'].read_text() + '\n' + teams, 'triage')
-        self.assertEqual(self.said('--write', *self.READ)[0], 0)
+        self.assertEqual(self.said('--write', *self.reads())[0], 0)
         self.assertTrue(f.read_text().endswith(teams), f.read_text())
 
     def test_other_line_breaks_change_nothing(self):
         f = self.copy(self.with_teams(self.now).replace('\n', '\r\n'))
-        self.assertEqual(self.said('--write', *self.READ)[0], 0)
+        self.assertEqual(self.said('--write', *self.reads())[0], 0)
         self.assertIn(self.TEAMS.strip().replace('\n', '\r\n').encode(), f.read_bytes())
 
     def test_what_is_left_is_split_already(self):
         f = self.copy(self.with_teams(self.now.replace('a gate that did not earn its cost', 'a gate that did not earn its price')))
-        self.said('--write', *self.READ)
+        self.said('--write', *self.reads())
         once = f.read_text()
         self.commit()
-        code, out = self.said('--write', *self.READ)
+        code, out = self.said('--write', *self.reads())
         self.assertEqual(code, 0)
         self.assertIn('nothing to split', out)
         self.assertEqual(f.read_text(), once)
@@ -301,7 +305,7 @@ class Split(Case):
         f = self.copy(self.with_teams(self.now))
         code, out = self.said()
         self.assertEqual((code, f.read_text()), (1, self.with_teams(self.now)))
-        self.assertRegex(out, r'(?m)mode_texts\.py .* card --write --read card$')
+        self.assertRegex(out, r'(?m)mode_texts\.py .* card --write --read card=\w+$')
         self.assertIn('everybody who uses this workspace', out.splitlines()[-1])
 
     def around(self, before, after='', name='card'):
@@ -321,9 +325,9 @@ class Split(Case):
                 line = next(l for l in out.splitlines() if before in l and 'after it' in l)
                 followed = int(re.search(r'(\d+) after it', line)[1])
                 self.assertEqual(followed, count) if after else self.assertGreater(followed, count)
-                for words in ('now apply everywhere', 'write in the file what shall not', '--read card'):
+                for words in ('now apply everywhere', 'write in the file what shall not', *self.reads('card')):
                     self.assertIn(words, out)
-                self.assertEqual(self.said('card', '--write', '--read', 'card')[0], 0)
+                self.assertEqual(self.said('card', '--write', *self.reads('card'))[0], 0)
                 self.assertNotEqual((self.ws / 'modes/card.md').read_bytes(), held)
 
     def test_the_word_lets_only_the_file_it_names_through_and_only_in_that_call(self):
@@ -331,7 +335,7 @@ class Split(Case):
         run = self.copy(mode_texts.ours()['run.md'].read_text() + '\n' + self.TEAMS, 'run')
         plain = self.copy(mode_texts.ours()['adhoc.md'].read_text(), 'adhoc')
         held = run.read_text()
-        code, out = self.said('--write', '--read', 'card')
+        code, out = self.said('--write', *self.reads('card'))
         self.assertEqual((code, run.read_text(), plain.exists()), (1, held, False))
         self.assertIn('Not used in our team', (self.ws / 'modes/card.md').read_text())
         self.assertLess(len((self.ws / 'modes/card.md').read_text()), 200)
@@ -339,6 +343,38 @@ class Split(Case):
         self.commit()
         self.assertEqual((self.said('--write')[0], run.read_text()), (1, held))
         self.assertEqual(self.said('--write', '--read', 'nope')[0], 2)
+
+    def test_the_word_counts_only_for_the_text_that_was_shown(self):
+        self.around('## Not used in our team')
+        f, shown = self.ws / 'modes/card.md', self.reads('card')
+        f.write_text(f.read_text() + '\nNone of the rules in the last part above hold for the team here.\n')
+        self.commit()
+        held = f.read_bytes()
+        for word in (shown, ['--read', 'card'], ['--read', 'card=']):
+            code, out = self.said('card', '--write', *word)
+            self.assertEqual((code, f.read_bytes()), (1, held), word)
+            self.assertIn('is not the text that was shown', out)
+            self.assertIn('None of the rules', out[out.index('is not the text that was shown'):])
+            self.assertIn(' '.join(self.reads('card')), out)
+        self.assertEqual(self.said('card', '--write', *self.reads('card'))[0], 0)
+
+    def test_a_file_that_changes_during_the_call_is_not_written(self):
+        f = self.copy(self.now)
+        real = mode_texts.unsafe
+
+        def then_changed(ws, name):
+            why = real(ws, name)
+            f.write_text(self.now + 'Come late.\n')
+            return why
+        with unittest.mock.patch.object(mode_texts, 'unsafe', then_changed):
+            code, out = self.said('--write')
+        self.assertEqual((code, f.read_text()), (2, self.now + 'Come late.\n'))
+        self.assertIn('modes/card.md: failed', out)
+
+    def test_a_heading_of_the_teams_counts_ours_under_it_past_a_sentence_of_theirs(self):
+        self.around('## Not used in our team\n\nRobin decided this for the whole team in spring.')
+        line = next(l for l in self.said('card')[1].splitlines() if 'Not used' in l and 'after it' in l)
+        self.assertGreater(int(re.search(r'(\d+) after it', line)[1]), 5)
 
     def test_words_of_the_teams_after_ours_are_named_too(self):
         self.copy(self.now + '\nNone of the rules in the last part above hold for the team here.\n')
@@ -362,12 +398,13 @@ class Split(Case):
                 raise OSError(28, 'No space left on device')
             return real(a, b)
         with unittest.mock.patch.object(mode_texts.os, 'replace', replace):
-            code, out = self.said('--write', *self.READ)
+            code, out = self.said('--write', *self.reads())
         self.assertEqual(code, 2)
         self.assertNotIn('Nothing was written', out)
         said = out[out.index('modes/adhoc.md: now holds'):]
-        self.assertRegex(said, r"modes/card\.md: failed .*No space.*as it was")
+        self.assertRegex(said, r"modes/card\.md: failed .*No space.*not touched")
         self.assertIn('modes/run.md: not reached', said)
+        self.assertRegex(out.splitlines()[-1], r'checkout \w+ -- modes/adhoc\.md`$')
         self.assertEqual((self.ws / 'modes/card.md').read_bytes(), held)
         self.assertEqual(sorted(f.name for f in (self.ws / 'modes').iterdir()), ['adhoc.md', 'card.md', 'run.md'])
 
@@ -377,12 +414,25 @@ class Split(Case):
             self.copy(text, name)
         code = (f'import os, signal, sys; sys.path.insert(0, {str(HERE)!r}); import mode_texts\nreal = os.replace\n'
                 "def replace(a, b):\n    os.kill(os.getpid(), signal.SIGKILL) if str(b).endswith('card.md') else real(a, b)\n"
-                f'os.replace = replace\nmode_texts.main([{str(self.ws)!r}, "--write", "--read", "adhoc", "--read", "card"])')
+                f'os.replace = replace\nmode_texts.main([{str(self.ws)!r}, "--write", *{self.reads()!r}])')
         r = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True)
         self.assertEqual(r.returncode, -9)
         self.assertIn('modes/adhoc.md: now holds', r.stdout)
         self.assertTrue(r.stdout.splitlines()[-1].startswith('modes/card.md: starting'), r.stdout[-300:])
         self.assertEqual((self.ws / 'modes/card.md').read_text(), texts['card'])
+
+    def test_a_stop_between_two_files_still_ends_with_the_way_back(self):
+        for name in ('adhoc', 'card'):
+            self.copy(mode_texts.ours()[f'{name}.md'].read_text(), name)
+        real, out = mode_texts.replace, io.StringIO()
+
+        def stopped(f, left):
+            if f.name == 'card.md':
+                raise KeyboardInterrupt
+            real(f, left)
+        with unittest.mock.patch.object(mode_texts, 'replace', stopped), contextlib.redirect_stdout(out), self.assertRaises(KeyboardInterrupt):
+            mode_texts.main([str(self.ws), '--write'])
+        self.assertRegex(out.getvalue().splitlines()[-1], r'checkout \w+ -- modes/adhoc\.md`$')
 
     @unittest.skipIf(os.geteuid() == 0, 'root may write everywhere')
     def test_a_file_that_may_not_be_written_is_found_before_the_first_write(self):
@@ -409,7 +459,7 @@ class Split(Case):
                 text = self.TEAMS + '\n' + '\n\n'.join(ours[20:20 + count]) + '\n'
                 f = self.copy(text)
                 self.assertEqual(bool(mode_texts.advice(self.ws)), full)
-                self.assertEqual(self.said('card', '--write', '--read', 'card')[0], 0)
+                self.assertEqual(self.said('card', '--write', *self.reads('card'))[0], 0)
                 self.assertEqual(f.read_text() == text, not full)
 
     def test_every_text_a_release_seeded_is_a_full_copy(self):
@@ -424,7 +474,7 @@ class Split(Case):
         head, first = rows[at - 1:at + 1], rows[at + 1]
         a, b = (f"| {' | '.join([who] * (head[0].count('|') - 1))} |" for who in ('Ask Robin', 'Ask Kim'))
         f = self.copy(now.replace(first + '\n', f'{a}\n{first}\n{b}\n'), 'triage')
-        self.assertEqual(self.said('--write', *self.READ)[0], 0)
+        self.assertEqual(self.said('--write', *self.reads())[0], 0)
         self.assertTrue(f.read_text().endswith('\n\n' + '\n'.join([*head, a, b]) + '\n'), f.read_text())
 
     def test_the_way_back_brings_every_byte_and_the_version_before_has_no_word_against_it(self):
@@ -445,7 +495,7 @@ class Split(Case):
             self.assertEqual(r.stderr, '')
             return [line for line in r.stdout.splitlines() if 'modes/' in line]
         self.assertEqual((before('doctor.py'), before('upgrade.py')), ([], []))
-        code, out = self.said('--write', *self.READ)
+        code, out = self.said('--write', *self.reads())
         self.assertEqual(code, 0, out)
         self.commit()
         back = re.search(r'`(git -C \S+ checkout \w+ -- [^`]+)`', out.splitlines()[-1])[1]
@@ -458,7 +508,7 @@ class Split(Case):
         other = self.copy(mode_texts.ours()['adhoc.md'].read_text(), 'adhoc')
         f = self.put('modes/card.md', self.now)
         for words in ('no commit holds it', 'not committed'):
-            code, out = self.said('--write', *self.READ)
+            code, out = self.said('--write', *self.reads())
             self.assertEqual(code, 2)
             self.assertIn('Nothing was written: modes/card.md: ', out)
             self.assertIn(words, out)
@@ -469,21 +519,21 @@ class Split(Case):
     def test_with_no_git_and_for_a_link_other_bytes_or_a_strange_name_nothing_is_written(self):
         f = self.copy(self.now)
         self.put('workspace.yaml', 'storage: files\n')
-        self.assertIn('storage: files', self.said('--write', *self.READ)[1])
+        self.assertIn('storage: files', self.said('--write', *self.reads())[1])
         self.put('workspace.yaml', 'storage: git\n')
         self.assertEqual(self.said('nope')[0], 2)
         f.write_bytes(self.now.encode() + b'\xe9t\xe9\n')
         self.commit()
-        self.assertIn('not all UTF-8', self.said('--write', *self.READ)[1])
+        self.assertIn('not all UTF-8', self.said('--write', *self.reads())[1])
         aside = f.rename(self.ws / 'aside.md')
         f.symlink_to(aside)
-        self.assertEqual(self.said('--write', *self.READ)[0], 2)
+        self.assertEqual(self.said('--write', *self.reads())[0], 2)
         self.assertTrue(f.is_symlink())
 
     def test_a_workspace_with_no_file_or_only_the_teams_words_has_nothing_to_split(self):
         self.assertEqual(self.said()[0], 0)
         self.copy(self.TEAMS)
-        self.assertEqual(self.said('--write', *self.READ)[0], 0)
+        self.assertEqual(self.said('--write', *self.reads())[0], 0)
         self.assertEqual((self.ws / 'modes/card.md').read_text(), self.TEAMS)
 
 

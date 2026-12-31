@@ -5,8 +5,8 @@
                                                Trampo's and goes, what is the team's and stays, and what of Trampo's present
                                                text the copy lacks or words otherwise. Writes nothing. Of a named file that is
                                                no full copy it shows the last list
-  mode_texts.py WORKSPACE [NAME ...] --write [--read NAME ...]   the same, and then writes the files. A file with nothing of the
-                                               team's is removed. --read says for one file that its places were read, see below
+  mode_texts.py WORKSPACE [NAME ...] --write [--read NAME=HASH ...]   the same, and then writes the files. A file with nothing of the
+                                               team's is removed. --read says that the places of one file were read, see below
 
 Setup copied each text into the workspace up to 0.27.0. Since then a session reads Trampo's text from the product and the
 workspace's file after it, and the file wins: a full copy also wins over every newer sentence of Trampo's.
@@ -20,7 +20,8 @@ A file with 10 passages of Trampo's or more is a full copy: the shortest text a 
 are the team's, which repeats them on purpose, and nothing here touches it.
 
 Words of the team's can switch off Trampo's text around them, such as a heading "Not used here". That text then applies
-everywhere again. So a file where the team's words stood beside Trampo's is not written until --read names it.
+everywhere again. So a file where the team's words stood beside Trampo's is not written until --read names it
+with the hash the call before printed for that text. Once the file has changed, the hash is another one.
 
 Exit 0: no full copy is left. 1: one is left, and was not written. 2: refused or failed: a file that git doesn't hold as it
 stands, since the old text could not be brought back, or one that can't be read or written. Each file is changed in one step, and
@@ -68,6 +69,10 @@ def flat(text):
 
 def sha(text):
     return hashlib.sha256(flat(text).encode('utf-8')).hexdigest()[:13]
+
+
+def shown_as(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:10]
 
 
 def blocks(text):
@@ -159,6 +164,10 @@ class Copy:
                 ours_before += 1
                 if found:
                     found[-1][2] += 1
+        for place in found:
+            if heads(place[0]):
+                under = [p for p in self.gone if place[0].headings[-1] in p.headings]
+                place[2] = max(place[2], len(under))
         return [place for place in found if place[1] or place[2]] if self.full else []
 
     def left(self):
@@ -210,8 +219,8 @@ def command(ws, names):
     return shlex.join(['python3', '-B', str(common.HERE / 'mode_texts.py'), str(ws), *(n.removesuffix('.md') for n in names)])
 
 
-def reads(names):
-    return ''.join(f" --read {n.removesuffix('.md')}" for n in names)
+def reads(found):
+    return ''.join(f" --read {n.removesuffix('.md')}={shown_as(c.text)}" for n, c in found.items() if c.places())
 
 
 def advice(ws):
@@ -260,20 +269,29 @@ def replace(f, left):
 
 
 def split(ws, ready):
-    head, names = common.git(ws, 'rev-parse', '--short', 'HEAD')[1], list(ready)
-    for n, (name, copy) in enumerate(ready.items()):
-        old = f'The old file: `git show {head}:./modes/{name}`'
-        print(f'modes/{name}: starting. {old}', flush=True)
-        left = copy.left()
-        try:
-            replace(ws / 'modes' / name, left)
-        except OSError as e:
-            print(f'modes/{name}: failed ({shown(e, 200)}), so the file is as it was', flush=True)
-            for later in names[n + 1:]:
-                print(f'modes/{later}: not reached, so the file is as it was')
-            return None
-        print(f"modes/{name}: {'now holds only what the team wrote' if left else 'is removed'}", flush=True)
-    return head
+    head, names, done = common.git(ws, 'rev-parse', '--short', 'HEAD')[1], list(ready), []
+    try:
+        for n, (name, copy) in enumerate(ready.items()):
+            print(f'modes/{name}: starting. The old file: `git show {head}:./modes/{name}`', flush=True)
+            left = copy.left()
+            try:
+                now = held(ws, name)
+                if not now or now.text != copy.text:
+                    raise OSError('it changed during this call')
+                replace(ws / 'modes' / name, left)
+            except (OSError, Refused) as e:
+                print(f'modes/{name}: failed ({shown(e, 200)}), so the file was not touched', flush=True)
+                for later in names[n + 1:]:
+                    print(f'modes/{later}: not reached, so the file is as it was')
+                return False
+            done.append(name)
+            print(f"modes/{name}: {'now holds only what the team wrote' if left else 'is removed'}", flush=True)
+        return True
+    finally:
+        if done:
+            print('Commit the change, and write in the file what of list 3 the team decided otherwise.')
+            print(warned(f'`{back(ws, head, done)}`'), flush=True)
+
 
 def third(copy):
     return ["3. In Trampo's present text and not in this copy: new since, taken out by the team, or worded otherwise in list 2. Each applies "
@@ -317,7 +335,8 @@ def main(argv=None):
     try:
         if not (ws / 'workspace.yaml').is_file():
             raise Refused(f'{ws} has no workspace.yaml')
-        asked, read = ([f"{n.removesuffix('.md')}.md" for n in given] for given in (a.names, a.read))
+        asked = [f"{n.removesuffix('.md')}.md" for n in a.names]
+        read = {f"{n.removesuffix('.md')}.md": text for n, _, text in (word.partition('=') for word in a.read)}
         strange = [n for n in [*asked, *read] if n not in ours()]
         if strange:
             raise Refused(f"no text of Trampo's is named {shown(strange[0], 60)}: name one of {', '.join(n.removesuffix('.md') for n in ours())}")
@@ -329,8 +348,8 @@ def main(argv=None):
         if not found:
             print('No file here is a full copy: there is nothing to split.')
             return 0
-        unread = [n for n, c in found.items() if c.places() and n not in read]
-        again = f'{command(ws, found)} --write' + reads(n for n, c in found.items() if c.places())
+        unread = [n for n, c in found.items() if c.places() and read.get(n) != shown_as(c.text)]
+        again = f'{command(ws, found)} --write' + reads(found)
         if not a.write:
             print(f'\nNothing was written. Read the places named under list 2, and list 3, with the person. Then:\n{again}\n'
                   + warned('that command prints how.'))
@@ -341,17 +360,15 @@ def main(argv=None):
             if why:
                 raise Refused(f'modes/{name}: {why}')
         print()
-        head = split(ws, ready)
-        if not head:
-            return 2
         for name in unread:
-            print(f"modes/{name}: not written. A person reads the places again, decides, and writes in the file what shall not apply:\n"
+            why = 'This is not the text that was shown to whoever wrote --read, or no hash was given. ' if name in read else ''
+            print(f'modes/{name}: not written. {why}A person reads the places again, decides, and writes in the file what shall not apply:\n'
                   + '\n'.join(place_lines(name, found[name])[1:]))
         if unread:
-            print(f'Commit what was written in a file, then: {command(ws, unread)} --write{reads(unread)}')
-        if ready:
-            print('Commit the change, and write in the file what of list 3 the team decided otherwise.')
-            print(warned(f'`{back(ws, head, ready)}`'))
+            print('Commit what was written in a file and run this without --write to see it as it is then. For the text shown here: '
+                  f'{command(ws, unread)} --write{reads({n: found[n] for n in unread})}')
+        if not split(ws, ready):
+            return 2
         return 1 if unread else 0
     except (Refused, OSError, ValueError) as e:
         print(f'Nothing was written: {shown(e, 400)}')
