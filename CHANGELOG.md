@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-31
+
 ### Security
 
 - Only a session id that the runtime's own list shows, or whose transcript lies on the agent's machine, goes into the shared log and the claim on a worker's place (new, stricter than before). Until now the last id-like word that a launch program
