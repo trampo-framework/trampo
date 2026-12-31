@@ -16,7 +16,8 @@ repository.
    when there are none. A step is a `text` (words in a workspace file that change), a `copy` (words the workspace's own
    copy of a seed or template lacks) or a `person` (what no script sees, with `when`: `always`, `run` for an open run,
    `agents` for unattended agents). A file the workspace doesn't have is no step, unless a `copy` says `"missing": "add"`:
-   only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. The
+   only for a file every workspace has to have. When the release rewords what an older step names, change or remove that step. No step
+   edits a workspace's `modes/`: a mode's text is read from the product. The
    release notes say the same as the file. `test_upgrade.py` fails on a version without its file and on words that are
    not in the seed or template.
    The maintainer also puts an entry for the version on top of `core/releases.json`: `before` is the release before it, so a lost entry reads as "cannot tell"; `security` is true when the version closes a hole somebody could

@@ -46,6 +46,9 @@ out; whether to update or to switch it on is the person's to say.
 
 - A file named `.<name>.<number>.tmp`: a write was stopped before it finished. Show a person how it differs from
   `<name>`; they delete it.
+- A file in `modes/` that still holds Trampo's own text: run the command the warning names. It writes nothing and prints what goes,
+  what stays and what the copy lacks. Read the third list to the person, and write what they decided otherwise in the file after
+  `--write`, which waits for their word. They may also keep the copy.
 - A memory file over the team's word cap: split first, compress only with a person's yes.
 - A memory file no index routes to: add its row.
 - `constitution.md` that nothing loads at a session's start, so the team's own rules are not in force: add the line the

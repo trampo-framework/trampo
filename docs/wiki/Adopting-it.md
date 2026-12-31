@@ -346,6 +346,25 @@ Words that a release up to the pinned version brought, and your files still lack
 example when `core_version` was changed first. Leave out what your team decided otherwise: that part doesn't count as
 something to do, so the exit code stays 0 when nothing else is left.
 
+### A workspace with full copies in `modes/`
+
+Up to 0.27.0 setup copied each mode's text into the workspace. Such a copy still works, and it wins over every newer sentence
+in the product. The health check and `upgrade.py` name it. `python3 -B <plugin>/core/scripts/mode_texts.py <workspace>` then
+prints three lists for each copy and writes nothing:
+
+1. what is Trampo's, word for word from any release, and goes;
+2. what the team wrote, which stays under its headings: the whole file as it will be;
+3. what Trampo's present text says and the copy doesn't, since it is newer, or the team took it out or worded it otherwise.
+
+Read the third list with a person: each sentence in it applies afterwards. For one the team took out, write in the file what the
+team decided. Look at the second list too: a kept sentence such as "It waits a day" may lean on one of Trampo's before it.
+A sentence of Trampo's that the team only moved to another place counts as Trampo's.
+With `--write` the command writes the second list, and removes a file with nothing of the team's in it. It refuses a file with
+changes that aren't committed, and on `storage: files`, where no git brings the old text back: there a person edits by the lists.
+A team can also keep its copy. No release then lists what to change in it, and the third list shows what it lacks.
+
+### The version line
+
 The last step is to set `core_version` in `workspace.yaml` to the new version: the command starts from that line,
 so afterwards it no longer shows the steps only a person can see, and lists missing words only in that part. On `storage: files` a session writes no memory file until the line is
 changed: keep a copy of the list, and change the line before the steps a session does.

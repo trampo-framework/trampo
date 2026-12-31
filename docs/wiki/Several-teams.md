@@ -63,7 +63,7 @@ code live is one file in that person's config folder.
 ## How an improvement travels
 
 1. **Upstream to a team:** a new core or part version, installed as a plugin update.
-2. **Inside a team:** each close promotes facts to memory and edits the mode file. Control files change on an
+2. **Inside a team:** each close promotes facts to memory and edits the workspace's `modes/<mode>.md`. Control files change on an
    approver's yes.
 3. **Team to upstream:** a change the team keeps becomes a stripped proposal through the `propose` skill. It
    carries the general problem and the proposed change, never anything that identifies the team.

@@ -6,6 +6,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+
+- A mode's working instructions are read from the product, and your workspace's `modes/<name>.md` holds only what your team adds or decides otherwise (new). It is read
+  second, wins, and may be missing. Until now setup copied the whole text into the workspace, and each release asked you to edit that copy. The steps of older releases on
+  these files are gone from `upgrade.py`. **Upgrade:** a full copy keeps working, but it wins over every newer sentence of Trampo's. The health check and `upgrade.py` name it. Run
+  `python3 -B <plugin>/core/scripts/mode_texts.py <workspace>`: it prints what is Trampo's and goes, what your team wrote and stays, and what of the present text your copy lacks.
+  Read the last list, since each sentence in it applies afterwards, then run it with `--write` and commit. It refuses a file with changes that aren't committed. Notes of older releases that say to take over words in
+  `modes/<name>.md` need nothing more after that. If you keep your copy, the third list shows what it lacks. When `agents/worker-prompt.md` says to follow `modes/card.md`, an approver changes that line to
+  "Run the card skill for the item named above and follow the card text it names, Trampo's and then the team's." A brief of your own for a run's worker names the card text by its full path in the product.
+
 ## [0.27.0] - 2026-12-31
 
 ### Security

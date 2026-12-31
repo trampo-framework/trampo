@@ -6,7 +6,7 @@ Core, modules and workspace data change at different speeds and belong to differ
 people, so they live apart. Improvements move three ways:
 
 1. **Upstream to the team**: a new core or module version, installed as a plugin update.
-2. **Inside the team**: each close promotes facts to memory and edits the mode file; a
+2. **Inside the team**: each close promotes facts to memory and edits the workspace's `modes/<mode>.md`; a
    later session judges the edit; control files change on an approver's yes.
 3. **Team to upstream**: a change the team keeps becomes a stripped proposal through
    `propose`.
