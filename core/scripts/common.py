@@ -482,11 +482,11 @@ def folded(name):
 GIT_PLACES = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_PREFIX')
 
 
-def git_in(ws, *args, timeout=8, text=''):
+def git_in(ws, *args, timeout=8, text='', run=None):
     env = {k: v for k, v in os.environ.items() if k not in GIT_PLACES}
     try:
-        r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, timeout=timeout, env={**env, 'GIT_TERMINAL_PROMPT': '0'},
-                           input=text.encode('utf-8', 'surrogateescape'))
+        r = (run or subprocess.run)([*GIT, '-C', str(ws), *args], capture_output=True, timeout=timeout, env={**env, 'GIT_TERMINAL_PROMPT': '0'},
+                                    input=text.encode('utf-8', 'surrogateescape'))
     except (OSError, subprocess.SubprocessError) as e:
         return None if isinstance(e, subprocess.TimeoutExpired) else False, b''
     return r.returncode == 0, r.stdout
@@ -652,19 +652,19 @@ def keep_branch(ws):
     return to if to != name and keep(store, to, kept_branch(store)[1]) else None
 
 
-def ask_origin(ws, timeout=60):
+def ask_origin(ws, timeout=60, run=None):
     # True once origin itself was asked and the team branch was fetched and kept
     def fetch(name):
-        return git_in(ws, 'fetch', '-q', 'origin', f'+refs/heads/{name}:{ORIGIN}{name}', timeout=timeout)[0]
+        return git_in(ws, 'fetch', '-q', 'origin', f'+refs/heads/{name}:{ORIGIN}{name}', timeout=timeout, run=run)[0]
     store = git_store(ws)
     if not store:
         return False
     start, asked = kept_branch(store)
     if not asked:
-        ok, out = git_in(ws, 'ls-remote', '--symref', 'origin', 'HEAD', timeout=timeout)
+        ok, out = git_in(ws, 'ls-remote', '--symref', 'origin', 'HEAD', timeout=timeout, run=run)
         found = re.search(r'(?m)^ref: refs/heads/(\S+)\tHEAD$', out.decode('utf-8', 'surrogateescape')) if ok else None
         if not found:
-            if git_in(ws, 'ls-remote', '--heads', 'origin', timeout=timeout) == (True, b''):
+            if git_in(ws, 'ls-remote', '--heads', 'origin', timeout=timeout, run=run) == (True, b''):
                 keep(store, '', False)
             return False
         start = found[1]
@@ -909,7 +909,7 @@ def team_ref(ws):
 def git(ws, *args, timeout=8, strip=True):
     try:
         r = subprocess.run([*GIT, '-C', str(ws), *args], capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):  # ValueError: a worker can make git say what is no text
         return False, ''
     return r.returncode == 0, r.stdout.strip() if strip else r.stdout
 

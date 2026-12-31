@@ -6,6 +6,32 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-31
+
+### Security
+
+- The card agent's tick writes its worker's rules itself (new, stricter than before). Until now the team's launch program named a settings file written by hand, so a worker could run with no
+  deny rule and no fence around its file tools. The tick now makes the item's worktree, binds it and writes the same settings as `run.py dispatch`, and hands the launch program
+  the finished line in `TRAMPO_START`, for a resume too. When any of it can't be done, it starts nothing and tells a person once of each reason; trouble with one item leaves the others going. A person can
+  give its workers hosts with `hosts:`. **Upgrade:** your card agent starts nothing until a person has done this. First share the commits in worktrees your launch program made,
+  since Trampo doesn't know them and the item starts again in a new one. Add `worktrees: <full path of a folder>` to `agents/<name>.yaml`, and `repository: <short name>`
+  when `repositories:` lists more than one. The code repository has to be under `repositories:` in `workspace.yaml`. Listed there by address, it also needs the file
+  `areas` in your own config folder (`~/.config/trampo/areas`): one full path per line, the folders where your copies of the repositories lie. The worker's prompt goes in `agents/worker-prompt.md`. Replace the
+  `claude` line of the launch program by `eval "$TRAMPO_START"`, as the example in `docs/agents.md` does: one that keeps its own line goes on without the rules, and Trampo can't see
+  that. On the machine and under the account that runs the timer, a person starts
+  the runtime once in the clone of the code repository and once in the workspace folder and accepts its question: without that trust the runtime refuses each start. When the launch program starts no worker, a person is now told: once that a folder isn't trusted, and for any other failure once per item, with the items' names. What the program said stands only in `agent.py questions <name>`.
+  Hosts your own settings file opened go under `hosts:` and `run: allowed_domains`. An approver says yes to each of these files. An item given away and back gets no second worker while the session list shows
+  the first one running: end that one as the notice says. The tick deletes nothing in the clone: a folder or branch it has no record of stays, and holds its item until a person has looked and typed the lines of the notice, which rename it and remove nothing.
+
+### Fixed
+
+- The sync at a session start gives up when origin takes more than 300 seconds in all (new). Until now an origin that took the connection over ssh and never answered held it, and its lock, without
+  end: every later session start left without a sync, and so did a person's own after 60 seconds. The commits stay on the branch, and the next session start says that the sync did not
+  finish. The time holds for the push with the check that runs before it, too. A sync you run yourself has no such limit. **Upgrade:** nothing. A sync that hangs from before the upgrade still holds the lock: the refusal of the next sync names its process, which a person ends.
+- `upgrade.py <workspace> --to newest --switch <link>` names the new version's folder like the one in use: beside `trampo-framework-0.25.0`, version 0.26.0 goes into
+  `trampo-framework-0.26.0`. Until now it went into `0.26.0`. When the name in use doesn't end in its version, or is the version alone, the new folder is `trampo-framework-<version>`. A folder with the version alone as its name that is there
+  already and holds exactly the release is used. **Upgrade:** nothing. The version you come from makes the folder, so the new name comes with the next update on.
+
 ## [0.26.0] - 2026-12-31
 
 ### Fixed
@@ -32,7 +58,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   the agent had told a person of them, so a second worker could start with nobody knowing. **Upgrade:** nothing.
 - `agent.py --ws . pause --all` stops every start of a worker, by unattended agents and by runs, in every workspace of your account on this machine, until
   `resume --all` (new). `run.py dispatch` then refuses with since when and the command that ends it, and `run.py state` says it at the top. Workers that run go
-  on, and so do the agents monitor and the release monitor. A worker that a usage limit stopped is sent on only after the pause. An agent's own pause stays its own.
+  on, and so do the agents monitor and the release monitor. A start line `run.py dispatch` printed before the pause still works. A worker that a usage limit stopped is sent on only after the pause. An agent's own pause stays its own.
   **Upgrade:** nothing to change. It holds only where the agents' timers and the controllers' sessions run this version.
 - One line when a newer version is out (new, issue #481), off by default. With `version_notice: on` in `workspace.yaml` a session start says it at most once a day, and the health
   check each time: the version that is out, the one that runs, and whether anything between them fixes a security problem, gives a person something to do or needs a

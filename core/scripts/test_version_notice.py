@@ -42,6 +42,10 @@ def installed(top):
     shutil.copy(HERE.parent / 'releases.json', install / 'core/releases.json')
     script = install / 'core/scripts/upgrade.py'
     script.write_text(script.read_text().replace("PROTOCOL = 'https'", "PROTOCOL = 'file'"))
+    script, given = install / 'core/scripts/hooks.py', '    if given:\n        # by a pipe'
+    parts = script.read_text().split(given)
+    assert len(parts) == 2
+    script.write_text(f"    with open({str(top / 'detached')!r}, 'a') as f:\n        f.write(f'{{child.pid}}\\n')\n{given}".join(parts))
 
 
 def until(found):
@@ -50,6 +54,14 @@ def until(found):
         if time.monotonic() > end:
             raise AssertionError('it did not happen in time')
         time.sleep(0.02)
+
+
+def ended(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 def rows(*said):
@@ -90,7 +102,14 @@ class Installed(Case):
         testenv.program(self.top / 'bin/git', f'case " $* " in *" ls-remote "*) echo "$*" >> "{self.asked}"; while [ ! -e "{self.go}" ]; do sleep 0.05; done;; '
                                               f'*" fetch "*) echo "$*" >> "{self.asked}"; while [ -e "{self.top}/no fetch" ]; do sleep 0.05; done; [ ! -e "{self.top}/bad fetch" ] || exit 1;; esac\nexec "{GIT}" "$@"')
         self.env = {**os.environ, 'PATH': f"{self.top / 'bin'}{os.pathsep}{os.environ['PATH']}", 'TMPDIR': str(self.temp)}
-        self.addCleanup(self.go.touch)
+        self.addCleanup(self.questions_end)
+
+    def questions_end(self):
+        self.go.touch()
+        (self.top / 'no fetch').unlink(missing_ok=True)
+        children = self.top / 'detached'
+        for pid in children.read_text().split() if children.exists() else ():
+            until(lambda: ended(int(pid)))
 
     def questions(self, verb='ls-remote'):
         return [line for line in self.asked.read_text().splitlines() if verb in line] if self.asked.exists() else []

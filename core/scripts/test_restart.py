@@ -865,8 +865,8 @@ class Hours(Transcripts, Restart):
                     code, said = self.typed_let_go()
                     self.assertEqual((code, list(self.held('waits'))), (1, self.items[:1]) if words else (0, []), said)
                     self.assertIn(words or 'is let go', said)
-                    back()
-                    self.at(9.3, worked=False)
+                back()
+                self.at(9.3, worked=False)
                 self.assertEqual(len(self.launches()), 1 if words else 2)
 
     def test_without_the_tracker_a_handover_still_exempts_and_what_is_not_stopped_is_told(self):

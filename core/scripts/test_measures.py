@@ -410,6 +410,7 @@ class Stopped(Base):
     def test_an_unreadable_binding_holds_an_unbound_worker_and_is_named_once(self):
         now = time.time()
         first, then = self.end(now)
+        run.unbind(self.bot, None, first, agent='card-agent')
         f = common.config_dir() / 'bound' / ('a' * 24)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text('{"item": ')
@@ -430,6 +431,7 @@ class Stopped(Base):
     def test_removing_an_unreadable_binding_leaves_the_worker_held(self):
         now = time.time()
         first, then = self.end(now)
+        run.unbind(self.bot, None, first, agent='card-agent')
         f = self.unread()
         self.tick(now + then)
         self.tick(now + then + 60)

@@ -432,7 +432,7 @@ class APersonChooses(Case):
         self.assertNotIn('did not answer', said)
         self.commit(ws, 'note', 'notes.md', 'x\n')
         for text in (said, common.branch_note(ws), self.refused(ws, 'team'), sync().stderr, self.write(ws, ws / 'slots' / 'ask')[1],
-                     self.hook(ws, 'start')[1], '\n'.join(doctor.check(ws)[1])):
+                     self.hook(ws, 'start', permission_mode='bypassPermissions')[1], '\n'.join(doctor.check(ws)[1])):
             for name in ('side', 'team'):
                 self.assertIn(f'{HERE}/prepush.py branch {ws} {name}`', text)
         self.assertTrue(sync().stderr.startswith('sync: the team branch cannot be told'))
@@ -590,7 +590,7 @@ class ASessionThatBeganUnderOrigin(Case):
                     self.assertIn("git's records of origin are gone", said)
                     self.assertIn('prepush.py branch', said)
                     self.assertIn('starts a new session', said)
-                    self.hook(ws, 'start', source='compact')
+                    self.hook(ws, 'start', source='compact', permission_mode='bypassPermissions')
                     with mock.patch.object(common, 'SITTING', 's-one'):
                         self.assertNotEqual(self.approvers(ws), ['Kim Other'])
 

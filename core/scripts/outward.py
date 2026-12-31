@@ -369,7 +369,7 @@ def act(ws, key, item, *args):
     if not approval.is_control(rel) or common.path_problem(ws, rel) or not (Path(ws) / rel).is_file():
         return False, f'run: {key} names {shown(rel, 80)}, which is not a program under a control path (agents/ or slots/)'
     try:
-        r = subprocess.run([str(Path(ws) / rel), '--', item, *args], cwd=ws, capture_output=True, text=True,
+        r = subprocess.run([str(Path(ws) / rel), '--', item, *args], cwd=ws, capture_output=True, text=True, errors='replace',
                            timeout=ACT_SECONDS, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f'run: {key} did not finish ({type(e).__name__})'

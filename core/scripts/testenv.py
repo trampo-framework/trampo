@@ -140,6 +140,21 @@ def workspace(path, storage='git', who='Robin Vale', extra=''):
     return path
 
 
+def product(top):
+    origin, clone = Path(ROOT) / 'code' / 'origin.git', Path(ROOT) / 'code' / 'clone'
+    if not clone.exists():
+        origin.mkdir(parents=True)
+        sh(origin, 'git', 'init', '-q', '--bare', '-b', 'main')
+        sh(origin.parent, 'git', 'clone', '-q', str(origin), str(clone))
+        sh(clone, 'git', 'checkout', '-q', '-B', 'main')
+        sh(clone, 'git', 'config', 'user.name', 'Robin Vale')
+        sh(clone, 'git', 'config', 'user.email', 'test@example.invalid')
+        sh(clone, 'git', 'commit', '-q', '--allow-empty', '-m', 'start')
+        sh(clone, 'git', 'push', '-q', '-u', 'origin', 'main')
+    shutil.copytree(clone, Path(top) / 'product', symlinks=True)
+    return Path(top) / 'product'
+
+
 STARTS = {}
 
 

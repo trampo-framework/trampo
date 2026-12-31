@@ -386,8 +386,10 @@ class Folders(Case):
         second = self.top / 'second/projects/a'
         second.mkdir(parents=True)
         start = {'session_id': 'c2', 'cwd': str(self.ws), 'transcript_path': testenv.transcript(second / 'c2.jsonl', ('human', 'go on'))}
-        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(second.parent.parent)}), mock.patch.object(hooks, 'install_checks'):
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(second.parent.parent)}), mock.patch.object(hooks, 'install_checks'), \
+                mock.patch.object(hooks, 'detach') as sync:
             hooks.start(start)
+            sync.assert_called_once()
             self.assertEqual(len(approval.folders_seen(self.ws)), 2)
             self.assertTrue(self.counts())
             first.unlink()

@@ -18,7 +18,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 **Recommended: one folder for each version, and a link to the one in use.**
 
 ```bash
-version=0.26.0
+version=0.27.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -290,7 +290,8 @@ python3 -B <link>/core/scripts/upgrade.py <workspace> --to newest --switch <link
 ```
 
 1. The first run finds the newest version (or the one you name, as `--to x.y.z`) by the tags of the product's public repository, fetches it into a folder of its own beside the version in
-   use, and compares the two. Then it shows the new version's steps, with the answer on the reload, and the exact line an
+   use, and compares it with its tag. The folder is named like the one in use: beside `trampo-framework-0.25.0` it is `trampo-framework-0.26.0`. When the name in use doesn't end in
+   its version, or is the version alone, such as `0.25.0`, the new one is `trampo-framework-<version>`. Then it shows the new version's steps, with the answer on the reload, and the exact line an
    approver types, such as `Approved workspace.yaml`. It exits 1. The workspace and the link are as they were.
 2. The approver types that line. The session does the steps and sets `core_version`, which that yes opens.
 3. The same command again, as the first run printed it, compares once more and moves the link. It does so only when `core_version` names the version.
@@ -306,7 +307,7 @@ manifest. **It shows a complete copy, not an honest release**: releases aren't s
 publish a version that passes. Nothing of the new version runs before the yes: the version in use reads its step files as data. The address comes from the plugin's own manifest, and git leaves out its
 settings files, the `GIT_` and `XDG_` variables, your stored passwords and your language for it. A proxy set in git's settings isn't used, so behind one set `HTTPS_PROXY`, which is used with the password it holds, or clone by hand as below.
 
-A folder that is there already is used only when it holds exactly the release: every file, unchanged, and no other. Two things in it aren't looked at: its `.git`
+A folder that is there already, under that name or named by the version alone, is used only when it holds exactly the release: every file, unchanged, and no other. Two things in it aren't looked at: its `.git`
 folder and the compiled files (`.pyc`) in `__pycache__` folders, which Python and the hooks write there while a version is in use. Python runs such a file in place of its
 script, so a changed one would go unseen. That is no new risk: whoever can write there can change the version you run today as well. A folder that can't be listed is refused.
 What is refused is left as it is. So is a version older than the one pinned. Without a network the command says so after at most 20 seconds, or 180

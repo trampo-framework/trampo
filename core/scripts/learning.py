@@ -148,20 +148,22 @@ def touched(release_diff, fix_diff):
     return bool(lines_of(release_diff)[0] & (removed - added))
 
 
-def clones(ws):
-    found = []
-    areas = [Path(os.path.realpath(a)) for a in common.areas()]
-    for entry in (os.path.expanduser(r.rstrip('/')) for r in common.listed(common.config(ws), 'repositories')):
-        if os.path.isabs(entry):
-            found += [entry] if os.path.isdir(entry) else []
-            continue
-        name = common.repository_name(entry)
-        for area in areas:
-            for folder in [area, *(sorted(area.iterdir()) if area.is_dir() else [])]:
-                if folder.is_dir() and (folder.name == name or common.git(folder, 'config', '--get', 'remote.origin.url')[1].rstrip('/') == entry) \
-                        and common.git(folder, 'rev-parse', '--git-dir')[0]:
-                    found.append(str(folder))
+def copies(declared, areas):
+    entry, found = os.path.expanduser(declared.rstrip('/')), []
+    if os.path.isabs(entry):
+        return [entry] if os.path.isdir(entry) else []
+    name = common.repository_name(entry)
+    for area in (Path(os.path.realpath(a)) for a in areas):
+        for folder in [area, *(sorted(area.iterdir()) if area.is_dir() else [])]:
+            if folder.is_dir() and (folder.name == name or common.git(folder, 'config', '--get', 'remote.origin.url')[1].rstrip('/') == entry) \
+                    and common.git(folder, 'rev-parse', '--git-dir')[0]:
+                found.append(str(folder))
     return found
+
+
+def clones(ws):
+    areas = common.areas()
+    return [folder for entry in common.listed(common.config(ws), 'repositories') for folder in copies(entry, areas)]
 
 
 def default_branch(repo):

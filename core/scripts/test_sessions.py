@@ -51,7 +51,7 @@ class StandIn(World):
         patch.start()
         self.addCleanup(patch.stop)
         self.top = Path(self.tmp.name)
-        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n')
+        (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
         (self.bot / 'agents/launch.sh').write_text(
             f'#!/bin/sh\n[ "$1" = -- ] && shift\necho "$1 resume=${{TRAMPO_RESUME:-}} said=${{TRAMPO_INTERRUPTED:-}}" >> {self.top}/launched\n'
             f'[ -n "${{TRAMPO_RESUME:-}}" ] && [ -f {self.top}/resume-fails ] && exit 1\n'

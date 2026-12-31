@@ -21,7 +21,7 @@ def of(cfg):
 
 def call(*args):
     try:
-        r = subprocess.run(['claude', *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        r = subprocess.run(['claude', *args], capture_output=True, text=True, errors='replace', timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         return None, f'claude {args[0]} did not run: {shown(e, 120)}'
     if r.returncode:
