@@ -20,7 +20,7 @@
  {
   "kind": "person",
   "when": "always",
-  "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the point \"An item sent back by a review is a fix round\", and the two lines under \"Rails\" on comparing the output of two commands and on keeping a command's error text in a check."
+  "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the two lines under \"Rails\" on comparing the output of two commands and on keeping a command's error text in a check."
  },
  {
   "kind": "person",

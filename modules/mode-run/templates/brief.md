@@ -55,8 +55,10 @@ The files to read before anything else: the item's session record, `<full path o
   the full suite yourself, once, on the commit you hand over.
 - A script or note you or a helper writes with a file tool goes in `sessions/<item>/scripts/` and is committed with the
   record: the file tools are refused in a temporary folder, even where the shell may write. What a command prints, such
-  as a test's log, the shell may write to the temporary folder.
-- Write texts (your record, a report, a helper's brief, a commit message) with the file tool. A commit message goes in
+  as a test's log, the shell may write to the temporary folder. A folder of your own there is
+  `mktemp -d "$TMPDIR/x.XXXXXX"`: the sandbox refuses a plain `mktemp`.
+- Write and change texts (your record, a report, a helper's brief, a commit message) with the file tool, never by a
+  script: the gate refuses a script whose text names one of git's own files. A commit message goes in
   `sessions/<item>/scripts/`: `git commit -F <full path>`. Short notes a script takes, such as `--note`, stay in the
   command. Never put `git push`, or `push` anywhere after `git`, in a command, even to search for it or print it: the
   runtime refuses the whole command and names no rule. A refusal is still a park. A helper's brief says this too.
@@ -84,10 +86,6 @@ The files to read before anything else: the item's session record, `<full path o
   section. Under `push-proof: block` the push is refused when the last run is not at the head, leaves a finding without
   a verdict, names a fixed commit outside that history or more than 20 fixed commits, or when the record is a link, over
   4 MiB or not text; under `push-proof: log` the card's push log says so.
-- An item sent back by a review is a fix round. Before the push of a fix, run the reviewer's failing cases, and the cases
-  that passed, on the old head and the new one: every answer that changed belongs to a named finding. A change that no
-  finding asks for waits, or is named first in the report, and an older gap gets its own item. When a second fix round
-  fails for a fault that a fix brought in, don't patch again: take the added part out, or bring the owner a simpler design.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` under `## Pass <n>, <time UTC>, base <commit> head <full commit hash>`, the commit it checked, and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

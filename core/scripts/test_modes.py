@@ -31,12 +31,6 @@ MODES = {'adhoc': ['templates/session.md'],
          'agents': ['templates/draft.md', 'loop/agent-loop.sh'],
          'triage': ['templates/incident/README.md', 'templates/incident/analysis.md', 'templates/incident/actions.md',
                     'templates/incident/runbook.md', 'seeds/incidents/index.md', 'seeds/incidents/decisions.md']}
-FIX_ROUND_RULES = (
-    "Before the push of a fix, run the reviewer's failing cases, and the cases that passed, on the old head and the new one: "
-    'every answer that changed belongs to a named finding.',
-    'A change that no finding asks for waits, or is named first in the report, and an older gap gets its own item.',
-    "When a second fix round fails for a fault that a fix brought in, don't patch again: take the added part out, or bring "
-    'the owner a simpler design.')
 SLOT_CALL = re.compile(r'slot\.py\s+\S+\s+([\w-]+)\s+([\w-]+)')
 
 
@@ -659,12 +653,14 @@ class ProofRecords(unittest.TestCase):
         for words in ('a finding with no verdict', 'in the history of the pushed head', 'not checked'):
             self.assertIn(words, doc)
 
-    def test_the_card_mode_and_the_run_brief_say_the_three_fix_round_rules_once_in_the_same_words(self):
-        step = self.flat(self.CARD).split('4. **One review round')[1].split('5. **Open the review')[0]
+    def test_the_run_brief_says_how_a_worker_changes_its_record_and_where_its_temporary_folders_go(self):
         rails = self.flat('modules/mode-run/templates/brief.md').split('## Rails')[1].split('## Park')[0]
-        for rule in FIX_ROUND_RULES:
-            for name, text in (('card', step), ('brief', rails)):
-                self.assertEqual(text.count(rule), 1, f'{name}: {rule}')
+        self.assertIn('Write and change texts (your record, a report, a helper\'s brief, a commit message) with the file tool, never by a script', rails)
+        self.assertIn('`mktemp -d "$TMPDIR/x.XXXXXX"`: the sandbox refuses a plain `mktemp`', rails)
+
+    def test_the_card_mode_asks_of_a_fix_what_it_breaks(self):
+        step = self.flat(self.CARD).split('4. **One review round')[1].split('5. **Open the review')[0]
+        self.assertIn('ask "what does this fix break?" of the fix alone, then commit once and push.', step)
 
     def test_the_run_brief_names_the_self_review_record_and_its_verdict_rule(self):
         import event

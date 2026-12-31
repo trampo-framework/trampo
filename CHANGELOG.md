@@ -18,6 +18,15 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   back from git with the command that the last line of each split prints for its own files. A file in `modes/` that is wholly your own stays, and Trampo's text now applies beside it: read that once with `mode_texts.py <workspace> <name>`. Notes of older releases that say to take over words in
   `modes/<name>.md` need nothing more after that. If you keep your copy, the third list shows what it lacks. When `agents/worker-prompt.md` says to follow `modes/card.md`, an approver changes that line to
   "Run the card skill for the item named above and follow the card text it names, Trampo's and then the team's." A brief of your own for a run's worker names the card text by its full path in the product.
+- A run's brief says two more things that stopped or slowed workers in a trial (new). Temporary folders go under `$TMPDIR` with `mktemp -d "$TMPDIR/x.XXXXXX"`, since the sandbox refuses a plain
+  `mktemp`. A worker changes its record with the file tool, not by a script, which the gate refuses when the text names one of git's own files. **Upgrade:** nothing. A brief of your own takes both
+  lines over from `modules/mode-run/templates/brief.md`.
+
+### Removed
+
+- The three rules for a fix after a review, new in 0.21.0, are gone from the card mode and a run's brief (issue #456). A third round was needed as often as before, and the issue had said that the
+  rules go out then. The card mode asks "what does this fix break?" of each fix again. **Upgrade:** nothing. A brief of your own that took them over loses the point "An item sent back by a review is
+  a fix round".
 
 ## [0.27.0] - 2026-12-31
 
