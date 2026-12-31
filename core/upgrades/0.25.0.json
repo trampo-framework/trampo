@@ -1,14 +1,8 @@
 [
  {
-  "kind": "copy",
-  "file": "modes/coordinator.md",
-  "from": "modules/mode-coordinator/modes/coordinator.md",
-  "new": [
-   "A coordinator keeps only small things itself",
-   "An edit to a product is building, a small one too",
-   "New work on a product goes to the controller"
-  ],
-  "say": "Take over the rule on what a coordinator does itself: the first paragraph, the two points below it and the first point under \"Unblock and delegate\". A coordinator's record that holds the old rule as the first line of its `## Goal` gets the new one there."
+  "kind": "person",
+  "when": "always",
+  "say": "Only if the workspace has `sessions/coordinator/session.md`: when the first line of its `## Goal` still says that the coordinator does no work itself, put the new rule there, the first paragraph of `modules/mode-coordinator/modes/coordinator.md`."
  },
  {
   "kind": "person",

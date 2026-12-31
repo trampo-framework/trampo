@@ -9,15 +9,6 @@
   "say": "In the sentence on what opens a gate, name the printed line that may be typed in another window. It holds only while `workspace.yaml` says `window_yes: on`."
  },
  {
-  "kind": "copy",
-  "file": "modes/coordinator.md",
-  "from": "modules/mode-coordinator/modes/coordinator.md",
-  "new": [
-   "that line may be typed here, alone, with no ! in front and no quotes"
-  ],
-  "say": "Take over the two points on a typed yes: the coordinator never types one for the person, and a refusal's line with a code may be typed in its window."
- },
- {
   "kind": "person",
   "when": "always",
   "say": "In `workspace.yaml`, add the line `type into another window` under `gated_commands:` and the one under `backstops:`, both as \"What is gated\" in `core/protocols/gates.md` prints them. If your terminal manager can type into a window, add its command to this same entry, as one more alternative. Leave it out when your sessions drive their own panes with `tmux`. An approver approves the change."

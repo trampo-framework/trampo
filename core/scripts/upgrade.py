@@ -20,6 +20,9 @@ Each release brings its steps in core/upgrades/<version>.json: `text` (words in 
 already, and a file the workspace doesn't have, are no step. A `copy` with "missing": "add"
 names a file every workspace has to have, so there a missing file is one.
 
+A workspace that still holds a full copy of a mode's text, as setup wrote it before, gets one step for all of them: mode_texts.py. No
+release asks to edit such a copy.
+
 Words that a release up to the pinned one brought and the workspace still lacks come in a part of their own. A team may
 have decided otherwise, so they don't count as something to do.
 
@@ -47,6 +50,7 @@ from pathlib import Path
 
 import approval
 import common
+import mode_texts
 import run as runs
 from untrusted import held_text, lines, shown
 
@@ -234,6 +238,12 @@ def version_step(ws, core):
     return {'kind': 'person', 'when': 'always', 'file': 'workspace.yaml', 'say': say}
 
 
+def split_step(ws):
+    found = mode_texts.advice(ws)
+    return found and (f"{found}. It takes the place of every step of a release on these files. A team that keeps its copy as it is finds the newer "
+                      'words that it lacks in the third list')
+
+
 def step_line(version, step, words):
     name = approval.control_label(step['file']) if 'file' in step else None
     head = step.get('file', '') + (f", waits for an approver's typed yes naming {name}" if name else '')
@@ -251,11 +261,12 @@ def step_lines(ws, was, core, folder=None, brought=None):
     brought = releases() if brought is None else brought
     if core not in [version for version, _ in brought]:
         raise CannotTell(f'this Trampo is {dotted(core)} and core/upgrades has no file for it: the install is not whole')
-    older = older_words(ws, was, brought)
+    older, split = older_words(ws, was, brought), split_step(ws)
     where = f'Files named with core/, modules/ or docs/ in front are in {folder or ROOT}.'
     if was == core:
+        older += ['', f'  - {split}'] if split else []
         return [f'This workspace pins {dotted(core)}, the version that runs this.', *([where] if older else []), *older], 0, bool(older)
-    todo, waiting, done, absent = [], [], 0, 0
+    todo, waiting, done, absent = [f'  1. [{dotted(core)}] {split}'] if split else [], [], 0, 0
     for version, step in [(v, s) for v, steps in brought if was < v <= core for s in steps] + [(core, version_step(ws, core))]:
         words = left(ws, step)
         done, absent = done + (words == ''), absent + (words is None)

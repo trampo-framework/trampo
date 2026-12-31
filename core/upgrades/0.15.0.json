@@ -1,5 +1,4 @@
 [
-  {"kind": "copy", "file": "modes/run.md", "from": "modules/mode-run/modes/run.md", "new": ["## After a change of version", "one more `publish` claims and deploys nothing"], "say": "Take over the section \"After a change of version\" and the words on one more `publish` of an item whose proof is posted."},
   {"kind": "copy", "file": "agents/worker-prompt.md", "from": "docs/agents.md", "new": ["its digest names each refusal it met"], "say": "Add the sentence on helpers' briefs after its lines on refusals."},
   {"kind": "person", "when": "always", "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over what it says on helpers' briefs and refusals."},
   {"kind": "person", "when": "always", "say": "A session started on 0.14.0 or earlier is told of the change of version only when it opened its own record itself. Start any other one anew."},
