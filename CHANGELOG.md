@@ -6,6 +6,22 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-31
+
+### Security
+
+- Only a session id that the runtime's own list shows, or whose transcript lies on the agent's machine, goes into the shared log and the claim on a worker's place (new, stricter than before). Until now the last id-like word that a launch program
+  printed went there, also when it was a login the program had printed. When neither shows it, the record says that the session is unknown, and the agent still acts on the id it kept on its
+  machine. Then a person releases what a worker that ended still holds, and with `review_daily_cost_cap` set, reviews may run as a single pass that day. **Upgrade:** nothing. If a launch program of yours prints a login, replace that login and look for it in `telemetry/events` and the branch that holds the claims.
+- With `window_yes: on`, a no typed in the window that asked now closes a line from another window also when the conversation the line was typed in is gone. When the conversation of the window that asked is there but can't be read, or is a link,
+  the line opens nothing, and the refusal names the file. The same holds when it is found nowhere and a folder that may hold it can't be read. Before, a program outside that window missed such a no, and the yes went on counting. **Upgrade:** nothing.
+
+### Deprecated
+
+- With the findings agent, which 0.28.0 announced, two more things go in a later version, unless a team needs them (new): the adapter that reads findings from a sheet (`core/adapters/findings-file`), and the
+  `packages` slot with its step `versions`. Of the findings slot only `at` stays, which the review agent uses; `sources`, `list`, `read`, `settle` and `recheck` go. **Upgrade:** nothing. If your team uses one of
+  them, open an issue that says what for.
+
 ## [0.28.0] - 2026-12-31
 
 ### Security

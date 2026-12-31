@@ -1330,6 +1330,91 @@ class OnRecord(Case):
                 self.say(where, 'No, do not validate shop#12.')
                 self.assertEqual(bool(event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12')), where == C)
 
+    def shared(self):
+        origin = self.top / 'origin.git'
+        self.git('init', '-q', '--bare', '-b', 'main', str(origin))
+        self.git('remote', 'add', 'origin', str(origin))
+        self.git('add', '-A')
+        self.git('commit', '-q', '--no-verify', '-m', 'one')
+        self.git('push', '-q', '--no-verify', 'origin', 'HEAD:main')
+        self.git('fetch', '-q', 'origin')
+
+    def stands(self):
+        with mock.patch.dict(window.CALL, clear=True):
+            return bool(event.approvals_of(self.ws, event.OWNER_GATE, 'shop#12'))
+
+    def recorded(self):
+        self.say(A, self.line(cmd=self.VALIDATE))
+        self.opens(cmd=self.VALIDATE)
+        self.shared()
+
+    def test_a_no_in_the_window_that_asked_closes_the_line_also_when_the_conversation_it_was_typed_in_is_gone(self):
+        self.recorded()
+        self.file(A).unlink()
+        self.assertTrue(self.stands())
+        self.say(B, 'thanks, and now the price list')
+        self.assertTrue(self.stands())
+        self.say(B, 'No, do not validate shop#12.')
+        self.assertFalse(self.stands())
+
+    def test_a_line_does_not_count_while_the_conversation_that_asked_is_a_link_or_shut(self):
+        def link(f):
+            os.replace(f, self.top / 'elsewhere.jsonl')
+            f.symlink_to(self.top / 'elsewhere.jsonl')
+
+        for hide, gone in itertools.product((link, lambda f: f.chmod(0)), (False, True)):
+            with self.subTest(gone=gone):
+                self.doCleanups()
+                self.setUp()
+                self.recorded()
+                if gone:
+                    self.file(A).unlink()
+                self.assertTrue(self.stands())
+                hide(self.file(B))
+                self.assertFalse(self.stands())
+                e, = self.approvals()
+                with mock.patch.dict(window.CALL, clear=True):
+                    self.assertRegex(approval.line_problem(self.ws, e), rf'{B}\.jsonl.* can not be read')
+
+    def locked(self, folder):
+        folder.mkdir(parents=True)
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+
+    def test_a_folder_that_is_shut_or_leads_to_the_same_conversation_closes_no_line(self):
+        self.recorded()
+        projects, other = self.file(B).parent.parent, self.top / 'other-config'
+        self.locked(projects / 'someone-elses')
+        self.assertTrue(self.stands())
+        (projects / 'by-a-link').symlink_to(self.file(B).parent)
+        self.assertTrue(self.stands())
+        self.locked(other)
+        with mock.patch.object(approval, 'folders_seen', lambda ws, seen=approval.folders_seen: [*seen(ws), other]):
+            self.assertTrue(self.stands())
+        self.say(B, 'No, do not validate shop#12.')
+        self.assertFalse(self.stands())
+
+    def test_a_second_conversation_of_the_window_that_asked_closes_the_line_when_it_is_a_link(self):
+        self.recorded()
+        (self.top / 'elsewhere.jsonl').write_text(self.file(B).read_text())
+        second = self.file(B).parent.parent / 'second'
+        second.mkdir()
+        (second / f'{B}.jsonl').symlink_to(self.top / 'elsewhere.jsonl')
+        self.assertFalse(self.stands())
+
+    def test_a_shut_folder_counts_when_the_conversation_that_asked_is_found_nowhere_else(self):
+        self.recorded()
+        self.file(B).unlink()
+        self.assertTrue(self.stands())
+        self.locked(self.file(A).parent.parent / 'shut')
+        self.assertFalse(self.stands())
+
+    def test_a_line_counts_for_the_window_that_asked_after_that_one_was_closed(self):
+        self.recorded()
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['close', '--ws', str(self.ws), '--session', B, '--outcome', 'no-action'])
+        self.assertTrue(self.stands())
+
     def test_a_later_no_closes_an_ordinary_yes_on_record_with_the_setting_on(self):
         for cmd, yes, no in ((MERGE, f'Yes, merge shop#12 at {HEAD[:12]}', 'No, do not merge shop#12'), (self.VALIDATE, 'Yes, validate shop#12', 'No, do not validate shop#12')):
             self.closed(cmd=cmd)

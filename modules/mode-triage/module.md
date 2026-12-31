@@ -1,6 +1,6 @@
 ---
 name: mode-triage
-version: 0.28.0
+version: 0.28.1
 depends:
   - core
   - planning

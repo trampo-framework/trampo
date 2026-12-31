@@ -5,13 +5,17 @@ import json
 import subprocess
 import sys
 import unittest
+import uuid
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import testenv  # noqa: E402
 import agent  # noqa: E402
 import review_judge  # noqa: E402
+import claims  # noqa: E402
 import run  # noqa: E402
+import runtime  # noqa: E402
 from test_agent import CardAgentWorld, ReadWorld, ReviewAgentWorld  # noqa: E402
 from test_review_judge import NOW, ReplayWorld  # noqa: E402
 
@@ -108,6 +112,61 @@ class Kept(Outputs, CardAgentWorld):
         agent.resume_failed(self.bot, 'card-agent', item)
         self.assertTrue(agent.program(self.bot, cfg, 'launch', item)[0])
         self.assertIn(f'resume {item}: "no such session"', self.questions('card-agent'))
+
+
+class Started(Outputs, CardAgentWorld):
+    def went_out(self, printed, rows):
+        self.tearDown()
+        self.setUp()
+        (self.bot / 'agents/launch.sh').write_text(f'#!/bin/sh\nprintf "%s\\n" "{printed}"\n')
+        cfg = self.bot / 'workspace.yaml'
+        cfg.write_text(cfg.read_text() + 'run:\n  pool: 4\n')
+        with mock.patch.object(runtime, 'sessions', lambda rt='claude': (rows, '') if rows is not None else (None, 'it did not answer in time')):
+            self.tick()
+            item = next(iter(agent.load(self.bot, 'card-agent', 'pool')))
+            self.assertTrue(agent.load(self.bot, 'card-agent', 'sessions')[item]['session'])
+            shared = self.claim(item)
+            agent.measured(self.bot, 'card-agent', 'card', item, 1798761600.0)
+        return self.left_the_machine(shared)
+
+    def claim(self, item):
+        return next(json.dumps(r) for _, r in claims.shared(self.bot) if r['kind'] == 'worker' and r['item'] == item)
+
+    def test_an_id_that_several_sessions_share_is_nobodys(self):
+        rows = [{'id': None, 'session': f'abcdef01-{n}', 'who': 'agent'} for n in (1, 2)]
+        self.assertIsNone(agent.known(self.bot, 'abcdef01', rows))
+        self.assertEqual(agent.known(self.bot, 'abcdef01-1', rows), 'abcdef01-1')
+
+    def test_a_start_asks_the_list_once_and_a_person_beside_the_worker_hides_no_id(self):
+        full, asked = str(uuid.uuid4()), []
+        rows = [{'id': full[:8], 'session': full, 'who': who} for who in ('agent', 'person')]
+        cfg = agent.spec(self.bot, 'card-agent')
+        with mock.patch.object(runtime, 'sessions', lambda rt='claude': asked.append(rt) or (rows, '')):
+            agent.spawned(self.bot, cfg, 'W-1', full, 1798761600.0)
+        self.assertEqual(len(asked), 1)
+        self.assertIn(full, self.left_the_machine())
+
+    def test_a_session_with_a_transcript_here_is_known_without_the_list(self):
+        full = str(uuid.uuid4())
+        with mock.patch.object(runtime, 'sessions', lambda rt='claude': (None, 'slow')):
+            with mock.patch.object(agent.common, 'pinned_sessions', lambda session: [full]):
+                self.assertEqual(agent.known(self.bot, full[:8]), full)
+            self.assertIsNone(agent.known(self.bot, full))
+
+    def test_only_an_id_that_the_session_list_shows_leaves_the_machine(self):
+        full, other = str(uuid.uuid4()), str(uuid.uuid4())
+        row = {'id': full[:8], 'session': full, 'name': 'x', 'state': 'working', 'who': 'agent', 'pid': 1, 'process': True}
+        for printed, value in ((f'Your token is {other}', other), (f'API_KEY={other.replace("-", "")}', other.replace('-', '')), (TOKEN, TOKEN)):
+            for rows in ([], [row], None):
+                with self.subTest(printed=printed.split()[0], rows=rows and len(rows)):
+                    said = self.went_out(printed, rows)
+                    self.assertNotIn(value, said)
+                    self.assertIn('session unknown', said)
+        for printed in (full, f'tokens: 0, session {full}', f'CLAUDE_CODE_SESSION_ID={full}', f'Background session {full[:8]} started'):
+            with self.subTest(printed):
+                said = self.went_out(printed, [row])
+                self.assertIn(full, said)
+                self.assertNotIn('session unknown', said)
 
 
 class ReviewStart(Outputs, ReviewAgentWorld):

@@ -649,7 +649,7 @@ class LaterNo(Case):
             self.assertNotIn(str(yes), why)
             self.share()
             yes.unlink()
-            self.refused('what was typed in this session since then can not be read')
+            self.refused('what was typed since then in ')
 
     def test_a_merge_in_the_session_that_was_told_no(self):
         head, merge = 'a' * 40, 'python3 -B core/scripts/slot.py . code-host merge R-1'

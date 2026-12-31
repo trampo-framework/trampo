@@ -238,12 +238,13 @@ class Recorded(StandIn):
         mine = [r for _, r in claims.shared(self.bot) if r.get('kind') == 'worker' and r.get('item') == item]
         self.assertEqual([r.get('session') for r in mine], [full(1)])
 
-    def test_the_session_is_kept_as_printed_when_the_list_cannot_name_it(self):
+    def test_a_session_the_list_cannot_name_is_kept_here_as_printed_and_the_claim_names_none(self):
         self.pool()
         (self.fake / 'unreadable').write_text('')
         item = self.start_one()
         mine = [r for _, r in claims.shared(self.bot) if r.get('item') == item and r.get('kind') == 'worker']
-        self.assertEqual([r.get('session') for r in mine], [full(1)[:8]])
+        self.assertEqual([r.get('session') for r in mine], [None])
+        self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[item]['session'], full(1)[:8])
 
 
 class RecoveryWorld(StandIn):
@@ -711,7 +712,7 @@ class PersonsSession(RecoveryWorld):
 
     def test_every_record_of_a_unit_names_its_last_launch_or_nothing(self):
         cfg = agent.spec(self.bot, 'card-agent')
-        for printed, fails, rows, want in ((full(9), False, [], full(9)), ('launched', False, [], None), ('launched', True, [], None),
+        for printed, fails, rows, want in ((full(9), False, [worker(9, 'working')], full(9)), (full(9), False, [], full(9)), ('launched', False, [], None), ('launched', True, [], None),
                                            (full(9), True, [worker(1, 'working')], full(1)), (full(9), True, [person(1)], full(1))):
             with self.subTest(printed=printed, fails=fails):
                 self.opened(self.a)
@@ -729,7 +730,7 @@ class PersonsSession(RecoveryWorld):
                         mock.patch.object(agent, 'credentials_unproven', lambda ws: []):
                     agent.resumed(self.bot, 'card-agent', cfg, self.a, full(1), pool, time.time())
                 self.assertEqual(seen[0], ('', None))
-                self.assertEqual(self.records(self.a), (want or '', want))
+                self.assertEqual(self.records(self.a), (want or '', want if rows else None))
 
     def after_a_failed_resume(self, first, second):
         for f in agent.kept(self.bot).glob('agent-*'):
