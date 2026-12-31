@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-31
+
 ### Security
 
 - What a failing program of an unattended agent printed stays on the machine (new, stricter than before). The words of a stop program, of a review's or a finding's launch program and of a replay went out
@@ -35,6 +37,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The three rules for a fix after a review, new in 0.21.0, are gone from the card mode and a run's brief (issue #456). A third round was needed as often as before, and the issue had said that the
   rules go out then. The card mode asks "what does this fix break?" of each fix again. **Upgrade:** nothing. A brief of your own that took them over loses the point "An item sent back by a review is
   a fix round".
+
+### Deprecated
+
+- Three parts go in a later version, unless a team needs them (new). They are the findings agent; the measuring of the review agent, that is the frozen set, the replay, the judges and the label check;
+  and `memory_review.py`. Nobody used them in the one workspace whose use we can count. The review agent itself stays for now. **Upgrade:** nothing. If your team uses one of them, open an issue that
+  says what for.
 
 ## [0.27.0] - 2026-12-31
 

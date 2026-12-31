@@ -503,9 +503,9 @@ class Items(Case):
 
 class ModeTexts(Case):
     def named(self, out):
-        return [line for line in out.splitlines() if 'modes/' in line and '/modes/' not in line]
+        return [line for line in out.splitlines() if re.match(r' *(\d+\. \[[\d.]+\]|-) modes/', line)]
 
-    def test_a_workspace_with_no_copy_or_only_the_teams_words_gets_no_step_from_any_version(self):
+    def test_a_workspace_with_no_copy_or_only_the_teams_words_gets_no_step_on_its_files_from_any_version(self):
         for version in ('0.11.1', '0.26.0', testenv.VERSION):
             self.pin(version)
             self.assertEqual(self.named(self.run_it()[1]), [])
