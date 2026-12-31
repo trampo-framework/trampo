@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-import unittest.mock
+import unittest.mock as mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,11 +33,17 @@ class Launch(test_agent.World):
         return [e for day in days for e in common.session_events(self.bot, f'card-agent-{day}')]
 
 
+def listing(ident):
+    row = {'id': ident, 'session': ident, 'name': '', 'state': 'working', 'who': 'agent', 'pid': 1, 'process': True}
+    return mock.patch.object(agent.runtime, 'sessions', lambda rt='claude': ([row], ''))
+
+
 class Spawned(Launch):
     def test_a_worker_is_known_by_the_session_id_its_launch_program_printed_last(self):
         self.prints('echo starting\necho sess-4f2a')
         now = time.time()
-        self.assertEqual(self.tick(now), 'launched')
+        with listing('sess-4f2a'):
+            self.assertEqual(self.tick(now), 'launched')
         first = self.sent()[0]
         self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[first]['session'], 'sess-4f2a')
         spawn = [e for e in self.ledger(now) if e['ev'] == 'spawn' and e['refs'] == [first]]
@@ -55,7 +61,8 @@ class Spawned(Launch):
     def test_the_short_id_claude_bg_prints_in_a_line_that_is_not_the_last_is_the_session(self):
         self.prints('echo "Background session 22d0c7f5 started"\necho "Run claude agents to see your background sessions"')
         now = time.time()
-        self.assertEqual(self.tick(now), 'launched')
+        with listing('22d0c7f5'):
+            self.assertEqual(self.tick(now), 'launched')
         first = self.sent()[0]
         self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[first]['session'], '22d0c7f5')
         spawn = [e for e in self.ledger(now) if e['ev'] == 'spawn' and e['refs'] == [first]]
@@ -128,7 +135,7 @@ class Ended(Base):
         first = self.end_first(now, 'sess-none')
         got = self.usage_lines(now)
         self.assertEqual([e['refs'] for e in got], [[first]])
-        self.assertEqual(got[0]['usage'], {'session': 'sess-none', 'transcript': 'not found', 'minutes': 20})
+        self.assertEqual(got[0]['usage'], {'session': None, 'transcript': 'not found', 'minutes': 20})
 
     def test_a_worker_with_no_known_session_still_gets_its_line(self):
         self.prints(':')

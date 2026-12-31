@@ -6,6 +6,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Security
+
+- Only a session id that the runtime's own list shows, or whose transcript lies on the agent's machine, goes into the shared log and the claim on a worker's place (new, stricter than before). Until now the last id-like word that a launch program
+  printed went there, also when it was a login the program had printed. When neither shows it, the record says that the session is unknown, and the agent still acts on the id it kept on its
+  machine. Then a person releases what a worker that ended still holds, and with `review_daily_cost_cap` set, reviews may run as a single pass that day. **Upgrade:** nothing. If a launch program of yours prints a login, replace that login and look for it in `telemetry/events` and the branch that holds the claims.
+
 ## [0.28.0] - 2026-12-31
 
 ### Security

@@ -711,11 +711,21 @@ def recorded(ws, name, unit):
     return opened[unit] if unit in opened else (load(ws, name, 'sessions').get(unit) or {}).get('session') or ''
 
 
-def record(ws, name, unit, session):
-    # the one writer of a unit's session: its claim and `opened` must name the same one
+def known(ws, session, rows=None):
+    # any word a launch program printed can stand here, a login too: an id is what the runtime lists or has a transcript of
+    ids = set(common.pinned_sessions(session)) if session else set()
+    if session and not ids:
+        ids = {r['session'] for r in runtime.hits(listed(ws)[0] if rows is None else rows, session)}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def record(ws, name, unit, session, rows=None):
+    # the one writer of a unit's session. The claim is shared, so it names only what `known` lets out
+    out = known(ws, session, rows)
     session = session if runtime.is_id(session) else None
-    claims.update(ws, 'worker', f'item:{unit}', unit, session=session)
+    claims.update(ws, 'worker', f'item:{unit}', unit, session=session and out)
     mark(ws, name, 'opened', json.dumps({**load(ws, name, 'opened'), unit: session or ''}))
+    return out
 
 
 class Held(str):
@@ -785,12 +795,13 @@ def prune(ws, name, over):
 def spawned(ws, cfg, unit, said, now):
     session = printed_session(cfg.get('tail') or [said])
     name = cfg['name']
-    row = runtime.find(listed(ws)[0], session) if session else None
+    rows = session and listed(ws)[0] or []
+    row = runtime.find(rows, session)
     session = row['session'] if row else session
-    record(ws, name, unit, session)
+    out = record(ws, name, unit, session, rows)
     kept_unlaunched(ws, name, lambda u, said: u == unit or NOT_TRUSTED in said)
     mark(ws, name, 'sessions', json.dumps({**load(ws, name, 'sessions'), unit: {'session': session, 'at': stamp(now), **runtime.pin(row)}}))
-    diary(ws, name, cfg['kind'], now, 'spawn', refs=[unit], **({'worker': session} if session else {'note': 'session unknown'}))
+    diary(ws, name, cfg['kind'], now, 'spawn', refs=[unit], **({'worker': out} if out else {'note': 'session unknown'}))
 
 
 PRICED = ('input', 'output', 'cache_read', 'cache_write', 'cache_write_1h')
@@ -835,7 +846,7 @@ def measured(ws, name, kind, unit, now, launched=None, **more):
         usage.update({'cost': cost} if cost is not None else {})
     else:
         since = when((rec or {}).get('at') or launched)
-        usage = {'session': session, 'transcript': 'not found', 'minutes': max(0, round((now - since) / 60))}
+        usage = {'session': known(ws, session), 'transcript': 'not found', 'minutes': max(0, round((now - since) / 60))}
     return diary(ws, name, kind, now, 'usage', refs=[unit], usage={**more, **usage})
 
 
@@ -2114,7 +2125,7 @@ def resumed(ws, name, cfg, unit, old, pool, now, halted=None):
         resume_failed(ws, name, unit)
         rows = listed(ws)[0]
         if rows is None or any(runtime.named(r, old) and (r['who'] == 'person' or r['process'] or r['state'] in runtime.RUNNING) for r in rows):
-            record(ws, name, unit, old)
+            record(ws, name, unit, old, rows)
             why = not_resumed(ws, name, unit, old, now)
             if why is None and was.get('unstarted'):
                 why = park(ws, name, unit, f'{"a usage limit stopped its worker" if halted else "its worker died"} and its resume failed twice', pool, now, old,
