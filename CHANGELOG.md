@@ -12,6 +12,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
   printed went there, also when it was a login the program had printed. When neither shows it, the record says that the session is unknown, and the agent still acts on the id it kept on its
   machine. Then a person releases what a worker that ended still holds, and with `review_daily_cost_cap` set, reviews may run as a single pass that day. **Upgrade:** nothing. If a launch program of yours prints a login, replace that login and look for it in `telemetry/events` and the branch that holds the claims.
 
+### Deprecated
+
+- With the findings agent, which 0.28.0 announced, two more things go in a later version, unless a team needs them (new): the adapter that reads findings from a sheet (`core/adapters/findings-file`), and the
+  `packages` slot with its step `versions`. Of the findings slot only `at` stays, which the review agent uses; `sources`, `list`, `read`, `settle` and `recheck` go. **Upgrade:** nothing. If your team uses one of
+  them, open an issue that says what for.
+
 ## [0.28.0] - 2026-12-31
 
 ### Security
