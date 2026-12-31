@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Security
+
+- With `window_yes: on`, a no typed in the window that asked now closes a line from another window also when the conversation the line was typed in is gone. When the conversation of the window that asked is there but can't be read, or is a link,
+  the line opens nothing, and the refusal names the file. The same holds when it is found nowhere and a folder that may hold it can't be read. Before, a program outside that window missed such a no, and the yes went on counting. **Upgrade:** nothing.
+
 ## [0.28.1] - 2026-12-31
 
 ### Security

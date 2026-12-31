@@ -985,6 +985,14 @@ def in_team_copy(ws, e):
 OTHER_COMMIT = 'the message it points to does not name, for this act, the commit that the line carries'
 
 
+def another(f, found):
+    # a folder that is not known to hold the conversation is no reason to doubt the one that was found
+    try:
+        return f.suffix == '.jsonl' and os.path.lexists(f) and not any(os.path.samefile(f, g) for g in found)
+    except OSError:
+        return True
+
+
 def names_head(text, e):
     # a merge yes names its commit, while a validation may name none
     if not e.get('head') and not same(str(e.get('gate')), MERGE_GATE):
@@ -1010,6 +1018,10 @@ def line_problem(ws, e, also=(), action=(), until=float('inf')):
             return why
     else:
         why = 'no message a person typed in that sitting matches its text and time and says yes to it'
+        asked, unread = transcripts_named(ws, str(e.get('asker') or ''))
+        unread = [f for f in unread if not asked or another(f, asked)]
+        if unread:
+            return f'a later no of the session that asked would not be seen: {shown(unread[0], 300)} can not be read, or is a link'
         for f in found:
             try:
                 said = [t for t in typed_at(f, str(e.get('msg_at') or '')) if sha(t['text']) == e.get('msg_sha')
@@ -1019,7 +1031,7 @@ def line_problem(ws, e, also=(), action=(), until=float('inf')):
                 for t in said:
                     text = window.line_of(e) or t['text']
                     why = (window.problem(ws, e, t['text'], t['at']) or binding.borrowed(ws, e, text, t['at'])) if names_head(text, e) else OTHER_COMMIT
-                    why = why or later_no(ws, t, dict.fromkeys([*found, *transcripts_named(ws, str(e.get('asker') or ''))[0]]), str(e.get('key') or ''), action, until)
+                    why = why or later_no(ws, t, dict.fromkeys([*found, *asked]), str(e.get('key') or ''), action, until)
                     if not why:
                         return None
             except OSError as err:
@@ -1030,9 +1042,9 @@ def line_problem(ws, e, also=(), action=(), until=float('inf')):
         return why
     if storage_of(ws) == 'files' or in_team_copy(ws, e):
         try:
-            return None if e.get('via') == 'bridge' else later_no(ws, {'at': when({'at': e.get('msg_at') or e.get('ts')})}, (), str(e.get('key') or ''), action, until)
+            return None if e.get('via') == 'bridge' else later_no(ws, {'at': when({'at': e.get('msg_at') or e.get('ts')})}, asked, str(e.get('key') or ''), action, until)
         except OSError as err:
-            return f'what was typed in this session since then can not be read ({err.strerror or err})'
+            return f'what was typed since then in {shown(err.filename or "this session", 300)} can not be read ({err.strerror or err})'
     return ("the transcript of its sitting is not on this machine, in a folder that the runtime named to this workspace's hooks, "
             "and the line is not in the team's shared copy")
 
