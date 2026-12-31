@@ -6,6 +6,14 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Security
+
+- What a failing program of an unattended agent printed stays on the machine (new, stricter than before). The words of a stop program, of a review's or a finding's launch program and of a replay went out
+  unmasked: into a notice to the team, a comment on the change or the shared log. They could hold a login, or an order to an assistant that reads them. Now only the failure and its exit code go out, and
+  `agent.py --ws . questions <name>` shows the words on that machine, masked. The card agent's launch program has been held to this since 0.27.0.
+  **Upgrade:** nothing. A notice that the old version still holds for people hours goes out as it was written; `questions` lists it. When such a program once printed a
+  login, replace that login, and look for it in your notices, change comments and `telemetry/events`.
+
 ### Changed
 
 - A mode's working instructions are read from the product, and your workspace's `modes/<name>.md` holds only what your team adds or decides otherwise (new). It is read

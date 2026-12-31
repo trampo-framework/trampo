@@ -120,23 +120,24 @@ def sha_of(path):
     return hashlib.sha256(f.read_bytes()).hexdigest()
 
 
-def call(ws, cfg, prog, arg, minutes, **env):
+def call(ws, cfg, field, prog, arg, minutes, **env):
+    agent.forget_output(ws, cfg['name'], field, Path(arg).name)
     # run with the agent's mark, so what it starts cannot start, replay or judge anything
     try:
-        r = subprocess.run([str(Path(ws) / prog), '--', arg], cwd=ws, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        r = subprocess.run([str(Path(ws) / prog), '--', arg], cwd=ws, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL,
                            env={**os.environ, **credential_env(worker_config(ws))[0], agent.AGENT_ENV: cfg['name'], **env},
                            timeout=float(minutes) * 60)
     except subprocess.TimeoutExpired:
         return None, f'it ran past {minutes} minutes'
     lines = r.stdout.strip().splitlines()
     if r.returncode or not lines:
-        return None, shown((r.stderr or r.stdout).strip() or 'it printed nothing', agent.NOTICE_CHARS)
+        return None, agent.keep_output(ws, cfg['name'], field, Path(arg).name, r)
     return lines, None
 
 
 def run_one(ws, cfg, run, review, head, reviewer=None):
     why = collides(ws, review, agent=cfg['name'])
-    lines, why = (None, why) if why else call(ws, cfg, cfg['replay'], review, cfg.get('replay_minutes', 30),
+    lines, why = (None, why) if why else call(ws, cfg, 'replay', cfg['replay'], review, cfg.get('replay_minutes', 30),
                                                TRAMPO_REPLAY_HEAD=head, TRAMPO_REPLAY_RUN=run,
                                                **({'TRAMPO_REPLAY_REVIEWER': reviewer} if reviewer else {}))
     if why:
@@ -200,13 +201,13 @@ def decide(scores):
 
 
 def score(ws, cfg, prog, manifest):
-    lines, why = call(ws, cfg, prog, manifest, cfg.get('judge_minutes', 30))
+    lines, why = call(ws, cfg, 'judge', prog, manifest, cfg.get('judge_minutes', 30))
     try:
         got = float(lines[-1]) if lines else None
     except ValueError:
         got = None
     if got is None or got != got:
-        raise SystemExit(f'agent.py: the judge {prog} printed no score for {Path(manifest).name}: {why or shown(lines[-1], 80)}')
+        raise SystemExit(f'agent.py: the judge {prog} printed no score for {Path(manifest).name}: {why or "its last line is not a number"}')
     return got
 
 

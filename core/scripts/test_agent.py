@@ -2424,7 +2424,8 @@ class ReviewAgent7(ReviewAgentWorld):
         now = 1798761600.0
         for at in (now, now + agent.DAY + 60):
             notes = review_agent.tick(self.bot, 'review-agent', at)[1]
-            self.assertIn(f'{self.changes[0]}: not reviewed, the worker did not start (fixture-reason)', notes)
+            self.assertIn(f'{self.changes[0]}: not reviewed, the worker did not start (the launch program failed with exit 1', str(notes))
+            self.assertNotIn('fixture-reason', str(notes))
 
     def test_a_review_launch_may_print_the_session_id_after_the_worktree_and_both_are_kept(self):
         self.launch_review(f'echo {self.tree}\necho sess-r1')
@@ -3762,17 +3763,18 @@ class FindingsAgent(FindingsAgentWorld):
 
 
 class FindingsAgent2(FindingsAgentWorld):
-    def test_a_refused_worker_start_reaches_the_person_with_as_much_reason_as_fits_cut_at_a_word(self):
+    def test_the_reason_of_a_refused_worker_start_is_kept_for_the_person_as_far_as_it_fits_cut_at_a_word(self):
         import untrusted
         reason = ' '.join(f'step-{i}' for i in range(60))
         (self.bot / 'agents/launch.sh').write_text(f'#!/bin/sh\necho "{reason}" >&2\nexit 1\n')
         f = self.found('app', 'critical')
         self.ftick()
-        told = [n.strip() for n in self.notes() if f in n and 'no worker started' in n]
-        words, kept = f'findings: finding {f} (critical, from app) waits for a person; no worker started: {reason}'.split(' '), ''
+        (told,) = [n for n in self.notes() if f in n and 'no worker started' in n]
+        self.assertIn('"questions findings" shows what it said', told)
+        words, kept = reason.split(' '), ''
         while len(f'{kept} {words[0]}'.strip()) <= agent.NOTICE_CHARS - len(untrusted.CUT):
             kept = f'{kept} {words.pop(0)}'.strip()
-        self.assertEqual(told, [kept + untrusted.CUT])
+        self.assertEqual(agent.load(self.bot, 'findings', agent.PROGRAMS), {f'launch {f}': kept + untrusted.CUT})
 
     def test_the_pool_is_shared_with_the_item_agent_items_first_counted_from_the_shared_claims(self):
         import claims
@@ -4270,7 +4272,7 @@ class ProofWorker2(ProofWorkerWorld):
         f = self.found('app', 'critical')
         self.ftick()
         told = ' '.join(n for n in self.notes() if f in n)
-        self.assertIn('The sandbox could not start here', told)
+        self.assertIn('the launch program failed with exit 1', told)
         self.assertNotIn('setting', told.lower())
 
     def test_every_git_command_the_rails_and_the_core_briefs_name_is_one_the_gate_allows_in_a_read_worker(self):
@@ -5148,7 +5150,8 @@ class WaveCTick(World):
         (self.bot / 'agents/launch.sh').write_text('#!/bin/sh\necho fixture-reason >&2\nexit 1\n')
         for at in (1798761600.0, 1798761700.0, 1798765200.0):
             notes = agent.tick(self.bot, 'card-agent', at)[1]
-            self.assertIn(f'{self.items[0]}: the worker did not start (fixture-reason)', notes)
+            self.assertIn(f'{self.items[0]}: the worker did not start (the launch program failed with exit 1', str(notes))
+            self.assertNotIn('fixture-reason', str(notes))
 
 
 class WaveCFindings(ReadWorld):
@@ -5160,7 +5163,7 @@ class WaveCFindings(ReadWorld):
         f = self.found('app', 'critical')
         for at in (self.DAY, self.DAY + 100, self.DAY + 3600):
             notes = self.ftick(at)[1]
-            self.assertTrue(any(f in n and 'the worker did not start (' in n and 'fixture-reason' in n for n in notes), notes)
+            self.assertTrue(any(f in n and 'the worker did not start (' in n and 'failed with exit 1' in n and 'fixture-reason' not in n for n in notes), notes)
 
     def test_a_report_with_one_proven_finding_says_one_finding(self):
         self.setup(REPORTED)

@@ -29,6 +29,10 @@ NAMED |= set(re.findall(r'`(agents/[\w.-]+)`', (ROOT / 'docs/agents.md').read_te
 OLD_RULE = 'If a hook refuses a command, never reword the command to get it through: do what the\nrefusal says.\n'
 FIELDS = {'text': {'kind', 'file', 'from', 'old', 'new', 'say'}, 'copy': {'kind', 'file', 'from', 'new', 'say'}, 'person': {'kind', 'when', 'say'}}
 
+FIX_ROUND = ('every answer that changed belongs to a named finding',
+             'A change that no finding asks for waits, or is named first in the report, and an older gap gets its own item.',
+             "When a second fix round fails for a fault that a fix brought in, don't patch again")
+
 OPTIONAL = {'person': {'file'}, 'copy': {'missing'}}
 
 
@@ -541,11 +545,13 @@ class ModeTexts(Case):
                     taken.setdefault(Path(step['file']).name, []).extend(step['new'])
         if not taken:
             self.skipTest('NOT CHECKED, no tag v0.26.0 in this checkout')
+        withdrawn = [w for name, words in taken.items() for w in words if upgrade.flat(w) not in upgrade.flat(mode_texts.ours()[name].read_text())]
+        self.assertEqual([w for w in withdrawn if w not in FIX_ROUND], [])
         for name, words in taken.items():
             now = mode_texts.ours()[name].read_text()
             old = '\n\n'.join(p for p in now.split('\n\n') if not any(upgrade.flat(w) in upgrade.flat(p) for w in words))
             lacks = upgrade.flat(' '.join(mode_texts.Copy(name, old).lacks))
-            for w in (w for w in words if not w.startswith('## ')):
+            for w in (w for w in words if not w.startswith('## ') and w not in FIX_ROUND):
                 self.assertIn(upgrade.flat(w), lacks)
 
 

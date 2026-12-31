@@ -54,7 +54,7 @@ class StandIn(World):
         (self.bot / 'agents/card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\ncap: 1\ninterval: 15\nlaunch: agents/launch.sh\n' + self.trees)
         (self.bot / 'agents/launch.sh').write_text(
             f'#!/bin/sh\n[ "$1" = -- ] && shift\necho "$1 resume=${{TRAMPO_RESUME:-}} said=${{TRAMPO_INTERRUPTED:-}}" >> {self.top}/launched\n'
-            f'[ -n "${{TRAMPO_RESUME:-}}" ] && [ -f {self.top}/resume-fails ] && exit 1\n'
+            f'[ -n "${{TRAMPO_RESUME:-}}" ] && [ -f {self.top}/resume-fails ] && {{ cat {self.top}/resume-fails >&2; exit 1; }}\n'
             f'cat {self.top}/prints 2>/dev/null || echo "Background session aaaaaaaa started"\n')
 
     def listing(self, *rows):
@@ -736,7 +736,7 @@ class PersonsSession(RecoveryWorld):
             f.unlink()
         self.launched.unlink(missing_ok=True)
         self.opened(self.a)
-        (self.top / 'resume-fails').write_text('')
+        (self.top / 'resume-fails').write_text('no such session')
         (self.top / 'prints').write_text(full(7))
         rows = {'working': [worker(1, 'working')], 'failed': [worker(1, 'failed')], 'gone': [], 'unreadable': ['unread']}
         self.raw(worker(1, 'failed'))
@@ -761,6 +761,13 @@ class PersonsSession(RecoveryWorld):
                     if len(launches) > 1:
                         fresh.append((first, second))
                         self.assertIn('a new worker started from its records', said)
+                        self.assertEqual(agent.load(self.bot, 'card-agent', agent.PROGRAMS), {f'resume {self.a}': 'no such session'})
+                        cfg = agent.spec(self.bot, 'card-agent')
+                        (self.top / 'resume-fails').unlink()
+                        with mock.patch.object(agent, 'last_turn', lambda *a: ''):
+                            agent.resumed(self.bot, 'card-agent', cfg, self.a, full(1), agent.load(self.bot, 'card-agent', 'pool'), time.time())
+                        self.assertEqual(agent.load(self.bot, 'card-agent', agent.PROGRAMS),
+                                         {} if second != 'working' else {f'resume {self.a}': 'no such session'})
                     elif first not in ('failed', 'gone') and second != 'working':
                         (self.top / 'resume-fails').unlink()
                         self.raw(worker(1, 'failed'))
@@ -792,7 +799,7 @@ class PersonsSession(RecoveryWorld):
         self.assertIn('The next tick tries again', sent[0]['text'])
         self.assertIn('its resume failed twice, so it is parked', sent[1]['text'])
         self.assertEqual(agent.load(self.bot, 'card-agent', 'waits'), {self.a: f'failed:{self.a}'})
-        self.assertIn('launch program: printed nothing', sent[0]['research'])
+        self.assertIn('; the launch program failed with exit 1 and said nothing', sent[0]['research'])
 
     def test_a_resume_that_printed_no_id_is_not_resumed_again_beside_a_person(self):
         self.opened(self.a)
