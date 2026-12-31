@@ -20,7 +20,7 @@
  {
   "kind": "copy",
   "file": "modes/run.md",
-  "from": "modules/mode-run/seeds/modes/run.md",
+  "from": "modules/mode-run/modes/run.md",
   "new": [
    "the list also asks the person who starts the workers",
    "there the person types each line",
@@ -34,7 +34,7 @@
  {
   "kind": "copy",
   "file": "modes/card.md",
-  "from": "modules/mode-card/seeds/modes/card.md",
+  "from": "modules/mode-card/modes/card.md",
   "new": [
    "every answer that changed belongs to a named finding",
    "A change that no finding asks for waits, or is named first in the report, and an older gap gets its own item.",

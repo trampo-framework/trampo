@@ -77,7 +77,7 @@ SHIPPED = {
 LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry', 'version_notice')
 LITE_PARTS = ('mode-card', 'runbooks')
 NOTICE_LINE = '# At most once a day, a session start says when a newer version of Trampo is out.\nversion_notice: on\n'
-# Seeded in lite when installed, not required: the session skill routes any work that is not a card to modes/adhoc.md
+# Part of lite when installed, not required: the session skill routes any work that is not a card to its text
 LITE_EXTRAS = ('mode-adhoc',)
 
 

@@ -2,7 +2,7 @@
  {
   "kind": "copy",
   "file": "modes/coordinator.md",
-  "from": "modules/mode-coordinator/seeds/modes/coordinator.md",
+  "from": "modules/mode-coordinator/modes/coordinator.md",
   "new": [
    "A coordinator keeps only small things itself",
    "An edit to a product is building, a small one too",

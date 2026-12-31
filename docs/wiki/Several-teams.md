@@ -35,7 +35,7 @@ flowchart TD
 | The workspace | | memory, session records, incidents, runbooks, ledger |
 | Approvals | | each team's approver list, gated commands, backstops and grants |
 | Slots | the contract in `core/protocols/slots.md` | each team's adapters and the credentials they hold. The framework never sees them |
-| Working instructions | the seeded `modes/<mode>.md` a team starts from | each team's edits to its own copy |
+| Working instructions | each mode's text, read from the product | each team's own `modes/<mode>.md`: what it adds or decides otherwise |
 | Improvements | a proposal the team chose to send upstream, with the workspace stripped out | a team's memory, records, names, ids or numbers |
 
 How the separation holds:

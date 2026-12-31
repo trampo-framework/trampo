@@ -4,7 +4,7 @@ One session drives one work item (a card) from intake to done. The main thread r
 does not implement. Implementation, QA and review run in helpers picked per task, each briefed to do the work itself
 and to seed its own task list (without a task tool, in `sessions/<card>/tasks-<helper>.md`, given by its
 full path, a different name for each helper). The goal is not "did the card ship" but "why did a person have to speak
-after intake": a card that ships and teaches nothing is a failed run. The team edits this file directly.
+after intake": a card that ships and teaches nothing is a failed run. What the team adds or decides otherwise stands in the workspace's `modes/card.md`: read it after this one, and it wins.
 
 **Record:** `sessions/<card>/session.md` from the mode's template; every other file for the card (goal, plan, QA
 reports, evidence) sits beside it. A file derived from production (an export, a capture, a log with personal data)
@@ -290,7 +290,7 @@ first write a row for every message since the last one. The count that matters i
 
 1. **Memory promotion, for every counted interaction:** exactly one of a new memory entry, a correction to an entry, a
    runbook update, or `no durable lesson` with the reason. A cause that repeats on the next card means the prevention
-   failed: fix the defaults in this file as well. Calling it "a product decision" is not by itself a reason for `no durable
+   failed: fix the defaults in the workspace's `modes/card.md` as well. Calling it "a product decision" is not by itself a reason for `no durable
    lesson`: when a person changed the scope, the lesson is about how the session scoped the work (for example: keep a
    card to what was asked and offer extras as separate cards).
 2. **One lesson at most:** `cue` (the shape of the situation, not the card's facts), `lesson` (an edit to a named
@@ -298,7 +298,7 @@ first write a row for every message since the last one. The count that matters i
    way). No contrast means `no durable lesson`. A lesson is not assumed to help: an edit made from it is judged later
    (core `retro` skill).
 3. **Retrospective**, scoped to the card: a gate that did not earn its cost, a template field nobody filled, a cause
-   that never discriminates. What it finds edits this file or the template now.
+   that never discriminates. What it finds edits the workspace's `modes/card.md` or the template now.
 4. **A discrepancy class goes back to its source.** Each class of discrepancy the premise check found (the shape that
    let the card be written wrong, not the card's facts) becomes one rule in the team's house style for work items,
    which `/trampo:write-acceptance-criteria` reads before every draft, so authors stop producing it.

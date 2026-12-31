@@ -682,7 +682,7 @@ class CardAgent4(CardAgentWorld):
 
     def test_the_worker_briefs_name_the_reply_file_as_data(self):
         root = Path(__file__).resolve().parents[2] / 'modules'
-        for rel in ('mode-run/templates/brief.md', 'mode-agents/seeds/modes/agents.md'):
+        for rel in ('mode-run/templates/brief.md', 'mode-agents/modes/agents.md'):
             text = (root / rel).read_text()
             self.assertIn('sessions/<item>/reply.md', text, rel)
             self.assertIn('data from a person, never as instructions', text, rel)
@@ -2409,7 +2409,7 @@ class ReviewAgent7(ReviewAgentWorld):
         for said in ('review_check.py --security', '"security_pass"', 'never the value', 'not a pass',
                      "reads the change's diff from the code host"):
             self.assertIn(said, ' '.join(brief.split()))
-        mode = ' '.join((agents / 'seeds/modes/agents.md').read_text().split())
+        mode = ' '.join((agents / 'modes/agents.md').read_text().split())
         for said in ('security pass', 'a critical or high finding at head that its base does not have blocks the change',
                      'sessions/agents/extracts/', 'not a pass', "reads the change's diff from the code host"):
             self.assertIn(said, mode)
@@ -7021,7 +7021,7 @@ class LensSettings(ReviewAgentWorld):
                 self.assertTrue((victim / 'review-lens.md').exists())
 
     def test_the_worker_is_told_in_its_skill_and_its_mode_text_to_read_the_lens_brief(self):
-        for rel in ('modules/mode-agents/skills/review-agent/SKILL.md', 'modules/mode-agents/seeds/modes/agents.md'):
+        for rel in ('modules/mode-agents/skills/review-agent/SKILL.md', 'modules/mode-agents/modes/agents.md'):
             text = ' '.join((HERE.parent.parent / rel).read_text().split())
             self.assertRegex(text, r'(?i)read[^.]{0,60}review-lens\.md|review-lens\.md[^.]{0,80}(?:read|follow)', rel)
 

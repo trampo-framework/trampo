@@ -4,8 +4,6 @@ version: 0.27.0
 depends:
   - core
 kind: adhoc
-seeds:
-  - seeds/modes/coordinator.md
 ---
 
 # mode-coordinator
@@ -18,4 +16,4 @@ A second view, `asks`, lists every open ask of those sessions with an id, so tha
 
 The lists only read. The watch writes one empty mark of its own. Nothing calls a slot, and nothing runs until somebody starts it. The coordinator's own session files under the kind `adhoc`.
 
-The team owns `modes/coordinator.md` once setup has copied it, and edits it directly: it wins over the skill.
+The part's text, `modes/coordinator.md` in this folder, is read from the product. What the team adds or decides otherwise stands in the workspace's `modes/coordinator.md`, which it edits directly: it wins.

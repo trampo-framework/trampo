@@ -352,7 +352,7 @@ class Line(unittest.TestCase):
 
     def test_the_card_mode_and_the_run_brief_ask_for_each_findings_severity_and_family(self):
         modules = HERE.parent.parent / 'modules'
-        for rel in ('mode-card/seeds/modes/card.md', 'mode-run/templates/brief.md'):
+        for rel in ('mode-card/modes/card.md', 'mode-run/templates/brief.md'):
             self.assertIn('its class, its severity, its family', ' '.join((modules / rel).read_text().split()), rel)
 
 

@@ -2,7 +2,7 @@
 
 Take an alarm, a notice or a report from arrival to a record the next person can use. Most of what arrives is
 nothing, and the mode has to be as good at recording nothing as at diagnosing something: a no-action finding that
-leaves no trace is investigated again at full cost. The team edits this file directly.
+leaves no trace is investigated again at full cost. What the team adds or decides otherwise stands in the workspace's `modes/triage.md`: read it after this one, and it wins.
 
 **Records:** `incidents/index.md` (a row for every triage; its date cell is the time the triage opened, in UTC, as
 `YYYY-MM-DDTHH:MMZ`, and one triage is one row), `incidents/decisions.md` (how each decision compared with

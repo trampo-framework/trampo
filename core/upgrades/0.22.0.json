@@ -11,7 +11,7 @@
  {
   "kind": "copy",
   "file": "modes/coordinator.md",
-  "from": "modules/mode-coordinator/seeds/modes/coordinator.md",
+  "from": "modules/mode-coordinator/modes/coordinator.md",
   "new": [
    "that line may be typed here, alone, with no ! in front and no quotes"
   ],

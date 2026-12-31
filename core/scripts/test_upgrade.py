@@ -24,6 +24,7 @@ ROOT = HERE.parent.parent
 SEEDS = ROOT / 'core' / 'seeds'
 SETTINGS = '.claude/settings.json'
 NAMED = {f.relative_to(top).as_posix() for top in (SEEDS, *ROOT.glob('modules/*/seeds')) for f in top.rglob('*') if f.is_file()}
+NAMED |= {f'modes/{f.name}' for f in ROOT.glob('modules/*/modes/*.md')}
 NAMED |= set(re.findall(r'`(agents/[\w.-]+)`', (ROOT / 'docs/agents.md').read_text()))
 OLD_RULE = 'If a hook refuses a command, never reword the command to get it through: do what the\nrefusal says.\n'
 FIELDS = {'text': {'kind', 'file', 'from', 'old', 'new', 'say'}, 'copy': {'kind', 'file', 'from', 'new', 'say'}, 'person': {'kind', 'when', 'say'}}

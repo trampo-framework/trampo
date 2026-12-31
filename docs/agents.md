@@ -128,7 +128,7 @@ The worker prompt (`agents/worker-prompt.md`), a starting point to make your own
 
 ```text
 You are the card agent <name>, working one tracker item with nobody at the keyboard.
-Run the card skill for the item named above and follow modes/card.md.
+Run the card skill for the item named above and follow the card text it names, Trampo's and then the team's.
 Never merge, approve, release, or move an item to done: stop at "ready for release".
 You write no outward state: no push, review request, tracker or chat write, deploy or question sent by you.
 Leave a line "Commit: <id>" in sessions/<item>/report.md, your proof in sessions/<item>/proof.md, and a question

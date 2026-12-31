@@ -125,8 +125,8 @@ point scale, markup) is a file the project's CLAUDE.md or AGENTS.md names, with 
 
 ## What a mode is
 
-A mode is a folder with one layout: a manifest (`module.md`), a thin skill, and a seeded file of working
-instructions that setup copies into the workspace as `modes/<name>.md`. The team owns that file once it is copied
-and edits it directly. It wins over the skill. A team can write its own mode: see `docs/writing-a-module.md`.
+A mode is a folder with one layout: a manifest (`module.md`), a thin skill, and its working instructions,
+`modes/<name>.md`, which every session reads from the product. What the team adds or decides otherwise goes in the
+workspace's own `modes/<name>.md`. The team edits that file directly, and it wins. It may be missing. A team can write its own mode: see `docs/writing-a-module.md`.
 
 Next: [Adopting it](Adopting-it.md).

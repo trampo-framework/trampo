@@ -2211,8 +2211,8 @@ class Seeds(unittest.TestCase):
         return ' '.join((HERE.parent.parent / rel).read_text().split())
 
     def test_a_worker_is_told_it_writes_no_outward_state_and_where_its_files_go(self):
-        for rel in ('modules/mode-run/templates/brief.md', 'modules/mode-agents/seeds/modes/agents.md',
-                    'modules/mode-card/seeds/modes/card.md', 'docs/agents.md'):
+        for rel in ('modules/mode-run/templates/brief.md', 'modules/mode-agents/modes/agents.md',
+                    'modules/mode-card/modes/card.md', 'docs/agents.md'):
             said = self.text(rel)
             self.assertIn('writes no outward state', said, rel)
             for name in ('Commit:', outward.FINAL, f'sessions/<item>/{outward.PROOF}', f'sessions/<item>/{outward.ASK}',
@@ -2220,21 +2220,21 @@ class Seeds(unittest.TestCase):
                 self.assertIn(name, said, (rel, name))
 
     def test_the_run_mode_and_the_proof_template_name_the_line_that_makes_a_proof_final_and_no_template_starts_with_it(self):
-        for rel in ('modules/mode-run/seeds/modes/run.md', 'modules/mode-card/templates/proof.md', 'docs/wiki/Controllers-and-agents.md'):
+        for rel in ('modules/mode-run/modes/run.md', 'modules/mode-card/templates/proof.md', 'docs/wiki/Controllers-and-agents.md'):
             self.assertIn(f'`{outward.FINAL}`', self.text(rel), rel)
         self.assertIsNone(outward.final_proof((HERE.parent.parent / 'modules/mode-card/templates/proof.md').read_text()))
 
     def test_the_controller_and_the_tick_do_the_outward_acts_and_deploy_under_the_lock(self):
-        run_mode = self.text('modules/mode-run/seeds/modes/run.md')
+        run_mode = self.text('modules/mode-run/modes/run.md')
         self.assertIn('run.py publish <item>', run_mode)
         self.assertIn('run.py --ws W --run R publish', run.__doc__)
         self.assertIn('run.py publish', run.RAILS)
         self.assertIn('publish', self.text('modules/mode-run/skills/controller/SKILL.md'))
-        for rel in ('modules/mode-agents/seeds/modes/agents.md', 'modules/mode-agents/skills/card-agent/SKILL.md', 'docs/agents.md'):
+        for rel in ('modules/mode-agents/modes/agents.md', 'modules/mode-agents/skills/card-agent/SKILL.md', 'docs/agents.md'):
             said = self.text(rel)
             self.assertIn('agent.py --ws . handover <agent> <item>', said, rel)
             self.assertIn('lock', said, rel)
-        rule = self.text('modules/mode-agents/seeds/modes/agents.md').split('## Test-environment writes')[1].split('## ')[0]
+        rule = self.text('modules/mode-agents/modes/agents.md').split('## Test-environment writes')[1].split('## ')[0]
         self.assertIn('the tick deploys', rule)
         self.assertIn('one lock', rule)
         seed = self.text('core/seeds/workspace.yaml')

@@ -6,8 +6,6 @@ depends:
   - planning
   - practices
 kind: card
-seeds:
-  - seeds/modes/card.md
 slots:
   tracker: read claim comment
   code-host: open-review describe status findings
@@ -20,4 +18,4 @@ optional_slots:
 
 One work item from intake to done: a premise check before anything is built, slices with their own checks, an independent pass before sharing, and a close that turns every correction into memory.
 
-The team owns `modes/card.md` once setup has copied it, and edits it directly: it wins over the skill.
+The part's text, `modes/card.md` in this folder, is read from the product. What the team adds or decides otherwise stands in the workspace's `modes/card.md`, which it edits directly: it wins.

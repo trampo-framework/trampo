@@ -1,7 +1,7 @@
 # Runbooks
 
 What the team knows about its systems, written so an assistant that has never seen the code can act on it. The
-working instructions are in `modes/runbooks.md`.
+working instructions come with Trampo's runbooks part; what the team adds or decides otherwise is in `modes/runbooks.md`.
 
 ## Layout
 

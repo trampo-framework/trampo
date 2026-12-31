@@ -7,8 +7,6 @@ depends:
   - mode-card
   - mode-review
 kind: agents
-seeds:
-  - seeds/modes/agents.md
 gates:
   create a tracker item: (?:slot\.py \S+ |slots/)tracker create
   assign an item to an agent: (?:slot\.py \S+ |slots/)tracker assign\b.*<agents>

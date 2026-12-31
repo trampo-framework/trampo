@@ -32,7 +32,7 @@
  {
   "kind": "copy",
   "file": "modes/agents.md",
-  "from": "modules/mode-agents/seeds/modes/agents.md",
+  "from": "modules/mode-agents/modes/agents.md",
   "new": [
    "The tick makes each item's worktree in the folder the definition names (`worktrees:`)",
    "`hosts:` lists what its workers may dial, empty unless a person fills it",

@@ -930,7 +930,7 @@ class Seeds(Case):
 
     def test_the_card_and_run_self_reviews_send_a_system_fact_to_close_out_item_6(self):
         root = HERE.parent.parent
-        card = ' '.join((root / 'modules/mode-card/seeds/modes/card.md').read_text().split())
+        card = ' '.join((root / 'modules/mode-card/modes/card.md').read_text().split())
         brief = ' '.join((root / 'modules/mode-run/templates/brief.md').read_text().split())
         for steps in (card, brief):
             self.assertIn('every added comment against `std-01`', steps)

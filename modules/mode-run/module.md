@@ -7,8 +7,6 @@ depends:
   - practices
   - mode-card
 kind: run
-seeds:
-  - seeds/modes/run.md
 slots:
   tracker: read move
   ask: ask notify

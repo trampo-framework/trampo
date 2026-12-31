@@ -41,6 +41,7 @@ import card_check
 import checks
 import common
 import hours
+import mode_texts
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
 from untrusted import DATA, FILE_LINE_CHARS, SID_RE, held_text, lines as file_lines, outlast_reader, shown
@@ -107,6 +108,8 @@ def modes_sha(ws):
     for f in sorted((Path(ws) / 'modes').glob('*.md')):
         if not path_problem(ws, f'modes/{f.name}'):
             h.update(f.name.encode() + b'\0' + f.read_bytes() + b'\0')
+    for name, f in mode_texts.ours().items():
+        h.update(b'trampo/' + name.encode() + b'\0' + f.read_bytes() + b'\0')
     return h.hexdigest()[:12]
 
 

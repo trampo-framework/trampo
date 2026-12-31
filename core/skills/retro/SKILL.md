@@ -21,14 +21,14 @@ not part of this release.)
    ids) and `contrast` (one earlier session where the same cue went the other way). No contrast means
    `no durable lesson`.
 3. **The retrospective** questions the process, not the facts: a gate that did not earn its cost, a template field
-   nobody filled, a cause that never discriminates, a question asked twice. What it finds edits the mode file
-   (`modes/<mode>.md`) or the template now, in this session, not as a described intention. Mode files are edited
-   directly. A change to a gate, a grant, a slot, a core rule, or the workspace's own `AGENTS.md` or `CLAUDE.md` is out of bounds here: it becomes a proposal for an
+   nobody filled, a cause that never discriminates, a question asked twice. What it finds edits the workspace's
+   `modes/<mode>.md` or the template now, in this session, not as a described intention. That file holds only what the
+   team adds to Trampo's text or decides otherwise; it is made when it is missing, and edited directly. A change to a gate, a grant, a slot, a core rule, or the workspace's own `AGENTS.md` or `CLAUDE.md` is out of bounds here: it becomes a proposal for an
    approver.
 
 ## 2. Judging an earlier edit
 
-An edit is not assumed to help. Every start line in the ledger carries `modes_sha`, a hash of the team's mode files,
+An edit is not assumed to help. Every start line in the ledger carries `modes_sha`, a hash of the mode texts, Trampo's and the team's,
 so sessions before and after an edit can be told apart.
 
 1. Read the numbers: `EV report --ws . --since <day> --until <day>` for the window before the edit and the window

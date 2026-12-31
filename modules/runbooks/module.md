@@ -5,7 +5,6 @@ depends:
   - core
 kind: adhoc
 seeds:
-  - seeds/modes/runbooks.md
   - seeds/runbooks/README.md
 ---
 
@@ -15,5 +14,4 @@ What a team knows about its systems, as system runbooks and flow runbooks with a
 as drafts, kept true by every session that learns something, and verified by replay once the team has a test
 environment. Needs only the core.
 
-The team owns `modes/runbooks.md` and `runbooks/README.md` once they are copied, and edits them directly: they win
-over the skills.
+The part's text, `modes/runbooks.md` in this folder, is read from the product. What the team adds or decides otherwise stands in the workspace's `modes/runbooks.md`, which it edits directly: it wins. The team also owns `runbooks/README.md`, which it gets as a seed.

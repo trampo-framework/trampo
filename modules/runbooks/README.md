@@ -30,8 +30,8 @@ claude plugin install trampo@trampo
 ```
 
 In an empty folder run `/trampo:setup` and choose no modes. Then `/trampo:first-load` copies
-`runbooks/README.md` and `modes/runbooks.md` into the workspace on its first run. In a workspace that already
-exists, the same command adds them and changes nothing else.
+`runbooks/README.md` into the workspace on its first run. In a workspace that already
+exists, the same command adds it and changes nothing else.
 
 ## Day one
 
@@ -100,7 +100,7 @@ line or bullet that starts with other words, `none learned` and `left in` among 
 Nothing here needs them. When a team adds them:
 
 - **Ad-hoc sessions:** the first load and each replay already run as sessions of that kind.
-- **Card mode (`modes/card.md`):** before work on a system, a card session reads the system file, and its `## Local`
+- **Card mode:** before work on a system, a card session reads the system file, and its `## Local`
   section decides whether the check before a push runs locally. What the card learns goes back into the runbook in
   the same session; the card's own validation stays in its session record.
 - **Triage:** an investigation starts from the system file and corrects it when the evidence disagrees.

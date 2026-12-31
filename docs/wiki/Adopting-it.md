@@ -135,7 +135,7 @@ constitution.md          the team's own rules, added to the core's; CLAUDE.md im
 .claude/settings.json    keeps a session from taking instructions from the folders workers write
 memory.md                index of indexes: one row per category, with read triggers
 memory/shared|dev|support|review/   one index per category, one file per subject
-modes/<mode>.md          each mode's working instructions; the team edits them directly
+modes/<mode>.md          what the team adds to a mode's working instructions or decides otherwise; missing until the first
 slots/<slot>             the team's programs for tracker, ask, code-host, monitoring, evidence, findings, packages
 findings/<name>.yaml     a findings setup, when the team fills the findings slot: what a findings agent acts on
 findings/<name>.md       its method, when the team keeps one: how a finding's read worker proves it

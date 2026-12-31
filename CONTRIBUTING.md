@@ -1,7 +1,7 @@
 # Contributing
 
 Most improvements start inside a team's workspace: a close notices something about the method, the team edits its
-mode file, a later session judges the edit, and the `propose` skill turns what the team keeps into a draft for this
+`modes/<name>.md`, a later session judges the edit, and the `propose` skill turns what the team keeps into a draft for this
 repository.
 
 1. **Strip the workspace out.** A contribution carries the general problem and the proposed change, never a team's

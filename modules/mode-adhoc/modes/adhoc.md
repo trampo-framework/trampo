@@ -1,8 +1,8 @@
 # Mode: ad-hoc session
 
 For everything that is not a card or a triage. Everything the session learns lands in the workspace, so the next
-session, on any machine and after any compaction, starts from the record and not from memory. The team edits this
-file directly.
+session, on any machine and after any compaction, starts from the record and not from memory. What the team adds or decides otherwise stands in the
+workspace's `modes/adhoc.md`: read it after this one, and it wins.
 
 **Record:** `sessions/<slug>/session.md`, from the mode's template. The slug is lowercase, names the subject, and is
 never a tracker id. **Ledger kind:** `adhoc`.
@@ -28,4 +28,4 @@ restate Next, Open and Decisions in three lines at most and ask nothing they alr
 
 The `session` skill, Close. Before it: rewrite **Next** so the next session can act on it cold, set **Status**, and
 give each prompt that changed the work its cause. For each such prompt write one of: a new memory entry, a corrected
-entry, an edit to this file, or "no durable lesson" with the reason.
+entry, an edit to the workspace's `modes/adhoc.md`, or "no durable lesson" with the reason.

@@ -8,7 +8,8 @@ First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check runb
 Run in the workspace. If `runbooks/README.md` is missing, copy `${CLAUDE_PLUGIN_ROOT}/modules/runbooks/seeds/` over the workspace
 first. Open through the core `session` skill (kind `adhoc`, subject `first-load`), start the record from
 `${CLAUDE_PLUGIN_ROOT}/modules/runbooks/templates/first-load/session.md`, then follow "Setting up" and "The first load" in
-`modes/runbooks.md`. The team owns that file; it wins over anything here.
+`${CLAUDE_PLUGIN_ROOT}/modules/runbooks/modes/runbooks.md`, then the team's `modes/runbooks.md` if it exists: the team's words win,
+over anything here too.
 
 - `RB` is `python3 -B "${CLAUDE_PLUGIN_ROOT}/modules/runbooks/scripts/runbooks.py"`: `pin`, `inventory-check`, `flows`.
 - The session summariser is `python3 -B "${CLAUDE_PLUGIN_ROOT}/modules/runbooks/scripts/session_summary.py" <folder> --out

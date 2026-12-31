@@ -26,8 +26,7 @@ the workspace folder. You run the commands; the person does not.
 - A change someone else wrote, to review: kind `review`, then hand to the `review` skill.
 - An alarm, a notice or a report to judge: kind `triage`, with `--source <channel>`, then hand to the `triage` skill.
 - Anything else (research, a write-up, a change to the workspace itself): kind `adhoc`, and this skill's steps are the
-  whole mode, with the team's `modes/adhoc.md`. A workspace without that file runs on this skill's steps alone and
-  says so once: the team can copy the `mode-adhoc` seed in on an approver's yes.
+  whole mode, with `${CLAUDE_PLUGIN_ROOT}/modules/mode-adhoc/modes/adhoc.md`, then the team's `modes/adhoc.md` if it exists: the team's words win.
 - This assistant session already files under an open ledger (`EV open` says so and refuses): say which, and ask
   whether to close it or keep filing under it. Never work around the refusal.
 

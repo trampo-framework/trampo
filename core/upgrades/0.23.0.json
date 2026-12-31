@@ -2,7 +2,7 @@
  {
   "kind": "copy",
   "file": "modes/run.md",
-  "from": "modules/mode-run/seeds/modes/run.md",
+  "from": "modules/mode-run/modes/run.md",
   "new": [
    "When the missing thing stops only the merge, add \"holds\": \"merge\" to the row",
    "list them in the block record, ten at most",

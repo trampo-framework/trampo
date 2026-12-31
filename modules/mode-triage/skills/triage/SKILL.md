@@ -6,7 +6,8 @@ description: Triage an alarm, a notice or a report in a Trampo workspace, decide
 First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check mode-triage`. If it exits non-zero, tell the person what it printed and stop: the workspace has not turned this part on, and only a person turns it on.
 
 Open through the core `session` skill (kind `triage`, subject the incident id, `--source` the channel), then follow
-`modes/triage.md` in the workspace. The team owns that file and may have changed it; it wins over anything here. An
+`${CLAUDE_PLUGIN_ROOT}/modules/mode-triage/modes/triage.md`, then the team's `modes/triage.md` if it exists: the team's words win,
+over anything here too. An
 incident folder starts from `${CLAUDE_PLUGIN_ROOT}/modules/mode-triage/templates/incident/`, copied to `incidents/<YYYY-MM-DD>-<slug>/`.
 
 Triage records and explains; it never fixes. Production reads follow the rule in `AGENTS.md`: the redacting

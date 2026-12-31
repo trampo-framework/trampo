@@ -14,6 +14,7 @@ import agent
 import approval
 import common
 import event
+import mode_texts
 from run import collides, credential_env, worker_config
 from untrusted import shown
 
@@ -94,6 +95,7 @@ def fingerprint(ws):
     import setup
     skill = setup.installed_parts().get('mode-review')
     files = [(rel, Path(ws) / rel) for rel in READ] + ([('skills/review', skill / 'skills' / 'review' / 'SKILL.md')] if skill else [])
+    files += [(f'trampo/modes/{name}', f) for name, f in mode_texts.ours().items() if name == 'review.md']
     h = hashlib.sha256()
     for rel, f in files:
         body = f.read_bytes() if f.is_file() else b''

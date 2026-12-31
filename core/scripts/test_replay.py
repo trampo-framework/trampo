@@ -391,10 +391,10 @@ def words(rel):
 
 
 class Rules(unittest.TestCase):
-    CARD = 'modules/mode-card/seeds/modes/card.md'
-    AGENTS = 'modules/mode-agents/seeds/modes/agents.md'
+    CARD = 'modules/mode-card/modes/card.md'
+    AGENTS = 'modules/mode-agents/modes/agents.md'
     BRIEF = 'modules/runbooks/templates/replay-brief.md'
-    MODE = 'modules/runbooks/seeds/modes/runbooks.md'
+    MODE = 'modules/runbooks/modes/runbooks.md'
     SECURITY = 'core/findings/security.md'
     PINS = {CARD: ['a dependency bump adds no test that only checks a version number',
                    'only a test for a changed behaviour the existing tests do not cover',

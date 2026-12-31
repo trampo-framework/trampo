@@ -8,7 +8,7 @@ The observable end state, each point checkable. Nothing here says "to confirm".
 
 ## Reads
 Your shell starts in `sessions/<item id>/`. Every path here and in the team's files is from the workspace: write it in full.
-The files to read before anything else: the item's session record, `modes/card.md`, `sessions/<run>/readiness.md`, the run rules, `memory/review/standards.md` and the rest of `memory/review/`.
+The files to read before anything else: the item's session record, `<full path of the card text>`, the team's `modes/card.md` if it exists (its words win), `sessions/<run>/readiness.md`, the run rules, `memory/review/standards.md` and the rest of `memory/review/`.
 
 ## Rails
 - You cannot ask a person. Every answer you need is in the files above or it is a park.
@@ -73,12 +73,12 @@ The files to read before anything else: the item's session record, `modes/card.m
   (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
   `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, its severity, its
   family (one of the words that file lists, `other` when none fits), and whether the self review caught it. Check every added comment against `std-01`: a fact about the running system
-  is recorded as close-out item 6 of `modes/card.md` records runbook facts, and the comment is deleted or cut to one
+  is recorded as close-out item 6 of the card text records runbook facts, and the comment is deleted or cut to one
   line of why that may name the runbook section. When the diff is over 400 changed lines (added plus removed, as
   `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
   `agent-controls`, a second, independent self review runs before you hand over the commit: a helper briefed with the
   whole diff and `memory/review/`, never the first pass's findings. Its findings get rows the same way.
-- Write each self review down in `sessions/<item>/self-review.md`, as `modes/card.md` section 3 says and in the shape of
+- Write each self review down in `sessions/<item>/self-review.md`, as section 3 of the card text says and in the shape of
   the card mode's `templates/self-review.md`: one section per run at the head it reviewed, where every finding ends in its
   verdict and each `fixed` commit is in the history of the pushed head. The helper of a second self review writes its own
   section. Under `push-proof: block` the push is refused when the last run is not at the head, leaves a finding without
