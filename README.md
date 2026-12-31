@@ -10,7 +10,7 @@
 <p align="center"><b>A way of working with AI coding agents that your team builds, and keeps, even when people leave.</b></p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.27.0-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.28.0-blue">
   <img alt="runs on" src="https://img.shields.io/badge/runs%20on-Claude%20Code-555">
   <img alt="licence" src="https://img.shields.io/badge/licence-Apache--2.0-green">
 </p>
@@ -36,7 +36,7 @@ You need Claude Code, Python 3.12 or later and git 2.31 or later, on macOS or Li
 Recommended: keep each version in a folder of its own, with a link to the one in use, and start Claude Code with that link.
 
 ```bash
-version=0.27.0
+version=0.28.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -160,7 +160,7 @@ what each part needs.
 
 ## Status and upgrading
 
-Status: 0.27.0. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval
+Status: 0.28.0. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval
 colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
 Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 

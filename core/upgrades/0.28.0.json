@@ -1,0 +1,13 @@
+[
+ {
+  "kind": "person",
+  "when": "always",
+  "say": "Only if the workspace has files in `modes/`: Trampo's text of each mode now comes from the product, and the workspace's file is read after it and wins. Once everybody who uses the workspace has updated, run the new version's `upgrade.py <workspace>`: it names each full copy and the command that splits it and says how to go back. Of a file that is mostly your own, read `core/scripts/mode_texts.py <workspace> <name>` once, and write in it what of Trampo's text shall not apply."
+ },
+ {
+  "kind": "person",
+  "when": "agents",
+  "file": "agents/worker-prompt.md",
+  "say": "Only if you use the card agent and `agents/worker-prompt.md` names `modes/card.md`: put the full path of Trampo's `modules/mode-card/modes/card.md` before it, and say that `modes/card.md` is read after it, if it exists, and wins. Or write \"Run the card skill for the item named above and follow the card text it names\": the skill knows both paths, also after an update."
+ }
+]

@@ -17,6 +17,6 @@ For every open ask of those sessions, oldest first with its id, run the same scr
 
 It leaves out the asks whose id stands under Log in that record. Its last line says whether a watch runs, or gives the line that starts one: only a session that stays as the coordinator starts it, as a background command, whose end wakes it when a controller has a new ask.
 
-Both lists only read. To stay as the coordinator, open through the core `session` skill (kind `adhoc`, subject `coordinator`), then follow `modes/coordinator.md` in the workspace. The team owns that file and may have changed it; it wins over anything here. When the workspace has none, follow `${CLAUDE_PLUGIN_ROOT}/modules/mode-coordinator/seeds/modes/coordinator.md` as it is.
+Both lists only read. To stay as the coordinator, open through the core `session` skill (kind `adhoc`, subject `coordinator`), then follow `${CLAUDE_PLUGIN_ROOT}/modules/mode-coordinator/modes/coordinator.md`, then the team's `modes/coordinator.md` if it exists: the team's words win, over anything here too.
 
 A line that opens a closed session is for the person to type. Never type it yourself, and never make one the list did not print.

@@ -10,7 +10,7 @@ is then read again on every resume.
 - Triage here is to look at what came in and say where it goes. An alarm or a report that needs a record gets a
   session of its own, which the person opens: a session files under one ledger, and this one files under `coordinator`.
 
-One person has one coordinator, over their controllers, and each controller has its workers. The team edits this file directly.
+One person has one coordinator, over their controllers, and each controller has its workers. What the team adds or decides otherwise stands in the workspace's `modes/coordinator.md`: read it after this one, and it wins.
 
 **Record:** `sessions/coordinator/session.md`, with the sections of an ad-hoc record (Goal, Next, Open, Decisions, Log).
 **Ledger kind:** `adhoc`. Open and close through the `session` skill, with the subject `coordinator`.

@@ -263,7 +263,7 @@ class RepositoryFacts(Case):
             self.assertNotIn('unless the first paragraph', text, rel)
 
     def test_the_texts_a_session_works_from_follow_the_choice(self):
-        for rel in ('core/skills/session/SKILL.md', 'modules/mode-triage/seeds/modes/triage.md'):
+        for rel in ('core/skills/session/SKILL.md', 'modules/mode-triage/modes/triage.md'):
             self.assertIn('about a code repository goes where "Memory" in `AGENTS.md` says',
                           ' '.join((setup.CORE.parent / rel).read_text().split()), rel)
 
@@ -311,8 +311,8 @@ class Lite(Case):
         self.assertEqual((cfg['storage'], cfg['parts'], cfg['repositories'], cfg['outside']),
                          ('git', ['mode-adhoc', 'mode-card', 'planning', 'practices', 'runbooks'], [str(self.repo)], 'ask-first'))
         self.assertNotIn('modes', cfg)
-        for rel in ('modes/card.md', 'modes/runbooks.md', 'runbooks/README.md', 'modes/adhoc.md'):
-            self.assertTrue((self.ws / rel).is_file(), rel)
+        self.assertTrue((self.ws / 'runbooks/README.md').is_file())
+        self.assertFalse((self.ws / 'modes').exists())
         agents = (self.ws / 'AGENTS.md').read_text()
         self.assertNotIn('<core>', agents)
         self.assertIn(f'{setup.CORE}/scripts/event.py open', agents)

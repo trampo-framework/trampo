@@ -28,7 +28,7 @@ jobs:
       - name: a workspace built from the seeds is healthy
         run: |
           cp -R core/seeds/. "$RUNNER_TEMP/ws"
-          cp -R modules/mode-adhoc/seeds/. modules/mode-card/seeds/. modules/mode-triage/seeds/. "$RUNNER_TEMP/ws"
+          cp -R modules/mode-triage/seeds/. "$RUNNER_TEMP/ws"
           git -C "$RUNNER_TEMP/ws" init -q -b main
           python3 -B core/scripts/doctor.py "$RUNNER_TEMP/ws"
   leaks:

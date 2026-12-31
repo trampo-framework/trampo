@@ -1,11 +1,9 @@
 ---
 name: mode-review
-version: 0.27.0
+version: 0.28.0
 depends:
   - core
 kind: review
-seeds:
-  - seeds/modes/review.md
 slots:
   code-host: findings comment
 ---

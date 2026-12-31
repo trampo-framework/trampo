@@ -1,14 +1,12 @@
 ---
 name: mode-agents
-version: 0.27.0
+version: 0.28.0
 depends:
   - core
   - planning
   - mode-card
   - mode-review
 kind: agents
-seeds:
-  - seeds/modes/agents.md
 gates:
   create a tracker item: (?:slot\.py \S+ |slots/)tracker create
   assign an item to an agent: (?:slot\.py \S+ |slots/)tracker assign\b.*<agents>

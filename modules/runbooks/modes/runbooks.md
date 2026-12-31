@@ -1,6 +1,6 @@
 # Runbooks: the first load, keeping them true, and replay
 
-The rules and the index are in `runbooks/README.md`. This file says how the work runs. The team edits it directly.
+The rules and the index are in `runbooks/README.md`. This file says how the work runs. What the team adds or decides otherwise stands in the workspace's `modes/runbooks.md`: read it after this one, and it wins.
 `RB` means `python3 -B "<the runbooks part>/scripts/runbooks.py"`; the skills give the full path.
 
 **Record:** `sessions/<subject>/session.md`, opened and closed through the core `session` skill. **Ledger kind:**

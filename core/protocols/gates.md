@@ -35,7 +35,7 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
   `memory/shared/approval-gates.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/launch.json`, and everything under
   `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`, `.claude/rules/`,
   `.claude/output-styles/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do, what it is told, or
-  what the runtime starts. `modes/` is not on the list: working instructions are edited directly. The list is
+  what the runtime starts. `modes/` is not on the list: a team edits directly what it adds to the working instructions. The list is
   `CONTROL_FILES` and the folders beside it in `scripts/approval.py`; every check reads it there.
 - **The four instruction files, `AGENTS.md` to `.claude/CLAUDE.md`, count at the workspace's top only.** One in a code repository, a worker's checkout or a
   subfolder is an ordinary file; one at the top of another checkout of the workspace's repository, a git worktree, counts.

@@ -35,17 +35,12 @@ def steps(text):
     return {(SKILL_PART[s], s) for s in STEP.findall(text) if s in SKILL_PART}
 
 
-def seeded_modes():
-    owner = {}
-    for mode in MODES:
-        for rel in common.listed(common.parse_yaml((mode / 'module.md').read_text().split('---')[1]), 'seeds'):
-            if str(rel).startswith('seeds/modes/'):
-                owner[str(rel)[len('seeds/'):]] = mode.name
-    return owner
+def mode_owners():
+    return {f'modes/{f.name}': mode.name for mode in MODES for f in mode.glob('modes/*.md')}
 
 
 def modes_used(mode, text):
-    owners = seeded_modes()
+    owners = mode_owners()
     found = {owners[m] for m in re.findall(r'modes/[\w-]+\.md', text) if m in owners}
     found |= {m.name for m in MODES if f'`{m.name}`' in text}
     return found - {mode.name}
@@ -145,7 +140,7 @@ class Wired(unittest.TestCase):
         called = set()
         for mode in MODES:
             for rel, text in mode_texts(mode).items():
-                if rel.split('/')[2] not in ('skills', 'seeds'):
+                if rel.split('/')[2] not in ('skills', 'seeds', 'modes'):
                     continue
                 self.assertIsNone(re.search(r'(planning|practices) part is installed', text), f'{rel} makes a step optional')
                 called |= steps(text)
@@ -217,9 +212,9 @@ class SlotsDeclared(unittest.TestCase):
     def test_a_part_calling_a_verb_it_does_not_declare_is_caught(self):
         with tempfile.TemporaryDirectory() as tmp:
             part = Path(tmp) / 'mode-x'
-            (part / 'seeds/modes').mkdir(parents=True)
+            (part / 'modes').mkdir(parents=True)
             (part / 'module.md').write_text('---\nname: mode-x\nslots:\n  tracker: read\noptional_slots:\n  ask: notify\n---\n')
-            (part / 'seeds/modes/x.md').write_text('Read it with `slot.py . tracker read <id>`, then `slot.py . tracker\n  claim <id>`.\n')
+            (part / 'modes/x.md').write_text('Read it with `slot.py . tracker read <id>`, then `slot.py . tracker\n  claim <id>`.\n')
             self.assertEqual(sorted(slot_calls(part, [part])), [('tracker', 'claim'), ('tracker', 'read')])
             self.assertEqual(slot.declared((part / 'module.md').read_text()), {('tracker', 'read'): True, ('ask', 'notify'): False})
             self.assertNotIn(('tracker', 'claim'), slot.declared((part / 'module.md').read_text()))

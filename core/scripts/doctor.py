@@ -20,6 +20,7 @@ import common
 import hours
 import handover
 import instructions
+import mode_texts
 from common import config, listed, load_events, path_problem
 from instructions import TEAM_RULES
 from slot import team_names, team_slot, used
@@ -608,6 +609,7 @@ def check(ws, rebuild=False):
     (fails if storage == 'files' else warns).extend(secrets)
     warns += check_sensitive(ws, files, PERSONAL_PATTERNS)
     warns += check_stale_paths(ws, files)
+    warns += filter(None, [mode_texts.advice(ws)])
     warns += check_team_rules(ws, files)
     fails += check_planted(ws)
     warns += check_excludes(ws)

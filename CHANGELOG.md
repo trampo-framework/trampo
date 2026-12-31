@@ -6,6 +6,44 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-31
+
+### Security
+
+- What a failing program of an unattended agent printed stays on the machine (new, stricter than before). The words of a stop program, of a review's or a finding's launch program and of a replay went out
+  unmasked: into a notice to the team, a comment on the change or the shared log. They could hold a login, or an order to an assistant that reads them. Now only the failure and its exit code go out, and
+  `agent.py --ws . questions <name>` shows the words on that machine, masked. The card agent's launch program has been held to this since 0.27.0.
+  **Upgrade:** nothing. A notice that the old version still holds for people hours goes out as it was written; `questions` lists it. When such a program once printed a
+  login, replace that login, and look for it in your notices, change comments and `telemetry/events`.
+
+### Changed
+
+- A mode's working instructions are read from the product, and your workspace's `modes/<name>.md` holds only what your team adds or decides otherwise (new). It is read
+  second, wins, and may be missing. Until now setup copied the whole text into the workspace, and each release asked you to edit that copy. The steps of older releases on
+  these files are gone from `upgrade.py`. **Upgrade:** a full copy keeps working, but it wins over every newer sentence of Trampo's. The health check and `upgrade.py` name it. Run
+  `python3 -B <plugin>/core/scripts/mode_texts.py <workspace>`: it prints what is Trampo's and goes, what your team wrote and stays, and what of the present text your copy lacks.
+  Everybody who uses the workspace updates Trampo before that: an older version reads only the workspace's file, and has almost no instructions left after the split. Read the last list, since each sentence
+  in it applies afterwards, then run it with `--write` and commit. Where your team's words stood beside Trampo's, such as a heading "Not used here", it names the places and writes that file only
+  with the `--read <name>=<hash>` it prints: Trampo's text there applies everywhere again, unless your file says otherwise. It refuses a file with changes that aren't committed. Before anybody goes back to an older version, bring the old files
+  back from git with the command that the last line of each split prints for its own files. A file in `modes/` that is wholly your own stays, and Trampo's text now applies beside it: read that once with `mode_texts.py <workspace> <name>`. Notes of older releases that say to take over words in
+  `modes/<name>.md` need nothing more after that. If you keep your copy, the third list shows what it lacks. When `agents/worker-prompt.md` says to follow `modes/card.md`, an approver changes that line to
+  "Run the card skill for the item named above and follow the card text it names, Trampo's and then the team's." A brief of your own for a run's worker names the card text by its full path in the product.
+- A run's brief says two more things that stopped or slowed workers in a trial (new). Temporary folders go under `$TMPDIR` with `mktemp -d "$TMPDIR/x.XXXXXX"`, since the sandbox refuses a plain
+  `mktemp`. A worker changes its record with the file tool, not by a script, which the gate refuses when the text names one of git's own files. **Upgrade:** nothing. A brief of your own takes both
+  lines over from `modules/mode-run/templates/brief.md`.
+
+### Removed
+
+- The three rules for a fix after a review, new in 0.21.0, are gone from the card mode and a run's brief (issue #456). A third round was needed as often as before, and the issue had said that the
+  rules go out then. The card mode asks "what does this fix break?" of each fix again. **Upgrade:** nothing. A brief of your own that took them over loses the point "An item sent back by a review is
+  a fix round".
+
+### Deprecated
+
+- Three parts go in a later version, unless a team needs them (new). They are the findings agent; the measuring of the review agent, that is the frozen set, the replay, the judges and the label check;
+  and `memory_review.py`. Nobody used them in the one workspace whose use we can count. The review agent itself stays for now. **Upgrade:** nothing. If your team uses one of them, open an issue that
+  says what for.
+
 ## [0.27.0] - 2026-12-31
 
 ### Security

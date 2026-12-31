@@ -18,34 +18,9 @@
   "say": "Under \"How to apply\", a yes now names one file of a control folder, such as `slots/ask`: the folder's name opens nothing any more."
  },
  {
-  "kind": "copy",
-  "file": "modes/run.md",
-  "from": "modules/mode-run/seeds/modes/run.md",
-  "new": [
-   "the list also asks the person who starts the workers",
-   "there the person types each line",
-   "When the person chose at readiness to type the start lines, or the runtime refuses yours",
-   "say what holds it, as in \"Needs you: nothing: W-1 waits for the build\"",
-   "The yes comes on record at the slot's own merge call",
-   "Before such a run starts, the owner says each item's colour"
-  ],
-  "say": "Take over who starts the workers, under \"Readiness\" and \"Dispatch\", and under \"Blockers\" how an ask is recorded and cleared, and how you say what an item waits for. Under the merge, where a typed yes is recorded, and that the owner says each item's colour before a run that merges under a grant."
- },
- {
-  "kind": "copy",
-  "file": "modes/card.md",
-  "from": "modules/mode-card/seeds/modes/card.md",
-  "new": [
-   "every answer that changed belongs to a named finding",
-   "A change that no finding asks for waits, or is named first in the report, and an older gap gets its own item.",
-   "When a second fix round fails for a fault that a fix brought in, don't patch again"
-  ],
-  "say": "Take over point 4 of section 3, \"One review round is one push\": its three rules for a fix after a review replace the question \"what does this fix break?\"."
- },
- {
   "kind": "person",
   "when": "always",
-  "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the point \"An item sent back by a review is a fix round\", and the two lines under \"Rails\" on comparing the output of two commands and on keeping a command's error text in a check."
+  "say": "If you keep your own copy of the brief template, compare it with `modules/mode-run/templates/brief.md` and take over the two lines under \"Rails\" on comparing the output of two commands and on keeping a command's error text in a check."
  },
  {
   "kind": "person",

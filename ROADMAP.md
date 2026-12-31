@@ -11,12 +11,9 @@ No new features beyond these until they are closed. What comes after is planned 
 
 | What | Why |
 | --- | --- |
-| A run finishes without stopping for its owner (#320, #329) | The owner answers everything before the start. One whole pilot run has to prove it, with its numbers written down |
+| A run finishes without stopping for its owner (#320) | Two proof runs of five items each stopped once each. The brief now names a way round what stopped the second, and a third run has to show that it is enough |
 | The card agent takes its first real item (#330) | It has never worked on a real item, so nothing is measured yet |
-| One place to see every controller and its open questions (#398) | A person with several runs has to visit each window. The lists of sessions and questions are built; questions asked only in a chat are still missing |
-| Faults found in real runs (#460, #461, #463, #464, #465) | Each one stops a run or a session for no good reason |
-| A fix after a review brings no new fault (#456) | Review rounds that find what the last fix broke cost the most time |
-| The security areas not simulated yet (#452) | Security comes first |
+| One place to see every controller and its open questions (#398, #457) | The lists are built. Somebody who read only the list couldn't tell who leads what, so it has to say more |
 
 Not planned: setup suggesting the review and QA settings (T136, left out when #81 was closed).
 

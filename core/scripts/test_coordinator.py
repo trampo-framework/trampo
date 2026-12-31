@@ -1404,7 +1404,7 @@ class ReadOnly(Workspace):
 
 class Said(unittest.TestCase):
     def test_the_rule_on_what_a_coordinator_does_itself_comes_first_and_is_the_same_everywhere(self):
-        seed = (PART / 'seeds/modes/coordinator.md').read_text()
+        seed = (PART / 'modes/coordinator.md').read_text()
         first = ' '.join(seed.split('\n\n')[1].split())
         self.assertTrue(first.startswith('**A coordinator keeps only small things itself'), first)
         places = (PART / 'skills/coordinator/SKILL.md', PART / 'module.md', ROOT / 'docs/wiki/Controllers-and-agents.md')

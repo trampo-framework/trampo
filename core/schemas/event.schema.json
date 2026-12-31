@@ -297,7 +297,7 @@
     },
     "modes_sha": {
       "type": "string",
-      "description": "on a start: a hash of the team's mode files"
+      "description": "on a start: a hash of the mode texts, Trampo's and the team's"
     },
     "gate": {
       "type": "string",

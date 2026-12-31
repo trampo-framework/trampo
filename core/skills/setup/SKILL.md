@@ -180,8 +180,9 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `parts`, `repositories`, `gated_commands`, `backstops`,
    `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, `version_notice`, and `repository_facts`, `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
-2. For each chosen part, copy its `seeds/` into the folder (`modes/<mode>.md`, and for triage the
-   `incidents/` files). These are working instructions, not control files.
+2. For each chosen part that has a `seeds/` folder, copy what is in it into the folder (for triage the `incidents/` files,
+   for the runbooks part `runbooks/README.md`). None is a control file. Copy no part's `modes/<mode>.md`: that text is read
+   from the product, and the workspace's own `modes/<mode>.md` begins with the team's first change.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not
    shorten it and do not answer for them. If they want a change, change the answers file and show it again.
    When it names control files that were there already, ask the person whether they know each one: their yes covers them. One they

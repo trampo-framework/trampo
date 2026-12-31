@@ -9,10 +9,10 @@ First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check runb
 on, on which test environment, and each flow's status.
 
 **Replay off:** do not run anything. Say that a person turns it on in `workspace.yaml` once the team has a test
-environment ("Setting up" in `modes/runbooks.md`), and stop.
+environment ("Setting up" in the text named below), and stop.
 
 **Replay on:** open through the core `session` skill (kind `adhoc`, subject `replay-<flow>`), then follow "Replay,
-when it is on" in `modes/runbooks.md`. Give the flow to a second agent that did not write it, with
+when it is on" in `${CLAUDE_PLUGIN_ROOT}/modules/runbooks/modes/runbooks.md`, then the team's `modes/runbooks.md` if it exists: the team's words win. Give the flow to a second agent that did not write it, with
 `${CLAUDE_PLUGIN_ROOT}/modules/runbooks/templates/replay-brief.md` and nothing else about the flow. Its record starts from
 `${CLAUDE_PLUGIN_ROOT}/modules/runbooks/templates/replay-record.md`. `RB verify . <flow> <record>` is the only thing that writes
 `verified`, and it refuses any record that does not say the flow passed as written.

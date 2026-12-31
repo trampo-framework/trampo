@@ -1,14 +1,12 @@
 ---
 name: mode-run
-version: 0.27.0
+version: 0.28.0
 depends:
   - core
   - planning
   - practices
   - mode-card
 kind: run
-seeds:
-  - seeds/modes/run.md
 slots:
   tracker: read move
   ask: ask notify

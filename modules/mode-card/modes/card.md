@@ -4,7 +4,7 @@ One session drives one work item (a card) from intake to done. The main thread r
 does not implement. Implementation, QA and review run in helpers picked per task, each briefed to do the work itself
 and to seed its own task list (without a task tool, in `sessions/<card>/tasks-<helper>.md`, given by its
 full path, a different name for each helper). The goal is not "did the card ship" but "why did a person have to speak
-after intake": a card that ships and teaches nothing is a failed run. The team edits this file directly.
+after intake": a card that ships and teaches nothing is a failed run. What the team adds or decides otherwise stands in the workspace's `modes/card.md`: read it after this one, and it wins.
 
 **Record:** `sessions/<card>/session.md` from the mode's template; every other file for the card (goal, plan, QA
 reports, evidence) sits beside it. A file derived from production (an export, a capture, a log with personal data)
@@ -182,11 +182,8 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's, and the helper of the second self review writes its own section in the same file.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
-   Fix or refute every finding, then commit once and push. Before the push of a fix, run the reviewer's failing cases, and
-   the cases that passed, on the old head and the new one: every answer that changed belongs to a named finding. A change
-   that no finding asks for waits, or is named first in the report, and an older gap gets its own item. When a second fix
-   round fails for a fault that a fix brought in, don't patch again: take the added part out, or bring the owner a simpler
-   design. A finding that breaks the central rule re-runs its path table first. Each new branch, record, parser or verb that a fix adds
+   Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
+   that breaks the central rule re-runs its path table first. Each new branch, record, parser or verb that a fix adds
    gets its own rows in the path table, and a misuse row when it reads input or gates an action, written and tested
    before the fix's code. A fix that brings in a new concept, such as a verb, a record kind or a state the item did not
    have, is a scope change: ask the owner whether it belongs in its own item before building it.
@@ -290,7 +287,7 @@ first write a row for every message since the last one. The count that matters i
 
 1. **Memory promotion, for every counted interaction:** exactly one of a new memory entry, a correction to an entry, a
    runbook update, or `no durable lesson` with the reason. A cause that repeats on the next card means the prevention
-   failed: fix the defaults in this file as well. Calling it "a product decision" is not by itself a reason for `no durable
+   failed: fix the defaults in the workspace's `modes/card.md` as well. Calling it "a product decision" is not by itself a reason for `no durable
    lesson`: when a person changed the scope, the lesson is about how the session scoped the work (for example: keep a
    card to what was asked and offer extras as separate cards).
 2. **One lesson at most:** `cue` (the shape of the situation, not the card's facts), `lesson` (an edit to a named
@@ -298,7 +295,7 @@ first write a row for every message since the last one. The count that matters i
    way). No contrast means `no durable lesson`. A lesson is not assumed to help: an edit made from it is judged later
    (core `retro` skill).
 3. **Retrospective**, scoped to the card: a gate that did not earn its cost, a template field nobody filled, a cause
-   that never discriminates. What it finds edits this file or the template now.
+   that never discriminates. What it finds edits the workspace's `modes/card.md` or the template now.
 4. **A discrepancy class goes back to its source.** Each class of discrepancy the premise check found (the shape that
    let the card be written wrong, not the card's facts) becomes one rule in the team's house style for work items,
    which `/trampo:write-acceptance-criteria` reads before every draft, so authors stop producing it.

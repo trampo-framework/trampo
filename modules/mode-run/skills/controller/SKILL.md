@@ -5,7 +5,7 @@ description: Run an epic, a set of work items, in parallel with one background w
 
 First run `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/parts.py --ws . check mode-run`. If it exits non-zero, tell the person what it printed and stop: the workspace has not turned this part on, and only a person turns it on.
 
-Open through the core `session` skill (kind `run`, subject the run's name), then follow `modes/run.md` in the workspace. The team owns that file; it wins over anything here. Every record goes through `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/run.py --ws . --run <run> ...` (subcommands plan, state, write, dispatch, publish, confirm, merge, follow, rails, wait); never edit the ledger, phase log or register by hand.
+Open through the core `session` skill (kind `run`, subject the run's name), then follow `${CLAUDE_PLUGIN_ROOT}/modules/mode-run/modes/run.md`, then the team's `modes/run.md` if it exists: the team's words win, over anything here too. A brief gets no path filled in, so in the one you write from `${CLAUDE_PLUGIN_ROOT}/modules/mode-run/templates/brief.md`, `<full path of the card text>` is `${CLAUDE_PLUGIN_ROOT}/modules/mode-card/modes/card.md`. Every record goes through `python3 ${CLAUDE_PLUGIN_ROOT}/core/scripts/run.py --ws . --run <run> ...` (subcommands plan, state, write, dispatch, publish, confirm, merge, follow, rails, wait); never edit the ledger, phase log or register by hand.
 
 Before you open the run, look at your own model and effort (`echo $CLAUDE_EFFORT`; empty when the runtime does not say). When they are not Opus at `medium`, suggest that to the person once, with `/model opus` and `/effort medium`, and go on with what they choose: this session is theirs. The run's `start` and `end` lines record what you ran on.
 
@@ -21,7 +21,7 @@ When `state`, `write` or `merge` ends with a line that an item merged and how ma
 
 When something missing stops only the merge of an item, such as a sign-off, write its blocker with `"holds": "merge"`: the item is built as usual, `state` says what its merge waits for, and `merge` refuses it until you clear the row. Leave `holds` out when the build needs the missing thing too, or when you do not know. Never clear the row to get past the refusal, and never offer the slot's own merge call instead.
 
-When a report names a process that stayed up, you stop it, since its worker can't: look at what it is, then stop it by its process id, as `modes/run.md` says.
+When a report names a process that stayed up, you stop it, since its worker can't: look at what it is, then stop it by its process id, as the run text says.
 
 After this session restarts, run `state` before anything else. Your address is new, so your running workers take your messages as data, and `state` prints under each one the commands that replace it with a worker that follows you, and the line a person can type in it instead. `state` goes on saying it after a person has typed that line: leave that worker alone. Replace only a worker you must send a message; the others finish and report through their files.
 
@@ -35,7 +35,7 @@ When `run.py confirm <item>` prints that no review by another session is on reco
 
 Type the head the helper read, never the newest one, and `unknown` for a model or effort you cannot tell. Recording a review does not say that it was clean: open findings are a separate check of `confirm`.
 
-When an approver wrote a grant for merging this run, `run.py merge <item>` merges a proven item with no typed yes, and the ledger keeps the grant, the commit and the proof (`${CLAUDE_PLUGIN_ROOT}/core/scripts/merge_grant.py` reads them). When `state` says that the code-host slot has no step for such a merge, or that it is not known, put it to a person before the first dispatch, which refuses while a step is missing; never call `merge` to find out. The refusal of a merge names what is missing: get that, or ask the approver for the typed yes it spells out. Run it from this session only, never through a worker or a helper. Never write or change the entry yourself: draft it for the approver, as `modes/run.md` says under "Merging".
+When an approver wrote a grant for merging this run, `run.py merge <item>` merges a proven item with no typed yes, and the ledger keeps the grant, the commit and the proof (`${CLAUDE_PLUGIN_ROOT}/core/scripts/merge_grant.py` reads them). When `state` says that the code-host slot has no step for such a merge, or that it is not known, put it to a person before the first dispatch, which refuses while a step is missing; never call `merge` to find out. The refusal of a merge names what is missing: get that, or ask the approver for the typed yes it spells out. Run it from this session only, never through a worker or a helper. Never write or change the entry yourself: draft it for the approver, as the run text says under "Merging".
 
 Never close the run's ledger to record a review. A review by the worker or a helper of it does not count, and neither does one recorded in the item's own ledger or by a session in the item's record folder or checkout. A person can review in a session of their own through the `review` skill.
 

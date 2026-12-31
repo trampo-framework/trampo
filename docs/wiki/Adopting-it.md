@@ -18,7 +18,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 **Recommended: one folder for each version, and a link to the one in use.**
 
 ```bash
-version=0.27.0
+version=0.28.0
 mkdir -p ~/trampo
 git clone --depth 1 --branch "v$version" https://github.com/trampo-framework/trampo ~/trampo/$version
 ln -s ~/trampo/$version ~/trampo/current
@@ -135,7 +135,7 @@ constitution.md          the team's own rules, added to the core's; CLAUDE.md im
 .claude/settings.json    keeps a session from taking instructions from the folders workers write
 memory.md                index of indexes: one row per category, with read triggers
 memory/shared|dev|support|review/   one index per category, one file per subject
-modes/<mode>.md          each mode's working instructions; the team edits them directly
+modes/<mode>.md          what the team adds to a mode's working instructions or decides otherwise; missing until the first
 slots/<slot>             the team's programs for tracker, ask, code-host, monitoring, evidence, findings, packages
 findings/<name>.yaml     a findings setup, when the team fills the findings slot: what a findings agent acts on
 findings/<name>.md       its method, when the team keeps one: how a finding's read worker proves it
@@ -345,6 +345,37 @@ tell. Its steps start at 0.12.0; for older versions read the changelog.
 Words that a release up to the pinned version brought, and your files still lack, come in a part of their own, for
 example when `core_version` was changed first. Leave out what your team decided otherwise: that part doesn't count as
 something to do, so the exit code stays 0 when nothing else is left.
+
+### A workspace with full copies in `modes/`
+
+Up to 0.27.0 setup copied each mode's text into the workspace. Such a copy still works, and it wins over every newer sentence
+in the product. The health check and `upgrade.py` name it. `python3 -B <plugin>/core/scripts/mode_texts.py <workspace>` then
+prints three lists for each copy and writes nothing:
+
+1. what is Trampo's, word for word from any release, and goes;
+2. what the team wrote, which stays under its headings: the whole file as it will be;
+3. what Trampo's present text says and the copy doesn't, since it is newer, or the team took it out or worded it otherwise.
+
+Read the third list with a person: each sentence in it applies afterwards. For one the team took out, write in the file what the
+team decided. Look at the second list too: a kept sentence such as "It waits a day" may lean on one of Trampo's before it.
+A sentence of Trampo's that the team only moved to another place counts as Trampo's.
+Everybody who uses the workspace updates Trampo before the split: an older version reads only the workspace's file, and has almost
+no instructions left afterwards.
+
+With `--write` the command writes the second list, and removes a file with nothing of the team's in it. Where the team's words stood
+beside Trampo's, they may have switched it off: a heading "Not used here", or "The next rules hold only on Fridays". Trampo's text then
+applies everywhere again. So the command names each such place, with how many passages of Trampo's stood before and after it, and
+leaves that file until a person has decided, written in it what shall not apply, and repeated the call with
+`--read <name>=<hash>`, as the command prints it. The hash stands for the text that was shown: once the file has changed, by an edit or
+a sync, look again. It says for each file what happened. The last line of each split is the command that brings back the old files of
+that call, also when it failed halfway: before anybody goes back to an older version, run the one of each call. It refuses a file with
+changes that aren't committed, and on `storage: files`, where no git brings the old text back: there a person edits by the lists.
+A file with fewer than 10 passages of Trampo's is no full copy: the team repeats them on purpose, and they stay. Named in the call, it
+shows the third list, which is what now applies beside a file wholly the team's own.
+
+A team can also keep its copy. No release then lists what to change in it, and the third list shows what it lacks.
+
+### The version line
 
 The last step is to set `core_version` in `workspace.yaml` to the new version: the command starts from that line,
 so afterwards it no longer shows the steps only a person can see, and lists missing words only in that part. On `storage: files` a session writes no memory file until the line is

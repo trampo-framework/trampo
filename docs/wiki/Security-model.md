@@ -89,7 +89,8 @@ still writes afterwards needs the words "validate" or "without QA" for those two
   one of the added files (`.mcp.json`, `.claude/rules/` and the like) also waits in a code repository, where the file tool writes it freely. These four instruction files anywhere else, such as in a code repository, are ordinary files, and a yes naming
   one by its path (`code/app/AGENTS.md`) does not open the workspace's own; that holds for every control file, and the refusal
   then names the short line to ask for. `modes/` is
-  not on the list: working instructions are edited directly. The assistant writes a control file only on an
+  not on the list: a team edits directly what it adds to the working instructions. Trampo's own texts are in the plugin's folder, where a worker's
+  sandbox and file tools write nothing. The gate asks for no yes there, as it asked for none on the copies in `modes/`. The assistant writes a control file only on an
   approver's yes that names it. A file at the workspace root is named by its name (`workspace.yaml`). The settings
   files are named as `.claude/settings.json` and `.claude/settings.local.json`. A file in a control folder (`slots/`,
   `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`, `.claude/commands/`, `.claude/workflows/`,

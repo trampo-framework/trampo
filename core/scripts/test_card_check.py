@@ -607,7 +607,7 @@ class SecurityLevel(Case):
     def test_the_template_and_the_card_mode_name_every_area_and_its_level(self):
         mode = HERE.parents[1] / 'modules/mode-card'
         row = next(l for l in (mode / 'templates/session.md').read_text().splitlines() if l.startswith('| Touches |'))
-        text = ' '.join((mode / 'seeds/modes/card.md').read_text().split())
+        text = ' '.join((mode / 'modes/card.md').read_text().split())
         for word in card_check.KNOWN:
             self.assertIn(word, row)
         self.assertIn('**full** for ' + ', '.join(f'`{w}`' for w in card_check.FULL), text)

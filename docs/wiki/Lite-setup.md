@@ -49,7 +49,7 @@ workspace and makes its first commit. It also writes your repository folder into
 (`~/.config/trampo/areas`). Run `/trampo:doctor`: it reports `0 failures`.
 
 The workspace now holds `workspace.yaml`, `constitution.md`, `AGENTS.md` and `CLAUDE.md`, `memory.md` and
-`memory/`, `modes/card.md`, `modes/runbooks.md`, `runbooks/README.md`, a stub under `slots/` for each slot the card mode and the core use, and the
+`memory/`, `runbooks/README.md`, a stub under `slots/` for each slot the card mode and the core use, and the
 setup session's ledger under `telemetry/events/`. It is saved in git on this machine only. To share it with the
 team, make an empty repository on your code host and give the assistant its address; it shares the workspace, and
 nobody types a git command.

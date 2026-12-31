@@ -18,6 +18,7 @@ import testenv  # noqa: E402
 import approval  # noqa: E402
 import common  # noqa: E402
 import doctor  # noqa: E402
+import mode_texts  # noqa: E402
 import upgrade  # noqa: E402
 
 ROOT = HERE.parent.parent
@@ -27,6 +28,10 @@ NAMED = {f.relative_to(top).as_posix() for top in (SEEDS, *ROOT.glob('modules/*/
 NAMED |= set(re.findall(r'`(agents/[\w.-]+)`', (ROOT / 'docs/agents.md').read_text()))
 OLD_RULE = 'If a hook refuses a command, never reword the command to get it through: do what the\nrefusal says.\n'
 FIELDS = {'text': {'kind', 'file', 'from', 'old', 'new', 'say'}, 'copy': {'kind', 'file', 'from', 'new', 'say'}, 'person': {'kind', 'when', 'say'}}
+
+FIX_ROUND = ('every answer that changed belongs to a named finding',
+             'A change that no finding asks for waits, or is named first in the report, and an older gap gets its own item.',
+             "When a second fix round fails for a fault that a fix brought in, don't patch again")
 
 OPTIONAL = {'person': {'file'}, 'copy': {'missing'}}
 
@@ -70,11 +75,11 @@ class Files(unittest.TestCase):
                 self.assertIsNone(fault(step), f'{upgrade.dotted(version)}: {step}')
 
     def test_a_step_with_a_fault_is_named(self):
-        good = {'kind': 'copy', 'file': 'modes/run.md', 'from': 'x', 'new': ['words'], 'say': 'Do it.'}
+        good = {'kind': 'copy', 'file': 'memory/shared/grants.md', 'from': 'x', 'new': ['words'], 'say': 'Do it.'}
         person = {'kind': 'person', 'when': 'always', 'say': 'Do it.'}
         for step in (good, person, {**good, 'file': 'agents/worker-prompt.md'}, {**good, 'missing': 'add'}, {**person, 'file': 'workspace.yaml'}):
             self.assertIsNone(fault(step), step)
-        for step in ({**good, 'file': 'modes/runs.md'}, {**person, 'file': 'workspace.yml'}, {**good, 'file': 'Modes/run.md'}, {**good, 'file': ''},
+        for step in ({**good, 'file': 'modes/run.md'}, {**person, 'file': 'workspace.yml'}, {**good, 'file': 'Memory/shared/grants.md'}, {**good, 'file': ''},
                      {**good, 'new': 'words'}, {**good, 'new': []}, {**good, 'new': [' ']}, {**good, 'new': [1]}, {**person, 'fiel': 'AGENTS.md'},
                      {**good, 'missing': 'skip'}, {**person, 'missing': 'add'}, {**person, 'when': 'never'}, {**good, 'kind': 'move'}):
             self.assertIsNotNone(fault(step), step)
@@ -181,31 +186,33 @@ class Steps(Case):
         self.assertIn('neither the old nor the new words', self.run_it()[1])
 
     def test_a_copy_that_lacks_one_of_its_words_names_only_that_one(self):
-        self.put('modes/run.md', '## A process a worker left running\n')
-        out = self.run_it()[1]
-        self.assertIn('modes/run.md', out)
-        self.assertIn('"Write each move when it happens, never several at the merge"', out)
-        self.assertNotIn('"## A process a worker left running"', out)
+        step = next(s for v, steps in upgrade.releases() if v == (0, 12, 0) for s in steps if (s['kind'], s.get('file')) == ('copy', 'AGENTS.md'))
+        self.pin('0.11.1')
+        self.put('AGENTS.md', step['new'][0])
+        line = next(l for l in self.run_it()[1].splitlines() if step['say'] in l)
+        self.assertIn(f'"{step["new"][1]}"', line)
+        self.assertNotIn(f'"{step["new"][0]}"', line)
 
     def test_a_file_the_workspace_does_not_have_is_no_step(self):
         out = self.run_it()[1]
-        self.assertNotIn('modes/run.md', out)
+        self.assertNotIn('memory/shared/grants.md', out)
         self.assertNotIn('worker-prompt.md', out)
 
-    def test_a_control_file_waits_for_a_yes_and_a_mode_file_does_not(self):
+    def test_a_control_file_waits_for_a_yes_and_another_memory_file_does_not(self):
         self.put('AGENTS.md', OLD_RULE)
-        self.put('modes/run.md', 'ours\n')
+        self.put('memory/shared/shared.md', 'ours\n')
         self.put('agents/worker-prompt.md', 'ours\n')
         lines = self.run_it()[1].splitlines()
-        for name, waits in (('AGENTS.md', True), ('agents/worker-prompt.md', True), ('workspace.yaml', True), ('modes/run.md', False)):
+        for name, waits in (('AGENTS.md', True), ('agents/worker-prompt.md', True), ('workspace.yaml', True), ('memory/shared/shared.md', False)):
             line = next(l for l in lines if f'] {name}' in l)
             self.assertEqual("approver's typed yes" in line, waits, line)
         self.assertIn(approval.TRY_IT, next(l for l in lines if l.startswith('Control files, so they wait')))
 
     def test_the_list_of_control_files_is_the_gates_own(self):
-        self.put('modes/run.md', 'ours\n')
-        with mock.patch.object(approval, 'CONTROL_FILES', (*approval.CONTROL_FILES, 'modes/run.md')):
-            self.assertIn("] modes/run.md, waits for an approver's typed yes naming run.md", self.run_it()[1])
+        name = 'memory/shared/shared.md'
+        self.put(name, 'ours\n')
+        with mock.patch.object(approval, 'CONTROL_FILES', (*approval.CONTROL_FILES, name)):
+            self.assertIn(f"] {name}, waits for an approver's typed yes naming ", self.run_it()[1])
 
     def test_the_version_is_the_last_step(self):
         steps = [l for l in self.run_it()[1].splitlines() if '. [' in l]
@@ -273,11 +280,11 @@ class OlderWords(Case):
     def test_the_running_version_with_words_missing_lists_them_and_still_exits_0(self):
         self.pin(testenv.VERSION)
         self.put('AGENTS.md', OLD_RULE)
-        self.put('modes/review.md', 'ours\n')
+        self.put('memory/review/review.md', 'ours\n')
         code, out = self.run_it()
         self.assertEqual(code, 0, out)
         part = out[out.index(self.HEADING.format(testenv.VERSION)):]
-        self.assertIn('[0.13.0] modes/review.md: ', part)
+        self.assertIn('[0.13.0] memory/review/review.md: ', part)
         self.assertIn("[0.14.0] AGENTS.md, waits for an approver's typed yes naming AGENTS.md: ", part)
         self.assertIn('Leave out what your team decided otherwise', part)
         self.assertNotIn('Nothing to do', out)
@@ -294,15 +301,15 @@ class OlderWords(Case):
 
     def test_a_pin_in_between_parts_older_words_from_the_steps_to_do(self):
         self.pin('0.13.0')
-        self.put('modes/run.md', 'ours\n')
-        self.put('modes/review.md', 'ours\n')
+        self.put('AGENTS.md', 'ours\n')
+        self.put('memory/review/review.md', 'ours\n')
         code, out = self.run_it()
         self.assertEqual(code, 1)
         todo, older = out.split(self.HEADING.format('0.13.0'))
-        self.assertIn('[0.14.0] modes/run.md', todo)
-        self.assertNotIn('modes/review.md', todo)
-        self.assertIn('[0.12.0] modes/run.md', older)
-        self.assertIn('[0.13.0] modes/review.md', older)
+        self.assertIn('[0.14.0] AGENTS.md', todo)
+        self.assertNotIn('memory/review/review.md', todo)
+        self.assertIn('[0.12.0] AGENTS.md', older)
+        self.assertIn('[0.13.0] memory/review/review.md', older)
         self.assertNotIn('[0.14.0]', older)
         self.assertNotIn('[0.13.0] Run the health check', out)
 
@@ -492,6 +499,60 @@ class Items(Case):
         self.assertEqual(self.run_it('--run', 'tide')[0], 1)
         self.assertEqual(self.run_it()[0], 1)
         self.assertEqual((everything(self.ws), everything(home)), before)
+
+
+class ModeTexts(Case):
+    def named(self, out):
+        return [line for line in out.splitlines() if re.match(r' *(\d+\. \[[\d.]+\]|-) modes/', line)]
+
+    def test_a_workspace_with_no_copy_or_only_the_teams_words_gets_no_step_on_its_files_from_any_version(self):
+        for version in ('0.11.1', '0.26.0', testenv.VERSION):
+            self.pin(version)
+            self.assertEqual(self.named(self.run_it()[1]), [])
+            self.put('modes/run.md', 'Ask Robin before a worker starts on the price list.\n')
+            self.assertEqual(self.named(self.run_it()[1]), [])
+            (self.ws / 'modes/run.md').unlink()
+
+    def test_full_copies_get_one_step_with_the_command_and_it_comes_first(self):
+        for name in ('card', 'run'):
+            self.put(f'modes/{name}.md', mode_texts.ours()[f'{name}.md'].read_text())
+        for version in ('0.11.1', '0.26.0'):
+            self.pin(version)
+            code, out = self.run_it()
+            line, = self.named(out)
+            self.assertEqual(code, 1)
+            self.assertTrue(line.startswith(f'  1. [{testenv.VERSION}] modes/card.md, modes/run.md: '), line)
+            self.assertIn(f'{HERE}/mode_texts.py', line)
+            steps = [int(m[1]) for m in re.finditer(r'(?m)^ *(\d+)\. \[', out)]
+            self.assertEqual(steps, list(range(1, len(steps) + 1)))
+
+    def test_on_the_running_version_a_copy_is_named_and_is_nothing_to_do(self):
+        self.pin(testenv.VERSION)
+        self.put('modes/card.md', mode_texts.ours()['card.md'].read_text())
+        code, out = self.run_it()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.named(out)), 1)
+        self.assertNotIn('Nothing to do', out)
+
+    def test_a_copy_that_stays_finds_the_words_of_each_step_that_was_taken_out_in_the_third_list(self):
+        def git(*args):
+            return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True).stdout
+
+        taken = {}
+        for path in git('ls-tree', '-r', '--name-only', 'v0.26.0', 'core/upgrades').split():
+            for step in json.loads(git('show', f'v0.26.0:{path}')):
+                if step.get('file', '').startswith('modes/') and step['kind'] == 'copy':
+                    taken.setdefault(Path(step['file']).name, []).extend(step['new'])
+        if not taken:
+            self.skipTest('NOT CHECKED, no tag v0.26.0 in this checkout')
+        withdrawn = [w for name, words in taken.items() for w in words if upgrade.flat(w) not in upgrade.flat(mode_texts.ours()[name].read_text())]
+        self.assertEqual([w for w in withdrawn if w not in FIX_ROUND], [])
+        for name, words in taken.items():
+            now = mode_texts.ours()[name].read_text()
+            old = '\n\n'.join(p for p in now.split('\n\n') if not any(upgrade.flat(w) in upgrade.flat(p) for w in words))
+            lacks = upgrade.flat(' '.join(mode_texts.Copy(name, old).lacks))
+            for w in (w for w in words if not w.startswith('## ') and w not in FIX_ROUND):
+                self.assertIn(upgrade.flat(w), lacks)
 
 
 class Doctor(Case):

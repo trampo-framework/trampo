@@ -8,7 +8,7 @@ The observable end state, each point checkable. Nothing here says "to confirm".
 
 ## Reads
 Your shell starts in `sessions/<item id>/`. Every path here and in the team's files is from the workspace: write it in full.
-The files to read before anything else: the item's session record, `modes/card.md`, `sessions/<run>/readiness.md`, the run rules, `memory/review/standards.md` and the rest of `memory/review/`.
+The files to read before anything else: the item's session record, `<full path of the card text>`, the team's `modes/card.md` if it exists (its words win), `sessions/<run>/readiness.md`, the run rules, `memory/review/standards.md` and the rest of `memory/review/`.
 
 ## Rails
 - You cannot ask a person. Every answer you need is in the files above or it is a park.
@@ -55,8 +55,10 @@ The files to read before anything else: the item's session record, `modes/card.m
   the full suite yourself, once, on the commit you hand over.
 - A script or note you or a helper writes with a file tool goes in `sessions/<item>/scripts/` and is committed with the
   record: the file tools are refused in a temporary folder, even where the shell may write. What a command prints, such
-  as a test's log, the shell may write to the temporary folder.
-- Write texts (your record, a report, a helper's brief, a commit message) with the file tool. A commit message goes in
+  as a test's log, the shell may write to the temporary folder. A folder of your own there is
+  `mktemp -d "$TMPDIR/x.XXXXXX"`: the sandbox refuses a plain `mktemp`.
+- Write and change texts (your record, a report, a helper's brief, a commit message) with the file tool, never by a
+  script: the gate refuses a script whose text names one of git's own files. A commit message goes in
   `sessions/<item>/scripts/`: `git commit -F <full path>`. Short notes a script takes, such as `--note`, stay in the
   command. Never put `git push`, or `push` anywhere after `git`, in a command, even to search for it or print it: the
   runtime refuses the whole command and names no rule. A refusal is still a park. A helper's brief says this too.
@@ -73,21 +75,17 @@ The files to read before anything else: the item's session record, `modes/card.m
   (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
   `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, its severity, its
   family (one of the words that file lists, `other` when none fits), and whether the self review caught it. Check every added comment against `std-01`: a fact about the running system
-  is recorded as close-out item 6 of `modes/card.md` records runbook facts, and the comment is deleted or cut to one
+  is recorded as close-out item 6 of the card text records runbook facts, and the comment is deleted or cut to one
   line of why that may name the runbook section. When the diff is over 400 changed lines (added plus removed, as
   `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
   `agent-controls`, a second, independent self review runs before you hand over the commit: a helper briefed with the
   whole diff and `memory/review/`, never the first pass's findings. Its findings get rows the same way.
-- Write each self review down in `sessions/<item>/self-review.md`, as `modes/card.md` section 3 says and in the shape of
+- Write each self review down in `sessions/<item>/self-review.md`, as section 3 of the card text says and in the shape of
   the card mode's `templates/self-review.md`: one section per run at the head it reviewed, where every finding ends in its
   verdict and each `fixed` commit is in the history of the pushed head. The helper of a second self review writes its own
   section. Under `push-proof: block` the push is refused when the last run is not at the head, leaves a finding without
   a verdict, names a fixed commit outside that history or more than 20 fixed commits, or when the record is a link, over
   4 MiB or not text; under `push-proof: log` the card's push log says so.
-- An item sent back by a review is a fix round. Before the push of a fix, run the reviewer's failing cases, and the cases
-  that passed, on the old head and the new one: every answer that changed belongs to a named finding. A change that no
-  finding asks for waits, or is named first in the report, and an older gap gets its own item. When a second fix round
-  fails for a fault that a fix brought in, don't patch again: take the added part out, or bring the owner a simpler design.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` under `## Pass <n>, <time UTC>, base <commit> head <full commit hash>`, the commit it checked, and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

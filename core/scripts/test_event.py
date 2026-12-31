@@ -1108,7 +1108,7 @@ class CardClose(Case):
 
     def test_the_card_mode_and_its_record_template_carry_the_step(self):
         card = Path(__file__).resolve().parent.parent.parent / 'modules/mode-card'
-        mode = ' '.join((card / 'seeds/modes/card.md').read_text().split())
+        mode = ' '.join((card / 'modes/card.md').read_text().split())
         for words in ('System facts go to the runbooks', 'runbook: none learned', '_(verify)_', 'not-yet-replayed', 'runbook: left in',
                       'sessions/<item>/runbooks/flows/<flow>.md', 'creates `runbooks/flows/<flow>.md`',
                       'ends with `(observed)` or `(traced from code)`'):
@@ -2364,14 +2364,14 @@ class CardModeLessons(unittest.TestCase):
         return ' '.join((self.CARD / rel).read_text().split())
 
     def test_a_person_changing_the_scope_is_a_counted_interaction_and_a_product_decision_is_no_reason(self):
-        mode = self.text('seeds/modes/card.md')
+        mode = self.text('modes/card.md')
         self.assertIn('narrowing, widening or correcting the card\'s scope or direction is a counted interaction', mode)
         self.assertIn('"a product decision" is not by itself a reason for `no durable lesson`', mode)
         self.assertIn('keep a card to what was asked and offer extras as separate cards', mode)
         self.assertIn('"a product decision" is not by itself a reason', self.text('templates/session.md'))
 
     def test_a_question_the_session_settled_alone_is_written_as_assumed_not_asked(self):
-        mode = self.text('seeds/modes/card.md')
+        mode = self.text('modes/card.md')
         self.assertIn('`assumed, not asked` in the By column', mode)
         for how in ('from a README', 'by inference from another answer', 'by choosing a design'):
             self.assertIn(how, mode)

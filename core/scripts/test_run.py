@@ -2236,7 +2236,7 @@ class Dispatch2(DispatchWorld):
         runbooks = self.ws.resolve() / 'runbooks'
         self.assertEqual([p for p in allowed if Path(p) == runbooks or runbooks in Path(p).parents or Path(p) in runbooks.parents], [])
         self.assertIn(str(self.ws.resolve() / 'sessions' / 'W-1'), allowed)
-        card = ' '.join((HERE.parent.parent / 'modules/mode-card/seeds/modes/card.md').read_text().split())
+        card = ' '.join((HERE.parent.parent / 'modules/mode-card/modes/card.md').read_text().split())
         self.assertIn('sessions/<item>/runbooks/<system>.md', card)
 
     def test_a_background_start_names_the_settings_dispatch_wrote_unchanged(self):
@@ -2753,7 +2753,7 @@ class Wake(DispatchWorld):
         self.assertIn('no worker turn ended', self.cmd('wait', '--since', before, '--minutes', '0'))
 
     def test_the_run_mode_says_to_wait_on_workers_in_the_background(self):
-        mode = (HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text()
+        mode = (HERE.parent.parent / 'modules/mode-run/modes/run.md').read_text()
         self.assertIn('run.py --ws . --run <run> wait', mode)
 
 
@@ -4273,7 +4273,7 @@ class DeadWorker(WorkerWorld):
         self.fail(f'stuck after {trail}: {said}')
 
     def test_the_run_mode_says_to_look_for_a_worker_that_ended_without_a_word(self):
-        mode = ' '.join((HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text().split())
+        mode = ' '.join((HERE.parent.parent / 'modules/mode-run/modes/run.md').read_text().split())
         self.assertIn('A worker that dies writes no event and ends no wait', mode)
 
 
@@ -4816,7 +4816,7 @@ class UsageLimit(WorkerWorld):
         self.assertEqual(self.asked, 0)
 
     def test_the_run_mode_says_how_a_run_goes_on_after_a_limit_and_what_is_not_covered(self):
-        mode = ' '.join((HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text().split())
+        mode = ' '.join((HERE.parent.parent / 'modules/mode-run/modes/run.md').read_text().split())
         for words in ('usage limit', 'Keep a `wait` running in the background', 'start the next `wait` before anything else'):
             self.assertTrue(words in mode, words)
 
@@ -5651,7 +5651,7 @@ class Rails(Case):
             self.assertIn(words, brief)
         self.assertNotIn('stops every server or process it started before it returns', brief)
         self.assertIsNone(hooks.KILL_BY_PATTERN.search("server & pid=$!; trap 'kill $pid' EXIT; curl localhost"))
-        for rel in ('modules/mode-run/seeds/modes/run.md', 'modules/mode-run/skills/controller/SKILL.md'):
+        for rel in ('modules/mode-run/modes/run.md', 'modules/mode-run/skills/controller/SKILL.md'):
             for words in ('by its process id', 'look at what it is'):
                 self.assertIn(words, flat(rel), rel)
         self.assertIn('a signal reaches only processes started by the same command', flat('docs/agents.md'))

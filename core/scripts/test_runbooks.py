@@ -87,7 +87,7 @@ class Shipped(unittest.TestCase):
         self.assertEqual((head['name'], str(head['version']), common.listed(head, 'depends')), ('runbooks', testenv.VERSION, ['core']))
 
     def test_it_ships_its_skills_seeds_templates_and_scripts(self):
-        for rel in ('skills/first-load/SKILL.md', 'skills/replay/SKILL.md', 'seeds/modes/runbooks.md', 'seeds/runbooks/README.md',
+        for rel in ('skills/first-load/SKILL.md', 'skills/replay/SKILL.md', 'modes/runbooks.md', 'seeds/runbooks/README.md',
                     'templates/system.md', 'templates/flow.md', 'templates/replay-brief.md', 'templates/replay-record.md',
                     'templates/skill-proposal.md', 'templates/first-load/session.md', 'templates/first-load/inventory.md',
                     'templates/first-load/writer-brief.md', 'templates/first-load/questions.md',
@@ -131,7 +131,7 @@ class Shipped(unittest.TestCase):
     def test_the_product_text_is_neutral_and_carries_the_rules(self):
         every = ''.join(f.read_text() for f in PART.rglob('*') if f.suffix in ('.md', '.py', '.json'))
         self.assertNotIn('\u2014', every)
-        rules = (PART / 'seeds/runbooks/README.md').read_text() + (PART / 'seeds/modes/runbooks.md').read_text()
+        rules = (PART / 'seeds/runbooks/README.md').read_text() + (PART / 'modes/runbooks.md').read_text()
         for phrase in ('describe systems, never a single piece of work', 'in the same session', 'observed', 'traced from code',
                        'machine-local', '## Local', 'a draft', 'Nothing is run against a live system', 'one writer per system',
                        'An edit to a step', 'no session content'):
