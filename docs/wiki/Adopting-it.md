@@ -359,8 +359,19 @@ prints three lists for each copy and writes nothing:
 Read the third list with a person: each sentence in it applies afterwards. For one the team took out, write in the file what the
 team decided. Look at the second list too: a kept sentence such as "It waits a day" may lean on one of Trampo's before it.
 A sentence of Trampo's that the team only moved to another place counts as Trampo's.
-With `--write` the command writes the second list, and removes a file with nothing of the team's in it. It refuses a file with
+Everybody who uses the workspace updates Trampo before the split: an older version reads only the workspace's file, and has almost
+no instructions left afterwards.
+
+With `--write` the command writes the second list, and removes a file with nothing of the team's in it. Where the team's words stood
+beside Trampo's, they may have switched it off: a heading "Not used here", or "The next rules hold only on Fridays". Trampo's text then
+applies everywhere again. So the command names each such place, with how many passages of Trampo's stood before and after it, and
+leaves that file until a person has decided, written in it what shall not apply, and repeated the call with `--read <name>`. The word
+counts for that file and that call. It says for each file what happened, and its last line is the command that brings the old files
+back from git: run that before anybody goes back to an older version. It refuses a file with
 changes that aren't committed, and on `storage: files`, where no git brings the old text back: there a person edits by the lists.
+A file with fewer than 10 passages of Trampo's is no full copy: the team repeats them on purpose, and they stay. Named in the call, it
+shows the third list, which is what now applies beside a file wholly the team's own.
+
 A team can also keep its copy. No release then lists what to change in it, and the third list shows what it lacks.
 
 ### The version line

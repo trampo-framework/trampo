@@ -3,8 +3,10 @@
 
   mode_texts.py WORKSPACE [NAME ...]           three lists for each full copy (NAME is card, run, ...; all when left out): what is
                                                Trampo's and goes, what is the team's and stays, and what of Trampo's present
-                                               text the copy lacks or words otherwise. Writes nothing
-  mode_texts.py WORKSPACE [NAME ...] --write   the same, and then writes the files. A file with nothing of the team's is removed
+                                               text the copy lacks or words otherwise. Writes nothing. Of a named file that is
+                                               no full copy it shows the last list
+  mode_texts.py WORKSPACE [NAME ...] --write [--read NAME ...]   the same, and then writes the files. A file with nothing of the
+                                               team's is removed. --read says for one file that its places were read, see below
 
 Setup copied each text into the workspace up to 0.27.0. Since then a session reads Trampo's text from the product and the
 workspace's file after it, and the file wins: a full copy also wins over every newer sentence of Trampo's.
@@ -14,14 +16,23 @@ one has it word for word, wherever it stands now; line breaks don't count. Every
 headings. So a sentence of Trampo's that the team changed by one word stays, and one the team took out applies again: the third
 list names both. A person reads that list before --write, and writes in the file what the team decided otherwise.
 
-Exit 0: no copy holds a passage of Trampo's, or it was written. 1: one does, and nothing was written. 2: refused, and nothing was
-written: a file that git doesn't hold as it stands, since the old text could not be brought back, or one that can't be read.
+A file with 10 passages of Trampo's or more is a full copy: the shortest text a release seeded has 16. In a file with fewer they
+are the team's, which repeats them on purpose, and nothing here touches it.
+
+Words of the team's can switch off Trampo's text around them, such as a heading "Not used here". That text then applies
+everywhere again. So a file where the team's words stood beside Trampo's is not written until --read names it.
+
+Exit 0: no full copy is left. 1: one is left, and was not written. 2: refused or failed: a file that git doesn't hold as it
+stands, since the old text could not be brought back, or one that can't be read or written. Each file is changed in one step, and
+its line says what happened to it.
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
+import shutil
 import sys
 from collections import namedtuple
 from pathlib import Path
@@ -34,12 +45,13 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 SEEDED = ROOT / 'core' / 'seeded_passages.json'
 # a shorter sentence, such as "Never.", could be the team's own by chance, so it counts only with the one beside it
 SHORT = 40
+FULL = 10
 HEADING = re.compile(r'[ \t]*(#{1,6})[ \t]+\S')
 ITEM = re.compile(r'[ \t]*(?:[-*+]|\d+[.)])[ \t]+')
 RULE = re.compile(r'[ \t]*\|[ \t|:-]+\s*')
 FENCE = re.compile(r'[ \t]*(```|~~~)')
 GAP = re.compile(r'''(?<=[^\s.!?][.!?])["')\]*_`]*\s+''')
-Passage = namedtuple('Passage', 'start end key headings')
+Passage = namedtuple('Passage', 'start end key headings table')
 
 
 class Refused(Exception):
@@ -100,15 +112,20 @@ def sentences(text, start, end):
 
 
 def passages(text):
-    found, above = [], []
+    found, above, table, row_end = [], [], None, None
     for start, end, kind in blocks(text):
+        first = kind == 'row' and start != row_end
+        if first:
+            table = (start, start + len(text[start:end].rstrip())) if '\n' in text[start:end].rstrip() else None
+        row_end = end if kind == 'row' else None
         if kind == 'heading':
             depth = len(HEADING.match(text, start)[1])
             above = [h for h in above if h[0] < depth] + [(depth, start, end)]
         for a, b, words in sentences(text, start, end) if kind == 'words' else [(start, end, text[start:end])]:
             alone = kind != 'heading' and len(flat(words)) < SHORT and above
             key = sha(text[above[-1][1]:above[-1][2]] + words if alone else words)
-            found.append(Passage(a, a + len(text[a:b].rstrip()), key, tuple(h[1:] for h in above)))
+            found.append(Passage(a, a + len(text[a:b].rstrip()), key, tuple(h[1:] for h in above),
+                                 table if kind == 'row' else None))
     return found
 
 
@@ -123,28 +140,46 @@ def known(name):
 
 class Copy:
     def __init__(self, name, text):
-        self.text, self.all, theirs = text, passages(text), known(name)
-        self.kept = [p for p in self.all if p.key not in theirs]
-        self.gone = [p for p in self.all if p.key in theirs and not heads(p)]
+        self.text, self.all, self.theirs = text, passages(text), known(name)
+        self.gone = [p for p in self.all if p.key in self.theirs and not heads(p)]
+        self.full = len(self.gone) >= FULL
         now, here = ours()[name].read_text(encoding='utf-8'), {p.key for p in self.all}
         self.lacks = [now[p.start:p.end] for p in passages(now) if p.key not in here and not heads(p)]
 
     def line(self, passage):
         return self.text.count('\n', 0, passage.start) + 1
 
+    def places(self):
+        found, ours_before = [], 0
+        for p in self.all:
+            if p.key not in self.theirs:
+                found.append([p, ours_before, 0])
+                ours_before = 0
+            elif not heads(p):
+                ours_before += 1
+                if found:
+                    found[-1][2] += 1
+        return [place for place in found if place[1] or place[2]] if self.full else []
+
     def left(self):
-        out, told, last = '', set(), None
+        out, told, last, table = '', set(), None, None
         for n, p in enumerate(self.all):
-            if p not in self.kept:
+            if p.key in self.theirs:
                 continue
-            for start, end in (h for h in p.headings if h not in told):
+            above = [h for h in p.headings if h not in told]
+            for start, end in above:
                 told.add((start, end))
                 out += ('\n\n' if out else '') + self.text[start:end].rstrip()
                 last = None
-            if not heads(p):
-                beside = last is not None and last == n - 1
-                out += (self.text[self.all[last].end:p.start] if beside else '\n\n' if out else '') + self.text[p.start:p.end]
-                last = n
+            if heads(p):
+                continue
+            if p.table and p.table != table and p.start != p.table[0]:
+                out += ('\n\n' if out else '') + self.text[slice(*p.table)]
+                table, last = p.table, None
+            beside = last is not None and last == n - 1
+            gap = '\n' if p.table and p.table == table else '\n\n' if out else ''
+            out += (self.text[self.all[last].end:p.start] if beside else gap) + self.text[p.start:p.end]
+            last, table = n, p.table
         return out + '\n' if out else ''
 
 
@@ -166,7 +201,7 @@ def copies(ws):
             copy = held(ws, name)
         except (Refused, OSError, ValueError):
             continue
-        if copy and copy.gone:
+        if copy and copy.full:
             found[name] = copy
     return found
 
@@ -175,13 +210,27 @@ def command(ws, names):
     return shlex.join(['python3', '-B', str(common.HERE / 'mode_texts.py'), str(ws), *(n.removesuffix('.md') for n in names)])
 
 
+def reads(names):
+    return ''.join(f" --read {n.removesuffix('.md')}" for n in names)
+
+
 def advice(ws):
     names = list(copies(ws))
     if not names:
         return None
     files = ', '.join(f'modes/{n}' for n in names)
     return (f"{files}: {'each still holds' if len(names) > 1 else 'it still holds'} Trampo's own text beside the team's, and wins over the "
-            f'newer text in the product. `{command(ws, names)}` shows what is whose and what the copy lacks, and with --write leaves only the team\'s')
+            f'newer text in the product. `{command(ws, names)}` shows what is whose and what the copy lacks, '
+            "and with --write leaves only the team's")
+
+
+def back(ws, head, names):
+    return shlex.join(['git', '-C', str(ws), 'checkout', head, '--', *(f'modes/{n}' for n in names)])
+
+
+def warned(how):
+    return ('First everybody who uses this workspace updates Trampo: an older version reads only the file here, and has almost no instructions left '
+            f'after the split. Before anybody goes back to an older version, bring the old files back: {how}')
 
 
 def unsafe(ws, name):
@@ -192,19 +241,69 @@ def unsafe(ws, name):
     if not ok:
         return 'no commit holds it, so the old text could not be brought back: commit it first'
     ok, here = common.git(ws, 'hash-object', '--', rel)
-    return None if ok and here == there else 'it has changes that are not committed: commit them first'
+    if not (ok and here == there):
+        return 'it has changes that are not committed: commit them first'
+    f = Path(ws) / rel
+    return None if os.access(f, os.W_OK) and os.access(f.parent, os.W_OK) else 'it may not be written here'
+
+
+def replace(f, left):
+    if not left:
+        return f.unlink()
+    new = f.with_name(f'.{f.name}.{os.getpid()}.tmp')
+    try:
+        new.write_bytes(left.encode('utf-8'))
+        shutil.copymode(f, new)
+        os.replace(new, f)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def split(ws, ready):
+    head, names = common.git(ws, 'rev-parse', '--short', 'HEAD')[1], list(ready)
+    for n, (name, copy) in enumerate(ready.items()):
+        old = f'The old file: `git show {head}:./modes/{name}`'
+        print(f'modes/{name}: starting. {old}', flush=True)
+        left = copy.left()
+        try:
+            replace(ws / 'modes' / name, left)
+        except OSError as e:
+            print(f'modes/{name}: failed ({shown(e, 200)}), so the file is as it was', flush=True)
+            for later in names[n + 1:]:
+                print(f'modes/{later}: not reached, so the file is as it was')
+            return None
+        print(f"modes/{name}: {'now holds only what the team wrote' if left else 'is removed'}", flush=True)
+    return head
+
+def third(copy):
+    return ["3. In Trampo's present text and not in this copy: new since, taken out by the team, or worded otherwise in list 2. Each applies "
+            'afterwards, unless the file says otherwise' if copy.lacks else "3. In Trampo's present text and not in this copy: nothing",
+            *(f'  > {flat(words)}' for words in copy.lacks)]
+
+
+def place_lines(name, copy):
+    found = copy.places()
+    return found and [f"modes/{name}: the team's words stood beside passages of Trampo's here. If they switched those off "
+                      'or limited them, that is over: they now apply everywhere. So write in the file what shall not:',
+                      *(f'  line {copy.line(p)}: "{shown(copy.text[p.start:p.end], 100)}": {before} of Trampo\'s before it, {after} after it'
+                        for p, before, after in found)]
 
 
 def told(name, copy):
+    n, left = len(copy.gone), copy.left()
+    return ['', f'modes/{name}', '', f"1. Trampo's, and goes: {n} passages, each shown by its first words",
+            *(f'  line {copy.line(p)}: {shown(copy.text[p.start:p.end], 100)}' for p in copy.gone),
+            '', "2. The team's, and stays: this is the whole file afterwards" if left else
+            "2. The team's, and stays: nothing, so the file goes, and all of Trampo's text will apply everywhere",
+            *(f'  | {line}' for line in lines(left)), '', *place_lines(name, copy), '', *third(copy)]
+
+
+def own(name, copy):
     n = len(copy.gone)
-    out = ['', f'modes/{name}', '', f"1. Trampo's, and goes: {n} passage{'s' if n > 1 else ''}, each shown by its first words"]
-    out += [f'  line {copy.line(p)}: {shown(copy.text[p.start:p.end], 100)}' for p in copy.gone]
-    left = copy.left()
-    out += ['', "2. The team's, and stays: this is the whole file afterwards" if left else "2. The team's, and stays: nothing, so the file goes"]
-    out += [f'  | {line}' for line in lines(left)]
-    out += ['', "3. In Trampo's present text and not in this copy: new since, taken out by the team, or worded otherwise in list 2. Each applies "
-            'afterwards, unless the file says otherwise' if copy.lacks else "3. In Trampo's present text and not in this copy: nothing"]
-    return out + [f'  > {flat(words)}' for words in copy.lacks]
+    return ['', f"modes/{name} is the team's own text"
+            + (f", with {n} passage{'s' if n > 1 else ''} of Trampo's that it repeats" if n else '') 
+            + ', so it stays as it is. Trampo\'s text applies beside it.',
+            '', *third(copy)]
 
 
 def main(argv=None):
@@ -212,36 +311,48 @@ def main(argv=None):
     p.add_argument('workspace')
     p.add_argument('names', nargs='*', metavar='NAME')
     p.add_argument('--write', action='store_true')
+    p.add_argument('--read', action='append', default=[], metavar='NAME')
     a = p.parse_args(argv)
     ws = Path(a.workspace).resolve()
     try:
         if not (ws / 'workspace.yaml').is_file():
             raise Refused(f'{ws} has no workspace.yaml')
-        names = [f"{n.removesuffix('.md')}.md" for n in a.names] or list(ours())
-        strange = [n for n in names if n not in ours()]
+        asked, read = ([f"{n.removesuffix('.md')}.md" for n in given] for given in (a.names, a.read))
+        strange = [n for n in [*asked, *read] if n not in ours()]
         if strange:
             raise Refused(f"no text of Trampo's is named {shown(strange[0], 60)}: name one of {', '.join(n.removesuffix('.md') for n in ours())}")
-        found = {n: c for n in dict.fromkeys(names) if (c := held(ws, n)) and c.gone}
-        for name, copy in found.items():
-            print('\n'.join(told(name, copy)))
+        there = {n: c for n in dict.fromkeys(asked or ours()) if (c := held(ws, n))}
+        found = {n: c for n, c in there.items() if c.full}
+        for name, copy in there.items():
+            if copy.full or asked:
+                print('\n'.join((told if copy.full else own)(name, copy)))
         if not found:
-            print("No file here holds a passage of Trampo's own text: there is nothing to split.")
+            print('No file here is a full copy: there is nothing to split.')
             return 0
+        unread = [n for n, c in found.items() if c.places() and n not in read]
+        again = f'{command(ws, found)} --write' + reads(n for n, c in found.items() if c.places())
         if not a.write:
-            print(f'\nNothing was written. Read list 3 with the person, then: {command(ws, found)} --write')
+            print(f'\nNothing was written. Read the places named under list 2, and list 3, with the person. Then:\n{again}\n'
+                  + warned('that command prints how.'))
             return 1
-        for name in found:
+        ready = {n: c for n, c in found.items() if n not in unread}
+        for name in ready:
             why = unsafe(ws, name)
             if why:
                 raise Refused(f'modes/{name}: {why}')
-        head = common.git(ws, 'rev-parse', '--short', 'HEAD')[1]
         print()
-        for name, copy in found.items():
-            f, left = ws / 'modes' / name, copy.left()
-            f.write_bytes(left.encode('utf-8')) if left else f.unlink()
-            print(f"modes/{name} {'now holds only what the team wrote' if left else 'is removed'}. The old file: `git show {head}:./modes/{name}`")
-        print('Commit the change, and write in the file what of list 3 the team decided otherwise.')
-        return 0
+        head = split(ws, ready)
+        if not head:
+            return 2
+        for name in unread:
+            print(f"modes/{name}: not written. A person reads the places again, decides, and writes in the file what shall not apply:\n"
+                  + '\n'.join(place_lines(name, found[name])[1:]))
+        if unread:
+            print(f'Commit what was written in a file, then: {command(ws, unread)} --write{reads(unread)}')
+        if ready:
+            print('Commit the change, and write in the file what of list 3 the team decided otherwise.')
+            print(warned(f'`{back(ws, head, ready)}`'))
+        return 1 if unread else 0
     except (Refused, OSError, ValueError) as e:
         print(f'Nothing was written: {shown(e, 400)}')
         return 2
